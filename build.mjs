@@ -7,6 +7,7 @@ const order = [
   'src/engine/math.js',
   'src/engine/audio.js',
   'src/engine/textures.js',
+  'src/engine/meshes.js',
   'src/data/classes.js',
   'src/data/items.js',
   'src/data/world.js',

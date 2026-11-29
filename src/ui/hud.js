@@ -71,6 +71,11 @@ export class HudManager {
       this.state.player.thirdPerson = !this.state.player.thirdPerson;
       sound.playClick();
     });
+    document.getElementById('btnGfxQuality')?.addEventListener('click', e => {
+      const q = this.renderer.toggleQuality();
+      e.currentTarget.textContent = q === 'ultra' ? 'Gráficos: ULTRA' : 'Gráficos: MEDIO';
+      sound.playClick();
+    });
   }
 
   handleChatCommand(val) {

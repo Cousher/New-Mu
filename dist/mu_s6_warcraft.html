@@ -33,9 +33,11 @@ html, body {
 
 /* Common Warcraft/MU Ornate Frame */
 .wow-panel {
-  background: linear-gradient(180deg, rgba(24, 26, 34, 0.94), rgba(13, 15, 20, 0.96));
-  border: 1.5px solid #9e7d3b;
-  box-shadow: inset 0 1px 0 rgba(255, 232, 168, 0.28), 0 8px 28px rgba(0, 0, 0, 0.72);
+  background: linear-gradient(180deg, rgba(22, 25, 35, 0.86), rgba(11, 13, 19, 0.92));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid #b38e42;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 178, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.65), 0 10px 32px rgba(0, 0, 0, 0.78);
   border-radius: 6px;
 }
 
@@ -653,6 +655,7 @@ html, body {
       <div class="uf-controls">
         <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Ver jugadores conectados y viajar en Party [O]">● Online: 1</button>
         <button id="btnCamMode" class="mini-ctrl">Vista: 1ª Persona [V]</button>
+        <button id="btnGfxQuality" class="mini-ctrl" title="Alternar Sombras PCF + HDR Bloom">Gráficos: ULTRA</button>
         <button id="btnPointerLock" class="mini-ctrl" title="Bloquea el ratón estilo FPS (ESC para soltar)">Modo Ratón FPS</button>
         <button id="btnMute" class="mini-ctrl">Audio: ON</button>
       </div>
@@ -783,6 +786,18 @@ function mat4Perspective(fovRad, aspect, near, far) {
   out[10] = (far + near) * nf;
   out[11] = -1;
   out[14] = (2 * far * near) * nf;
+  return out;
+}
+
+function mat4Ortho(l, r, b, t, n, f) {
+  const out = new Float32Array(16);
+  out[0] = 2 / (r - l);
+  out[5] = 2 / (t - b);
+  out[10] = -2 / (f - n);
+  out[12] = -(r + l) / (r - l);
+  out[13] = -(t + b) / (t - b);
+  out[14] = -(f + n) / (f - n);
+  out[15] = 1;
   return out;
 }
 
@@ -1058,9 +1073,9 @@ const sound = new SoundEngine();
 
 
 // === src/engine/textures.js ===
-// Procedural WebGL2 Texture Atlas Generator (zero external image files needed)
+// 512x512 Procedural PBR Albedo + Sobel Normal Map Generator (Zero External Assets)
 
-function makeCanvas(size = 256) {
+function makeCanvas(size = 512) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   return c;
@@ -1071,201 +1086,706 @@ function hash2(x, y) {
   return n - Math.floor(n);
 }
 
-function createTextureFromCanvas(gl, canvas) {
+function uploadTex(gl, source, isNormal = false) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) {
+    const maxA = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, maxA));
+  }
   return tex;
 }
 
+// Compute a crisp tileable Tangent-Space Normal Map from an albedo/height canvas using Sobel kernel
+function buildNormalFromCanvas(gl, srcCanvas, strength = 2.6) {
+  const sz = srcCanvas.width;
+  const srcCtx = srcCanvas.getContext('2d');
+  const src = srcCtx.getImageData(0, 0, sz, sz).data;
+  const h = new Float32Array(sz * sz);
+  for (let i = 0; i < sz * sz; i++) {
+    h[i] = (src[i * 4] * 0.299 + src[i * 4 + 1] * 0.587 + src[i * 4 + 2] * 0.114) / 255;
+  }
+
+  const outCanvas = makeCanvas(sz);
+  const outCtx = outCanvas.getContext('2d');
+  const outImg = outCtx.createImageData(sz, sz);
+  const dst = outImg.data;
+  const sample = (x, y) => h[((y + sz) % sz) * sz + ((x + sz) % sz)];
+
+  for (let y = 0; y < sz; y++) {
+    for (let x = 0; x < sz; x++) {
+      const tl = sample(x - 1, y - 1), t = sample(x, y - 1), tr = sample(x + 1, y - 1);
+      const l  = sample(x - 1, y),                           r  = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1), b = sample(x, y + 1), br = sample(x + 1, y + 1);
+      const dx = (tr + 2 * r + br - tl - 2 * l - bl) * strength;
+      const dy = (bl + 2 * b + br - tl - 2 * t - tr) * strength;
+      let nx = -dx, ny = -dy, nz = 1.0;
+      const inv = 1 / Math.hypot(nx, ny, nz);
+      nx *= inv; ny *= inv; nz *= inv;
+      const idx = (y * sz + x) * 4;
+      dst[idx]     = Math.round((nx * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return uploadTex(gl, outCanvas, true);
+}
+
+function makeMaterialPair(gl, canvas, normalStrength = 2.4) {
+  return {
+    albedo: uploadTex(gl, canvas, false),
+    normal: buildNormalFromCanvas(gl, canvas, normalStrength)
+  };
+}
+
 function buildTextures(gl) {
-  const textures = {};
+  const mats = {};
 
-  // 1. Lorencia Grass
+  // 1. Lorencia Lush Dark-Fantasy Meadow Grass (soil variation + layered blades + pebbles)
   {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#3c4c28'; ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 3600; i++) {
-      const x = hash2(i, 1) * 256, y = hash2(i, 2) * 256;
-      const g = 58 + Math.floor(hash2(i, 3) * 42);
-      ctx.fillStyle = `rgb(${Math.floor(g * 0.72)},${g},${Math.floor(g * 0.40)})`;
-      ctx.fillRect(x, y, 2, 5);
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#2e3c20'; ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 180; i++) {
+      const x = hash2(i, 1) * 512, y = hash2(i, 2) * 512, r = 18 + hash2(i, 3) * 44;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      const warm = hash2(i, 4) > 0.65;
+      g.addColorStop(0, warm ? 'rgba(92,84,48,0.28)' : 'rgba(54,84,36,0.32)');
+      g.addColorStop(1, 'rgba(46,60,32,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
     }
-    for (let i = 0; i < 420; i++) {
-      const x = hash2(i, 9) * 256, y = hash2(i, 10) * 256;
-      ctx.fillStyle = 'rgba(128,112,72,0.22)';
-      ctx.fillRect(x, y, 6, 4);
+    for (let i = 0; i < 9500; i++) {
+      const x = hash2(i, 5) * 512, y = hash2(i, 6) * 512;
+      const v = 54 + Math.floor(hash2(i, 7) * 56);
+      ctx.fillStyle = `rgb(${Math.floor(v * 0.68)},${v},${Math.floor(v * 0.36)})`;
+      ctx.fillRect(x, y, 2, 7);
     }
-    textures.grass = createTextureFromCanvas(gl, c);
+    mats.grass = makeMaterialPair(gl, c, 2.2);
   }
 
-  // 2. Noria Moss
+  // 2. Noria Enchanted Emerald Moss & Bioluminescent Spores
   {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#1b4735'; ctx.fillRect(0, 0, 256, 256);
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#143829'; ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 8500; i++) {
+      const x = hash2(i, 11) * 512, y = hash2(i, 12) * 512;
+      const v = 42 + Math.floor(hash2(i, 13) * 68);
+      ctx.fillStyle = `rgb(${Math.floor(v * 0.30)},${v + 30},${Math.floor(v * 0.64)})`;
+      ctx.fillRect(x, y, 3, 6);
+    }
+    for (let i = 0; i < 160; i++) {
+      const x = hash2(i, 15) * 512, y = hash2(i, 16) * 512, r = 3 + hash2(i, 17) * 7;
+      const g = ctx.createRadialGradient(x, y, 0.5, x, y, r);
+      g.addColorStop(0, 'rgba(130,255,195,0.75)');
+      g.addColorStop(1, 'rgba(40,180,120,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    mats.moss = makeMaterialPair(gl, c, 2.0);
+  }
+
+  // 3. Devias Sculpted Arctic Snow
+  {
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#c4d8ea'; ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 160; i++) {
+      const x = hash2(i, 20) * 512, y = hash2(i, 21) * 512, r = 24 + hash2(i, 22) * 65;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, 'rgba(242,249,255,0.45)');
+      g.addColorStop(1, 'rgba(162,190,218,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
     for (let i = 0; i < 3200; i++) {
-      const x = hash2(i, 4) * 256, y = hash2(i, 5) * 256;
-      const v = 50 + Math.floor(hash2(i, 6) * 60);
-      ctx.fillStyle = `rgb(${Math.floor(v * 0.35)},${v + 24},${Math.floor(v * 0.65)})`;
-      ctx.fillRect(x, y, 3, 4);
+      const x = hash2(i, 23) * 512, y = hash2(i, 24) * 512;
+      ctx.fillStyle = hash2(i, 25) > 0.5 ? 'rgba(255,255,255,0.65)' : 'rgba(145,178,210,0.45)';
+      ctx.fillRect(x, y, 3, 2);
     }
-    for (let i = 0; i < 90; i++) {
-      const x = hash2(i, 14) * 256, y = hash2(i, 15) * 256;
-      ctx.fillStyle = 'rgba(110,255,180,0.45)';
-      ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill();
-    }
-    textures.moss = createTextureFromCanvas(gl, c);
+    mats.snow = makeMaterialPair(gl, c, 1.5);
   }
 
-  // 3. Devias Snow
+  // 4. Lorencia Hand-Laid Medieval Cobblestone (beveled rounded stones + dark mortar + subtle moss!)
   {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#c9d9e8'; ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 2400; i++) {
-      const x = hash2(i, 7) * 256, y = hash2(i, 8) * 256;
-      const b = 185 + Math.floor(hash2(i, 11) * 65);
-      ctx.fillStyle = `rgb(${b - 14},${b - 4},${Math.min(255, b + 8)})`;
-      ctx.fillRect(x, y, 5, 3);
-    }
-    textures.snow = createTextureFromCanvas(gl, c);
-  }
-
-  // 4. Medieval Cobblestone (Lorencia Plaza)
-  {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#2d2925'; ctx.fillRect(0, 0, 256, 256);
-    const rows = 8, cols = 4;
-    const rh = 256 / rows, cw = 256 / cols;
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1b1815'; ctx.fillRect(0, 0, 512, 512);
+    const rows = 10, cols = 6;
+    const rh = 512 / rows, cw = 512 / cols;
     for (let r = 0; r < rows; r++) {
-      const offset = (r % 2) * (cw * 0.5);
+      const off = (r % 2) * (cw * 0.5);
       for (let col = -1; col <= cols; col++) {
-        const x = col * cw + offset;
-        const y = r * rh;
-        const shade = 82 + Math.floor(hash2(col + r * 11, r) * 34);
-        ctx.fillStyle = `rgb(${shade + 8},${shade + 2},${shade - 6})`;
-        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
-        ctx.strokeStyle = 'rgba(220,205,180,0.16)';
-        ctx.strokeRect(x + 3, y + 3, cw - 6, rh - 6);
+        const x = col * cw + off + 3;
+        const y = r * rh + 3;
+        const w = cw - 6, h = rh - 6;
+        const shade = 78 + Math.floor(hash2(col * 17 + r, r * 31) * 44);
+        const warm = Math.floor(hash2(r, col) * 14);
+        const grad = ctx.createLinearGradient(x, y, x, y + h);
+        grad.addColorStop(0, `rgb(${shade + warm + 18},${shade + warm + 10},${shade + 2})`);
+        grad.addColorStop(0.5, `rgb(${shade + warm},${shade + warm - 4},${shade - 10})`);
+        grad.addColorStop(1, `rgb(${shade - 18},${shade - 20},${shade - 24})`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 8);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,244,218,0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
       }
     }
-    textures.cobble = createTextureFromCanvas(gl, c);
+    // Subtle organic weathering & moss in crevices
+    for (let i = 0; i < 650; i++) {
+      const x = hash2(i, 31) * 512, y = hash2(i, 32) * 512;
+      ctx.fillStyle = hash2(i, 33) > 0.72 ? 'rgba(54,78,38,0.22)' : 'rgba(20,16,12,0.16)';
+      ctx.fillRect(x, y, 5, 5);
+    }
+    mats.cobble = makeMaterialPair(gl, c, 3.8);
   }
 
-  // 5. Dark Stone (Blood Castle / Kalima / Castle Walls)
+  // 5. Gothic Castle Ashlar Masonry Wall (chiseled bevels & weathering)
   {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#18181f'; ctx.fillRect(0, 0, 256, 256);
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#191716'; ctx.fillRect(0, 0, 512, 512);
     const rows = 8, cols = 4;
-    const rh = 32, cw = 64;
+    const rh = 512 / rows, cw = 512 / cols;
     for (let r = 0; r < rows; r++) {
-      const off = (r % 2) * 32;
+      const off = (r % 2) * (cw * 0.5);
       for (let col = -1; col <= cols; col++) {
-        const shade = 40 + Math.floor(hash2(col * 7, r * 13) * 28);
-        ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 8})`;
-        ctx.fillRect(col * cw + off + 2, r * rh + 2, cw - 4, rh - 4);
+        const x = col * cw + off + 3, y = r * rh + 3, w = cw - 6, h = rh - 6;
+        const s = 82 + Math.floor(hash2(col + 7, r * 19) * 38);
+        const g = ctx.createLinearGradient(x, y, x + w * 0.2, y + h);
+        g.addColorStop(0, `rgb(${s + 16},${s + 10},${s + 2})`);
+        g.addColorStop(1, `rgb(${s - 18},${s - 20},${s - 24})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = 'rgba(240,226,198,0.16)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
       }
     }
-    textures.darkstone = createTextureFromCanvas(gl, c);
+    mats.wall = makeMaterialPair(gl, c, 3.6);
   }
 
-  // 6. Molten Lava (Blood Castle chasm)
+  // 6. Obsidian Dark Stone (Blood Castle / Kalima / Towers)
   {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#260806'; ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 65; i++) {
-      const x = hash2(i, 21) * 256, y = hash2(i, 22) * 256, rad = 14 + hash2(i, 23) * 26;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
-      g.addColorStop(0, 'rgba(255,210,70,0.95)');
-      g.addColorStop(0.4, 'rgba(255,80,20,0.75)');
-      g.addColorStop(1, 'rgba(40,6,4,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
-    }
-    textures.lava = createTextureFromCanvas(gl, c);
-  }
-
-  // 7. Kalima Rune Floor
-  {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#191229'; ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = 'rgba(130,90,210,0.35)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(8, 8, 240, 240);
-    ctx.beginPath(); ctx.arc(128, 128, 92, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(218,165,64,0.38)';
-    ctx.beginPath(); ctx.arc(128, 128, 60, 0, Math.PI * 2); ctx.stroke();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(128 + Math.cos(a) * 60, 128 + Math.sin(a) * 60);
-      ctx.lineTo(128 + Math.cos(a) * 92, 128 + Math.sin(a) * 92);
-      ctx.stroke();
-    }
-    textures.rune = createTextureFromCanvas(gl, c);
-  }
-
-  // 8. Ice / Crystal
-  {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    const g = ctx.createLinearGradient(0, 0, 256, 256);
-    g.addColorStop(0, '#5db9e8'); g.addColorStop(0.5, '#92dcf7'); g.addColorStop(1, '#4ca3d9');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)'; ctx.lineWidth = 2;
-    for (let i = 0; i < 28; i++) {
-      const x1 = hash2(i, 31) * 256, y1 = hash2(i, 32) * 256;
-      ctx.beginPath(); ctx.moveTo(x1, y1);
-      ctx.lineTo(x1 + (hash2(i, 33) - 0.5) * 90, y1 + (hash2(i, 34) - 0.5) * 90);
-      ctx.stroke();
-    }
-    textures.ice = createTextureFromCanvas(gl, c);
-  }
-
-  // 9. Castle Masonry Wall
-  {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#36322d'; ctx.fillRect(0, 0, 256, 256);
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#0e0f14'; ctx.fillRect(0, 0, 512, 512);
     for (let r = 0; r < 8; r++) {
-      const off = (r % 2) * 32;
+      const off = (r % 2) * 64;
       for (let col = -1; col <= 4; col++) {
-        const s = 74 + Math.floor(hash2(col + 3, r + 5) * 32);
-        ctx.fillStyle = `rgb(${s + 6},${s + 2},${s - 4})`;
-        ctx.fillRect(col * 64 + off + 2, r * 32 + 2, 60, 28);
+        const x = col * 128 + off + 3, y = r * 64 + 3;
+        const s = 44 + Math.floor(hash2(col * 9, r * 17) * 32);
+        const g = ctx.createLinearGradient(x, y, x, y + 58);
+        g.addColorStop(0, `rgb(${s + 14},${s + 14},${s + 24})`);
+        g.addColorStop(1, `rgb(${s - 12},${s - 12},${s - 8})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, 122, 58);
+        ctx.strokeStyle = 'rgba(170,185,220,0.12)';
+        ctx.strokeRect(x + 2, y + 2, 118, 54);
       }
     }
-    textures.wall = createTextureFromCanvas(gl, c);
+    mats.darkstone = makeMaterialPair(gl, c, 3.5);
   }
 
-  // 10. Timber Wood
+  // 7. Molten Volcanic Magma / Lava (Blood Castle Chasm!)
   {
-    const c = makeCanvas(); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#4a311e'; ctx.fillRect(0, 0, 256, 256);
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1b0503'; ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 120; i++) {
+      const x = hash2(i, 41) * 512, y = hash2(i, 42) * 512, rad = 20 + hash2(i, 43) * 55;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
+      g.addColorStop(0, 'rgba(255,240,120,1)');
+      g.addColorStop(0.32, 'rgba(255,105,18,0.88)');
+      g.addColorStop(0.7, 'rgba(130,18,6,0.45)');
+      g.addColorStop(1, 'rgba(24,4,3,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+    }
+    // Dark cooled basalt crust islands
+    for (let i = 0; i < 70; i++) {
+      const x = hash2(i, 45) * 512, y = hash2(i, 46) * 512, r = 12 + hash2(i, 47) * 28;
+      ctx.fillStyle = 'rgba(22,12,12,0.72)';
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    mats.lava = makeMaterialPair(gl, c, 3.2);
+  }
+
+  // 8. Kalima Arcane Summoning Rune Stone
+  {
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#140f24'; ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(160,105,255,0.45)'; ctx.lineWidth = 4;
+    ctx.strokeRect(12, 12, 488, 488);
+    ctx.beginPath(); ctx.arc(256, 256, 200, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(245,192,72,0.55)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(256, 256, 140, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(256, 256, 72, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(256 + Math.cos(a) * 72, 256 + Math.sin(a) * 72);
+      ctx.lineTo(256 + Math.cos(a) * 200, 256 + Math.sin(a) * 200);
+      ctx.stroke();
+    }
+    mats.rune = makeMaterialPair(gl, c, 2.8);
+  }
+
+  // 9. Glacier Ice & Arcane Water Crystal
+  {
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 512, 512);
+    g.addColorStop(0, '#4ba8de'); g.addColorStop(0.5, '#8ee0fa'); g.addColorStop(1, '#3b8fc9');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(255,255,255,0.52)'; ctx.lineWidth = 2.5;
+    for (let i = 0; i < 55; i++) {
+      const x1 = hash2(i, 51) * 512, y1 = hash2(i, 52) * 512;
+      ctx.beginPath(); ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 + (hash2(i, 53) - 0.5) * 160, y1 + (hash2(i, 54) - 0.5) * 160);
+      ctx.stroke();
+    }
+    mats.ice = makeMaterialPair(gl, c, 2.2);
+  }
+
+  // 10. Medieval Oak Timber Planks
+  {
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#3c2515'; ctx.fillRect(0, 0, 512, 512);
     for (let p = 0; p < 8; p++) {
-      const y = p * 32;
-      const shade = 65 + Math.floor(hash2(p, 41) * 24);
-      ctx.fillStyle = `rgb(${shade + 22},${shade},${Math.floor(shade * 0.55)})`;
-      ctx.fillRect(0, y + 1, 256, 30);
+      const y = p * 64;
+      const shade = 68 + Math.floor(hash2(p, 61) * 26);
+      const g = ctx.createLinearGradient(0, y, 0, y + 62);
+      g.addColorStop(0, `rgb(${shade + 28},${shade + 4},${Math.floor(shade * 0.54)})`);
+      g.addColorStop(1, `rgb(${shade + 10},${shade - 10},${Math.floor(shade * 0.42)})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y + 2, 512, 60);
+      for (let s = 0; s < 14; s++) {
+        ctx.fillStyle = 'rgba(28,14,6,0.16)';
+        ctx.fillRect(0, y + 4 + s * 4, 512, 1.5);
+      }
     }
-    textures.wood = createTextureFromCanvas(gl, c);
+    mats.wood = makeMaterialPair(gl, c, 2.8);
   }
 
-  // 11. Brushed White/Neutral (tinted via shader uColor for mobs, armor, weapons, spells)
+  // 11. Medieval Terracotta/Slate Roof Shingles
   {
-    const c = makeCanvas(64); const ctx = c.getContext('2d');
-    ctx.fillStyle = '#e6e6e6'; ctx.fillRect(0, 0, 64, 64);
-    for (let i = 0; i < 240; i++) {
-      const v = 215 + Math.floor(hash2(i, 51) * 40);
-      ctx.fillStyle = `rgb(${v},${v},${v})`;
-      ctx.fillRect(hash2(i, 52) * 64, hash2(i, 53) * 64, 6, 2);
+    const c = makeCanvas(512); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#261412'; ctx.fillRect(0, 0, 512, 512);
+    for (let r = 0; r < 12; r++) {
+      const off = (r % 2) * 24;
+      const y = r * 43;
+      for (let col = -1; col <= 11; col++) {
+        const x = col * 48 + off;
+        const v = 90 + Math.floor(hash2(col * 7, r * 13) * 34);
+        ctx.fillStyle = `rgb(${v + 36},${Math.floor(v * 0.48)},${Math.floor(v * 0.36)})`;
+        ctx.beginPath(); ctx.roundRect(x + 2, y + 2, 44, 40, [4, 4, 14, 14]); ctx.fill();
+      }
     }
-    textures.metal = createTextureFromCanvas(gl, c);
+    mats.roof = makeMaterialPair(gl, c, 3.4);
   }
 
-  return textures;
+  // 12. Hammered Forged Fantasy Steel (for Armor, Weapons & Creatures tinted by uColor!)
+  {
+    const c = makeCanvas(256); const ctx = c.getContext('2d');
+    ctx.fillStyle = '#e4e7ec'; ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 650; i++) {
+      const v = 205 + Math.floor(hash2(i, 71) * 48);
+      ctx.fillStyle = `rgb(${v},${v},${Math.min(255, v + 4)})`;
+      ctx.fillRect(hash2(i, 72) * 256, hash2(i, 73) * 256, 18, 2);
+    }
+    mats.metal = makeMaterialPair(gl, c, 1.4);
+  }
+
+  return mats;
+}
+
+
+// === src/engine/meshes.js ===
+// Sculpted Procedural 3D Mesh Library for AAA Fantasy Visuals (Zero External Assets)
+
+function uploadMesh(gl, positions, normals, uvs, indices) {
+  const mesh = { count: indices.length };
+  mesh.pos = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pos);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+
+  mesh.norm = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.norm);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+
+  mesh.uv = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+
+  mesh.idx = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.idx);
+  const use32 = indices.length > 65000 && (gl instanceof WebGL2RenderingContext || gl.getExtension('OES_element_index_uint'));
+  mesh.idxType = use32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, use32 ? new Uint32Array(indices) : new Uint16Array(indices), gl.STATIC_DRAW);
+  return mesh;
+}
+
+function addTri(pos, norm, uv, idx, a, b, c, uva = [0,0], uvb = [1,0], uvc = [0.5,1]) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl; ny /= nl; nz /= nl;
+  const base = pos.length / 3;
+  pos.push(...a, ...b, ...c);
+  norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  uv.push(...uva, ...uvb, ...uvc);
+  idx.push(base, base + 1, base + 2);
+}
+
+function addQuad(pos, norm, uv, idx, a, b, c, d) {
+  addTri(pos, norm, uv, idx, a, b, c, [0,0], [1,0], [1,1]);
+  addTri(pos, norm, uv, idx, a, c, d, [0,0], [1,1], [0,1]);
+}
+
+function buildBox(gl) {
+  const faces = [
+    { n: [0,0,1],  v: [[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]] },
+    { n: [0,0,-1], v: [[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]] },
+    { n: [0,1,0],  v: [[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5]] },
+    { n: [0,-1,0], v: [[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]] },
+    { n: [1,0,0],  v: [[.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5]] },
+    { n: [-1,0,0], v: [[-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5]] }
+  ];
+  const pos = [], norm = [], uv = [], idx = [];
+  faces.forEach((f, fi) => {
+    const base = fi * 4;
+    f.v.forEach((p, vi) => {
+      pos.push(...p); norm.push(...f.n);
+      uv.push(vi === 1 || vi === 2 ? 1 : 0, vi >= 2 ? 1 : 0);
+    });
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  });
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildSphere(gl, lat = 14, lon = 20) {
+  const pos = [], norm = [], uv = [], idx = [];
+  for (let y = 0; y <= lat; y++) {
+    const v = y / lat;
+    const phi = v * Math.PI;
+    const sp = Math.sin(phi), cp = Math.cos(phi);
+    for (let x = 0; x <= lon; x++) {
+      const u = x / lon;
+      const th = u * Math.PI * 2;
+      const nx = Math.cos(th) * sp, ny = cp, nz = Math.sin(th) * sp;
+      pos.push(nx * 0.5, ny * 0.5, nz * 0.5);
+      norm.push(nx, ny, nz);
+      uv.push(u, v);
+    }
+  }
+  for (let y = 0; y < lat; y++) {
+    for (let x = 0; x < lon; x++) {
+      const a = y * (lon + 1) + x;
+      const b = a + lon + 1;
+      idx.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildCapsule(gl, segs = 16, rings = 6, radius = 0.36, halfLen = 0.34) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const profile = [];
+  for (let i = 0; i <= rings; i++) {
+    const a = (i / rings) * (Math.PI / 2); // top cap
+    profile.push([Math.sin(a) * radius, halfLen + Math.cos(a) * radius, Math.sin(a), Math.cos(a), i / (rings * 2 + 1)]);
+  }
+  for (let i = 0; i <= rings; i++) {
+    const a = (i / rings) * (Math.PI / 2); // bottom cap
+    profile.push([Math.cos(a) * radius, -halfLen - Math.sin(a) * radius, Math.cos(a), -Math.sin(a), (rings + 1 + i) / (rings * 2 + 1)]);
+  }
+  for (let p = 0; p < profile.length; p++) {
+    const [r, py, nr, ny, vv] = profile[p];
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const th = u * Math.PI * 2;
+      const c = Math.cos(th), sn = Math.sin(th);
+      pos.push(c * r, py, sn * r);
+      norm.push(c * nr, ny, sn * nr);
+      uv.push(u, vv);
+    }
+  }
+  for (let p = 0; p < profile.length - 1; p++) {
+    for (let s = 0; s < segs; s++) {
+      const a = p * (segs + 1) + s;
+      const b = a + segs + 1;
+      idx.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildCylinder(gl, segs = 18, topR = 0.5, botR = 0.5) {
+  const pos = [], norm = [], uv = [], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const c = Math.cos(a), s = Math.sin(a);
+    const nx = c, nz = s, ny = (botR - topR) * 0.5;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    pos.push(c * botR, -0.5, s * botR, c * topR, 0.5, s * topR);
+    norm.push(nx / nl, ny / nl, nz / nl, nx / nl, ny / nl, nz / nl);
+    uv.push(i / segs, 0, i / segs, 1);
+  }
+  for (let i = 0; i < segs; i++) {
+    const b = i * 2;
+    idx.push(b, b + 2, b + 3, b, b + 3, b + 1);
+  }
+  const topC = pos.length / 3;
+  pos.push(0, 0.5, 0); norm.push(0, 1, 0); uv.push(0.5, 0.5);
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pos.push(Math.cos(a) * topR, 0.5, Math.sin(a) * topR);
+    norm.push(0, 1, 0);
+    uv.push(Math.cos(a) * 0.5 + 0.5, Math.sin(a) * 0.5 + 0.5);
+  }
+  for (let i = 0; i < segs; i++) idx.push(topC, topC + 1 + i, topC + 2 + i);
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildOctahedron(gl) {
+  const pts = [[0,0.68,0],[0,-0.68,0],[0.48,0,0],[-0.48,0,0],[0,0,0.48],[0,0,-0.48]];
+  const tris = [[0,4,2],[0,2,5],[0,5,3],[0,3,4],[1,2,4],[1,5,2],[1,3,5],[1,4,3]];
+  const pos = [], norm = [], uv = [], idx = [];
+  tris.forEach(t => addTri(pos, norm, uv, idx, pts[t[0]], pts[t[1]], pts[t[2]]));
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildRing(gl, innerR = 0.78, outerR = 1.0, segs = 40) {
+  const pos = [], norm = [], uv = [], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const c = Math.cos(a), s = Math.sin(a);
+    pos.push(c * innerR, 0, s * innerR, c * outerR, 0, s * outerR);
+    norm.push(0, 1, 0, 0, 1, 0);
+    uv.push(i / segs, 0, i / segs, 1);
+  }
+  for (let i = 0; i < segs; i++) {
+    const b = i * 2;
+    idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildDisc(gl, segs = 32) {
+  const pos = [0, 0, 0], norm = [0, 1, 0], uv = [0.5, 0.5], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pos.push(Math.cos(a), 0, Math.sin(a));
+    norm.push(0, 1, 0);
+    uv.push(Math.cos(a) * 0.5 + 0.5, Math.sin(a) * 0.5 + 0.5);
+  }
+  for (let i = 0; i < segs; i++) idx.push(0, i + 1, i + 2);
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Sculpted Double-Edged Diamond-Cross-Section Broadsword Blade (MU Knight Blade / Dragon Sword!)
+function buildSwordBlade(gl) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const levels = [
+    { y: 0.00, w: 0.075, t: 0.026 },
+    { y: 0.16, w: 0.088, t: 0.028 }, // flared ricasso
+    { y: 0.58, w: 0.074, t: 0.024 },
+    { y: 0.86, w: 0.056, t: 0.018 }
+  ];
+  const tip = [0, 1.08, 0];
+  const ringPts = l => [[-l.w, l.y, 0], [0, l.y, l.t], [l.w, l.y, 0], [0, l.y, -l.t]];
+  for (let i = 0; i < levels.length - 1; i++) {
+    const r0 = ringPts(levels[i]);
+    const r1 = ringPts(levels[i + 1]);
+    for (let k = 0; k < 4; k++) {
+      const kn = (k + 1) % 4;
+      addQuad(pos, norm, uv, idx, r0[k], r0[kn], r1[kn], r1[k]);
+    }
+  }
+  const topR = ringPts(levels[levels.length - 1]);
+  for (let k = 0; k < 4; k++) {
+    addTri(pos, norm, uv, idx, topR[k], topR[(k + 1) % 4], tip);
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Sculpted Heraldic Kite / Dragon Shield (curved tapered point + beveled face!)
+function buildKiteShield(gl) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const rim = [
+    [-0.24,  0.30, 0.02],
+    [ 0.00,  0.34, 0.04],
+    [ 0.24,  0.30, 0.02],
+    [ 0.22, -0.02, 0.02],
+    [ 0.13, -0.24, 0.01],
+    [ 0.00, -0.38, 0.00],
+    [-0.13, -0.24, 0.01],
+    [-0.22, -0.02, 0.02]
+  ];
+  const frontCenter = [0, 0.04, 0.095];
+  const backCenter = [0, 0.04, -0.04];
+  const backRim = rim.map(p => [p[0] * 0.96, p[1] * 0.96, -0.03]);
+  for (let i = 0; i < rim.length; i++) {
+    const n = (i + 1) % rim.length;
+    addTri(pos, norm, uv, idx, frontCenter, rim[n], rim[i]);
+    addTri(pos, norm, uv, idx, backCenter, backRim[i], backRim[n]);
+    addQuad(pos, norm, uv, idx, rim[i], rim[n], backRim[n], backRim[i]);
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Sculpted Multi-Feather Swept MU Season 6 Wing (single side — mirrored for left/right!)
+function buildWingMesh(gl) {
+  const pos = [], norm = [], uv = [], idx = [];
+  // 5 overlapping swept aerodynamic feathers radiating from shoulder joint (0,0,0)
+  const feathers = [
+    { x0: 0.05, y0:  0.18, x1: 1.55, y1:  0.76, z1: -0.26, w: 0.22 },
+    { x0: 0.08, y0:  0.06, x1: 1.48, y1:  0.34, z1: -0.34, w: 0.21 },
+    { x0: 0.08, y0: -0.05, x1: 1.28, y1: -0.04, z1: -0.36, w: 0.19 },
+    { x0: 0.06, y0: -0.15, x1: 1.02, y1: -0.38, z1: -0.32, w: 0.17 },
+    { x0: 0.04, y0: -0.24, x1: 0.72, y1: -0.66, z1: -0.26, w: 0.15 }
+  ];
+  for (const f of feathers) {
+    const midX = (f.x0 + f.x1) * 0.56;
+    const midY = (f.y0 + f.y1) * 0.58 + 0.08;
+    const midZ = f.z1 * 0.45;
+    const baseTop = [f.x0, f.y0 + f.w * 0.45, 0.02];
+    const baseBot = [f.x0, f.y0 - f.w * 0.45, -0.02];
+    const midTop  = [midX, midY + f.w * 0.65, midZ + 0.05];
+    const midBot  = [midX, midY - f.w * 0.55, midZ - 0.04];
+    const tip     = [f.x1, f.y1, f.z1];
+    // Front & back faces of sculpted feathered blade
+    addQuad(pos, norm, uv, idx, baseBot, midBot, midTop, baseTop);
+    addTri(pos, norm, uv, idx, midBot, tip, midTop);
+    addQuad(pos, norm, uv, idx, baseTop, midTop, midBot, baseBot);
+    addTri(pos, norm, uv, idx, midTop, tip, midBot);
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Sculpted Curved Demon / Dragon Horn
+function buildHorn(gl, segs = 10, steps = 8) {
+  const pos = [], norm = [], uv = [], idx = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const r = (1 - t) * 0.22 + 0.015;
+    const cx = Math.pow(t, 1.8) * 0.35;
+    const cy = t * 1.0;
+    const cz = -Math.sin(t * Math.PI * 0.8) * 0.24;
+    for (let s = 0; s <= segs; s++) {
+      const a = (s / segs) * Math.PI * 2;
+      const nx = Math.cos(a), nz = Math.sin(a);
+      pos.push(cx + nx * r, cy, cz + nz * r);
+      norm.push(nx, 0.25, nz);
+      uv.push(s / segs, t);
+    }
+  }
+  for (let i = 0; i < steps; i++) {
+    for (let s = 0; s < segs; s++) {
+      const a = i * (segs + 1) + s;
+      const b = a + segs + 1;
+      idx.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Gothic Stone Archway (Curved pointed arch for Lorencia Gate, Blood Castle & Kalima!)
+function buildGothicArch(gl, segs = 14) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const thick = 0.18, depth = 0.28;
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI;
+    const a1 = ((i + 1) / segs) * Math.PI;
+    // Slight Gothic pointed apex lift
+    const lift0 = Math.sin(a0) * 0.14;
+    const lift1 = Math.sin(a1) * 0.14;
+    const in0  = [Math.cos(a0) * (1 - thick), Math.sin(a0) * (1 - thick) + lift0];
+    const out0 = [Math.cos(a0),               Math.sin(a0) + lift0];
+    const in1  = [Math.cos(a1) * (1 - thick), Math.sin(a1) * (1 - thick) + lift1];
+    const out1 = [Math.cos(a1),               Math.sin(a1) + lift1];
+
+    const fI0 = [in0[0], in0[1], depth],  fO0 = [out0[0], out0[1], depth];
+    const fI1 = [in1[0], in1[1], depth],  fO1 = [out1[0], out1[1], depth];
+    const bI0 = [in0[0], in0[1], -depth], bO0 = [out0[0], out0[1], -depth];
+    const bI1 = [in1[0], in1[1], -depth], bO1 = [out1[0], out1[1], -depth];
+
+    addQuad(pos, norm, uv, idx, fI0, fO0, fO1, fI1);
+    addQuad(pos, norm, uv, idx, bO0, bI0, bI1, bO1);
+    addQuad(pos, norm, uv, idx, fO0, bO0, bO1, fO1);
+    addQuad(pos, norm, uv, idx, bI0, fI0, fI1, bI1);
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Multi-Shard RPG Crystal Cluster (Noria / Devias / Blood Castle Crystal Gate)
+function buildCrystalCluster(gl) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const shards = [
+    { x: 0.0,  z: 0.0,  h: 1.5, r: 0.32, tx: 0.0,  tz: 0.0  },
+    { x: -0.28,z: 0.16, h: 1.05,r: 0.22, tx: -0.45,tz: 0.28 },
+    { x: 0.28, z: 0.12, h: 1.15,r: 0.24, tx: 0.48, tz: 0.22 },
+    { x: 0.04, z: -0.26,h: 0.95,r: 0.20, tx: 0.08, tz: -0.44}
+  ];
+  for (const sh of shards) {
+    const sides = 6;
+    const midY = sh.h * 0.65;
+    const tip = [sh.tx, sh.h, sh.tz];
+    for (let s = 0; s < sides; s++) {
+      const a0 = (s / sides) * Math.PI * 2;
+      const a1 = ((s + 1) / sides) * Math.PI * 2;
+      const b0 = [sh.x + Math.cos(a0) * sh.r * 0.85, 0, sh.z + Math.sin(a0) * sh.r * 0.85];
+      const b1 = [sh.x + Math.cos(a1) * sh.r * 0.85, 0, sh.z + Math.sin(a1) * sh.r * 0.85];
+      const m0 = [sh.x * 0.5 + sh.tx * 0.5 + Math.cos(a0) * sh.r, midY, sh.z * 0.5 + sh.tz * 0.5 + Math.sin(a0) * sh.r];
+      const m1 = [sh.x * 0.5 + sh.tx * 0.5 + Math.cos(a1) * sh.r, midY, sh.z * 0.5 + sh.tz * 0.5 + Math.sin(a1) * sh.r];
+      addQuad(pos, norm, uv, idx, b0, b1, m1, m0);
+      addTri(pos, norm, uv, idx, m0, m1, tip);
+    }
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+// Sculpted Recurve Elven Bow
+function buildBowMesh(gl, segs = 16) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const r = 0.026;
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs, t1 = (i + 1) / segs;
+    const y0 = (t0 - 0.5) * 1.15, y1 = (t1 - 0.5) * 1.15;
+    const z0 = -Math.cos((t0 - 0.5) * Math.PI) * 0.28 + Math.sin(t0 * Math.PI * 2) * 0.03;
+    const z1 = -Math.cos((t1 - 0.5) * Math.PI) * 0.28 + Math.sin(t1 * Math.PI * 2) * 0.03;
+    const q = [[-r, y0, z0 - r], [r, y0, z0 - r], [r, y0, z0 + r], [-r, y0, z0 + r]];
+    const p = [[-r, y1, z1 - r], [r, y1, z1 - r], [r, y1, z1 + r], [-r, y1, z1 + r]];
+    for (let k = 0; k < 4; k++) {
+      const kn = (k + 1) % 4;
+      addQuad(pos, norm, uv, idx, q[k], q[kn], p[kn], p[k]);
+    }
+  }
+  return uploadMesh(gl, pos, norm, uv, idx);
+}
+
+function buildAllMeshes(gl) {
+  return {
+    box: buildBox(gl),
+    sphere: buildSphere(gl, 14, 20),
+    capsule: buildCapsule(gl, 14, 5, 0.36, 0.34),
+    cyl: buildCylinder(gl, 18, 0.5, 0.5),
+    taperCyl: buildCylinder(gl, 16, 0.34, 0.52),
+    cone: buildCylinder(gl, 16, 0.02, 0.6),
+    oct: buildOctahedron(gl),
+    ring: buildRing(gl, 0.78, 1.0, 40),
+    disc: buildDisc(gl, 32),
+    swordBlade: buildSwordBlade(gl),
+    kiteShield: buildKiteShield(gl),
+    wing: buildWingMesh(gl),
+    horn: buildHorn(gl),
+    arch: buildGothicArch(gl),
+    crystal: buildCrystalCluster(gl),
+    bow: buildBowMesh(gl)
+  };
 }
 
 
@@ -2400,12 +2920,14 @@ const QUESTS = {
 
 
 // === src/engine/renderer.js ===
-// Custom Pure WebGL 3D First-Person Engine built from scratch
+// AAA Pure WebGL Engine: Cook-Torrance PBR + Sobel Normal Maps + Real-Time PCF Shadows + Multi-Pass Bloom + ACES Filmic Tone Mapping
 
 
 
 
 
+
+// ==================== 1. PROCEDURAL ATMOSPHERIC SKYBOX (CLOUDS + STARS + SCATTERING) ====================
 const SKY_VS = `
 attribute vec2 aPos;
 varying vec2 vUv;
@@ -2422,94 +2944,366 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSunColor;
 uniform vec2 uSunScreen;
 uniform float uSunVis;
+uniform float uYaw;
+uniform float uPitch;
+uniform float uTime;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.05; a *= 0.5; }
+  return v;
+}
+
 void main() {
-  float h = clamp(vUv.y, 0.0, 1.0);
-  vec3 col = mix(uSkyHorizon, uSkyTop, pow(h, 0.65));
+  float elev = clamp(vUv.y + uPitch * 0.42, 0.0, 1.0);
+  vec3 topLin = pow(uSkyTop, vec3(2.0));
+  vec3 horLin = pow(uSkyHorizon, vec3(2.0));
+  vec3 sunLin = pow(uSunColor, vec3(1.8));
+  vec3 col = mix(horLin * 1.15, topLin * 0.9, pow(elev, 0.58));
+
+  // Rich horizon atmospheric scattering band
+  float horizonBand = exp(-abs(elev - 0.12) * 8.5);
+  col += sunLin * horizonBand * 0.24;
+
+  // Drifting stylized dark-fantasy volumetric clouds
+  if (elev > 0.06) {
+    vec2 cloudUv = vec2((vUv.x - 0.5) * 2.8 + uYaw * 0.55 + uTime * 0.012, elev * 3.6);
+    float c = fbm(cloudUv);
+    float cloudMask = smoothstep(0.46, 0.78, c) * smoothstep(0.06, 0.30, elev) * smoothstep(0.98, 0.62, elev);
+    vec3 cloudLit = mix(horLin * 1.35, sunLin * 0.95, 0.42);
+    col = mix(col, cloudLit, cloudMask * 0.44);
+  }
+
+  // Crisp circular pinpoint twinkling stars near zenith
+  if (elev > 0.32) {
+    vec2 stUv = vec2(vUv.x * 130.0 + uYaw * 42.0, elev * 75.0);
+    vec2 cell = floor(stUv);
+    vec2 f = fract(stUv) - 0.5;
+    float st = hash(cell);
+    if (st > 0.985) {
+      vec2 jitter = vec2(hash(cell + 17.3), hash(cell + 43.1)) * 0.45 - 0.225;
+      float dStar = length(f - jitter);
+      float pt = smoothstep(0.14, 0.02, dStar);
+      float tw = 0.55 + 0.45 * sin(uTime * 3.2 + st * 90.0);
+      col += vec3(0.95, 0.97, 1.0) * pt * smoothstep(0.32, 0.72, elev) * tw * 1.15;
+    }
+  }
+
+  // Sun / Moon disc + corona scatter
   if (uSunVis > 0.0) {
     float d = distance(vUv, uSunScreen);
-    float glow = exp(-d * 7.5) * 0.65 + smoothstep(0.055, 0.02, d) * 0.9;
-    col += uSunColor * glow * uSunVis;
+    float corona = exp(-d * 6.5) * 0.42 + exp(-d * 18.0) * 0.65;
+    float disc = smoothstep(0.040, 0.018, d) * 1.35;
+    col += sunLin * (corona + disc) * uSunVis;
   }
+
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-const WORLD_VS = `
+// ==================== 2. REAL-TIME SHADOW DEPTH PASS ====================
+const SHADOW_VS = `
+attribute vec3 aPos;
+uniform mat4 uModel;
+uniform mat4 uLightVP;
+varying float vDepth;
+void main() {
+  vec4 lp = uLightVP * uModel * vec4(aPos, 1.0);
+  vDepth = lp.z * 0.5 + 0.5;
+  gl_Position = lp;
+}`;
+
+const SHADOW_FS = `
+precision mediump float;
+varying float vDepth;
+vec4 packDepth(float d) {
+  vec4 enc = fract(d * vec4(1.0, 255.0, 65025.0, 16581375.0));
+  enc -= enc.yzww * vec4(1.0/255.0, 1.0/255.0, 1.0/255.0, 0.0);
+  return enc;
+}
+void main() {
+  gl_FragColor = packDepth(clamp(vDepth, 0.0, 0.9999));
+}`;
+
+// ==================== 3. AAA COOK-TORRANCE PBR + NORMAL MAP + PCF SHADOWS + MU SHIMMER ====================
+const PBR_VS = `
 attribute vec3 aPos;
 attribute vec3 aNorm;
 attribute vec2 aUv;
 uniform mat4 uModel;
 uniform mat4 uViewProj;
+uniform mat4 uLightVP;
 uniform vec2 uUvScale;
 varying vec3 vWorldPos;
 varying vec3 vNorm;
 varying vec2 vUv;
+varying vec4 vLightSpace;
 void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorldPos = wp.xyz;
   vNorm = normalize(mat3(uModel) * aNorm);
   vUv = aUv * uUvScale;
+  vLightSpace = uLightVP * wp;
   gl_Position = uViewProj * wp;
 }`;
 
-const WORLD_FS = `
+const PBR_FS = `
 precision mediump float;
 varying vec3 vWorldPos;
 varying vec3 vNorm;
 varying vec2 vUv;
+varying vec4 vLightSpace;
+
 uniform sampler2D uTex;
+uniform sampler2D uNormTex;
+uniform sampler2D uShadowMap;
 uniform vec3 uColor;
 uniform vec3 uEmissive;
 uniform float uAlpha;
-uniform float uSpec;
+uniform float uMetallic;
+uniform float uRoughness;
+uniform float uBump;
+uniform float uAnimMode;    // 0: standard, 1: water, 2: lava, 3: portal, 4: MU +7..+15 sheen
+uniform float uEnchant;     // 0..1 MU +0..+15 shimmer intensity
+uniform float uTime;
+uniform float uShadowEnabled;
+
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
 uniform vec3 uAmbient;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
+
 uniform int uNumLights;
-uniform vec3 uLightPos[6];
-uniform vec3 uLightCol[6];
-uniform float uLightRad[6];
+uniform vec3 uLightPos[8];
+uniform vec3 uLightCol[8];
+uniform float uLightRad[8];
+
+const float PI = 3.14159265;
+
+float unpackDepth(vec4 c) {
+  return dot(c, vec4(1.0, 1.0/255.0, 1.0/65025.0, 1.0/16581375.0));
+}
+
+float calcShadow(vec4 ls, float ndl) {
+  if (uShadowEnabled < 0.5) return 1.0;
+  vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
+  if (proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99 || proj.z > 0.99) return 1.0;
+  float bias = max(0.0028 * (1.0 - ndl), 0.0012);
+  float sum = 0.0;
+  float texel = 1.0 / 1024.0;
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      float d = unpackDepth(texture2D(uShadowMap, proj.xy + vec2(float(x), float(y)) * texel));
+      sum += (proj.z - bias > d) ? 0.38 : 1.0;
+    }
+  }
+  return sum / 9.0;
+}
+
+float D_GGX(float ndh, float rough) {
+  float a = rough * rough;
+  float a2 = a * a;
+  float d = (ndh * ndh) * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * d * d, 0.0005);
+}
+
+vec3 F_Schlick(float cosT, vec3 F0) {
+  return F0 + (1.0 - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
+}
+
+float G_Smith(float ndv, float ndl, float rough) {
+  float k = ((rough + 1.0) * (rough + 1.0)) * 0.125;
+  float g1 = ndv / (ndv * (1.0 - k) + k);
+  float g2 = ndl / (ndl * (1.0 - k) + k);
+  return g1 * g2;
+}
+
+vec3 evalPBR(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float met, float rough, vec3 F0) {
+  vec3 H = normalize(V + L);
+  float ndl = max(dot(N, L), 0.0);
+  float ndv = max(dot(N, V), 0.001);
+  float ndh = max(dot(N, H), 0.0);
+  float hdv = max(dot(H, V), 0.0);
+
+  float NDF = D_GGX(ndh, rough);
+  float G   = G_Smith(ndv, ndl, rough);
+  vec3  F   = F_Schlick(hdv, F0);
+
+  vec3 spec = (NDF * G * F) / max(4.0 * ndv * ndl, 0.001);
+  vec3 kD = (vec3(1.0) - F) * (1.0 - met);
+  return (kD * albedo / PI + spec) * radiance * ndl;
+}
 
 void main() {
-  vec4 texCol = texture2D(uTex, vUv);
-  vec3 albedo = texCol.rgb * uColor;
-  vec3 N = normalize(vNorm);
+  vec2 uv = vUv;
+  vec3 extraEmissive = uEmissive;
+
+  // Animated AAA Special Materials
+  if (uAnimMode > 0.5 && uAnimMode < 1.5) {
+    // 1. Flowing Fountain Water
+    uv += vec2(sin(uTime * 0.9 + vUv.y * 6.0) * 0.04, uTime * 0.08);
+  } else if (uAnimMode >= 1.5 && uAnimMode < 2.5) {
+    // 2. Pulsing Volcanic Lava (Blood Castle)
+    uv += vec2(uTime * 0.025, sin(uTime * 0.6 + vUv.x * 4.0) * 0.02);
+  } else if (uAnimMode >= 2.5 && uAnimMode < 3.5) {
+    // 3. Swirling Portal Energy
+    uv += vec2(uTime * 0.35, -uTime * 0.55);
+  }
+
+  vec3 texRgb = texture2D(uTex, uv).rgb;
+  // Convert sRGB texture to linear lighting space
+  vec3 albedo = pow(texRgb * uColor, vec3(2.0));
+
+  // Analytical Tangent-Space Normal Mapping from 512px Sobel Normal Map
+  vec3 baseN = normalize(vNorm);
+  vec3 upRef = abs(baseN.y) < 0.98 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 T = normalize(cross(upRef, baseN));
+  vec3 B = cross(baseN, T);
+  vec3 mapN = texture2D(uNormTex, uv).rgb * 2.0 - 1.0;
+  vec3 N = normalize(mix(baseN, normalize(T * mapN.x + B * mapN.y + baseN * mapN.z), uBump));
+
   vec3 V = normalize(uCamPos - vWorldPos);
+  float rough = clamp(uRoughness, 0.08, 0.96);
+  float met = clamp(uMetallic, 0.0, 1.0);
+  vec3 F0 = mix(vec3(0.04), albedo, met);
 
-  // Hemisphere ambient + directional sun
-  float hemi = N.y * 0.5 + 0.5;
-  vec3 light = mix(uAmbient * 0.65, uAmbient * 1.25, hemi);
-  vec3 L = normalize(uSunDir);
-  float ndl = max(dot(N, L), 0.0);
-  light += uSunColor * ndl * 0.85;
+  // Directional Sun/Moon PBR + Real-Time 3x3 PCF Soft Shadow
+  vec3 Lsun = normalize(uSunDir);
+  float ndlSun = max(dot(N, Lsun), 0.0);
+  float shadow = calcShadow(vLightSpace, ndlSun);
+  vec3 Lo = evalPBR(N, V, Lsun, uSunColor * 2.45 * shadow, albedo, met, rough, F0);
 
-  // Specular highlight
-  vec3 H = normalize(L + V);
-  float spec = pow(max(dot(N, H), 0.0), 28.0) * uSpec * ndl;
-  vec3 specCol = uSunColor * spec;
-
-  // Dynamic point lights (torches, portals, spells, forge)
-  for (int i = 0; i < 6; i++) {
+  // Dynamic Point Lights (Torches, Chaos Forge, Spells, Portals!)
+  for (int i = 0; i < 8; i++) {
     if (i >= uNumLights) break;
     vec3 toL = uLightPos[i] - vWorldPos;
     float dist = length(toL);
-    float att = clamp(1.0 - dist / uLightRad[i], 0.0, 1.0);
-    att = att * att;
-    float pndl = max(dot(N, normalize(toL)), 0.18);
-    light += uLightCol[i] * att * pndl * 1.45;
+    if (dist < uLightRad[i]) {
+      float att = clamp(1.0 - dist / uLightRad[i], 0.0, 1.0);
+      att = att * att * 2.6;
+      Lo += evalPBR(N, V, toL / max(dist, 0.001), uLightCol[i] * att, albedo, met, rough, F0);
+    }
   }
 
-  vec3 col = albedo * light + specCol + uEmissive;
+  // Stylized Hemisphere IBL (Sky & Ground Environmental Reflections!)
+  vec3 R = reflect(-V, N);
+  float skyFactor = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 envDiffuse = mix(uAmbient * 0.45, uSkyHorizon * 0.85 + uAmbient * 0.65, skyFactor);
+  vec3 envSpec = mix(uAmbient * 0.4, mix(uSkyHorizon, uSkyTop * 1.4, clamp(R.y * 0.5 + 0.5, 0.0, 1.0)), 1.0 - rough);
+  vec3 Fenv = F_Schlick(max(dot(N, V), 0.0), F0);
+  vec3 ambientCol = (albedo * envDiffuse * (1.0 - met * 0.55)) + envSpec * Fenv * (0.45 + met * 0.85);
 
-  // Atmospheric distance fog
+  // Subtle Rim Light for crisp heroic 3D silhouette readability
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+  ambientCol += uSkyHorizon * rim * (0.14 + met * 0.22);
+
+  // Lava glowing crevices
+  if (uAnimMode >= 1.5 && uAnimMode < 2.5) {
+    float hot = smoothstep(0.28, 0.85, texRgb.r);
+    float pulse = 0.85 + 0.22 * sin(uTime * 3.2 + vWorldPos.x * 0.35 + vWorldPos.z * 0.35);
+    extraEmissive += vec3(1.4, 0.42, 0.06) * hot * pulse;
+  }
+
+  // Iconic MU Online Season 6 +7..+15 Flowing Diagonal Enchantment Shimmer!
+  if (uEnchant > 0.05) {
+    float wave = sin((vWorldPos.y * 9.0 + vWorldPos.x * 5.0) - uTime * 5.2);
+    float sheen = smoothstep(0.55, 0.98, wave) * uEnchant;
+    vec3 sheenCol = mix(vec3(0.45, 0.85, 1.4), vec3(1.5, 1.12, 0.35), smoothstep(0.45, 0.9, uEnchant));
+    extraEmissive += sheenCol * (sheen * 0.95 + rim * uEnchant * 0.55);
+  }
+
+  vec3 color = ambientCol + Lo + extraEmissive;
+
+  // Height-Aware Atmospheric Distance Fog with Sun In-Scattering!
   if (uFogDensity > 0.0) {
     float dist = length(uCamPos - vWorldPos);
-    float fogFactor = clamp(1.0 - exp(-dist * dist * uFogDensity * uFogDensity), 0.0, 0.92);
-    col = mix(col, uFogColor, fogFactor);
+    float heightFactor = exp(-max(0.0, vWorldPos.y) * 0.055);
+    float fogAmt = clamp(1.0 - exp(-dist * dist * uFogDensity * uFogDensity * (0.65 + 0.55 * heightFactor)), 0.0, 0.92);
+    float sunAlign = pow(max(dot(-V, Lsun), 0.0), 5.0);
+    vec3 fogRgb = mix(pow(uFogColor, vec3(1.8)), uSunColor * 0.9, sunAlign * 0.38);
+    color = mix(color, fogRgb, fogAmt);
   }
-  gl_FragColor = vec4(col, uAlpha);
+
+  gl_FragColor = vec4(color, uAlpha);
+}`;
+
+// ==================== 4. POST-PROCESSING: BLOOM EXTRACT, GAUSSIAN BLUR & ACES FILMIC COMPOSITE ====================
+const POST_VS = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const BLOOM_EXTRACT_FS = `
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uScene;
+void main() {
+  vec3 c = texture2D(uScene, vUv).rgb;
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float mask = smoothstep(0.68, 1.05, luma);
+  gl_FragColor = vec4(c * mask * 1.15, 1.0);
+}`;
+
+const BLUR_FS = `
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+void main() {
+  vec3 sum = texture2D(uTex, vUv).rgb * 0.227027;
+  sum += texture2D(uTex, vUv + uDir * 1.3846).rgb * 0.316216;
+  sum += texture2D(uTex, vUv - uDir * 1.3846).rgb * 0.316216;
+  sum += texture2D(uTex, vUv + uDir * 3.2307).rgb * 0.070270;
+  sum += texture2D(uTex, vUv - uDir * 3.2307).rgb * 0.070270;
+  gl_FragColor = vec4(sum, 1.0);
+}`;
+
+const COMPOSITE_FS = `
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform float uBloomStrength;
+uniform float uDangerVignette;
+
+vec3 acesToneMap(vec3 x) {
+  const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+void main() {
+  vec3 scene = texture2D(uScene, vUv).rgb;
+  vec3 bloom = texture2D(uBloom, vUv).rgb * uBloomStrength;
+  vec3 col = scene + bloom;
+
+  // ACES Filmic Tone Mapping + Gamma Correction
+  col = acesToneMap(col * 1.15);
+  col = pow(col, vec3(1.0 / 2.15));
+
+  // Subtle AAA Cinematic Vignette + Low-HP Blood Pulse
+  vec2 centered = vUv * 2.0 - 1.0;
+  float vig = dot(centered, centered);
+  col *= (1.0 - vig * 0.16);
+  if (uDangerVignette > 0.01) {
+    col = mix(col, vec3(0.75, 0.06, 0.06), clamp(vig * uDangerVignette * 0.45, 0.0, 0.55));
+  }
+  gl_FragColor = vec4(col, 1.0);
 }`;
 
 function compileShader(gl, type, src) {
@@ -2533,135 +3327,35 @@ function createProgram(gl, vsSrc, fsSrc) {
   return p;
 }
 
-function makeMesh(gl, positions, normals, uvs, indices) {
-  const mesh = { count: indices.length };
-  mesh.pos = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pos);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+function createFbo(gl, width, height, withDepth = false) {
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
 
-  mesh.norm = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.norm);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
-
-  mesh.uv = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
-
-  mesh.idx = gl.createBuffer();
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.idx);
-  const use32 = indices.length > 65000 && gl.getExtension('OES_element_index_uint');
-  mesh.idxType = use32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, use32 ? new Uint32Array(indices) : new Uint16Array(indices), gl.STATIC_DRAW);
-  return mesh;
+  let rb = null;
+  if (withDepth) {
+    rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { fb, tex, rb, width, height };
 }
 
-function buildBoxMesh(gl) {
-  const faces = [
-    { n: [0,0,1],  v: [[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]] },
-    { n: [0,0,-1], v: [[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]] },
-    { n: [0,1,0],  v: [[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5]] },
-    { n: [0,-1,0], v: [[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]] },
-    { n: [1,0,0],  v: [[.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5]] },
-    { n: [-1,0,0], v: [[-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5]] }
-  ];
+function buildTerrainMesh(gl, zoneId, size = 196, grid = 64) {
   const pos = [], norm = [], uv = [], idx = [];
-  faces.forEach((f, fi) => {
-    const base = fi * 4;
-    f.v.forEach((p, vi) => {
-      pos.push(...p); norm.push(...f.n);
-      uv.push(vi === 1 || vi === 2 ? 1 : 0, vi >= 2 ? 1 : 0);
-    });
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  });
-  return makeMesh(gl, pos, norm, uv, idx);
-}
-
-function buildCylinderMesh(gl, segs = 12, topR = 0.5, botR = 0.5) {
-  const pos = [], norm = [], uv = [], idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    const c = Math.cos(a), s = Math.sin(a);
-    const nx = c, nz = s, ny = (botR - topR) * 0.5;
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    pos.push(c * botR, -0.5, s * botR, c * topR, 0.5, s * topR);
-    norm.push(nx / nl, ny / nl, nz / nl, nx / nl, ny / nl, nz / nl);
-    uv.push(i / segs, 0, i / segs, 1);
-  }
-  for (let i = 0; i < segs; i++) {
-    const b = i * 2;
-    idx.push(b, b + 2, b + 3, b, b + 3, b + 1);
-  }
-  // Top cap
-  const topCenter = pos.length / 3;
-  pos.push(0, 0.5, 0); norm.push(0, 1, 0); uv.push(0.5, 0.5);
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    pos.push(Math.cos(a) * topR, 0.5, Math.sin(a) * topR);
-    norm.push(0, 1, 0);
-    uv.push(Math.cos(a) * 0.5 + 0.5, Math.sin(a) * 0.5 + 0.5);
-  }
-  for (let i = 0; i < segs; i++) idx.push(topCenter, topCenter + 1 + i, topCenter + 2 + i);
-  return makeMesh(gl, pos, norm, uv, idx);
-}
-
-function buildOctahedronMesh(gl) {
-  const pts = [[0,0.65,0],[0,-0.65,0],[0.5,0,0],[-0.5,0,0],[0,0,0.5],[0,0,-0.5]];
-  const tris = [
-    [0,4,2],[0,2,5],[0,5,3],[0,3,4],
-    [1,2,4],[1,5,2],[1,3,5],[1,4,3]
-  ];
-  const pos = [], norm = [], uv = [], idx = [];
-  tris.forEach((t, ti) => {
-    const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
-    const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2];
-    const vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
-    let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    nx /= nl; ny /= nl; nz /= nl;
-    pos.push(...a, ...b, ...c);
-    norm.push(nx,ny,nz, nx,ny,nz, nx,ny,nz);
-    uv.push(0.5,1, 0,0, 1,0);
-    idx.push(ti*3, ti*3+1, ti*3+2);
-  });
-  return makeMesh(gl, pos, norm, uv, idx);
-}
-
-function buildRingMesh(gl, innerR = 0.78, outerR = 1.0, segs = 32) {
-  const pos = [], norm = [], uv = [], idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    const c = Math.cos(a), s = Math.sin(a);
-    pos.push(c * innerR, 0, s * innerR, c * outerR, 0, s * outerR);
-    norm.push(0, 1, 0, 0, 1, 0);
-    uv.push(i / segs, 0, i / segs, 1);
-  }
-  for (let i = 0; i < segs; i++) {
-    const b = i * 2;
-    idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
-  }
-  return makeMesh(gl, pos, norm, uv, idx);
-}
-
-function buildDiscMesh(gl, segs = 28) {
-  const pos = [0, 0, 0], norm = [0, 1, 0], uv = [0.5, 0.5], idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    pos.push(Math.cos(a), 0, Math.sin(a));
-    norm.push(0, 1, 0);
-    uv.push(Math.cos(a) * 0.5 + 0.5, Math.sin(a) * 0.5 + 0.5);
-  }
-  for (let i = 0; i < segs; i++) idx.push(0, i + 1, i + 2);
-  return makeMesh(gl, pos, norm, uv, idx);
-}
-
-function buildTerrainMesh(gl, zoneId, size = 190, grid = 56) {
-  const pos = [], norm = [], uv = [], idx = [];
-  const half = size / 2;
-  const step = size / grid;
+  const half = size / 2, step = size / grid;
   for (let gz = 0; gz <= grid; gz++) {
     for (let gx = 0; gx <= grid; gx++) {
-      const x = -half + gx * step;
-      const z = -half + gz * step;
+      const x = -half + gx * step, z = -half + gz * step;
       const y = terrainHeight(zoneId, x, z);
       const hL = terrainHeight(zoneId, x - 0.8, z);
       const hR = terrainHeight(zoneId, x + 0.8, z);
@@ -2671,7 +3365,7 @@ function buildTerrainMesh(gl, zoneId, size = 190, grid = 56) {
       const nl = Math.hypot(nx, ny, nz) || 1;
       pos.push(x, y, z);
       norm.push(nx / nl, ny / nl, nz / nl);
-      uv.push(gx * 0.65, gz * 0.65);
+      uv.push(gx * 0.72, gz * 0.72);
     }
   }
   for (let gz = 0; gz < grid; gz++) {
@@ -2680,35 +3374,39 @@ function buildTerrainMesh(gl, zoneId, size = 190, grid = 56) {
       idx.push(i, i + grid + 1, i + 1, i + 1, i + grid + 1, i + grid + 2);
     }
   }
-  return makeMesh(gl, pos, norm, uv, idx);
+  return uploadMesh(gl, pos, norm, uv, idx);
 }
 
 class GameRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' })
             || canvas.getContext('webgl', { antialias: true, alpha: false });
     if (!gl) throw new Error('WebGL no está disponible en este navegador.');
     this.gl = gl;
+    this.quality = 'ultra'; // 'ultra' | 'medium'
 
-    this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
-    this.worldProg = createProgram(gl, WORLD_VS, WORLD_FS);
+    // Compile all AAA shaders
+    this.skyProg       = createProgram(gl, SKY_VS, SKY_FS);
+    this.shadowProg    = createProgram(gl, SHADOW_VS, SHADOW_FS);
+    this.pbrProg       = createProgram(gl, PBR_VS, PBR_FS);
+    this.bloomExtProg  = createProgram(gl, POST_VS, BLOOM_EXTRACT_FS);
+    this.blurProg      = createProgram(gl, POST_VS, BLUR_FS);
+    this.compositeProg = createProgram(gl, POST_VS, COMPOSITE_FS);
     this.cacheLocations();
 
-    this.textures = buildTextures(gl);
-    this.meshes = {
-      box: buildBoxMesh(gl),
-      cyl: buildCylinderMesh(gl, 12, 0.5, 0.5),
-      cone: buildCylinderMesh(gl, 10, 0.02, 0.6),
-      oct: buildOctahedronMesh(gl),
-      ring: buildRingMesh(gl, 0.78, 1.0, 32),
-      disc: buildDiscMesh(gl, 28)
-    };
+    this.materials = buildTextures(gl);
+    this.meshes = buildAllMeshes(gl);
 
-    // Fullscreen sky quad
-    this.skyQuad = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.skyQuad);
+    this.quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+    // Shadow Map FBO (1024x1024)
+    this.shadowFbo = createFbo(gl, 1024, 1024, true);
+    this.sceneFbo = null;
+    this.bloomA = null;
+    this.bloomB = null;
 
     this.currentZoneId = null;
     this.terrainMesh = null;
@@ -2716,8 +3414,13 @@ class GameRenderer {
     this.zoneTorches = [];
     this.weatherParticles = [];
     this.viewProj = mat4Identity();
+    this.lightVP = mat4Identity();
     this.width = canvas.width || 1280;
     this.height = canvas.height || 720;
+    this.renderW = this.width;
+    this.renderH = this.height;
+    this.prevYaw = Math.PI;
+    this.swayX = 0;
 
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
@@ -2732,24 +3435,43 @@ class GameRenderer {
       uSkyHorizon: gl.getUniformLocation(this.skyProg, 'uSkyHorizon'),
       uSunColor: gl.getUniformLocation(this.skyProg, 'uSunColor'),
       uSunScreen: gl.getUniformLocation(this.skyProg, 'uSunScreen'),
-      uSunVis: gl.getUniformLocation(this.skyProg, 'uSunVis')
+      uSunVis: gl.getUniformLocation(this.skyProg, 'uSunVis'),
+      uYaw: gl.getUniformLocation(this.skyProg, 'uYaw'),
+      uPitch: gl.getUniformLocation(this.skyProg, 'uPitch'),
+      uTime: gl.getUniformLocation(this.skyProg, 'uTime')
     };
-    const p = this.worldProg;
+    this.shLoc = {
+      aPos: gl.getAttribLocation(this.shadowProg, 'aPos'),
+      uModel: gl.getUniformLocation(this.shadowProg, 'uModel'),
+      uLightVP: gl.getUniformLocation(this.shadowProg, 'uLightVP')
+    };
+    const p = this.pbrProg;
     this.loc = {
       aPos: gl.getAttribLocation(p, 'aPos'),
       aNorm: gl.getAttribLocation(p, 'aNorm'),
       aUv: gl.getAttribLocation(p, 'aUv'),
       uModel: gl.getUniformLocation(p, 'uModel'),
       uViewProj: gl.getUniformLocation(p, 'uViewProj'),
+      uLightVP: gl.getUniformLocation(p, 'uLightVP'),
       uUvScale: gl.getUniformLocation(p, 'uUvScale'),
       uTex: gl.getUniformLocation(p, 'uTex'),
+      uNormTex: gl.getUniformLocation(p, 'uNormTex'),
+      uShadowMap: gl.getUniformLocation(p, 'uShadowMap'),
       uColor: gl.getUniformLocation(p, 'uColor'),
       uEmissive: gl.getUniformLocation(p, 'uEmissive'),
       uAlpha: gl.getUniformLocation(p, 'uAlpha'),
-      uSpec: gl.getUniformLocation(p, 'uSpec'),
+      uMetallic: gl.getUniformLocation(p, 'uMetallic'),
+      uRoughness: gl.getUniformLocation(p, 'uRoughness'),
+      uBump: gl.getUniformLocation(p, 'uBump'),
+      uAnimMode: gl.getUniformLocation(p, 'uAnimMode'),
+      uEnchant: gl.getUniformLocation(p, 'uEnchant'),
+      uTime: gl.getUniformLocation(p, 'uTime'),
+      uShadowEnabled: gl.getUniformLocation(p, 'uShadowEnabled'),
       uCamPos: gl.getUniformLocation(p, 'uCamPos'),
       uSunDir: gl.getUniformLocation(p, 'uSunDir'),
       uSunColor: gl.getUniformLocation(p, 'uSunColor'),
+      uSkyTop: gl.getUniformLocation(p, 'uSkyTop'),
+      uSkyHorizon: gl.getUniformLocation(p, 'uSkyHorizon'),
       uAmbient: gl.getUniformLocation(p, 'uAmbient'),
       uFogColor: gl.getUniformLocation(p, 'uFogColor'),
       uFogDensity: gl.getUniformLocation(p, 'uFogDensity'),
@@ -2758,27 +3480,59 @@ class GameRenderer {
       uLightCol: gl.getUniformLocation(p, 'uLightCol'),
       uLightRad: gl.getUniformLocation(p, 'uLightRad')
     };
+    this.postLoc = {
+      extPos: gl.getAttribLocation(this.bloomExtProg, 'aPos'),
+      extScene: gl.getUniformLocation(this.bloomExtProg, 'uScene'),
+      blurPos: gl.getAttribLocation(this.blurProg, 'aPos'),
+      blurTex: gl.getUniformLocation(this.blurProg, 'uTex'),
+      blurDir: gl.getUniformLocation(this.blurProg, 'uDir'),
+      compPos: gl.getAttribLocation(this.compositeProg, 'aPos'),
+      compScene: gl.getUniformLocation(this.compositeProg, 'uScene'),
+      compBloom: gl.getUniformLocation(this.compositeProg, 'uBloom'),
+      compStrength: gl.getUniformLocation(this.compositeProg, 'uBloomStrength'),
+      compDanger: gl.getUniformLocation(this.compositeProg, 'uDangerVignette')
+    };
   }
 
   resize(w, h) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const gl = this.gl;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.quality === 'ultra' ? 1.75 : 1.15);
     this.width = Math.max(320, Math.floor(w));
     this.height = Math.max(240, Math.floor(h));
-    this.canvas.width = Math.floor(this.width * dpr);
-    this.canvas.height = Math.floor(this.height * dpr);
-    this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.renderW = Math.floor(this.width * dpr);
+    this.renderH = Math.floor(this.height * dpr);
+    this.canvas.width = this.renderW;
+    this.canvas.height = this.renderH;
+
+    // Recreate offscreen HDR/Bloom FBOs cleanly
+    const dispose = f => {
+      if (!f) return;
+      gl.deleteFramebuffer(f.fb); gl.deleteTexture(f.tex);
+      if (f.rb) gl.deleteRenderbuffer(f.rb);
+    };
+    dispose(this.sceneFbo); dispose(this.bloomA); dispose(this.bloomB);
+    this.sceneFbo = createFbo(gl, this.renderW, this.renderH, true);
+    const bw = Math.max(160, Math.floor(this.renderW / 2));
+    const bh = Math.max(120, Math.floor(this.renderH / 2));
+    this.bloomA = createFbo(gl, bw, bh, false);
+    this.bloomB = createFbo(gl, bw, bh, false);
+  }
+
+  toggleQuality() {
+    this.quality = this.quality === 'ultra' ? 'medium' : 'ultra';
+    this.resize(this.width, this.height);
+    return this.quality;
   }
 
   loadZone(zoneId) {
     if (this.currentZoneId === zoneId) return;
     this.currentZoneId = zoneId;
-    this.terrainMesh = buildTerrainMesh(this.gl, zoneId, 196, 56);
+    this.terrainMesh = buildTerrainMesh(this.gl, zoneId, 196, 64);
     this.zoneProps = [];
     this.zoneTorches = [];
     this.buildArchitecture(zoneId);
-    // Ambient weather particles
     this.weatherParticles = [];
-    for (let i = 0; i < 95; i++) {
+    for (let i = 0; i < 110; i++) {
       this.weatherParticles.push({
         x: (Math.random() - 0.5) * 90,
         y: Math.random() * 18 + 0.5,
@@ -2796,26 +3550,32 @@ class GameRenderer {
       sx, sy, sz, color,
       emissive: opts.emissive || [0,0,0],
       uvScale: opts.uvScale || [1,1],
-      spec: opts.spec ?? 0.25,
+      metallic: opts.metallic ?? 0.1,
+      roughness: opts.roughness ?? 0.65,
+      bump: opts.bump ?? 0.65,
+      anim: opts.anim || 0,
+      enchant: opts.enchant || 0,
       alpha: opts.alpha ?? 1.0,
       spin: opts.spin || 0,
-      bob: opts.bob || 0
+      bob: opts.bob || 0,
+      castShadow: opts.castShadow ?? true
     });
   }
 
-  addBrazier(x, z, color = [1.0, 0.55, 0.18]) {
+  addBrazier(x, z, color = [1.0, 0.58, 0.16]) {
     const y = terrainHeight(this.currentZoneId, x, z);
-    this.addProp('cyl', 'darkstone', x, y + 1.1, z, 0.7, 2.2, 0.7, [0.55, 0.52, 0.50]);
-    this.addProp('box', 'metal', x, y + 2.25, z, 1.0, 0.28, 1.0, [0.32, 0.30, 0.28]);
-    this.addProp('oct', 'metal', x, y + 2.75, z, 0.65, 0.9, 0.65, color, { emissive: color, spin: 2.2, bob: 0.14 });
-    this.zoneTorches.push({ x, y: y + 3.2, z, color, rad: 22 });
+    this.addProp('taperCyl', 'darkstone', x, y + 1.05, z, 0.72, 2.1, 0.72, [0.55, 0.52, 0.50], { roughness: 0.78 });
+    this.addProp('cyl', 'metal', x, y + 2.18, z, 1.05, 0.34, 1.05, [0.30, 0.28, 0.26], { metallic: 0.85, roughness: 0.38 });
+    this.addProp('oct', 'metal', x, y + 2.75, z, 0.55, 0.92, 0.55, color, { emissive: color.map(c => c * 1.35), spin: 2.4, bob: 0.14, castShadow: false });
+    this.zoneTorches.push({ x, y: y + 3.4, z, color, rad: 25 });
   }
 
-  addTree(x, z, leafColor = [0.18, 0.42, 0.19], scale = 1.0) {
+  addTree(x, z, leafColor = [0.18, 0.42, 0.20], scale = 1.0) {
     const y = terrainHeight(this.currentZoneId, x, z);
-    this.addProp('cyl', 'wood', x, y + 2.0 * scale, z, 0.75 * scale, 4.2 * scale, 0.75 * scale, [0.62, 0.46, 0.34]);
-    this.addProp('cone', 'grass', x, y + 4.8 * scale, z, 3.6 * scale, 3.8 * scale, 3.6 * scale, leafColor);
-    this.addProp('cone', 'grass', x, y + 6.9 * scale, z, 2.7 * scale, 3.2 * scale, 2.7 * scale, leafColor.map(c => c * 1.12));
+    this.addProp('taperCyl', 'wood', x, y + 2.2 * scale, z, 0.85 * scale, 4.6 * scale, 0.85 * scale, [0.58, 0.44, 0.32], { roughness: 0.88, bump: 0.8 });
+    this.addProp('cone', 'grass', x, y + 4.8 * scale, z, 3.8 * scale, 3.8 * scale, 3.8 * scale, leafColor, { roughness: 0.82 });
+    this.addProp('cone', 'grass', x, y + 6.9 * scale, z, 2.9 * scale, 3.4 * scale, 2.9 * scale, leafColor.map(c => c * 1.12), { roughness: 0.80 });
+    this.addProp('cone', 'grass', x, y + 8.7 * scale, z, 1.9 * scale, 2.5 * scale, 1.9 * scale, leafColor.map(c => c * 1.24), { roughness: 0.78 });
   }
 
   buildArchitecture(zoneId) {
@@ -2823,154 +3583,173 @@ class GameRenderer {
     if (!z) return;
 
     if (zoneId === 'lorencia') {
-      // Lorencia Central Cobblestone Plaza + Roads
-      this.addProp('box', 'cobble', 0, 0.05, 0, 38, 0.15, 38, [1, 0.96, 0.90], { uvScale: [12, 12] });
-      this.addProp('box', 'cobble', 0, 0.04, -36, 9, 0.12, 42, [0.95, 0.90, 0.85], { uvScale: [3, 14] });
-      this.addProp('box', 'cobble', 36, 0.04, 0, 42, 0.12, 9, [0.95, 0.90, 0.85], { uvScale: [14, 3] });
-      this.addProp('box', 'cobble', -36, 0.04, 0, 42, 0.12, 9, [0.95, 0.90, 0.85], { uvScale: [14, 3] });
+      // Hand-laid Cobblestone Plaza & Grand Roads
+      this.addProp('box', 'cobble', 0, 0.04, 0, 40, 0.16, 40, [1.0, 0.96, 0.90], { uvScale: [13, 13], roughness: 0.72, bump: 0.9, castShadow: false });
+      this.addProp('box', 'cobble', 0, 0.03, -38, 9.5, 0.12, 42, [0.95, 0.91, 0.85], { uvScale: [3, 14], roughness: 0.74, bump: 0.85, castShadow: false });
+      this.addProp('box', 'cobble', 38, 0.03, 0, 42, 0.12, 9.5, [0.95, 0.91, 0.85], { uvScale: [14, 3], roughness: 0.74, bump: 0.85, castShadow: false });
+      this.addProp('box', 'cobble', -38, 0.03, 0, 42, 0.12, 9.5, [0.95, 0.91, 0.85], { uvScale: [14, 3], roughness: 0.74, bump: 0.85, castShadow: false });
 
-      // Central Fountain & Obelisk (iconic Lorencia Plaza behind Commander Liam!)
-      this.addProp('cyl', 'wall', 0, 0.55, -6.5, 5.4, 1.0, 5.4, [0.85, 0.82, 0.76], { uvScale: [3, 1] });
-      this.addProp('disc', 'ice', 0, 1.08, -6.5, 2.4, 1, 2.4, [0.32, 0.75, 1.0], { emissive: [0.08, 0.28, 0.45], spec: 0.9 });
-      this.addProp('cyl', 'wall', 0, 2.7, -6.5, 1.0, 3.8, 1.0, [0.88, 0.82, 0.72]);
-      this.addProp('oct', 'metal', 0, 5.4, -6.5, 1.0, 1.5, 1.0, [1.0, 0.82, 0.35], { emissive: [0.80, 0.58, 0.16], spin: 1.1, bob: 0.25 });
+      // Iconic Lorencia Multi-Tiered Animated Water Fountain & Floating Golden Relic
+      this.addProp('cyl', 'wall', 0, 0.45, -6.5, 6.2, 0.85, 6.2, [0.86, 0.82, 0.76], { uvScale: [4, 1], roughness: 0.65, bump: 0.85 });
+      this.addProp('disc', 'ice', 0, 0.90, -6.5, 2.75, 1, 2.75, [0.28, 0.78, 1.0], { emissive: [0.06, 0.25, 0.42], metallic: 0.25, roughness: 0.12, anim: 1, castShadow: false });
+      this.addProp('taperCyl', 'wall', 0, 2.5, -6.5, 1.25, 3.6, 1.25, [0.90, 0.85, 0.78], { roughness: 0.58 });
+      this.addProp('ring', 'metal', 0, 4.9, -6.5, 1.45, 1, 1.45, [1.0, 0.82, 0.34], { emissive: [0.65, 0.45, 0.12], metallic: 0.9, roughness: 0.2, spin: 1.3, castShadow: false });
+      this.addProp('oct', 'metal', 0, 5.4, -6.5, 0.95, 1.45, 0.95, [1.0, 0.85, 0.38], { emissive: [1.05, 0.72, 0.22], metallic: 0.9, roughness: 0.18, spin: -1.6, bob: 0.22, castShadow: false });
 
-      // Lorencia Tavern & Auction Hall (East side)
-      this.addProp('box', 'wall', 16.5, 3.2, 6, 9, 6.4, 11, [0.88, 0.84, 0.78], { uvScale: [3, 2] });
-      this.addProp('cone', 'wood', 16.5, 8.2, 6, 12.2, 4.2, 13.5, [0.58, 0.24, 0.18], { ry: Math.PI / 4 });
-      this.addProp('box', 'metal', 11.9, 3.2, 6, 0.2, 2.2, 2.8, [1.0, 0.82, 0.35], { emissive: [0.9, 0.65, 0.18] }); // warm tavern glow
+      // Lorencia Tavern & Auction Hall (East side — Terracotta Shingle Roof + Warm Glowing Windows!)
+      this.addProp('box', 'wall', 17.5, 3.2, 6, 9.5, 6.4, 12, [0.92, 0.88, 0.82], { uvScale: [3, 2], roughness: 0.76, bump: 0.85 });
+      this.addProp('cone', 'roof', 17.5, 8.6, 6, 13.5, 4.6, 15.0, [0.95, 0.85, 0.80], { ry: Math.PI / 4, uvScale: [4, 4], roughness: 0.68, bump: 0.85 });
+      this.addProp('box', 'metal', 12.7, 3.4, 4.2, 0.18, 2.0, 1.8, [1.0, 0.82, 0.36], { emissive: [1.25, 0.82, 0.25], castShadow: false });
+      this.addProp('box', 'metal', 12.7, 3.4, 8.2, 0.18, 2.0, 1.8, [1.0, 0.82, 0.36], { emissive: [1.25, 0.82, 0.25], castShadow: false });
+      this.zoneTorches.push({ x: 11.8, y: 3.6, z: 6.0, color: [1.0, 0.72, 0.32], rad: 22 });
 
-      // Chaos Goblin Forge Pavilion (West side)
-      this.addProp('cyl', 'darkstone', -13.5, 0.5, 3, 5.0, 1.0, 5.0, [0.65, 0.60, 0.58]);
-      this.addProp('oct', 'metal', -13.5, 2.4, 3, 1.3, 1.6, 1.3, [1.0, 0.78, 0.2], { emissive: [0.95, 0.55, 0.12], spin: 2.6, bob: 0.22 });
-      this.zoneTorches.push({ x: -13.5, y: 3.4, z: 3, color: [1.0, 0.62, 0.15], rad: 24 });
+      // Chaos Goblin Arcane Forge Pavilion (West side — Spinning Chaos Machine Rings!)
+      this.addProp('cyl', 'darkstone', -13.5, 0.45, 3, 5.6, 0.9, 5.6, [0.68, 0.64, 0.62], { uvScale: [3, 1], roughness: 0.75 });
+      this.addProp('ring', 'metal', -13.5, 2.35, 3, 1.85, 1, 1.85, [1.0, 0.78, 0.24], { emissive: [0.85, 0.45, 0.12], metallic: 0.9, roughness: 0.2, rx: 0.4, spin: 2.2, castShadow: false });
+      this.addProp('oct', 'metal', -13.5, 2.45, 3, 1.15, 1.55, 1.15, [1.0, 0.82, 0.28], { emissive: [1.35, 0.72, 0.18], metallic: 0.95, roughness: 0.15, spin: -2.8, bob: 0.22, castShadow: false });
+      this.zoneTorches.push({ x: -13.5, y: 3.6, z: 3, color: [1.0, 0.62, 0.18], rad: 26 });
 
-      // Castle Gate Archway North
-      for (const sx of [-6.5, 6.5]) {
-        this.addProp('box', 'wall', sx, 5.0, -18, 3.4, 10.0, 3.4, [0.82, 0.78, 0.72], { uvScale: [1, 3] });
-        this.addProp('cone', 'darkstone', sx, 11.5, -18, 4.4, 3.5, 4.4, [0.35, 0.32, 0.36]);
+      // Grand Gothic Castle Gate Archway (North) with Twin Towers, Battlements & Banners!
+      for (const sx of [-7.0, 7.0]) {
+        this.addProp('cyl', 'wall', sx, 5.6, -18, 4.2, 11.2, 4.2, [0.88, 0.84, 0.78], { uvScale: [3, 4], roughness: 0.76, bump: 0.9 });
+        this.addProp('cone', 'roof', sx, 13.4, -18, 5.0, 4.8, 5.0, [0.55, 0.42, 0.48], { uvScale: [3, 3], roughness: 0.65 });
+        this.addProp('box', 'metal', sx, 6.2, -15.8, 1.2, 3.4, 0.12, [0.76, 0.16, 0.18], { emissive: [0.16, 0.03, 0.03], roughness: 0.75 });
       }
-      this.addProp('box', 'wall', 0, 8.8, -18, 13, 2.4, 2.6, [0.80, 0.76, 0.70], { uvScale: [4, 1] });
+      this.addProp('arch', 'wall', 0, 5.4, -18, 6.6, 5.2, 5.6, [0.86, 0.82, 0.76], { uvScale: [4, 2], roughness: 0.74, bump: 0.9 });
+      this.addProp('box', 'wall', 0, 10.6, -18, 14.5, 1.6, 2.8, [0.84, 0.80, 0.74], { uvScale: [5, 1], roughness: 0.76, bump: 0.85 });
 
-      // Perimeter Wall Pillars & Warm Torches
-      const torchCoords = [[-10,-10],[10,-10],[-10,14],[10,14],[0,-16]];
-      torchCoords.forEach(([tx, tz]) => this.addBrazier(tx, tz, [1.0, 0.58, 0.18]));
+      // Warm Medieval Plaza Braziers
+      [[-9.5,-9.5],[9.5,-9.5],[-9.5,14],[9.5,14],[0,-16.5]].forEach(([tx, tz]) => this.addBrazier(tx, tz, [1.0, 0.56, 0.18]));
 
-      // Lorencia Trees around fields
+      // Surrounding Dark-Fantasy Pines & Boulders
       const trees = [[26,28],[32,35],[48,12],[52,-18],[28,-46],[-26,30],[-48,26],[-50,-16],[-28,-48],[56,34],[-54,-44],[24,-24],[-24,-26],[46,40],[-44,44]];
-      trees.forEach(([tx, tz], i) => this.addTree(tx, tz, [0.22, 0.42 + (i % 3) * 0.05, 0.20], 1.1 + (i % 3) * 0.25));
+      trees.forEach(([tx, tz], i) => this.addTree(tx, tz, [0.20, 0.40 + (i % 3) * 0.05, 0.18], 1.15 + (i % 3) * 0.25));
     } else if (zoneId === 'noria') {
-      this.addProp('cyl', 'cobble', 0, 0.08, 0, 32, 0.2, 32, [0.85, 0.95, 0.88], { uvScale: [10, 10] });
-      // Giant Elven Spirit Crystals & Bioluminescent Trees
+      this.addProp('cyl', 'cobble', 0, 0.06, 0, 34, 0.2, 34, [0.84, 0.96, 0.88], { uvScale: [11, 11], roughness: 0.68, bump: 0.85, castShadow: false });
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
-        const x = Math.cos(a) * 14, zz = Math.sin(a) * 14;
-        this.addProp('cyl', 'wall', x, 3.2, zz, 1.4, 6.4, 1.4, [0.76, 0.88, 0.82]);
-        this.addProp('oct', 'metal', x, 7.2, zz, 1.2, 1.8, 1.2, [0.35, 1.0, 0.65], { emissive: [0.22, 0.85, 0.45], spin: 1.4, bob: 0.28 });
+        const x = Math.cos(a) * 14.5, zz = Math.sin(a) * 14.5;
+        this.addProp('taperCyl', 'wall', x, 3.4, zz, 1.4, 6.8, 1.4, [0.78, 0.90, 0.84], { roughness: 0.65 });
+        this.addProp('crystal', 'ice', x, 6.8, zz, 1.5, 1.6, 1.5, [0.30, 1.0, 0.65], { emissive: [0.26, 1.15, 0.58], metallic: 0.3, roughness: 0.15, spin: 0.9, castShadow: false });
       }
-      this.zoneTorches.push({ x: 0, y: 6, z: 0, color: [0.35, 1.0, 0.65], rad: 34 });
+      this.zoneTorches.push({ x: 0, y: 6.5, z: 0, color: [0.35, 1.0, 0.65], rad: 38 });
       this.addBrazier(11, 2, [1.0, 0.72, 0.2]);
-      for (let i = 0; i < 22; i++) {
+      for (let i = 0; i < 24; i++) {
         const a = i * 1.9, d = 24 + (i % 5) * 11;
-        this.addTree(Math.cos(a) * d, Math.sin(a) * d, [0.14, 0.56, 0.36], 1.45 + (i % 3) * 0.35);
+        this.addTree(Math.cos(a) * d, Math.sin(a) * d, [0.12, 0.56, 0.38], 1.45 + (i % 3) * 0.35);
       }
     } else if (zoneId === 'devias') {
-      this.addProp('box', 'ice', 0, 0.06, 0, 34, 0.16, 34, [0.88, 0.96, 1.0], { uvScale: [10, 10], spec: 0.85 });
-      // Ice Citadel Towers
+      this.addProp('box', 'ice', 0, 0.05, 0, 36, 0.16, 36, [0.88, 0.96, 1.0], { uvScale: [10, 10], metallic: 0.25, roughness: 0.16, bump: 0.75, castShadow: false });
       for (const [tx, tz] of [[-16,-16],[16,-16],[-16,16],[16,16]]) {
-        this.addProp('cyl', 'wall', tx, 6.5, tz, 4.2, 13.0, 4.2, [0.78, 0.86, 0.96], { uvScale: [2, 4] });
-        this.addProp('cone', 'ice', tx, 15.2, tz, 5.2, 5.2, 5.2, [0.55, 0.86, 1.0], { emissive: [0.10, 0.25, 0.45], spec: 0.9 });
+        this.addProp('cyl', 'wall', tx, 6.5, tz, 4.4, 13.0, 4.4, [0.82, 0.89, 0.98], { uvScale: [3, 4], roughness: 0.62 });
+        this.addProp('cone', 'ice', tx, 15.6, tz, 5.4, 5.8, 5.4, [0.55, 0.88, 1.0], { emissive: [0.12, 0.36, 0.62], metallic: 0.3, roughness: 0.14 });
       }
-      for (const [bx, bz] of [[-8,-8],[8,-8],[-8,8],[8,8]]) this.addBrazier(bx, bz, [0.35, 0.82, 1.0]);
+      this.addProp('arch', 'ice', 0, 4.5, -16, 7.5, 5.5, 5.0, [0.68, 0.92, 1.0], { emissive: [0.08, 0.25, 0.45], roughness: 0.18 });
+      for (const [bx, bz] of [[-8,-8],[8,-8],[-8,8],[8,8]]) this.addBrazier(bx, bz, [0.35, 0.86, 1.0]);
       for (let i = 0; i < 18; i++) {
         const a = i * 2.1, d = 28 + (i % 4) * 12;
-        this.addProp('cone', 'ice', Math.cos(a) * d, 3.8, Math.sin(a) * d, 2.8, 8.2, 2.8, [0.65, 0.88, 1.0], { spec: 0.9 });
+        this.addProp('crystal', 'ice', Math.cos(a) * d, 0, Math.sin(a) * d, 3.2, 5.6, 3.2, [0.68, 0.90, 1.0], { roughness: 0.16 });
       }
     } else if (zoneId === 'bloodcastle') {
-      // Iconic Blood Castle Narrow Stone Bridge over glowing Lava Chasm!
-      this.addProp('box', 'darkstone', 0, -0.35, 10, 18.5, 0.9, 128, [0.75, 0.66, 0.64], { uvScale: [4, 28] });
-      // Bridge side parapets & flaming crimson braziers!
-      for (let bz = 52; bz >= -44; bz -= 12) {
-        this.addProp('box', 'darkstone', -8.8, 1.2, bz, 1.2, 2.4, 3.2, [0.55, 0.45, 0.45]);
-        this.addProp('box', 'darkstone',  8.8, 1.2, bz, 1.2, 2.4, 3.2, [0.55, 0.45, 0.45]);
-        if (bz % 24 === 0) {
-          this.addBrazier(-8.8, bz, [1.0, 0.30, 0.14]);
-          this.addBrazier( 8.8, bz, [1.0, 0.30, 0.14]);
-        }
+      // Dramatic Gothic Blood Castle Bridge over Animated Molten Lava Chasm!
+      this.addProp('box', 'darkstone', 0, -0.35, 10, 18.8, 0.9, 130, [0.78, 0.68, 0.66], { uvScale: [4, 28], roughness: 0.72, bump: 0.92, castShadow: false });
+      for (let bz = 48; bz >= -42; bz -= 18) {
+        this.addProp('cyl', 'darkstone', -8.5, 2.2, bz, 1.5, 4.6, 1.5, [0.52, 0.42, 0.44], { roughness: 0.75 });
+        this.addProp('cyl', 'darkstone',  8.5, 2.2, bz, 1.5, 4.6, 1.5, [0.52, 0.42, 0.44], { roughness: 0.75 });
+        this.addProp('arch', 'darkstone', 0, 4.2, bz, 8.8, 6.2, 4.2, [0.54, 0.44, 0.46], { uvScale: [4, 2], roughness: 0.74, bump: 0.88 });
+        this.addBrazier(-8.4, bz + 4, [1.0, 0.34, 0.12]);
+        this.addBrazier( 8.4, bz + 4, [1.0, 0.34, 0.12]);
       }
-      // Archangel Altar at far end (-50)
-      this.addProp('cyl', 'wall', 0, 1.0, -52, 16, 2.0, 16, [0.68, 0.56, 0.54], { uvScale: [4, 1] });
-      this.addProp('oct', 'metal', 0, 7.5, -52, 2.0, 3.6, 2.0, [1.0, 0.85, 0.35], { emissive: [0.95, 0.72, 0.18], spin: 1.2, bob: 0.35 });
+      // Archangel Sanctuary Altar at far end
+      this.addProp('cyl', 'wall', 0, 1.0, -52, 16, 2.0, 16, [0.72, 0.60, 0.56], { uvScale: [4, 1], roughness: 0.68 });
+      this.addProp('ring', 'metal', 0, 7.2, -52, 3.4, 1, 3.4, [1.0, 0.84, 0.32], { emissive: [1.1, 0.78, 0.18], rx: 0.5, spin: 1.4, castShadow: false });
+      this.addProp('oct', 'metal', 0, 7.6, -52, 2.0, 3.6, 2.0, [1.0, 0.90, 0.42], { emissive: [1.4, 0.95, 0.25], spin: -1.4, bob: 0.35, castShadow: false });
     } else if (zoneId === 'kalima') {
-      // Kalima Abyssal Raid Temple
-      this.addProp('cyl', 'rune', 0, 0.08, -10, 56, 0.2, 56, [0.85, 0.76, 1.0], { uvScale: [12, 12] });
+      this.addProp('cyl', 'rune', 0, 0.06, -10, 58, 0.2, 58, [0.92, 0.84, 1.0], { uvScale: [12, 12], roughness: 0.45, bump: 0.8, castShadow: false });
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
         const x = Math.cos(a) * 26, zz = -10 + Math.sin(a) * 26;
-        this.addProp('box', 'darkstone', x, 6.5, zz, 2.8, 13.0, 2.8, [0.46, 0.38, 0.62], { uvScale: [1, 4] });
-        this.addProp('oct', 'metal', x, 14.5, zz, 1.4, 2.2, 1.4, [0.72, 0.35, 1.0], { emissive: [0.65, 0.22, 0.95], spin: 1.8, bob: 0.3 });
+        this.addProp('taperCyl', 'darkstone', x, 6.8, zz, 3.0, 13.6, 3.0, [0.46, 0.38, 0.62], { uvScale: [2, 4], roughness: 0.62 });
+        this.addProp('crystal', 'ice', x, 13.6, zz, 1.8, 2.2, 1.8, [0.76, 0.36, 1.0], { emissive: [0.92, 0.30, 1.35], spin: 1.2, castShadow: false });
       }
-      this.addBrazier(-10, -28, [0.82, 0.32, 1.0]);
-      this.addBrazier(10, -28, [0.82, 0.32, 1.0]);
-      this.addBrazier(0, 18, [0.95, 0.68, 0.25]);
+      this.addBrazier(-10, -28, [0.85, 0.32, 1.0]);
+      this.addBrazier(10, -28, [0.85, 0.32, 1.0]);
+      this.addBrazier(0, 18, [1.0, 0.72, 0.25]);
     } else if (zoneId === 'kanturu') {
-      // Kanturu & LaCleon Refinery + Ice Citadel
-      this.addProp('box', 'darkstone', 0, 0.06, -6, 68, 0.16, 76, [0.74, 0.84, 0.92], { uvScale: [14, 14] });
+      this.addProp('box', 'darkstone', 0, 0.05, -6, 68, 0.16, 76, [0.76, 0.86, 0.94], { uvScale: [14, 14], roughness: 0.42, metallic: 0.25, castShadow: false });
       for (const [px, pz] of [[-24,-24],[24,-24],[-24,18],[24,18],[0,-42]]) {
-        this.addProp('cyl', 'metal', px, 7.0, pz, 3.0, 14.0, 3.0, [0.40, 0.56, 0.68], { spec: 0.85 });
-        this.addProp('oct', 'ice', px, 15.2, pz, 2.2, 3.2, 2.2, [0.30, 0.92, 1.0], { emissive: [0.18, 0.72, 0.95], spin: 1.6, bob: 0.3 });
+        this.addProp('cyl', 'metal', px, 7.0, pz, 3.2, 14.0, 3.2, [0.42, 0.58, 0.72], { metallic: 0.78, roughness: 0.32 });
+        this.addProp('crystal', 'ice', px, 14.0, pz, 2.4, 3.0, 2.4, [0.30, 0.94, 1.0], { emissive: [0.25, 0.95, 1.35], spin: 1.2, castShadow: false });
       }
-      this.addBrazier(-14, -30, [0.22, 0.95, 0.68]);
-      this.addBrazier(20, -10, [0.25, 0.85, 1.0]);
+      this.addBrazier(-14, -30, [0.22, 1.0, 0.72]);
+      this.addBrazier(20, -10, [0.25, 0.88, 1.0]);
     } else if (zoneId === 'loren_pvp') {
-      // Valle de Loren Colosseum Arena
-      this.addProp('cyl', 'cobble', 0, 0.08, 0, 74, 0.2, 74, [0.92, 0.86, 0.78], { uvScale: [18, 18] });
+      this.addProp('cyl', 'cobble', 0, 0.06, 0, 74, 0.2, 74, [0.94, 0.88, 0.80], { uvScale: [18, 18], roughness: 0.7, bump: 0.88, castShadow: false });
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const x = Math.cos(a) * 58, zz = Math.sin(a) * 58;
-        this.addProp('box', 'wall', x, 6.0, zz, 9.0, 12.0, 3.5, [0.78, 0.70, 0.62], { ry: -a + Math.PI / 2, uvScale: [2, 3] });
+        this.addProp('box', 'wall', x, 6.0, zz, 9.2, 12.0, 3.6, [0.82, 0.74, 0.66], { ry: -a + Math.PI / 2, uvScale: [2, 3], roughness: 0.76 });
       }
-      this.addBrazier(-12, 0, [0.3, 0.68, 1.0]);
-      this.addBrazier(12, 0, [1.0, 0.3, 0.25]);
+      this.addBrazier(-12, 0, [0.28, 0.70, 1.0]);
+      this.addBrazier(12, 0, [1.0, 0.28, 0.24]);
     }
   }
 
-  bindMesh(mesh) {
+  bindMesh(mesh, posLoc, normLoc = -1, uvLoc = -1) {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pos);
-    gl.enableVertexAttribArray(this.loc.aPos);
-    gl.vertexAttribPointer(this.loc.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, 0, 0);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.norm);
-    gl.enableVertexAttribArray(this.loc.aNorm);
-    gl.vertexAttribPointer(this.loc.aNorm, 3, gl.FLOAT, false, 0, 0);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
-    gl.enableVertexAttribArray(this.loc.aUv);
-    gl.vertexAttribPointer(this.loc.aUv, 2, gl.FLOAT, false, 0, 0);
-
+    if (normLoc >= 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.norm);
+      gl.enableVertexAttribArray(normLoc);
+      gl.vertexAttribPointer(normLoc, 3, gl.FLOAT, false, 0, 0);
+    }
+    if (uvLoc >= 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
+      gl.enableVertexAttribArray(uvLoc);
+      gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 0, 0);
+    }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.idx);
   }
 
-  drawMesh(mesh, texKey, modelMat, color = [1,1,1], emissive = [0,0,0], alpha = 1.0, spec = 0.25, uvScale = [1,1]) {
+  drawMesh(mesh, texKey, modelMat, color = [1,1,1], opts = {}) {
     const gl = this.gl;
-    this.bindMesh(mesh);
+    if (this._shadowPass) {
+      if (opts.castShadow === false) return;
+      this.bindMesh(mesh, this.shLoc.aPos);
+      gl.uniformMatrix4fv(this.shLoc.uModel, false, modelMat);
+      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.idxType, 0);
+      return;
+    }
+
+    this.bindMesh(mesh, this.loc.aPos, this.loc.aNorm, this.loc.aUv);
+    const mat = this.materials[texKey] || this.materials.metal;
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.textures[texKey] || this.textures.metal);
+    gl.bindTexture(gl.TEXTURE_2D, mat.albedo);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mat.normal);
+
     gl.uniformMatrix4fv(this.loc.uModel, false, modelMat);
     gl.uniform3fv(this.loc.uColor, color);
-    gl.uniform3fv(this.loc.uEmissive, emissive);
-    gl.uniform1f(this.loc.uAlpha, alpha);
-    gl.uniform1f(this.loc.uSpec, spec);
-    gl.uniform2fv(this.loc.uUvScale, uvScale);
+    gl.uniform3fv(this.loc.uEmissive, opts.emissive || [0,0,0]);
+    gl.uniform1f(this.loc.uAlpha, opts.alpha ?? 1.0);
+    gl.uniform1f(this.loc.uMetallic, opts.metallic ?? 0.25);
+    gl.uniform1f(this.loc.uRoughness, opts.roughness ?? 0.52);
+    gl.uniform1f(this.loc.uBump, opts.bump ?? 0.55);
+    gl.uniform1f(this.loc.uAnimMode, opts.anim || 0);
+    gl.uniform1f(this.loc.uEnchant, opts.enchant || 0);
+    gl.uniform2fv(this.loc.uUvScale, opts.uvScale || [1,1]);
     gl.drawElements(gl.TRIANGLES, mesh.count, mesh.idxType, 0);
   }
 
+  // Sculpted AAA Creatures, Heroes, Bosses & Multi-Feather MU Season 6 Wings!
   drawHumanoid(x, y, z, yaw, scale, bodyCol, accentCol, walkPhase, swingPhase, opts = {}) {
     const s = scale || 1;
     const bob = Math.abs(Math.sin(walkPhase)) * 0.14 * s;
-    const legA = Math.sin(walkPhase) * 0.55;
-    const armA = Math.sin(walkPhase + Math.PI) * 0.45 + swingPhase * 1.4;
+    const legA = Math.sin(walkPhase) * 0.52;
+    const armA = Math.sin(walkPhase + Math.PI) * 0.42 + swingPhase * 1.35;
     const cy = Math.cos(yaw), sy = Math.sin(yaw);
 
     const local = (lx, ly, lz, rx, ry, rz, sx, sy2, sz) => {
@@ -2980,208 +3759,404 @@ class GameRenderer {
       return mat4TRS(wx, wy, wz, rx, yaw + ry, rz, sx * s, sy2 * s, sz * s);
     };
 
-    const flash = opts.hitFlash > 0 ? [0.7, 0.25, 0.25] : [0, 0, 0];
-    const em = opts.emissive || flash;
+    const flash = opts.hitFlash > 0 ? [0.95, 0.25, 0.20] : [0, 0, 0];
+    const armorMet = { metallic: 0.72, roughness: 0.34, bump: 0.45, emissive: flash };
 
     if (opts.shape === 'crystal') {
-      this.drawMesh(this.meshes.oct, 'ice', mat4TRS(x, y + 2.4 * s, z, 0, walkPhase * 0.4, 0, 2.2 * s, 3.6 * s, 2.2 * s), bodyCol, [0.18, 0.55, 0.72], 0.92, 0.95);
+      this.drawMesh(this.meshes.crystal, 'ice', mat4TRS(x, y, z, 0, walkPhase * 0.35, 0, 2.2 * s, 2.6 * s, 2.2 * s), bodyCol, {
+        emissive: [0.22, 0.78, 1.05], metallic: 0.35, roughness: 0.14, alpha: 0.94
+      });
       return;
     }
 
     if (opts.shape === 'dragon') {
-      // Sculpted Budge Dragon / Selupan: torso, neck, snout, horns, dorsal spines, tail & layered swept wings
-      this.drawMesh(this.meshes.box, 'metal', local(0, 1.3, 0, 0, 0, 0, 1.15, 0.88, 1.95), bodyCol, em, 1, 0.55);
-      this.drawMesh(this.meshes.cone, 'metal', local(0, 1.92, -0.3, 0, 0, 0, 0.34, 0.6, 0.45), accentCol, em);
-      this.drawMesh(this.meshes.cone, 'metal', local(0, 1.92, 0.35, 0, 0, 0, 0.34, 0.6, 0.45), accentCol, em);
-      this.drawMesh(this.meshes.box, 'metal', local(0, 1.88, 1.18, 0.14, 0, 0, 0.72, 0.62, 1.1), bodyCol, em, 1, 0.55);
-      this.drawMesh(this.meshes.cone, 'metal', local(-0.26, 2.34, 0.95, -0.35, 0, 0.22, 0.16, 0.55, 0.16), accentCol, em);
-      this.drawMesh(this.meshes.cone, 'metal', local( 0.26, 2.34, 0.95, -0.35, 0,-0.22, 0.16, 0.55, 0.16), accentCol, em);
-      this.drawMesh(this.meshes.cone, 'metal', local(0, 1.18, -1.65, -1.25, 0, 0, 0.48, 1.75, 0.48), accentCol, em);
-      const flap = Math.sin(walkPhase * 1.8 + performance.now() * 0.005) * 0.42 + 0.18;
-      this.drawMesh(this.meshes.box, 'metal', local(-1.35, 1.88, 0.0, 0.08, 0.15, flap, 1.9, 0.10, 0.95), accentCol, accentCol.map(c => c * 0.28));
-      this.drawMesh(this.meshes.box, 'metal', local(-1.10, 1.55, -0.5, 0.12, 0.30, flap * 0.8, 1.3, 0.08, 0.65), bodyCol, accentCol.map(c => c * 0.18));
-      this.drawMesh(this.meshes.box, 'metal', local( 1.35, 1.88, 0.0, 0.08, -0.15, -flap, 1.9, 0.10, 0.95), accentCol, accentCol.map(c => c * 0.28));
-      this.drawMesh(this.meshes.box, 'metal', local( 1.10, 1.55, -0.5, 0.12, -0.30, -flap * 0.8, 1.3, 0.08, 0.65), bodyCol, accentCol.map(c => c * 0.18));
-      // Glowing dragon eyes
-      this.drawMesh(this.meshes.box, 'metal', local(-0.22, 1.96, 1.72, 0, 0, 0, 0.14, 0.11, 0.12), [1, 0.95, 0.2], [1, 0.85, 0.1]);
-      this.drawMesh(this.meshes.box, 'metal', local( 0.22, 1.96, 1.72, 0, 0, 0, 0.14, 0.11, 0.12), [1, 0.95, 0.2], [1, 0.85, 0.1]);
+      // Sculpted Dragon / Selupan: muscular capsule torso, neck, snout, curved horns, dorsal spines, tail & sculpted multi-feather wings!
+      const drMet = { metallic: 0.42, roughness: 0.42, emissive: flash };
+      this.drawMesh(this.meshes.capsule, 'metal', local(0, 1.38, 0.0, Math.PI / 2, 0, 0, 1.65, 1.45, 1.35), bodyCol, drMet);
+      this.drawMesh(this.meshes.capsule, 'metal', local(0, 1.78, 0.95, 0.65, 0, 0, 0.95, 0.85, 0.95), bodyCol, drMet);
+      this.drawMesh(this.meshes.sphere,  'metal', local(0, 2.08, 1.45, 0, 0, 0, 0.95, 0.78, 1.25), bodyCol, drMet);
+      // Curved Dragon Horns & Dorsal Spines
+      this.drawMesh(this.meshes.horn, 'metal', local(-0.26, 2.32, 1.20, -0.4, -0.35,  0.32, 0.65, 0.78, 0.65), accentCol, { metallic: 0.65, roughness: 0.32 });
+      this.drawMesh(this.meshes.horn, 'metal', local( 0.26, 2.32, 1.20, -0.4,  0.35, -0.32, -0.65, 0.78, 0.65), accentCol, { metallic: 0.65, roughness: 0.32 });
+      this.drawMesh(this.meshes.cone, 'metal', local(0, 1.88, -0.35, -0.2, 0, 0, 0.32, 0.62, 0.42), accentCol, drMet);
+      this.drawMesh(this.meshes.cone, 'metal', local(0, 1.28, -1.75, -1.25, 0, 0, 0.50, 1.95, 0.50), accentCol, drMet);
+      // Sculpted Swept Flapping Dragon Wings
+      const flap = Math.sin(walkPhase * 1.8 + performance.now() * 0.005) * 0.38;
+      this.drawMesh(this.meshes.wing, 'metal', local( 0.35, 1.65, 0.1, 0.15, -0.25,  0.12 + flap, 1.45, 1.25, 1.25), accentCol, { metallic: 0.5, roughness: 0.38, emissive: accentCol.map(c => c * 0.28) });
+      this.drawMesh(this.meshes.wing, 'metal', local(-0.35, 1.65, 0.1, 0.15,  0.25, -0.12 - flap, -1.45, 1.25, 1.25), accentCol, { metallic: 0.5, roughness: 0.38, emissive: accentCol.map(c => c * 0.28) });
+      // Blazing Dragon Eyes
+      const eyeEm = { emissive: [1.8, 1.35, 0.15], castShadow: false };
+      this.drawMesh(this.meshes.sphere, 'metal', local(-0.24, 2.16, 1.92, 0, 0, 0, 0.17, 0.13, 0.14), [1, 0.95, 0.25], eyeEm);
+      this.drawMesh(this.meshes.sphere, 'metal', local( 0.24, 2.16, 1.92, 0, 0, 0, 0.17, 0.13, 0.14), [1, 0.95, 0.25], eyeEm);
       return;
     }
 
-    const bulk = opts.shape === 'brute' || opts.shape === 'boss' ? 1.28 : 1.0;
-    const bossEm = opts.shape === 'boss' ? accentCol.map(c => c * 0.18) : em;
+    const bulk = opts.shape === 'brute' || opts.shape === 'boss' ? 1.25 : 1.0;
+    const bossEm = opts.shape === 'boss' ? accentCol.map(c => c * 0.24) : flash;
+    const matBody = { metallic: 0.68, roughness: 0.38, bump: 0.5, emissive: bossEm };
+    const matTrim = { metallic: 0.88, roughness: 0.24, bump: 0.4, emissive: bossEm, enchant: opts.shape === 'boss' ? 0.65 : 0 };
 
-    // Armored Legs / Caster Robe
+    // Legs / Flowing Caster Robe
     if (opts.shape === 'caster') {
-      this.drawMesh(this.meshes.cone, 'metal', local(0, 0.72, 0, 0, 0, 0, 1.05 * bulk, 1.35, 1.05 * bulk), bodyCol.map(c => c * 0.82), bossEm, 1, 0.45);
+      this.drawMesh(this.meshes.taperCyl, 'metal', local(0, 0.72, 0, 0, 0, 0, 1.05 * bulk, 1.38, 1.05 * bulk), bodyCol.map(c => c * 0.85), { metallic: 0.2, roughness: 0.68, emissive: bossEm });
     } else {
-      this.drawMesh(this.meshes.cyl, 'metal', local(-0.26 * bulk, 0.54, 0, legA, 0, 0, 0.34 * bulk, 1.05, 0.36 * bulk), bodyCol.map(c => c * 0.78), bossEm, 1, 0.55);
-      this.drawMesh(this.meshes.cyl, 'metal', local( 0.26 * bulk, 0.54, 0, -legA, 0, 0, 0.34 * bulk, 1.05, 0.36 * bulk), bodyCol.map(c => c * 0.78), bossEm, 1, 0.55);
+      this.drawMesh(this.meshes.capsule, 'metal', local(-0.25 * bulk, 0.54, 0, legA, 0, 0, 0.52 * bulk, 0.82, 0.54 * bulk), bodyCol.map(c => c * 0.8), matBody);
+      this.drawMesh(this.meshes.capsule, 'metal', local( 0.25 * bulk, 0.54, 0, -legA, 0, 0, 0.52 * bulk, 0.82, 0.54 * bulk), bodyCol.map(c => c * 0.8), matBody);
     }
-    // Chestplate + Glowing Runic Core + WoW Oversized Spiked Pauldrons
-    this.drawMesh(this.meshes.box, 'metal', local(0, 1.45, 0, 0, 0, 0, 0.90 * bulk, 1.02, 0.54 * bulk), bodyCol, bossEm, 1, 0.65);
-    this.drawMesh(this.meshes.oct, 'metal', local(0, 1.54, 0.30 * bulk, 0, 0, 0, 0.24 * bulk, 0.32 * bulk, 0.14), accentCol, accentCol.map(c => c * 0.65), 1, 0.95);
-    this.drawMesh(this.meshes.box, 'metal', local(-0.66 * bulk, 1.84, 0, 0, 0, 0.28, 0.48 * bulk, 0.38 * bulk, 0.52 * bulk), accentCol, bossEm, 1, 0.8);
-    this.drawMesh(this.meshes.box, 'metal', local( 0.66 * bulk, 1.84, 0, 0, 0, -0.28, 0.48 * bulk, 0.38 * bulk, 0.52 * bulk), accentCol, bossEm, 1, 0.8);
+
+    // Sculpted Armored Cuirass + Radiant Chest Core + Rounded Warcraft Pauldrons!
+    this.drawMesh(this.meshes.capsule, 'metal', local(0, 1.44, 0, 0, 0, 0, 1.22 * bulk, 0.88, 0.88 * bulk), bodyCol, matBody);
+    this.drawMesh(this.meshes.oct, 'metal', local(0, 1.54, 0.34 * bulk, 0, 0, 0, 0.26 * bulk, 0.36 * bulk, 0.16), accentCol, { emissive: accentCol.map(c => c * 1.1), metallic: 0.9, roughness: 0.15, castShadow: false });
+    this.drawMesh(this.meshes.sphere, 'metal', local(-0.64 * bulk, 1.80, 0, 0, 0, 0, 0.58 * bulk, 0.52 * bulk, 0.58 * bulk), accentCol, matTrim);
+    this.drawMesh(this.meshes.sphere, 'metal', local( 0.64 * bulk, 1.80, 0, 0, 0, 0, 0.58 * bulk, 0.52 * bulk, 0.58 * bulk), accentCol, matTrim);
     if (opts.shape === 'boss' || opts.shape === 'brute') {
-      this.drawMesh(this.meshes.cone, 'metal', local(-0.84 * bulk, 2.12, 0, 0, 0, 0.42, 0.24 * bulk, 0.56 * bulk, 0.24 * bulk), accentCol, bossEm);
-      this.drawMesh(this.meshes.cone, 'metal', local( 0.84 * bulk, 2.12, 0, 0, 0, -0.42, 0.24 * bulk, 0.56 * bulk, 0.24 * bulk), accentCol, bossEm);
+      this.drawMesh(this.meshes.horn, 'metal', local(-0.74 * bulk, 1.98, 0, 0, 0,  0.48,  0.52 * bulk, 0.68 * bulk, 0.52 * bulk), accentCol, matTrim);
+      this.drawMesh(this.meshes.horn, 'metal', local( 0.74 * bulk, 1.98, 0, 0, 0, -0.48, -0.52 * bulk, 0.68 * bulk, 0.52 * bulk), accentCol, matTrim);
     }
 
-    // Helm + Horn Crest + Glowing Eyes
-    this.drawMesh(this.meshes.box, 'metal', local(0, 2.22, 0, 0, 0, 0, 0.50 * bulk, 0.52 * bulk, 0.50 * bulk), accentCol.map(c => c * 0.92), bossEm, 1, 0.7);
+    // Smooth Armored Helmet + Curved Boss Horns + Glowing Visor Eyes
+    this.drawMesh(this.meshes.sphere, 'metal', local(0, 2.22, 0, 0, 0, 0, 0.58 * bulk, 0.62 * bulk, 0.58 * bulk), accentCol.map(c => c * 0.92), matTrim);
     if (opts.shape === 'boss' || opts.shape === 'caster') {
-      this.drawMesh(this.meshes.cone, 'metal', local(-0.28 * bulk, 2.58, 0, 0, 0, 0.36, 0.16 * bulk, 0.52 * bulk, 0.16 * bulk), accentCol, accentCol.map(c => c * 0.35));
-      this.drawMesh(this.meshes.cone, 'metal', local( 0.28 * bulk, 2.58, 0, 0, 0, -0.36, 0.16 * bulk, 0.52 * bulk, 0.16 * bulk), accentCol, accentCol.map(c => c * 0.35));
+      this.drawMesh(this.meshes.horn, 'metal', local(-0.22 * bulk, 2.42, 0, -0.2, 0,  0.35,  0.48 * bulk, 0.72 * bulk, 0.48 * bulk), accentCol, matTrim);
+      this.drawMesh(this.meshes.horn, 'metal', local( 0.22 * bulk, 2.42, 0, -0.2, 0, -0.35, -0.48 * bulk, 0.72 * bulk, 0.48 * bulk), accentCol, matTrim);
     }
-    const eyeCol = opts.isNpc ? [0.4, 0.95, 1.0] : [1.0, 0.36, 0.18];
-    this.drawMesh(this.meshes.box, 'metal', local(-0.13 * bulk, 2.25, 0.26 * bulk, 0, 0, 0, 0.12, 0.08, 0.08), eyeCol, eyeCol);
-    this.drawMesh(this.meshes.box, 'metal', local( 0.13 * bulk, 2.25, 0.26 * bulk, 0, 0, 0, 0.12, 0.08, 0.08), eyeCol, eyeCol);
+    const eyeCol = opts.isNpc ? [0.4, 0.96, 1.0] : [1.0, 0.36, 0.16];
+    this.drawMesh(this.meshes.sphere, 'metal', local(-0.12 * bulk, 2.24, 0.27 * bulk, 0, 0, 0, 0.11, 0.08, 0.08), eyeCol, { emissive: eyeCol.map(c => c * 1.6), castShadow: false });
+    this.drawMesh(this.meshes.sphere, 'metal', local( 0.12 * bulk, 2.24, 0.27 * bulk, 0, 0, 0, 0.11, 0.08, 0.08), eyeCol, { emissive: eyeCol.map(c => c * 1.6), castShadow: false });
 
-    // Arms + Sculpted Weapon (Sword or Glowing Staff)
-    this.drawMesh(this.meshes.cyl, 'metal', local(-0.66 * bulk, 1.35, 0.08, -armA * 0.45, 0, 0, 0.28 * bulk, 0.88, 0.28 * bulk), bodyCol, bossEm);
-    this.drawMesh(this.meshes.cyl, 'metal', local( 0.66 * bulk, 1.35, 0.12, -armA, 0, 0, 0.28 * bulk, 0.88, 0.28 * bulk), bodyCol, bossEm);
-    this.drawMesh(this.meshes.box, 'metal', local( 0.72 * bulk, 1.48, 0.76, 0.45 - armA, 0, 0, 0.13, 1.65, 0.15), accentCol, accentCol.map(c => c * 0.45), 1, 0.95);
+    // Sculpted Arms + Broadsword / Glowing Raid Staff
+    this.drawMesh(this.meshes.capsule, 'metal', local(-0.64 * bulk, 1.36, 0.08, -armA * 0.45, 0, 0, 0.40 * bulk, 0.72, 0.40 * bulk), bodyCol, matBody);
+    this.drawMesh(this.meshes.capsule, 'metal', local( 0.64 * bulk, 1.36, 0.12, -armA, 0, 0, 0.40 * bulk, 0.72, 0.40 * bulk), bodyCol, matBody);
+    this.drawMesh(this.meshes.swordBlade, 'metal', local(0.68 * bulk, 1.15, 0.62, 0.65 - armA, 0, 0, 1.35 * bulk, 1.55 * bulk, 1.35 * bulk), accentCol, {
+      metallic: 0.92, roughness: 0.18, emissive: accentCol.map(c => c * 0.45), enchant: opts.shape === 'boss' ? 0.9 : 0.3
+    });
     if (opts.shape === 'boss' || opts.shape === 'caster') {
-      this.drawMesh(this.meshes.oct, 'metal', local( 0.72 * bulk, 2.25, 1.12, 0, performance.now() * 0.004, 0, 0.36, 0.46, 0.36), accentCol, accentCol.map(c => c * 0.85));
+      this.drawMesh(this.meshes.oct, 'metal', local(0.68 * bulk, 2.15, 1.25, 0, performance.now() * 0.004, 0, 0.36, 0.48, 0.36), accentCol, { emissive: accentCol.map(c => c * 1.5), castShadow: false });
     }
 
-    // Layered Multi-Blade MU Season 6 Wings!
+    // TRUE SCULPTED MULTI-FEATHER MU SEASON 6 WINGS!
     if (opts.wings) {
       const wCol = opts.wingColor || accentCol;
-      const wEm = wCol.map(c => c * 0.48);
+      const wOpts = {
+        metallic: 0.72, roughness: 0.22, alpha: 0.92,
+        emissive: wCol.map(c => c * 0.68), enchant: 0.75, castShadow: true
+      };
       const flap = Math.sin(walkPhase * 1.2 + performance.now() * 0.0045) * 0.24;
-      for (const side of [-1, 1]) {
-        // Upper dramatic swept wing blade
-        this.drawMesh(this.meshes.box, 'metal', local(side * 1.15 * bulk, 2.08, -0.45, 0.18, -side * (0.36 + flap), -side * 0.42, 1.75, 0.52, 0.08), wCol, wEm, 0.9, 0.85);
-        // Middle wing feather tier
-        this.drawMesh(this.meshes.box, 'metal', local(side * 1.02 * bulk, 1.62, -0.50, 0.22, -side * (0.44 + flap * 0.9), -side * 0.18, 1.42, 0.40, 0.07), wCol.map(c => c * 0.86), wEm.map(c => c * 0.8), 0.84, 0.8);
-        // Lower tail feather tip
-        this.drawMesh(this.meshes.cone, 'metal', local(side * 0.82 * bulk, 1.18, -0.52, 0.25, -side * (0.48 + flap * 0.7), side * 0.65, 0.44, 1.15, 0.12), [1.0, 0.92, 0.65], wEm, 0.82, 0.9);
-      }
+      this.drawMesh(this.meshes.wing, 'metal', local( 0.22 * bulk, 1.72, -0.32, 0.12, -0.30 - flap,  0.05,  1.28 * bulk, 1.28 * bulk, 1.28 * bulk), wCol, wOpts);
+      this.drawMesh(this.meshes.wing, 'metal', local(-0.22 * bulk, 1.72, -0.32, 0.12,  0.30 + flap, -0.05, -1.28 * bulk, 1.28 * bulk, 1.28 * bulk), wCol, wOpts);
     }
-    // Floating Raid Boss Crown
+
+    // Sovereign Floating Raid Boss Crown Halo
     if (opts.shape === 'boss') {
-      this.drawMesh(this.meshes.oct, 'metal', local(0, 2.95, 0, 0, performance.now() * 0.0025, 0, 0.48, 0.72, 0.48), [1, 0.86, 0.25], [0.95, 0.70, 0.12]);
+      this.drawMesh(this.meshes.ring, 'metal', local(0, 2.75, 0, 0.15, performance.now() * 0.0025, 0, 0.75, 1, 0.75), [1.0, 0.85, 0.25], { emissive: [1.3, 0.9, 0.18], castShadow: false });
+      this.drawMesh(this.meshes.oct, 'metal', local(0, 3.05, 0, 0, -performance.now() * 0.003, 0, 0.42, 0.68, 0.42), [1, 0.88, 0.3], { emissive: [1.5, 1.05, 0.2], castShadow: false });
     }
   }
 
+  // AAA First-Person Sculpted Weapons + Armored Gauntlet + Dynamic Turn Sway + MU +15 Shimmer!
   drawFirstPersonViewmodel(state, timeSec) {
     const gl = this.gl;
     gl.clear(gl.DEPTH_BUFFER_BIT);
 
     const aspect = this.width / this.height;
-    const vmProj = mat4Perspective(58 * Math.PI / 180, aspect, 0.05, 25);
-    const vmView = mat4Identity();
-    const vp = mat4Multiply(vmProj, vmView);
+    const vmProj = mat4Perspective(56 * Math.PI / 180, aspect, 0.04, 25);
+    const vp = mat4Multiply(vmProj, mat4Identity());
 
     gl.uniformMatrix4fv(this.loc.uViewProj, false, vp);
     gl.uniform3fv(this.loc.uCamPos, [0, 0, 0]);
     gl.uniform1f(this.loc.uFogDensity, 0.0);
-    // Crisp studio lighting on First-Person weapon so metallic bevels always gleam!
-    gl.uniform3fv(this.loc.uSunDir, [0.45, 0.75, 0.55]);
-    gl.uniform3fv(this.loc.uSunColor, [1.0, 0.94, 0.84]);
-    gl.uniform3fv(this.loc.uAmbient, [0.46, 0.44, 0.42]);
+    gl.uniform1f(this.loc.uShadowEnabled, 0.0);
+    // Heroic studio rim & key light on first-person weapons
+    gl.uniform3fv(this.loc.uSunDir, [0.42, 0.72, 0.56]);
+    gl.uniform3fv(this.loc.uSunColor, [1.0, 0.94, 0.86]);
+    gl.uniform3fv(this.loc.uAmbient, [0.45, 0.42, 0.40]);
 
     const cls = state.classData;
     const weapon = state.equipment.weapon;
     const plus = weapon ? (weapon.plus || 0) : 0;
-    const rarCol = weapon ? hexToRgb(RARITIES[weapon.rarity].color) : [0.85, 0.85, 0.88];
+    const rarCol = weapon ? hexToRgb(RARITIES[weapon.rarity].color) : [0.85, 0.88, 0.94];
 
-    // MU Online +7..+15 weapon glow pulse!
-    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
-    const glowStrength = plus >= 13 ? 0.85 : plus >= 10 ? 0.62 : plus >= 7 ? 0.36 : plus >= 4 ? 0.18 : 0.07;
-    const glowColor = plus >= 13 ? [1.0, 0.78, 0.24] : plus >= 10 ? [0.45, 0.82, 1.0] : rarCol;
-    const bladeEmissive = glowColor.map(c => c * glowStrength * (0.78 + pulse * 0.32));
+    // Iconic MU Season 6 +0..+15 Enchantment Aura!
+    const enchantVal = Math.min(1.0, plus >= 13 ? 0.78 : plus >= 10 ? 0.58 : plus >= 7 ? 0.40 : plus >= 3 ? 0.22 : 0.10);
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0);
+    const glowCol = plus >= 13 ? [1.0, 0.76, 0.22] : plus >= 10 ? [0.38, 0.82, 1.0] : rarCol;
+    const bladeEm = glowCol.map(c => c * enchantVal * (0.18 + pulse * 0.12));
+
+    // Smooth camera turn sway inertia + walk bob
+    let dYaw = state.player.yaw - this.prevYaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    this.prevYaw = state.player.yaw;
+    this.swayX = this.swayX * 0.84 + Math.max(-0.08, Math.min(0.08, dYaw * 1.4)) * 0.16;
 
     const moving = state.player.isMoving ? 1 : 0;
-    const bobX = Math.sin(timeSec * 7.5) * 0.024 * moving;
-    const bobY = Math.abs(Math.cos(timeSec * 7.5)) * 0.026 * moving + Math.sin(timeSec * 2.1) * 0.007;
+    const bobX = Math.sin(timeSec * 7.8) * 0.024 * moving + this.swayX;
+    const bobY = Math.abs(Math.cos(timeSec * 7.8)) * 0.025 * moving + Math.sin(timeSec * 2.0) * 0.007;
 
     const sw = state.player.attackAnim || 0;
     const swingArc = Math.sin(sw * Math.PI);
-    const swRotX = -swingArc * 0.82;
-    const swRotY = swingArc * 0.55;
-    const swPush = -swingArc * 0.28;
+    const swRotX = -swingArc * 0.88;
+    const swRotY = swingArc * 0.62;
+    const swPush = -swingArc * 0.30;
 
     const wt = cls.weaponType;
-    const drawPart = (root, mesh, tex, tx, ty, tz, rx, ry, rz, sx, sy, sz, col, em = [0,0,0], alpha = 1, spec = 0.9) => {
+    const drawPart = (root, mesh, tex, tx, ty, tz, rx, ry, rz, sx, sy, sz, col, opts = {}) => {
       const m = mat4Multiply(root, mat4TRS(tx, ty, tz, rx, ry, rz, sx, sy, sz));
-      this.drawMesh(this.meshes[mesh], tex, m, col, em, alpha, spec);
+      this.drawMesh(this.meshes[mesh], tex, m, col, { metallic: 0.88, roughness: 0.24, bump: 0.45, ...opts });
     };
 
     if (wt === 'sword_shield' || wt === 'runeblade') {
-      // Right hand: Hierarchically Joined Sculpted MU Dragon Sword / Rune Blade
       const root = mat4TRS(
-        0.58 + bobX - swingArc * 0.24,
-        -0.46 - bobY + swingArc * 0.10,
-        -1.02 + swPush,
-        -0.32 + swRotX,
-        -0.28 + swRotY,
-        0.22,
+        0.56 + bobX - swingArc * 0.26,
+        -0.46 - bobY + swingArc * 0.12,
+        -1.00 + swPush,
+        -0.28 + swRotX,
+        -0.26 + swRotY,
+        0.20,
         1, 1, 1
       );
-      const bladeCol = wt === 'runeblade' ? [0.76, 0.56, 1.0] : [0.88, 0.92, 0.98];
-      const coreCol = wt === 'runeblade' ? [0.82, 0.36, 1.0] : glowColor;
-      // Pommel + Leather Grip
-      drawPart(root, 'oct', 'metal', 0, -0.22, 0, 0, 0, 0, 0.075, 0.085, 0.075, [0.95, 0.78, 0.28], [0.25, 0.16, 0.04]);
-      drawPart(root, 'cyl', 'wood',  0, -0.09, 0, 0, 0, 0, 0.048, 0.24, 0.048, [0.42, 0.24, 0.14], [0,0,0], 1, 0.3);
-      // Winged Golden Crossguard + Gem
-      drawPart(root, 'box', 'metal', 0,  0.04, 0, 0, 0, 0, 0.28, 0.055, 0.075, [0.96, 0.78, 0.28], [0.24, 0.16, 0.04]);
-      drawPart(root, 'oct', 'metal', 0,  0.04, 0.04, 0, 0, 0, 0.065, 0.075, 0.04, coreCol, coreCol.map(c => c * 0.75));
-      // Fullered Broad Blade + Glowing Rune Strip + Tapered Tip (all seamlessly joined!)
-      drawPart(root, 'box',  'metal', 0, 0.44, 0, 0, 0, 0, 0.105, 0.76, 0.030, bladeCol, bladeEmissive, 1, 1.0);
-      drawPart(root, 'box',  'metal', 0, 0.42, 0, 0, 0, 0, 0.036, 0.66, 0.036, coreCol, coreCol.map(c => c * (0.45 + glowStrength * 0.5)), 1, 1.0);
-      drawPart(root, 'cone', 'metal', 0, 0.92, 0, 0, 0, 0, 0.095, 0.22, 0.032, bladeCol, bladeEmissive, 1, 1.0);
+      const bladeCol = wt === 'runeblade' ? [0.68, 0.54, 0.96] : [0.76, 0.82, 0.90];
+      const coreCol  = wt === 'runeblade' ? [0.88, 0.34, 1.0] : glowCol;
 
-      // Left hand: Dragon Shield (DK) or Floating Runic Crystal (MG)
+      // Armored Knight Gauntlet gripping the hilt
+      drawPart(root, 'capsule', 'metal', 0.02, -0.22, 0.06, 0.35, 0, 0, 0.19, 0.22, 0.19, [0.34, 0.36, 0.44], { metallic: 0.8, roughness: 0.35 });
+      // Pommel + Leather Grip
+      drawPart(root, 'oct', 'metal', 0, -0.24, 0, 0, 0, 0, 0.078, 0.09, 0.078, [0.96, 0.78, 0.28], { emissive: [0.22, 0.15, 0.04] });
+      drawPart(root, 'cyl', 'wood',  0, -0.10, 0, 0, 0, 0, 0.048, 0.24, 0.048, [0.42, 0.24, 0.14], { metallic: 0.1, roughness: 0.8 });
+      // Sculpted Winged Crossguard + Radiant Core Gem
+      drawPart(root, 'box', 'metal', 0, 0.03, 0, 0, 0, 0, 0.28, 0.048, 0.07, [0.96, 0.78, 0.28], { emissive: [0.22, 0.14, 0.03] });
+      drawPart(root, 'horn', 'metal', -0.12, 0.04, 0, 0, 0,  1.25,  0.14, 0.16, 0.14, [0.96, 0.80, 0.30]);
+      drawPart(root, 'horn', 'metal',  0.12, 0.04, 0, 0, 0, -1.25, -0.14, 0.16, 0.14, [0.96, 0.80, 0.30]);
+      drawPart(root, 'oct',  'metal',  0, 0.04, 0.045, 0, 0, 0, 0.065, 0.08, 0.045, coreCol, { emissive: coreCol.map(c => c * 1.15) });
+      // Sculpted Diamond-Cross-Section Broadsword Blade + Glowing Rune Vein + MU +15 Shimmer!
+      drawPart(root, 'swordBlade', 'metal', 0, 0.04, 0, 0, 0, 0, 1.02, 0.94, 1.05, bladeCol, {
+        metallic: 0.92, roughness: 0.22, emissive: bladeEm, enchant: enchantVal * 0.75
+      });
+      drawPart(root, 'box', 'metal', 0, 0.44, 0, 0, 0, 0, 0.022, 0.62, 0.042, coreCol, {
+        emissive: coreCol.map(c => c * (0.75 + enchantVal * 0.45)), roughness: 0.15
+      });
+
+      // Left Hand: Sculpted Curved Heraldic Dragon Kite Shield (DK) or Swirling Rune Orb (MG)
       if (wt === 'sword_shield') {
-        const shRoot = mat4TRS(-0.68 - bobX * 0.6, -0.52 - bobY, -0.96, 0.10, 0.48, -0.08, 1, 1, 1);
-        drawPart(shRoot, 'box', 'metal', 0, 0, 0, 0, 0, 0, 0.40, 0.52, 0.05, [0.68, 0.18, 0.16], [0.12, 0.03, 0.02], 1, 0.8);
-        drawPart(shRoot, 'box', 'metal', 0, 0, 0.02, 0, 0, 0, 0.44, 0.06, 0.04, [0.95, 0.78, 0.28], [0.22, 0.15, 0.04]);
-        drawPart(shRoot, 'oct', 'metal', 0, 0.02, 0.05, 0, 0, 0, 0.14, 0.20, 0.06, [1.0, 0.80, 0.28], [0.42, 0.28, 0.06]);
+        const shRoot = mat4TRS(-0.60 - bobX * 0.55, -0.28 - bobY, -1.05, 0.08, 0.44, -0.05, 1, 1, 1);
+        drawPart(shRoot, 'kiteShield', 'metal', 0, 0, 0, 0, 0, 0, 0.96, 0.96, 0.96, [0.70, 0.13, 0.12], { metallic: 0.65, roughness: 0.34, emissive: [0.08, 0.01, 0.01] });
+        // Gold heraldic cross & beveled rim accent sitting cleanly atop the curved front face
+        drawPart(shRoot, 'box', 'metal', 0, 0.06, 0.092, 0, 0, 0, 0.38, 0.042, 0.025, [0.98, 0.80, 0.28], { metallic: 0.92, roughness: 0.22, emissive: [0.24, 0.16, 0.03] });
+        drawPart(shRoot, 'box', 'metal', 0, 0.01, 0.092, 0, 0, 0, 0.044, 0.48, 0.025, [0.98, 0.80, 0.28], { metallic: 0.92, roughness: 0.22, emissive: [0.24, 0.16, 0.03] });
+        drawPart(shRoot, 'oct', 'metal', 0, 0.06, 0.125, 0, 0, 0, 0.11, 0.17, 0.055, [1.0, 0.86, 0.34], { emissive: [0.85, 0.60, 0.16] });
       } else {
-        this.drawMesh(this.meshes.oct, 'metal', mat4TRS(-0.56 - bobX, -0.38 - bobY, -0.94, timeSec * 1.6, timeSec * 2.1, 0, 0.15, 0.18, 0.15), [0.75, 0.45, 1.0], [0.68, 0.32, 0.98]);
+        const orbR = mat4TRS(-0.56 - bobX, -0.36 - bobY, -0.92, timeSec * 1.6, timeSec * 2.1, 0, 1, 1, 1);
+        drawPart(orbR, 'oct', 'metal', 0, 0, 0, 0, 0, 0, 0.16, 0.20, 0.16, [0.82, 0.42, 1.0], { emissive: [1.1, 0.42, 1.5] });
+        drawPart(orbR, 'ring', 'metal', 0, 0, 0, 0.6, timeSec * 2, 0, 0.20, 1, 0.20, [1.0, 0.62, 0.25], { emissive: [1.2, 0.65, 0.2] });
       }
     } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
       const root = mat4TRS(0.56 + bobX, -0.44 - bobY, -1.00 + swPush * 0.6, -0.22 + swRotX * 0.5, -0.15, 0.14, 1, 1, 1);
-      const rodCol = wt === 'scepter' ? [0.92, 0.74, 0.25] : wt === 'stick_book' ? [0.72, 0.22, 0.52] : [0.46, 0.66, 0.98];
-      const orbCol = wt === 'scepter' ? [1.0, 0.78, 0.20] : wt === 'stick_book' ? [1.0, 0.30, 0.68] : [0.35, 0.78, 1.0];
-      drawPart(root, 'cyl', 'metal', 0, 0.22, 0, 0, 0, 0, 0.052, 1.02, 0.052, rodCol, bladeEmissive.map(c => c * 0.5));
-      drawPart(root, 'box', 'metal', 0, 0.72, 0, 0, 0, 0, 0.22, 0.05, 0.06, [0.96, 0.80, 0.30], [0.28, 0.20, 0.06]);
-      drawPart(root, 'oct', 'metal', 0, 0.88, 0, timeSec * 1.4, timeSec * 2.4, 0, 0.17, 0.23, 0.17, orbCol, orbCol.map(c => c * (0.68 + pulse * 0.32)), 0.96, 1.0);
+      const rodCol = wt === 'scepter' ? [0.95, 0.76, 0.26] : wt === 'stick_book' ? [0.76, 0.22, 0.54] : [0.46, 0.68, 1.0];
+      const orbCol = wt === 'scepter' ? [1.0, 0.78, 0.22] : wt === 'stick_book' ? [1.0, 0.30, 0.72] : [0.35, 0.82, 1.0];
+      drawPart(root, 'cyl',  'metal', 0, 0.22, 0, 0, 0, 0, 0.05, 1.02, 0.05, rodCol, { enchant: enchantVal * 0.6 });
+      drawPart(root, 'horn', 'metal', -0.06, 0.68, 0, 0, 0,  0.55,  0.16, 0.22, 0.16, [0.96, 0.80, 0.30]);
+      drawPart(root, 'horn', 'metal',  0.06, 0.68, 0, 0, 0, -0.55, -0.16, 0.22, 0.16, [0.96, 0.80, 0.30]);
+      drawPart(root, 'oct',  'metal', 0, 0.88, 0, timeSec * 1.4, timeSec * 2.4, 0, 0.17, 0.24, 0.17, orbCol, { emissive: orbCol.map(c => c * (1.2 + pulse * 0.45)) });
+      drawPart(root, 'ring', 'metal', 0, 0.88, 0, 0.5, -timeSec * 2.8, 0, 0.22, 1, 0.22, orbCol, { emissive: orbCol.map(c => c * 1.1) });
+
       if (wt === 'stick_book') {
         const bk = mat4TRS(-0.58 - bobX, -0.36 - bobY + Math.sin(timeSec * 3) * 0.02, -0.92, 0.4, 0.45, -0.15, 1, 1, 1);
-        drawPart(bk, 'box', 'wood', 0, 0, 0, 0, 0, 0, 0.30, 0.06, 0.38, [0.58, 0.14, 0.34], [0.22, 0.04, 0.15]);
-        drawPart(bk, 'oct', 'metal', 0, 0.12, 0, 0, timeSec * 2.5, 0, 0.10, 0.14, 0.10, [1, 0.35, 0.8], [0.85, 0.2, 0.65]);
+        drawPart(bk, 'box', 'wood', 0, 0, 0, 0, 0, 0, 0.30, 0.06, 0.38, [0.58, 0.14, 0.34], { emissive: [0.35, 0.08, 0.22], metallic: 0.2 });
+        drawPart(bk, 'oct', 'metal', 0, 0.14, 0, 0, timeSec * 2.5, 0, 0.11, 0.16, 0.11, [1, 0.35, 0.85], { emissive: [1.3, 0.32, 1.0] });
       } else {
-        this.drawMesh(this.meshes.oct, 'metal', mat4TRS(-0.56 - bobX, -0.36 - bobY + Math.sin(timeSec * 3.4) * 0.025, -0.92, timeSec, timeSec * 2.2, 0, 0.14, 0.14, 0.14), orbCol, orbCol.map(c => c * 0.78));
+        const lOrb = mat4TRS(-0.56 - bobX, -0.36 - bobY + Math.sin(timeSec * 3.4) * 0.025, -0.92, timeSec, timeSec * 2.2, 0, 1, 1, 1);
+        drawPart(lOrb, 'sphere', 'metal', 0, 0, 0, 0, 0, 0, 0.20, 0.20, 0.20, orbCol, { emissive: orbCol.map(c => c * 1.25) });
       }
     } else if (wt === 'bow') {
-      const root = mat4TRS(-0.44 - bobX, -0.22 - bobY, -0.94 + swingArc * 0.10, 0, 0.22, 0, 1, 1, 1);
-      drawPart(root, 'box', 'wood', 0,  0.22, 0, -0.28, 0, 0.18, 0.048, 0.50, 0.055, [0.55, 0.95, 0.65], bladeEmissive);
-      drawPart(root, 'box', 'wood', 0, -0.22, 0,  0.28, 0,-0.18, 0.048, 0.50, 0.055, [0.55, 0.95, 0.65], bladeEmissive);
-      drawPart(root, 'cyl', 'metal', 0.16, 0, -0.04 + swingArc * 0.22, Math.PI / 2, 0, 0, 0.022, 0.76, 0.022, [0.88, 1.0, 0.65], [0.45, 0.95, 0.45]);
+      const root = mat4TRS(-0.42 - bobX, -0.18 - bobY, -0.92 + swingArc * 0.10, 0, 0.20, 0, 1, 1, 1);
+      drawPart(root, 'bow', 'wood', 0, 0, 0, 0, 0, 0, 1.0, 1.0, 1.0, [0.55, 0.98, 0.68], { emissive: bladeEm, enchant: enchantVal });
+      drawPart(root, 'cyl', 'metal', 0.14, 0, -0.04 + swingArc * 0.22, Math.PI / 2, 0, 0, 0.022, 0.78, 0.022, [0.88, 1.0, 0.65], { emissive: [0.7, 1.35, 0.65] });
     } else {
       const punchL = sw > 0.5 ? Math.sin((sw - 0.5) * 2 * Math.PI) : 0;
       const punchR = sw <= 0.5 && sw > 0 ? Math.sin(sw * 2 * Math.PI) : 0;
       for (const [side, p] of [[-1, punchL], [1, punchR]]) {
         const root = mat4TRS(side * (0.48 - p * 0.14) + bobX * side, -0.40 - bobY + p * 0.10, -0.88 - p * 0.40, 0.12, -side * 0.24, 0, 1, 1, 1);
-        drawPart(root, 'box', 'metal', 0, 0, 0, 0, 0, 0, 0.20, 0.18, 0.28, [0.82, 0.35, 0.16], bladeEmissive);
-        drawPart(root, 'cone', 'metal', -0.05, 0.02, -0.24, -Math.PI / 2, 0, 0, 0.065, 0.32, 0.065, [1.0, 0.76, 0.28], [0.75, 0.42, 0.10]);
-        drawPart(root, 'cone', 'metal',  0.05, 0.02, -0.24, -Math.PI / 2, 0, 0, 0.065, 0.32, 0.065, [1.0, 0.76, 0.28], [0.75, 0.42, 0.10]);
+        drawPart(root, 'capsule', 'metal', 0, 0, 0, Math.PI / 2, 0, 0, 0.34, 0.32, 0.34, [0.85, 0.36, 0.16], { emissive: bladeEm, enchant: enchantVal });
+        drawPart(root, 'horn', 'metal', -0.06, 0.02, -0.22, -Math.PI / 2, 0, 0, 0.16, 0.34, 0.16, [1.0, 0.78, 0.28], { emissive: [1.2, 0.65, 0.15] });
+        drawPart(root, 'horn', 'metal',  0.06, 0.02, -0.22, -Math.PI / 2, 0, 0, -0.16, 0.34, 0.16, [1.0, 0.78, 0.28], { emissive: [1.2, 0.65, 0.15] });
       }
     }
+  }
+
+  drawSceneGeometry(state, zone, timeSec, shadowPass = false) {
+    this._shadowPass = shadowPass;
+    const p = state.player;
+
+    // Terrain (receives shadows, never needs to cast shadow onto itself)
+    if (!shadowPass) {
+      const isLava = zone.groundTex === 'lava';
+      this.drawMesh(this.terrainMesh, zone.groundTex, mat4Identity(), [1, 1, 1], {
+        metallic: zone.groundTex === 'ice' ? 0.2 : 0.05,
+        roughness: zone.groundTex === 'ice' ? 0.22 : 0.84,
+        bump: 0.85,
+        anim: isLava ? 2 : 0,
+        uvScale: [1, 1]
+      });
+    }
+
+    // Zone Architecture Props
+    for (const pr of this.zoneProps) {
+      if (shadowPass && !pr.castShadow) continue;
+      const m = mat4TRS(
+        pr.x, pr.y + (pr.bob ? Math.sin(timeSec * 2.5 + pr.x) * pr.bob : 0), pr.z,
+        pr.rx, pr.ry + (pr.spin ? timeSec * pr.spin : 0), pr.rz,
+        pr.sx, pr.sy, pr.sz
+      );
+      this.drawMesh(this.meshes[pr.mesh], pr.tex, m, pr.color, pr);
+    }
+
+    // NPCs
+    for (const npc of (zone.npcs || [])) {
+      const ny = terrainHeight(state.zoneId, npc.x, npc.z);
+      const yawToPlayer = Math.atan2(p.x - npc.x, p.z - npc.z);
+      this.drawHumanoid(npc.x, ny, npc.z, yawToPlayer, 1.08, [0.28, 0.32, 0.42], hexToRgb(npc.color), 0, 0, {
+        isNpc: true,
+        wings: npc.role === 'dungeon',
+        wingColor: [1.0, 0.88, 0.38]
+      });
+    }
+
+    // Remote Multiplayer Players (3D Heroes with MU Season 6 Wings!)
+    for (const rp of (state.remotePlayers?.values() || [])) {
+      const rCls = CLASS_DATA[rp.classId] || CLASS_DATA.dk;
+      const bodyCol = rp.factionId === 'legion' ? [0.38, 0.16, 0.22] : [0.18, 0.28, 0.44];
+      const accentCol = hexToRgb(rCls.color);
+      this.drawHumanoid(rp.x, rp.y, rp.z, rp.yaw, 1.08, bodyCol, accentCol, rp.walkPhase || 0, rp.attackAnim || 0, {
+        isNpc: rp.factionId === state.factionId,
+        wings: (rp.wingsTier || 0) > 0,
+        wingColor: rp.wingColor ? hexToRgb(rp.wingColor) : accentCol
+      });
+      if (!shadowPass && state.targetId === 'player:' + rp.id) {
+        const pulse = 0.88 + 0.14 * Math.sin(timeSec * 6);
+        this.drawMesh(this.meshes.ring, 'metal', mat4TRS(rp.x, rp.y + 0.14, rp.z, 0, timeSec * 1.6, 0, 1.55 * pulse, 1, 1.55 * pulse), [1.0, 0.22, 0.18], { emissive: [1.3, 0.25, 0.2], alpha: 0.92, castShadow: false });
+      }
+    }
+
+    // Monsters & Raid Bosses
+    for (const m of state.mobs) {
+      if (m.dead) continue;
+      const my = terrainHeight(state.zoneId, m.x, m.z);
+      this.drawHumanoid(m.x, my, m.z, m.yaw, m.scale, m.bodyRgb, m.accentRgb, m.walkPhase, m.swingAnim, {
+        shape: m.shape, wings: m.wings, hitFlash: m.hitFlash
+      });
+      if (!shadowPass && state.targetId === m.uid) {
+        const ringR = 1.45 * m.scale;
+        const pulse = 0.88 + 0.14 * Math.sin(timeSec * 6);
+        this.drawMesh(this.meshes.ring, 'metal', mat4TRS(m.x, my + 0.14, m.z, 0, timeSec * 1.5, 0, ringR * pulse, 1, ringR * pulse), [1.0, 0.24, 0.18], { emissive: [1.35, 0.25, 0.18], alpha: 0.94, castShadow: false });
+      }
+    }
+
+    if (shadowPass) return;
+
+    // Portals (Swirling Radiant Bloom Columns!)
+    for (const pt of (zone.portals || [])) {
+      const py = terrainHeight(state.zoneId, pt.x, pt.z);
+      const rgb = hexToRgb(pt.color);
+      this.drawMesh(this.meshes.ring, 'metal', mat4TRS(pt.x, py + 0.18, pt.z, 0, timeSec * 1.5, 0, 2.7, 1, 2.7), rgb, { emissive: rgb.map(c => c * 1.45), alpha: 0.95 });
+      this.drawMesh(this.meshes.cyl, 'rune', mat4TRS(pt.x, py + 2.5, pt.z, 0, -timeSec * 2.1, 0, 2.25, 4.8, 2.25), rgb, { emissive: rgb.map(c => c * 0.95), alpha: 0.42, anim: 3 });
+    }
+
+    // PvP Capture Point Flag Pillars
+    for (const cp of (state.capturePoints || [])) {
+      const cy = terrainHeight(state.zoneId, cp.x, cp.z);
+      const col = cp.owner === 'ally' ? [0.28, 0.72, 1.0] : cp.owner === 'enemy' ? [1.0, 0.26, 0.26] : [1.0, 0.84, 0.30];
+      this.drawMesh(this.meshes.ring, 'metal', mat4TRS(cp.x, cy + 0.15, cp.z, 0, timeSec, 0, 6.2, 1, 6.2), col, { emissive: col.map(c => c * 1.25), alpha: 0.9 });
+      this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(cp.x, cy + 4.0, cp.z, 0, 0, 0, 0.34, 8.0, 0.34), [0.85, 0.82, 0.74], { metallic: 0.85, roughness: 0.28 });
+      this.drawMesh(this.meshes.box, 'metal', mat4TRS(cp.x + 1.25, cy + 6.4, cp.z, 0, Math.sin(timeSec * 3) * 0.25, 0, 2.5, 1.65, 0.10), col, { emissive: col.map(c => c * 0.95) });
+    }
+
+    // Ground Boss AoE Telegraphs (High-Visibility Blooming Warning Zones!)
+    for (const tg of state.telegraphs) {
+      const ty = terrainHeight(state.zoneId, tg.x, tg.z) + 0.16;
+      const pct = Math.min(1, tg.elapsed / tg.duration);
+      this.drawMesh(this.meshes.ring, 'metal', mat4TRS(tg.x, ty, tg.z, 0, timeSec * 2.4, 0, tg.radius, 1, tg.radius), tg.rgb, { emissive: tg.rgb.map(c => c * 1.6), alpha: 0.98 });
+      this.drawMesh(this.meshes.disc, 'metal', mat4TRS(tg.x, ty - 0.02, tg.z, 0, 0, 0, tg.radius * pct, 1, tg.radius * pct), tg.rgb, { emissive: tg.rgb.map(c => c * 1.15), alpha: 0.38 });
+    }
+
+    // 3D Dropped Loot Beams (MU Online Blooming Light Pillars!)
+    for (const drop of state.drops) {
+      const dy = terrainHeight(state.zoneId, drop.x, drop.z);
+      const col = hexToRgb(drop.color);
+      this.drawMesh(this.meshes.oct, 'metal', mat4TRS(drop.x, dy + 0.68 + Math.sin(timeSec * 4 + drop.x) * 0.18, drop.z, 0, timeSec * 2.8, 0, 0.44, 0.68, 0.44), col, { emissive: col.map(c => c * 1.65), alpha: 0.96 });
+      this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(drop.x, dy + 2.9, drop.z, 0, timeSec, 0, 0.24, 5.8, 0.24), col, { emissive: col.map(c => c * 1.3), alpha: 0.34 });
+    }
+
+    // 3D Spell VFX
+    for (const v of state.vfx) {
+      const prog = 1 - v.life / v.maxLife;
+      const alpha = Math.max(0, 1 - prog);
+      const em = v.rgb.map(c => c * 1.75);
+      if (v.kind === 'ring') {
+        const r = 0.8 + prog * (v.radius || 7.5);
+        this.drawMesh(this.meshes.ring, 'metal', mat4TRS(v.x, v.y + 0.45 + prog * 1.2, v.z, 0, timeSec * 6, 0, r, 1, r), v.rgb, { emissive: em, alpha: alpha * 0.92 });
+      } else if (v.kind === 'pillar') {
+        this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(v.x, v.y + 3.5, v.z, 0, timeSec * 5, 0, (v.radius || 1.6) * (1 - prog * 0.4), 7.6, (v.radius || 1.6) * (1 - prog * 0.4)), v.rgb, { emissive: em, alpha: alpha * 0.72 });
+      } else {
+        this.drawMesh(this.meshes.sphere, 'metal', mat4TRS(v.x, v.y, v.z, timeSec * 8, timeSec * 6, 0, v.scale || 0.75, v.scale || 0.75, v.scale || 0.75), v.rgb, { emissive: em, alpha: alpha * 0.95 });
+      }
+    }
+
+    // Weather Particles
+    const wCol = zone.weather === 'snow' ? [0.92, 0.96, 1.0]
+               : zone.weather === 'pollen' ? [0.45, 1.0, 0.68]
+               : zone.weather === 'arcane' ? [0.78, 0.48, 1.0]
+               : [1.0, 0.72, 0.28];
+    const wEm = wCol.map(c => c * 1.35);
+    for (const wp of this.weatherParticles) {
+      const fall = zone.weather === 'snow' ? -wp.spd * 2.2 : 0.65 * wp.spd;
+      const py = ((wp.y + timeSec * fall) % 18 + 18) % 18 + 0.6;
+      const px = p.x + ((wp.x - p.x + 45) % 90 + 90) % 90 - 45 + Math.sin(timeSec + wp.phase) * 0.6;
+      const pz = p.z + ((wp.z - p.z + 45) % 90 + 90) % 90 - 45;
+      this.drawMesh(this.meshes.oct, 'metal', mat4TRS(px, py, pz, 0, timeSec, 0, 0.13, 0.13, 0.13), wCol, { emissive: wEm, alpha: 0.72 });
+    }
+  }
+
+  drawFullscreenQuad(posLoc) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   render(state, timeSec) {
     const gl = this.gl;
     const zone = ZONES[state.zoneId];
     this.loadZone(state.zoneId);
+    if (!this.sceneFbo) this.resize(this.width, this.height);
 
     const p = state.player;
+    const isUltra = this.quality === 'ultra';
+
+    // ==================== PASS 1: REAL-TIME DIRECTIONAL SHADOW MAP ====================
+    if (isUltra) {
+      const sunLen = Math.hypot(...zone.sunDir) || 1;
+      const sdx = zone.sunDir[0] / sunLen, sdy = zone.sunDir[1] / sunLen, sdz = zone.sunDir[2] / sunLen;
+      const cx = Math.round(p.x / 2) * 2, cz = Math.round(p.z / 2) * 2; // Texel snapping prevents shadow shimmer!
+      const lightEye = [cx + sdx * 48, 4 + sdy * 48, cz + sdz * 48];
+      const lightView = mat4LookAt(lightEye, [cx, 0, cz], [0, 1, 0]);
+      const lightProj = mat4Ortho(-42, 42, -42, 42, 4, 130);
+      this.lightVP = mat4Multiply(lightProj, lightView);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo.fb);
+      gl.viewport(0, 0, this.shadowFbo.width, this.shadowFbo.height);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.disable(gl.BLEND);
+      gl.useProgram(this.shadowProg);
+      gl.uniformMatrix4fv(this.shLoc.uLightVP, false, this.lightVP);
+      this.drawSceneGeometry(state, zone, timeSec, true);
+      gl.enable(gl.BLEND);
+    }
+
+    // ==================== PASS 2: MAIN HDR PBR 3D SCENE ====================
     const aspect = this.width / this.height;
-    const proj = mat4Perspective(72 * Math.PI / 180, aspect, 0.15, 210);
+    const proj = mat4Perspective(72 * Math.PI / 180, aspect, 0.15, 220);
 
     const shake = (p.camShake || 0) * 0.22;
     const sx = shake > 0 ? (Math.random() - 0.5) * shake : 0;
@@ -3195,14 +4170,9 @@ class GameRenderer {
 
     if (p.thirdPerson) {
       const dist = 7.4;
-      camPos = [
-        p.x - lookDirX * dist + sx,
-        p.y + 3.4 - lookDirY * dist * 0.65 + sy,
-        p.z - lookDirZ * dist
-      ];
+      camPos = [p.x - lookDirX * dist + sx, p.y + 3.4 - lookDirY * dist * 0.65 + sy, p.z - lookDirZ * dist];
       camTarget = [p.x, p.y + 2.0, p.z];
     } else {
-      // TRUE FIRST-PERSON CAMERA (default!)
       camPos = [p.x + sx, p.y + 2.15 + bob + sy, p.z];
       camTarget = [camPos[0] + lookDirX * 10, camPos[1] + lookDirY * 10, camPos[2] + lookDirZ * 10];
     }
@@ -3210,195 +4180,137 @@ class GameRenderer {
     const view = mat4LookAt(camPos, camTarget);
     this.viewProj = mat4Multiply(proj, view);
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo.fb);
+    gl.viewport(0, 0, this.sceneFbo.width, this.sceneFbo.height);
     gl.clearColor(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 1. Sky Dome Pass
+    // 2A. Atmospheric Sky Dome (Clouds + Stars + Sun Corona)
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(this.skyProg);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.skyQuad);
-    gl.enableVertexAttribArray(this.skyLoc.aPos);
-    gl.vertexAttribPointer(this.skyLoc.aPos, 2, gl.FLOAT, false, 0, 0);
     gl.uniform3fv(this.skyLoc.uSkyTop, zone.skyTop);
     gl.uniform3fv(this.skyLoc.uSkyHorizon, zone.skyHorizon);
     gl.uniform3fv(this.skyLoc.uSunColor, zone.sunColor);
+    gl.uniform1f(this.skyLoc.uYaw, p.yaw);
+    gl.uniform1f(this.skyLoc.uPitch, p.pitch);
+    gl.uniform1f(this.skyLoc.uTime, timeSec);
 
-    const sunWorld = [camPos[0] + zone.sunDir[0] * 100, camPos[1] + zone.sunDir[1] * 100, camPos[2] + zone.sunDir[2] * 100];
-    const sClipX = this.viewProj[0]*sunWorld[0] + this.viewProj[4]*sunWorld[1] + this.viewProj[8]*sunWorld[2] + this.viewProj[12];
-    const sClipY = this.viewProj[1]*sunWorld[0] + this.viewProj[5]*sunWorld[1] + this.viewProj[9]*sunWorld[2] + this.viewProj[13];
-    const sClipW = this.viewProj[3]*sunWorld[0] + this.viewProj[7]*sunWorld[1] + this.viewProj[11]*sunWorld[2] + this.viewProj[15];
-    if (sClipW > 0.1) {
-      gl.uniform2f(this.skyLoc.uSunScreen, (sClipX / sClipW) * 0.5 + 0.5, (sClipY / sClipW) * 0.5 + 0.5);
+    const sunW = [camPos[0] + zone.sunDir[0] * 100, camPos[1] + zone.sunDir[1] * 100, camPos[2] + zone.sunDir[2] * 100];
+    const scX = this.viewProj[0]*sunW[0] + this.viewProj[4]*sunW[1] + this.viewProj[8]*sunW[2] + this.viewProj[12];
+    const scY = this.viewProj[1]*sunW[0] + this.viewProj[5]*sunW[1] + this.viewProj[9]*sunW[2] + this.viewProj[13];
+    const scW = this.viewProj[3]*sunW[0] + this.viewProj[7]*sunW[1] + this.viewProj[11]*sunW[2] + this.viewProj[15];
+    if (scW > 0.1) {
+      gl.uniform2f(this.skyLoc.uSunScreen, (scX / scW) * 0.5 + 0.5, (scY / scW) * 0.5 + 0.5);
       gl.uniform1f(this.skyLoc.uSunVis, 1.0);
     } else {
       gl.uniform2f(this.skyLoc.uSunScreen, -2, -2);
       gl.uniform1f(this.skyLoc.uSunVis, 0.0);
     }
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.drawFullscreenQuad(this.skyLoc.aPos);
     gl.enable(gl.DEPTH_TEST);
 
-    // 2. World Pass Setup
-    gl.useProgram(this.worldProg);
+    // 2B. PBR World Pass
+    gl.useProgram(this.pbrProg);
     gl.uniformMatrix4fv(this.loc.uViewProj, false, this.viewProj);
+    gl.uniformMatrix4fv(this.loc.uLightVP, false, this.lightVP);
     gl.uniform3fv(this.loc.uCamPos, camPos);
     gl.uniform3fv(this.loc.uSunDir, zone.sunDir);
     gl.uniform3fv(this.loc.uSunColor, zone.sunColor);
+    gl.uniform3fv(this.loc.uSkyTop, zone.skyTop);
+    gl.uniform3fv(this.loc.uSkyHorizon, zone.skyHorizon);
     gl.uniform3fv(this.loc.uAmbient, zone.ambient);
     gl.uniform3fv(this.loc.uFogColor, zone.fogColor);
     gl.uniform1f(this.loc.uFogDensity, zone.fogDensity);
+    gl.uniform1f(this.loc.uTime, timeSec);
+    gl.uniform1f(this.loc.uShadowEnabled, isUltra ? 1.0 : 0.0);
     gl.uniform1i(this.loc.uTex, 0);
+    gl.uniform1i(this.loc.uNormTex, 1);
+    gl.uniform1i(this.loc.uShadowMap, 2);
 
-    // Gather up to 6 dynamic point lights (nearest torches + active spells)
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowFbo.tex);
+
+    // Up to 8 Real-Time Dynamic Point Lights
     const lights = [];
     for (const t of this.zoneTorches) {
-      const flick = 0.88 + 0.16 * Math.sin(timeSec * 8 + t.x * 1.7);
+      const flick = 0.88 + 0.16 * Math.sin(timeSec * 8.5 + t.x * 1.7);
       lights.push({ d: Math.hypot(t.x - p.x, t.z - p.z), x: t.x, y: t.y, z: t.z, col: t.color.map(c => c * flick), rad: t.rad });
     }
-    for (const v of state.vfx) {
-      lights.push({ d: 0, x: v.x, y: v.y + 1.5, z: v.z, col: v.rgb, rad: 18 });
-    }
+    for (const v of state.vfx) lights.push({ d: 0, x: v.x, y: v.y + 1.5, z: v.z, col: v.rgb.map(c => c * 1.3), rad: 20 });
     lights.sort((a, b) => a.d - b.d);
-    const activeLights = lights.slice(0, 6);
-    const lPos = new Float32Array(18), lCol = new Float32Array(18), lRad = new Float32Array(6);
-    activeLights.forEach((l, i) => {
+    const activeL = lights.slice(0, 8);
+    const lPos = new Float32Array(24), lCol = new Float32Array(24), lRad = new Float32Array(8);
+    activeL.forEach((l, i) => {
       lPos[i*3] = l.x; lPos[i*3+1] = l.y; lPos[i*3+2] = l.z;
       lCol[i*3] = l.col[0]; lCol[i*3+1] = l.col[1]; lCol[i*3+2] = l.col[2];
       lRad[i] = l.rad;
     });
-    gl.uniform1i(this.loc.uNumLights, activeLights.length);
+    gl.uniform1i(this.loc.uNumLights, activeL.length);
     gl.uniform3fv(this.loc.uLightPos, lPos);
     gl.uniform3fv(this.loc.uLightCol, lCol);
     gl.uniform1fv(this.loc.uLightRad, lRad);
 
-    // Draw Terrain
-    const terrainEmissive = zone.groundTex === 'lava' ? [0.45, 0.12, 0.03] : [0, 0, 0];
-    this.drawMesh(this.terrainMesh, zone.groundTex, mat4Identity(), [1, 1, 1], terrainEmissive, 1.0, 0.15, [1, 1]);
+    this.drawSceneGeometry(state, zone, timeSec, false);
 
-    // Draw Zone Architecture Props
-    for (const pr of this.zoneProps) {
-      const m = mat4TRS(
-        pr.x, pr.y + (pr.bob ? Math.sin(timeSec * 2.5 + pr.x) * pr.bob : 0), pr.z,
-        pr.rx, pr.ry + (pr.spin ? timeSec * pr.spin : 0), pr.rz,
-        pr.sx, pr.sy, pr.sz
-      );
-      this.drawMesh(this.meshes[pr.mesh], pr.tex, m, pr.color, pr.emissive, pr.alpha, pr.spec, pr.uvScale);
-    }
-
-    // Draw Portals (spinning glowing warp rings!)
-    for (const pt of (zone.portals || [])) {
-      const py = terrainHeight(state.zoneId, pt.x, pt.z);
-      const rgb = hexToRgb(pt.color);
-      this.drawMesh(this.meshes.ring, 'metal', mat4TRS(pt.x, py + 0.18, pt.z, 0, timeSec * 1.4, 0, 2.6, 1, 2.6), rgb, rgb.map(c => c * 0.8), 0.9);
-      this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(pt.x, py + 2.4, pt.z, 0, -timeSec * 2, 0, 2.2, 4.6, 2.2), rgb, rgb.map(c => c * 0.55), 0.34);
-    }
-
-    // Draw PvP Capture Point Flag Pillars (Valle de Loren)
-    for (const cp of (state.capturePoints || [])) {
-      const cy = terrainHeight(state.zoneId, cp.x, cp.z);
-      const col = cp.owner === 'ally' ? [0.28, 0.68, 1.0] : cp.owner === 'enemy' ? [1.0, 0.28, 0.28] : [0.95, 0.82, 0.35];
-      this.drawMesh(this.meshes.ring, 'metal', mat4TRS(cp.x, cy + 0.15, cp.z, 0, timeSec, 0, 6.2, 1, 6.2), col, col.map(c => c * 0.7), 0.85);
-      this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(cp.x, cy + 4.0, cp.z, 0, 0, 0, 0.35, 8.0, 0.35), [0.85, 0.80, 0.72]);
-      this.drawMesh(this.meshes.box, 'metal', mat4TRS(cp.x + 1.2, cy + 6.4, cp.z, 0, Math.sin(timeSec * 3) * 0.25, 0, 2.4, 1.6, 0.12), col, col.map(c => c * 0.55));
-    }
-
-    // Draw NPCs
-    for (const npc of (zone.npcs || [])) {
-      const ny = terrainHeight(state.zoneId, npc.x, npc.z);
-      const yawToPlayer = Math.atan2(p.x - npc.x, p.z - npc.z);
-      const col = hexToRgb(npc.color);
-      this.drawHumanoid(npc.x, ny, npc.z, yawToPlayer, 1.08, [0.30, 0.34, 0.42], col, 0, 0, {
-        isNpc: true,
-        wings: npc.role === 'dungeon',
-        wingColor: [1.0, 0.90, 0.45]
-      });
-    }
-
-    // Draw Remote Multiplayer Players (Real-Time 3D Heroes with MU Season 6 Wings!)
-    for (const rp of (state.remotePlayers?.values() || [])) {
-      const rCls = CLASS_DATA[rp.classId] || CLASS_DATA.dk;
-      const bodyCol = rp.factionId === 'legion' ? [0.36, 0.18, 0.22] : [0.18, 0.28, 0.42];
-      const accentCol = hexToRgb(rCls.color);
-      this.drawHumanoid(rp.x, rp.y, rp.z, rp.yaw, 1.08, bodyCol, accentCol, rp.walkPhase || 0, rp.attackAnim || 0, {
-        isNpc: rp.factionId === state.factionId,
-        wings: (rp.wingsTier || 0) > 0,
-        wingColor: rp.wingColor ? hexToRgb(rp.wingColor) : accentCol
-      });
-      if (state.targetId === 'player:' + rp.id) {
-        const pulse = 0.88 + 0.14 * Math.sin(timeSec * 6);
-        this.drawMesh(this.meshes.ring, 'metal', mat4TRS(rp.x, rp.y + 0.14, rp.z, 0, timeSec * 1.6, 0, 1.55 * pulse, 1, 1.55 * pulse), [1.0, 0.24, 0.20], [1.0, 0.20, 0.15], 0.92);
-      }
-    }
-
-    // Draw Monsters & Bosses
-    for (const m of state.mobs) {
-      if (m.dead) continue;
-      const my = terrainHeight(state.zoneId, m.x, m.z);
-      this.drawHumanoid(m.x, my, m.z, m.yaw, m.scale, m.bodyRgb, m.accentRgb, m.walkPhase, m.swingAnim, {
-        shape: m.shape,
-        wings: m.wings,
-        hitFlash: m.hitFlash
-      });
-      // WoW Target Selection Circle under targeted mob!
-      if (state.targetId === m.uid) {
-        const ringR = 1.45 * m.scale;
-        const pulse = 0.88 + 0.14 * Math.sin(timeSec * 6);
-        this.drawMesh(this.meshes.ring, 'metal', mat4TRS(m.x, my + 0.14, m.z, 0, timeSec * 1.5, 0, ringR * pulse, 1, ringR * pulse), [1.0, 0.24, 0.20], [1.0, 0.20, 0.15], 0.92);
-      }
-    }
-
-    // Draw Ground Boss AoE Telegraphs (dodge in First-Person!)
-    for (const tg of state.telegraphs) {
-      const ty = terrainHeight(state.zoneId, tg.x, tg.z) + 0.16;
-      const pct = Math.min(1, tg.elapsed / tg.duration);
-      this.drawMesh(this.meshes.ring, 'metal', mat4TRS(tg.x, ty, tg.z, 0, timeSec * 2, 0, tg.radius, 1, tg.radius), tg.rgb, tg.rgb, 0.95);
-      this.drawMesh(this.meshes.disc, 'metal', mat4TRS(tg.x, ty - 0.02, tg.z, 0, 0, 0, tg.radius * pct, 1, tg.radius * pct), tg.rgb, tg.rgb.map(c => c * 0.85), 0.36);
-    }
-
-    // Draw 3D Dropped Loot Beams (MU Online glowing item pillars!)
-    for (const drop of state.drops) {
-      const dy = terrainHeight(state.zoneId, drop.x, drop.z);
-      const col = hexToRgb(drop.color);
-      this.drawMesh(this.meshes.oct, 'metal', mat4TRS(drop.x, dy + 0.65 + Math.sin(timeSec * 4 + drop.x) * 0.18, drop.z, 0, timeSec * 2.8, 0, 0.45, 0.65, 0.45), col, col, 0.95);
-      this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(drop.x, dy + 2.8, drop.z, 0, timeSec, 0, 0.28, 5.6, 0.28), col, col, 0.34);
-    }
-
-    // Draw 3D Spell VFX
-    for (const v of state.vfx) {
-      const prog = 1 - v.life / v.maxLife;
-      const alpha = Math.max(0, 1 - prog);
-      if (v.kind === 'ring') {
-        const r = 0.8 + prog * (v.radius || 7.5);
-        this.drawMesh(this.meshes.ring, 'metal', mat4TRS(v.x, v.y + 0.45 + prog * 1.2, v.z, 0, timeSec * 6, 0, r, 1, r), v.rgb, v.rgb, alpha * 0.9);
-      } else if (v.kind === 'pillar') {
-        this.drawMesh(this.meshes.cyl, 'metal', mat4TRS(v.x, v.y + 3.5, v.z, 0, timeSec * 5, 0, (v.radius || 1.6) * (1 - prog * 0.4), 7.5, (v.radius || 1.6) * (1 - prog * 0.4)), v.rgb, v.rgb, alpha * 0.72);
-      } else {
-        this.drawMesh(this.meshes.oct, 'metal', mat4TRS(v.x, v.y, v.z, timeSec * 8, timeSec * 6, 0, v.scale || 0.75, v.scale || 0.75, v.scale || 0.75), v.rgb, v.rgb, alpha * 0.95);
-      }
-    }
-
-    // Draw Weather Particles (snow, Lorencia embers, Noria pollen, Kalima arcane motes)
-    const wCol = zone.weather === 'snow' ? [0.92, 0.96, 1.0]
-               : zone.weather === 'pollen' ? [0.45, 1.0, 0.68]
-               : zone.weather === 'arcane' ? [0.76, 0.48, 1.0]
-               : [1.0, 0.68, 0.28];
-    for (const wp of this.weatherParticles) {
-      const fall = zone.weather === 'snow' ? -wp.spd * 2.2 : 0.65 * wp.spd;
-      const py = ((wp.y + timeSec * fall) % 18 + 18) % 18 + 0.6;
-      const px = p.x + ((wp.x - p.x + 45) % 90 + 90) % 90 - 45 + Math.sin(timeSec + wp.phase) * 0.6;
-      const pz = p.z + ((wp.z - p.z + 45) % 90 + 90) % 90 - 45;
-      this.drawMesh(this.meshes.oct, 'metal', mat4TRS(px, py, pz, 0, timeSec, 0, 0.14, 0.14, 0.14), wCol, wCol, 0.68);
-    }
-
-    // 3. Draw Player (Third-Person with MU Wings OR First-Person 3D Weapon Viewmodel!)
+    // Player (3rd-Person Winged Hero OR 1st-Person Sculpted Weapon Viewmodel)
     if (p.thirdPerson) {
       const wings = state.equipment.wings;
-      this.drawHumanoid(p.x, p.y, p.z, p.yaw, 1.05, [0.24, 0.28, 0.36], hexToRgb(state.classData.color), p.walkPhase, p.attackAnim, {
+      this.drawHumanoid(p.x, p.y, p.z, p.yaw, 1.06, [0.22, 0.28, 0.38], hexToRgb(state.classData.color), p.walkPhase, p.attackAnim, {
         wings: !!wings,
-        wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.8, 0.3]
+        wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.82, 0.3]
       });
     } else {
       this.drawFirstPersonViewmodel(state, timeSec);
     }
+
+    // ==================== PASS 3: MULTI-PASS HDR BLOOM + ACES FILMIC COMPOSITE ====================
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+
+    if (isUltra) {
+      // Extract bright emissive regions -> bloomA
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomA.fb);
+      gl.viewport(0, 0, this.bloomA.width, this.bloomA.height);
+      gl.useProgram(this.bloomExtProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.sceneFbo.tex);
+      gl.uniform1i(this.postLoc.extScene, 0);
+      this.drawFullscreenQuad(this.postLoc.extPos);
+
+      // Separable Gaussian Blur Horizontal (bloomA -> bloomB) + Vertical (bloomB -> bloomA)
+      gl.useProgram(this.blurProg);
+      gl.uniform1i(this.postLoc.blurTex, 0);
+      for (let pass = 0; pass < 2; pass++) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomB.fb);
+        gl.bindTexture(gl.TEXTURE_2D, this.bloomA.tex);
+        gl.uniform2f(this.postLoc.blurDir, (1.5 + pass) / this.bloomA.width, 0.0);
+        this.drawFullscreenQuad(this.postLoc.blurPos);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomA.fb);
+        gl.bindTexture(gl.TEXTURE_2D, this.bloomB.tex);
+        gl.uniform2f(this.postLoc.blurDir, 0.0, (1.5 + pass) / this.bloomA.height);
+        this.drawFullscreenQuad(this.postLoc.blurPos);
+      }
+    }
+
+    // Final ACES Filmic Tone Mapping + Bloom + Low-HP Vignette -> Screen
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.renderW, this.renderH);
+    gl.useProgram(this.compositeProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.sceneFbo.tex);
+    gl.uniform1i(this.postLoc.compScene, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.bloomA.tex);
+    gl.uniform1i(this.postLoc.compBloom, 1);
+    gl.uniform1f(this.postLoc.compStrength, isUltra ? 0.58 : 0.0);
+    const hpRatio = p.maxHp > 0 ? p.hp / p.maxHp : 1;
+    const danger = state.started && hpRatio < 0.35 ? (1 - hpRatio / 0.35) * (0.65 + 0.35 * Math.sin(timeSec * 6.5)) : 0;
+    gl.uniform1f(this.postLoc.compDanger, danger);
+    this.drawFullscreenQuad(this.postLoc.compPos);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
   }
 }
 
@@ -4965,9 +5877,9 @@ class NetClient {
   getWsUrl() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Works both on root domain (mu.domain.com/ws) and subpath (domain.com/mu/ws)
-    const base = location.pathname.endsWith('/')
+    const base = (location.pathname.endsWith('/')
       ? location.pathname
-      : location.pathname.replace(/\/[^/]*$/, '/');
+      : location.pathname.replace(/\/[^/]*$/, '/')).replace(/\/dist\/$/, '/');
     return `${proto}//${location.host}${base}ws`;
   }
 
@@ -5483,6 +6395,11 @@ class HudManager {
     });
     document.getElementById('btnCamMode')?.addEventListener('click', () => {
       this.state.player.thirdPerson = !this.state.player.thirdPerson;
+      sound.playClick();
+    });
+    document.getElementById('btnGfxQuality')?.addEventListener('click', e => {
+      const q = this.renderer.toggleQuality();
+      e.currentTarget.textContent = q === 'ultra' ? 'Gráficos: ULTRA' : 'Gráficos: MEDIO';
       sound.playClick();
     });
   }

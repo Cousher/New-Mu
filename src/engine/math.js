@@ -18,6 +18,18 @@ export function mat4Perspective(fovRad, aspect, near, far) {
   return out;
 }
 
+export function mat4Ortho(l, r, b, t, n, f) {
+  const out = new Float32Array(16);
+  out[0] = 2 / (r - l);
+  out[5] = 2 / (t - b);
+  out[10] = -2 / (f - n);
+  out[12] = -(r + l) / (r - l);
+  out[13] = -(t + b) / (t - b);
+  out[14] = -(f + n) / (f - n);
+  out[15] = 1;
+  return out;
+}
+
 export function mat4Multiply(a, b, out = new Float32Array(16)) {
   const r = out === a || out === b ? new Float32Array(16) : out;
   for (let c = 0; c < 4; c++) {

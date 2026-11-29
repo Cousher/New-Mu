@@ -24,9 +24,9 @@ export class NetClient {
   getWsUrl() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Works both on root domain (mu.domain.com/ws) and subpath (domain.com/mu/ws)
-    const base = location.pathname.endsWith('/')
+    const base = (location.pathname.endsWith('/')
       ? location.pathname
-      : location.pathname.replace(/\/[^/]*$/, '/');
+      : location.pathname.replace(/\/[^/]*$/, '/')).replace(/\/dist\/$/, '/');
     return `${proto}//${location.host}${base}ws`;
   }
 
