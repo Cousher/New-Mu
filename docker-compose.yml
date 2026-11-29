@@ -1,0 +1,14 @@
+services:
+  mu-lorencia:
+    build: .
+    container_name: mu-cronicas-lorencia
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4173:4173"
+    environment:
+      - PORT=4173
+      - HOST=0.0.0.0
+    volumes:
+      - ./server/data:/app/server/data
+    mem_limit: 256m
+    cpus: 0.5

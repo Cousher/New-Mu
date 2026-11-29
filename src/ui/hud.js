@@ -1,0 +1,608 @@
+// Live WoW x MU Season 6 HUD, 3D Nameplates Overlay, Circular Minimap & Action Bars
+import { projectToScreen, terrainHeight } from '../engine/math.js';
+import { ZONES, QUESTS } from '../data/world.js';
+import { svgIcon } from './icons.js';
+import { sound } from '../engine/audio.js';
+
+export class HudManager {
+  constructor(state, renderer, callbacks) {
+    this.state = state;
+    this.renderer = renderer;
+    this.cb = callbacks; // { openPanel, interactNpc, enterZone }
+
+    this.overlay = document.getElementById('overlayCanvas');
+    this.octx = this.overlay.getContext('2d');
+    this.minimap = document.getElementById('minimapCanvas');
+    this.mctx = this.minimap.getContext('2d');
+
+    this.chatFilter = 'all';
+    this.lastChatLen = -1;
+    this.lastClassId = null;
+    this.lastHudTick = 0;
+    this.nearbyInteract = null;
+
+    this.bindControls();
+  }
+
+  bindControls() {
+    // Chat filter tabs
+    document.querySelectorAll('.chat-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.chat-tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.chatFilter = btn.dataset.channel;
+        this.lastChatLen = -1;
+        this.renderChat();
+      });
+    });
+
+    // Chat command input
+    const chatInput = document.getElementById('chatInput');
+    if (chatInput) {
+      chatInput.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          const val = chatInput.value.trim();
+          chatInput.value = '';
+          chatInput.blur();
+          if (!val) return;
+          this.handleChatCommand(val);
+        } else if (e.key === 'Escape') {
+          chatInput.blur();
+        }
+      });
+    }
+
+    // Potions
+    document.getElementById('btnHpPot')?.addEventListener('click', () => this.state.usePotion('hp'));
+    document.getElementById('btnMpPot')?.addEventListener('click', () => this.state.usePotion('mp'));
+
+    // Micro menu buttons
+    document.querySelectorAll('[data-panel]').forEach(btn => {
+      btn.addEventListener('click', () => this.cb.openPanel(btn.dataset.panel));
+    });
+
+    // Mute & Camera toggle
+    document.getElementById('btnMute')?.addEventListener('click', e => {
+      sound.muted = !sound.muted;
+      e.currentTarget.textContent = sound.muted ? 'Audio: OFF' : 'Audio: ON';
+    });
+    document.getElementById('btnCamMode')?.addEventListener('click', () => {
+      this.state.player.thirdPerson = !this.state.player.thirdPerson;
+      sound.playClick();
+    });
+  }
+
+  handleChatCommand(val) {
+    const s = this.state;
+    if (val === '/help') {
+      s.addChat('system', 'Comandos: /unstuck (regresa a Lorencia), /clear, /leveltest (+1000 XP demo), o escribe para chatear con todo el reino.');
+    } else if (val === '/unstuck') {
+      s.enterZone('lorencia');
+    } else if (val === '/clear') {
+      s.chatLog = [];
+      this.lastChatLen = -1;
+    } else if (val === '/leveltest') {
+      s.gainXp(1000);
+    } else if (s.onlineMode && s.net) {
+      s.net.send({ t: 'chat', text: val });
+    } else {
+      s.addChat('world', `[${s.factionData.short}] ${s.playerName}: ${val}`);
+    }
+    this.renderChat();
+  }
+
+  rebuildSkillBar() {
+    const cls = this.state.classData;
+    this.lastClassId = cls.id;
+    const bar = document.getElementById('skillSlots');
+    bar.innerHTML = cls.skills.map((sk, i) => `
+      <button class="skill-btn" data-skill="${i}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
+        <span class="sk-key">${sk.key}</span>
+        <span class="sk-ico">${svgIcon(sk.icon, 24, sk.color)}</span>
+        <span class="sk-mp">${sk.mp}</span>
+        <span class="sk-cd" id="skCd_${i}"></span>
+        <span class="sk-name">${sk.name.split(' ')[0]}</span>
+      </button>
+    `).join('');
+    bar.querySelectorAll('.skill-btn').forEach(btn => {
+      btn.addEventListener('click', () => this.state.useSkill(Number(btn.dataset.skill)));
+    });
+  }
+
+  resize(w, h) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.overlay.width = Math.floor(w * dpr);
+    this.overlay.height = Math.floor(h * dpr);
+    this.octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  findNearbyInteractable() {
+    const s = this.state;
+    const z = ZONES[s.zoneId];
+    const p = s.player;
+    let best = null, bestD = 7.5;
+    for (const npc of (z.npcs || [])) {
+      const d = Math.hypot(npc.x - p.x, npc.z - p.z);
+      if (d < bestD) { bestD = d; best = { type: 'npc', obj: npc, label: `[F] Hablar con ${npc.name} (${npc.title})` }; }
+    }
+    for (const pt of (z.portals || [])) {
+      const d = Math.hypot(pt.x - p.x, pt.z - p.z);
+      if (d < bestD) { bestD = d; best = { type: 'portal', obj: pt, label: `[F] Entrar: ${pt.label}` }; }
+    }
+    this.nearbyInteract = best;
+    return best;
+  }
+
+  draw3DOverlay() {
+    const ctx = this.octx;
+    const w = this.renderer.width;
+    const h = this.renderer.height;
+    const vp = this.renderer.viewProj;
+    const s = this.state;
+    const z = ZONES[s.zoneId];
+    const p = s.player;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle First-Person Reticle in center
+    if (!p.thirdPerson) {
+      const cx = w * 0.5, cy = h * 0.5;
+      ctx.strokeStyle = 'rgba(245, 214, 138, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy); ctx.lineTo(cx - 3, cy);
+      ctx.moveTo(cx + 3, cy); ctx.lineTo(cx + 8, cy);
+      ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy - 3);
+      ctx.moveTo(cx, cy + 3); ctx.lineTo(cx, cy + 8);
+      ctx.stroke();
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath(); ctx.arc(cx, cy, 1.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.textAlign = 'center';
+
+    // Portals 3D Labels
+    for (const pt of (z.portals || [])) {
+      const py = terrainHeight(s.zoneId, pt.x, pt.z) + 4.8;
+      const sc = projectToScreen(pt.x, py, pt.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 44) continue;
+      ctx.font = '700 12px Georgia, serif';
+      ctx.fillStyle = 'rgba(12, 14, 20, 0.78)';
+      const tw = ctx.measureText(pt.label).width + 14;
+      ctx.fillRect(sc.x - tw / 2, sc.y - 14, tw, 20);
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sc.x - tw / 2, sc.y - 14, tw, 20);
+      ctx.fillStyle = pt.color;
+      ctx.fillText(pt.label, sc.x, sc.y);
+    }
+
+    // PvP Capture Point Labels
+    for (const cp of (s.capturePoints || [])) {
+      const cy = terrainHeight(s.zoneId, cp.x, cp.z) + 8.2;
+      const sc = projectToScreen(cp.x, cy, cp.z, vp, w, h);
+      if (!sc || !sc.visible) continue;
+      const col = cp.owner === 'ally' ? '#60a5fa' : cp.owner === 'enemy' ? '#f87171' : '#fde047';
+      ctx.font = '700 12px Georgia, serif';
+      ctx.fillStyle = 'rgba(12,14,20,0.82)';
+      ctx.fillRect(sc.x - 62, sc.y - 15, 124, 22);
+      ctx.fillStyle = col;
+      ctx.fillText(`${cp.name} (${Math.round(cp.progress)}%)`, sc.x, sc.y);
+    }
+
+    // NPC Nameplates + Iconic WoW Floating ! / ? Quest Markers!
+    for (const npc of (z.npcs || [])) {
+      const ny = terrainHeight(s.zoneId, npc.x, npc.z) + 3.2;
+      const sc = projectToScreen(npc.x, ny, npc.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 38) continue;
+
+      const marker = s.getNpcMarker(npc);
+      if (marker) {
+        const bob = Math.sin(performance.now() * 0.006) * 4;
+        ctx.font = '900 28px Georgia, serif';
+        ctx.fillStyle = '#000';
+        ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x + 1.5, sc.y - 25 + bob);
+        ctx.fillStyle = marker === '?_grey' ? '#9ca3af' : '#facc15';
+        ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x, sc.y - 26 + bob);
+      }
+
+      ctx.font = '700 12px Georgia, serif';
+      ctx.fillStyle = '#000';
+      ctx.fillText(npc.name, sc.x + 1, sc.y + 1);
+      ctx.fillStyle = '#7dffb3';
+      ctx.fillText(npc.name, sc.x, sc.y);
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillStyle = '#d6c7a1';
+      ctx.fillText(`<${npc.title}>`, sc.x, sc.y + 13);
+    }
+
+    // Mob & Boss WoW Nameplates in 3D space
+    for (const m of s.mobs) {
+      if (m.dead) continue;
+      const my = m.y + 2.85 * m.scale;
+      const sc = projectToScreen(m.x, my, m.z, vp, w, h);
+      const maxD = m.rank === 'boss' ? 52 : 30;
+      if (!sc || !sc.visible || sc.depth > maxD) continue;
+
+      const isTarget = s.targetId === m.uid;
+      const bw = m.rank === 'boss' ? 128 : m.rank === 'elite' || m.pvp ? 98 : 78;
+      const bh = m.rank === 'boss' ? 9 : 7;
+
+      ctx.font = (m.rank === 'boss' || isTarget ? '700 12px' : '600 11px') + ' system-ui, sans-serif';
+      const tag = m.rank === 'boss' ? '★ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : '';
+      const title = `${tag}[${m.level}] ${m.name}`;
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+      ctx.fillText(title, sc.x + 1, sc.y - 7);
+      ctx.fillStyle = m.rank === 'boss' ? '#fbbf24' : m.pvp ? '#ff7b7b' : isTarget ? '#fff1b8' : '#f1d9b5';
+      ctx.fillText(title, sc.x, sc.y - 8);
+
+      // Health bar
+      ctx.fillStyle = 'rgba(10, 10, 14, 0.85)';
+      ctx.fillRect(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2);
+      const pct = Math.max(0, m.hp / m.maxHp);
+      ctx.fillStyle = m.rank === 'boss' ? '#dc2626' : m.pvp ? '#ef4444' : '#c93434';
+      ctx.fillRect(sc.x - bw / 2, sc.y, bw * pct, bh);
+      if (isTarget) {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3);
+      }
+
+      // Enemy Cast Bar right below nameplate!
+      if (m.casting) {
+        const cp = Math.min(1, m.casting.elapsed / m.casting.duration);
+        ctx.fillStyle = 'rgba(0,0,0,0.88)';
+        ctx.fillRect(sc.x - bw / 2, sc.y + bh + 3, bw, 8);
+        ctx.fillStyle = m.casting.interruptible ? '#f59e0b' : '#ef4444';
+        ctx.fillRect(sc.x - bw / 2, sc.y + bh + 3, bw * cp, 8);
+        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(m.casting.name, sc.x, sc.y + bh + 20);
+      }
+    }
+
+    // Remote Multiplayer Player WoW Nameplates in 3D space!
+    for (const rp of (s.remotePlayers?.values() || [])) {
+      const sc = projectToScreen(rp.x, rp.y + 3.0, rp.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 50) continue;
+      const isEnemyPvp = s.zoneId === 'loren_pvp' && rp.factionId !== s.factionId;
+      const isTarget = s.targetId === 'player:' + rp.id;
+      const facTag = rp.factionId === 'alliance' ? 'Luz' : 'Legión';
+      const title = `[${rp.masterLevel ? 'M' + rp.masterLevel : rp.level}] ${rp.name} <${facTag}>`;
+      ctx.font = '700 12px Georgia, serif';
+      ctx.fillStyle = '#000';
+      ctx.fillText(title, sc.x + 1, sc.y - 7);
+      ctx.fillStyle = isEnemyPvp ? '#ff6b6b' : '#5eead4';
+      ctx.fillText(title, sc.x, sc.y - 8);
+
+      const bw = 88, bh = 6;
+      ctx.fillStyle = 'rgba(10,12,18,0.85)';
+      ctx.fillRect(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2);
+      ctx.fillStyle = isEnemyPvp ? '#ef4444' : '#22c55e';
+      ctx.fillRect(sc.x - bw / 2, sc.y, bw * Math.max(0, Math.min(1, rp.hp / (rp.maxHp || 1))), bh);
+      if (isTarget) {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3);
+      }
+    }
+
+    // 3D Dropped Loot Labels (MU Online Style!)
+    for (const dr of s.drops) {
+      const dy = terrainHeight(s.zoneId, dr.x, dr.z) + 1.8;
+      const sc = projectToScreen(dr.x, dy, dr.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 40) continue;
+      ctx.font = '700 11px system-ui, sans-serif';
+      const tw = ctx.measureText(dr.label).width + 12;
+      ctx.fillStyle = 'rgba(10, 12, 18, 0.84)';
+      ctx.fillRect(sc.x - tw / 2, sc.y - 12, tw, 18);
+      ctx.strokeStyle = dr.color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sc.x - tw / 2, sc.y - 12, tw, 18);
+      ctx.fillStyle = dr.color;
+      ctx.fillText(dr.label, sc.x, sc.y + 1);
+    }
+
+    // Floating Combat Text (MU colors: white, gold crit, emerald Excellent, cyan Double)
+    for (const ft of s.floatingTexts) {
+      const sc = projectToScreen(ft.x, ft.y, ft.z, vp, w, h);
+      if (!sc || !sc.visible) continue;
+      const alpha = Math.min(1, ft.life / (ft.maxLife * 0.4));
+      ctx.globalAlpha = alpha;
+      ctx.font = ft.big ? '900 20px Georgia, serif' : '700 14px system-ui, sans-serif';
+      ctx.fillStyle = '#000';
+      ctx.fillText(ft.text, sc.x + 1.5, sc.y + 1.5);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, sc.x, sc.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawMinimap() {
+    const ctx = this.mctx;
+    const size = this.minimap.width;
+    const r = size / 2;
+    const s = this.state;
+    const z = ZONES[s.zoneId];
+    const p = s.player;
+    const scale = r / 68;
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(r, r, r - 2, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Zone backdrop tint
+    const bgMap = {
+      lorencia: '#26301d', noria: '#163327', devias: '#283d52',
+      bloodcastle: '#361212', kalima: '#1c1230', kanturu: '#132633', loren_pvp: '#33241c'
+    };
+    ctx.fillStyle = bgMap[s.zoneId] || '#1e242b';
+    ctx.fillRect(0, 0, size, size);
+
+    // Grid circles
+    ctx.strokeStyle = 'rgba(218,180,96,0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(r, r, r * 0.45, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(r, r, r * 0.80, 0, Math.PI * 2); ctx.stroke();
+
+    // Blood Castle bridge highlight on minimap
+    if (s.zoneId === 'bloodcastle') {
+      ctx.fillStyle = 'rgba(130,115,110,0.45)';
+      const bx = r + (0 - p.x) * scale - 9 * scale;
+      ctx.fillRect(bx, 0, 18 * scale, size);
+    }
+
+    const toMini = (wx, wz) => [r + (wx - p.x) * scale, r + (wz - p.z) * scale];
+
+    // Portals
+    for (const pt of (z.portals || [])) {
+      const [mx, my] = toMini(pt.x, pt.z);
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(mx, my, 4.5, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // PvP Capture Points
+    for (const cp of (s.capturePoints || [])) {
+      const [mx, my] = toMini(cp.x, cp.z);
+      ctx.fillStyle = cp.owner === 'ally' ? '#3b82f6' : cp.owner === 'enemy' ? '#ef4444' : '#facc15';
+      ctx.fillRect(mx - 4, my - 4, 8, 8);
+    }
+
+    // NPCs
+    for (const npc of (z.npcs || [])) {
+      const [mx, my] = toMini(npc.x, npc.z);
+      const marker = s.getNpcMarker(npc);
+      ctx.fillStyle = marker && marker !== '?_grey' ? '#facc15' : '#4ade80';
+      ctx.beginPath(); ctx.arc(mx, my, marker ? 4.2 : 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Mobs & Bosses
+    for (const m of s.mobs) {
+      if (m.dead) continue;
+      const [mx, my] = toMini(m.x, m.z);
+      ctx.fillStyle = m.rank === 'boss' ? '#fbbf24' : m.rank === 'elite' ? '#c084fc' : '#f87171';
+      const rad = m.rank === 'boss' ? 5.2 : m.rank === 'elite' ? 3.8 : 2.5;
+      ctx.beginPath(); ctx.arc(mx, my, rad, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Remote Multiplayer Players on Minimap!
+    for (const rp of (s.remotePlayers?.values() || [])) {
+      const [mx, my] = toMini(rp.x, rp.z);
+      const isEnemy = s.zoneId === 'loren_pvp' && rp.factionId !== s.factionId;
+      ctx.fillStyle = isEnemy ? '#ff3b3b' : '#2dd4bf';
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 4.5); ctx.lineTo(mx + 4, my); ctx.lineTo(mx, my + 4.5); ctx.lineTo(mx - 4, my);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Player Directional Arrow in Center (fixed north-up WoW minimap)
+    ctx.translate(r, r);
+    // In our world +X is right, +Z is down on map; yaw=0 looks +Z, yaw=PI looks -Z (North)
+    ctx.rotate(Math.PI - p.yaw);
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(5, 5);
+    ctx.lineTo(0, 2);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  renderChat() {
+    const s = this.state;
+    if (this.lastChatLen === s.chatLog.length) return;
+    this.lastChatLen = s.chatLog.length;
+    const box = document.getElementById('chatMessages');
+    if (!box) return;
+    const filtered = this.chatFilter === 'all'
+      ? s.chatLog
+      : s.chatLog.filter(m => m.channel === this.chatFilter || m.channel === 'system');
+    box.innerHTML = filtered.slice(-26).map(m =>
+      `<div class="chat-line ch-${m.channel}"><span class="ch-ts">[${m.ts}]</span> ${m.text}</div>`
+    ).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  update(nowMs) {
+    const s = this.state;
+    if (!s.started) return;
+
+    if (this.lastClassId !== s.classId) this.rebuildSkillBar();
+    this.draw3DOverlay();
+
+    // Update DOM HUD at ~15Hz to stay silky smooth
+    if (nowMs - this.lastHudTick < 65) return;
+    this.lastHudTick = nowMs;
+
+    this.drawMinimap();
+    this.renderChat();
+
+    const p = s.player;
+    const cls = s.classData;
+    const z = ZONES[s.zoneId];
+
+    // Player Unit Frame
+    document.getElementById('ufName').textContent = s.playerName;
+    document.getElementById('ufClass').textContent = `${cls.name} • ${s.factionData.short}`;
+    document.getElementById('ufLevel').textContent = s.masterLevel > 0 ? `M${s.masterLevel}` : s.level;
+    document.getElementById('ufCrest').innerHTML = svgIcon(cls.skills[0].icon, 22, cls.color);
+    document.getElementById('ufHpBar').style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
+    document.getElementById('ufHpText').textContent = `${Math.round(p.hp)} / ${p.maxHp}`;
+    document.getElementById('ufMpBar').style.width = `${Math.max(0, (p.mp / p.maxMp) * 100)}%`;
+    document.getElementById('ufMpBar').style.background = cls.resourceColor;
+    document.getElementById('ufMpText').textContent = `${Math.round(p.mp)} / ${p.maxMp}`;
+    document.getElementById('ufZen').textContent = `${s.zen.toLocaleString()} Zen`;
+    document.getElementById('ufIlvl').textContent = `iLvl ${s.computed.iLvl}`;
+    const onlineBtn = document.getElementById('btnOnlineRoster');
+    if (onlineBtn) {
+      onlineBtn.textContent = s.onlineMode ? `● Online: ${Math.max(1, s.roster.length)}` : '○ Local';
+      onlineBtn.style.borderColor = s.onlineMode ? '#22c55e' : '#64748b';
+    }
+    document.getElementById('btnCamMode').textContent = p.thirdPerson ? 'Vista: 3ª Persona [V]' : 'Vista: 1ª Persona [V]';
+
+    // Buffs strip
+    const buffEl = document.getElementById('ufBuffs');
+    const buffs = Object.values(p.buffs);
+    buffEl.innerHTML = buffs.map(b => `<span class="buff-pill">${b.name} ${Math.ceil(b.remain)}s</span>`).join('');
+
+    // Target Unit Frame
+    const target = s.getTarget();
+    const tf = document.getElementById('targetFrame');
+    if (target) {
+      tf.classList.remove('hidden');
+      tf.classList.toggle('rank-boss', target.rank === 'boss');
+      tf.classList.toggle('rank-elite', target.rank === 'elite' || target.pvp);
+      document.getElementById('tfName').textContent = target.name;
+      document.getElementById('tfMeta').textContent = `Niv. ${target.level} • ${target.rank === 'boss' ? 'JEFE DE BANDA' : target.rank === 'elite' ? 'ÉLITE' : (target.pvp || target.rank === 'pvp') ? 'CAMPEÓN PvP' : 'Normal'}`;
+      document.getElementById('tfHpBar').style.width = `${Math.max(0, (target.hp / target.maxHp) * 100)}%`;
+      document.getElementById('tfHpText').textContent = `${Math.max(0, Math.round(target.hp))} / ${target.maxHp}`;
+      const tCast = document.getElementById('tfCastWrap');
+      if (target.casting) {
+        tCast.classList.remove('hidden');
+        document.getElementById('tfCastName').textContent = target.casting.interruptible ? `${target.casting.name} [INTERRUMPIBLE: 4]` : target.casting.name;
+        document.getElementById('tfCastBar').style.width = `${Math.min(100, (target.casting.elapsed / target.casting.duration) * 100)}%`;
+      } else {
+        tCast.classList.add('hidden');
+      }
+    } else {
+      tf.classList.add('hidden');
+    }
+
+    // Player Cast Bar
+    const pCast = document.getElementById('playerCastWrap');
+    if (p.casting) {
+      pCast.classList.remove('hidden');
+      document.getElementById('playerCastName').textContent = p.casting.skill.name;
+      document.getElementById('playerCastBar').style.width = `${Math.min(100, (p.casting.elapsed / p.casting.duration) * 100)}%`;
+    } else {
+      pCast.classList.add('hidden');
+    }
+
+    // Skill Cooldowns & Potions
+    cls.skills.forEach((sk, i) => {
+      const cd = p.cooldowns[sk.id] || 0;
+      const el = document.getElementById(`skCd_${i}`);
+      if (!el) return;
+      if (cd > 0.05) {
+        el.textContent = cd.toFixed(1);
+        el.classList.add('active');
+      } else {
+        el.textContent = '';
+        el.classList.remove('active');
+      }
+    });
+    document.getElementById('hpPotQty').textContent = s.hpPots;
+    document.getElementById('mpPotQty').textContent = s.mpPots;
+
+    // XP / Master XP Bar (No Resets!)
+    const isMaster = s.level >= 60;
+    const xpCur = isMaster ? s.masterXp : s.xp;
+    const xpMax = isMaster ? s.masterXpForNext(s.masterLevel) : s.xpForNextLevel(s.level);
+    document.getElementById('xpBarFill').style.width = `${Math.min(100, (xpCur / xpMax) * 100)}%`;
+    document.getElementById('xpBarFill').style.background = isMaster
+      ? 'linear-gradient(90deg, #9333ea, #e879f9)'
+      : 'linear-gradient(90deg, #6d28d9, #a855f7)';
+    document.getElementById('xpBarText').textContent = isMaster
+      ? `MASTER LEVEL ${s.masterLevel}/40 — ${xpCur} / ${xpMax} Master XP (Sin Resets)`
+      : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP (Progresión WoW Sin Resets)`;
+
+    // Minimap Header
+    document.getElementById('miniZoneName').textContent = z.name;
+    document.getElementById('miniCoords').textContent = `${Math.round(p.x)}, ${Math.round(p.z)}`;
+
+    // Micro-menu badges (Talent Points & Ready Quests)
+    const talBadge = document.getElementById('badgeTalents');
+    const totalTP = s.talentPoints + s.masterPoints;
+    talBadge.textContent = totalTP > 0 ? totalTP : '';
+    talBadge.classList.toggle('hidden', totalTP <= 0);
+
+    const readyQuests = Object.keys(s.activeQuests).filter(id => s.isQuestReady(id)).length;
+    const qBadge = document.getElementById('badgeQuests');
+    qBadge.textContent = readyQuests > 0 ? '!' : '';
+    qBadge.classList.toggle('hidden', readyQuests <= 0);
+
+    // Quest Tracker & PvP Scoreboard
+    const tracker = document.getElementById('questTracker');
+    let html = '';
+    if (s.zoneId === 'loren_pvp') {
+      html += `
+        <div class="tracker-pvp">
+          <div class="tp-title">⚔ Valle de Loren (PvP)</div>
+          <div class="tp-row"><span style="color:#60a5fa">${s.factionData.short}:</span> <b>${Math.floor(s.pvpScore.ally)}/1000</b></div>
+          <div class="tp-row"><span style="color:#f87171">Rival:</span> <b>${Math.floor(s.pvpScore.enemy)}/1000</b></div>
+          <div class="tp-sub">Acércate a los altares para capturarlos</div>
+        </div>
+      `;
+    }
+    const activeIds = Object.keys(s.activeQuests);
+    if (activeIds.length) {
+      html += `<div class="qt-head">Misiones Activas</div>`;
+      for (const qId of activeIds.slice(0, 4)) {
+        const q = QUESTS[qId];
+        const aq = s.activeQuests[qId];
+        const done = aq.progress >= q.objective.count;
+        html += `
+          <div class="qt-item ${done ? 'done' : ''}" data-open-quest="${qId}">
+            <div class="qt-title">${done ? '✓ ' : '• '}${q.title}</div>
+            <div class="qt-obj">${q.objective.label}: <b>${aq.progress}/${q.objective.count}</b></div>
+            ${done ? '<div class="qt-ready">¡Lista! Pulsa [L] para reclamar</div>' : ''}
+          </div>
+        `;
+      }
+    } else {
+      html += `<div class="qt-empty">Habla con NPCs con <b>!</b> o abre [L] Misiones</div>`;
+    }
+    tracker.innerHTML = html;
+    tracker.querySelectorAll('[data-open-quest]').forEach(el => {
+      el.addEventListener('click', () => this.cb.openPanel('quests'));
+    });
+
+    // Nearby Interact Prompt
+    const near = this.findNearbyInteractable();
+    const promptEl = document.getElementById('interactPrompt');
+    if (near) {
+      promptEl.textContent = near.label;
+      promptEl.classList.remove('hidden');
+    } else {
+      promptEl.classList.add('hidden');
+    }
+
+    // Center Banners (Zone arrival, Level up, Boss warnings)
+    const bannerEl = document.getElementById('centerBanner');
+    const activeBanner = s.banners[s.banners.length - 1];
+    if (activeBanner) {
+      bannerEl.classList.remove('hidden');
+      bannerEl.style.borderColor = activeBanner.color;
+      bannerEl.innerHTML = `<div class="cb-title" style="color:${activeBanner.color}">${activeBanner.title}</div><div class="cb-sub">${activeBanner.sub}</div>`;
+    } else {
+      bannerEl.classList.add('hidden');
+    }
+  }
+}

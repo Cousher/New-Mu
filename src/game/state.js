@@ -1,0 +1,1534 @@
+// Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
+import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
+import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
+import { generateItem, createWingsItem, getItemEffectiveStats, getItemDisplayName, RARITIES, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
+import { hexToRgb, terrainHeight } from '../engine/math.js';
+import { sound } from '../engine/audio.js';
+
+export const PVP_RANKS = [
+  { name: 'Recluta', min: 0 },
+  { name: 'Escudero', min: 200 },
+  { name: 'Caballero', min: 550 },
+  { name: 'Centurión', min: 1100 },
+  { name: 'Señor de la Guerra', min: 2000 },
+  { name: 'Gran Mariscal', min: 3500 }
+];
+
+export function getPvpRank(honor) {
+  let r = PVP_RANKS[0];
+  for (const x of PVP_RANKS) if (honor >= x.min) r = x;
+  return r;
+}
+
+const SAVE_KEY = 'mu_s6_wow_fp_save_v1';
+
+export class GameState {
+  constructor() {
+    this.started = false;
+    this.zoneId = 'lorencia';
+    this.classId = 'dk';
+    this.factionId = 'alliance';
+    this.playerName = 'Aldric';
+
+    this.level = 1;
+    this.xp = 0;
+    this.masterLevel = 0;
+    this.masterXp = 0;
+    this.zen = 850;
+    this.honor = 0;
+    this.hpPots = 10;
+    this.mpPots = 10;
+
+    this.talentPoints = 1;
+    this.masterPoints = 0;
+    this.talents = {};
+    this.masterTalents = {};
+
+    this.jewels = { bless: 3, soul: 1, chaos: 2, life: 1, harmony: 1 };
+    this.equipment = { weapon: null, offhand: null, helm: null, armor: null, gloves: null, boots: null, ring: null, wings: null };
+    this.inventory = [];
+
+    this.reputations = { lorencia: 0, noria: 0, devias: 0, archangel: 0, pvp: 0 };
+    this.activeQuests = {}; // id -> { progress }
+    this.completedQuests = {};
+
+    this.auctionListings = [];
+    this.myListings = [];
+    this.chatLog = [];
+    this.floatingTexts = [];
+    this.banners = [];
+
+    // Live 3D entities
+    this.player = {
+      x: 0, y: 0, z: 8, vy: 0,
+      yaw: Math.PI, pitch: -0.04,
+      hp: 220, maxHp: 220, mp: 90, maxMp: 90,
+      grounded: true, isMoving: false,
+      walkPhase: 0, attackAnim: 0, camShake: 0,
+      thirdPerson: false,
+      buffs: {},
+      cooldowns: {},
+      casting: null, // { skill, elapsed, duration, targetId }
+      inCombat: 0
+    };
+
+    this.targetId = null;
+    this.mobs = [];
+    this.drops = [];
+    this.vfx = [];
+    this.telegraphs = [];
+    this.capturePoints = [];
+    this.pvpScore = { ally: 0, enemy: 0 };
+
+    this.uidCounter = 1;
+    this.regenTimer = 0;
+    this.ambientChatTimer = 18;
+    this.ahTickTimer = 15;
+    this.saveTimer = 20;
+    this.onUiNotify = null;
+
+    // Multiplayer Real-Time State
+    this.net = null;
+    this.onlineMode = false;
+    this.myNetId = null;
+    this.accountKey = null;
+    this.remotePlayers = new Map(); // id -> remote player entity
+    this.roster = [];               // global online player summary
+    this.lastPvpAttackerId = null;
+  }
+
+  get classData() { return CLASS_DATA[this.classId]; }
+  get factionData() { return FACTION_DATA[this.factionId]; }
+
+  xpForNextLevel(lv = this.level) {
+    return Math.round(280 + lv * 145 + lv * lv * 16);
+  }
+
+  masterXpForNext(mlv = this.masterLevel) {
+    return Math.round(2200 + mlv * 480);
+  }
+
+  serializeCharacter() {
+    return {
+      playerName: this.playerName, classId: this.classId, factionId: this.factionId,
+      zoneId: this.zoneId, level: this.level, xp: this.xp,
+      masterLevel: this.masterLevel, masterXp: this.masterXp,
+      zen: this.zen, honor: this.honor, hpPots: this.hpPots, mpPots: this.mpPots,
+      talentPoints: this.talentPoints, masterPoints: this.masterPoints,
+      talents: this.talents, masterTalents: this.masterTalents,
+      jewels: this.jewels, equipment: this.equipment, inventory: this.inventory,
+      reputations: this.reputations, activeQuests: this.activeQuests, completedQuests: this.completedQuests
+    };
+  }
+
+  applyCharacterData(d) {
+    Object.assign(this, {
+      playerName: d.playerName || 'Héroe',
+      classId: CLASS_DATA[d.classId] ? d.classId : 'dk',
+      factionId: FACTION_DATA[d.factionId] ? d.factionId : 'alliance',
+      level: d.level || 1, xp: d.xp || 0,
+      masterLevel: d.masterLevel || 0, masterXp: d.masterXp || 0,
+      zen: d.zen ?? 900, honor: d.honor || 0,
+      hpPots: d.hpPots ?? 10, mpPots: d.mpPots ?? 10,
+      talentPoints: d.talentPoints ?? 0, masterPoints: d.masterPoints ?? 0,
+      talents: d.talents || {}, masterTalents: d.masterTalents || {},
+      jewels: d.jewels || { bless: 2, soul: 1, chaos: 1, life: 1, harmony: 0 },
+      equipment: d.equipment || this.equipment,
+      inventory: d.inventory || [],
+      reputations: d.reputations || this.reputations,
+      activeQuests: d.activeQuests || {},
+      completedQuests: d.completedQuests || {}
+    });
+    if (!this.onlineMode) this.auctionListings = generateAuctionListings(this.level, this.classId);
+    this.recalcStats(true);
+    this.enterZone(ZONES[d.zoneId] ? d.zoneId : 'lorencia');
+    this.started = true;
+    this.addChat('system', `Personaje cargado: ${this.playerName} (${this.classData.name} Niv.${this.level}${this.masterLevel ? ' ML ' + this.masterLevel : ''})${this.onlineMode ? ' [ONLINE]' : ''}.`);
+  }
+
+  newGame({ name, classId, factionId }) {
+    this.playerName = (name || 'Héroe').trim().slice(0, 18) || 'Héroe';
+    this.classId = CLASS_DATA[classId] ? classId : 'dk';
+    this.factionId = FACTION_DATA[factionId] ? factionId : 'alliance';
+    this.level = 1;
+    this.xp = 0;
+    this.masterLevel = 0;
+    this.masterXp = 0;
+    this.zen = 950;
+    this.honor = 0;
+    this.hpPots = 12;
+    this.mpPots = 10;
+    this.talentPoints = 2; // Start with 2 points so players can try talents right away!
+    this.masterPoints = 0;
+    this.talents = {};
+    this.masterTalents = {};
+    this.jewels = { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 };
+    this.reputations = { lorencia: 0, noria: 0, devias: 0, archangel: 0, pvp: 0 };
+    this.activeQuests = {};
+    this.completedQuests = {};
+
+    // Starter MU Season 6 Gear
+    this.equipment = {
+      weapon: generateItem({ level: 2, classId: this.classId, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP' }),
+      offhand: generateItem({ level: 2, classId: this.classId, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
+      helm: generateItem({ level: 1, classId: this.classId, slot: 'helm', rarity: 'common', bind: 'BoP' }),
+      armor: generateItem({ level: 2, classId: this.classId, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoP' }),
+      gloves: null, boots: null, ring: null, wings: null
+    };
+    this.inventory = [
+      generateItem({ level: 3, classId: this.classId, slot: 'boots', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
+      generateItem({ level: 4, classId: this.classId, slot: 'ring', rarity: 'rare', bind: 'BoE' })
+    ];
+
+    if (!this.onlineMode) this.auctionListings = generateAuctionListings(this.level, this.classId);
+    this.myListings = [];
+    this.chatLog = [];
+
+    this.recalcStats(true);
+    this.acceptQuest('q_lor_1', true);
+    this.enterZone('lorencia');
+    this.started = true;
+
+    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia (${this.onlineMode ? 'Multijugador Online' : 'Modo Local'} • 1ª Persona • Sin Resets)!`);
+    this.addChat('system', `Controles: WASD mover, Arrastrar ratón o Modo FPS para mirar, 1–6 Habilidades, TAB objetivo, F interactuar, O jugadores online, V 1ª/3ª Persona.`);
+    this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Consulta tu rastreador de misiones.`);
+    this.save();
+  }
+
+  hasSave() {
+    try { return !!localStorage.getItem(SAVE_KEY); } catch { return false; }
+  }
+
+  save() {
+    const payload = this.serializeCharacter();
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(payload)); } catch {}
+    if (this.onlineMode && this.net && this.accountKey) {
+      this.net.send({ t: 'save_char', character: payload });
+    }
+  }
+
+  loadSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      this.applyCharacterData(JSON.parse(raw));
+      return true;
+    } catch { return false; }
+  }
+
+  recalcStats(refill = false) {
+    const cls = this.classData;
+    const lv = this.level;
+    const b = cls.baseStats, pl = cls.perLevel;
+
+    let maxHp = b.hp + (lv - 1) * pl.hp;
+    let maxMp = b.mp + (lv - 1) * pl.mp;
+    let ap = b.ap + (lv - 1) * pl.ap;
+    let sp = b.sp + (lv - 1) * pl.sp;
+    let armor = b.armor + (lv - 1) * pl.armor;
+    let crit = b.crit + (lv - 1) * pl.crit;
+    let haste = b.haste;
+    let excRate = 6;
+    let doubleRate = 0;
+    let dmgRed = 0;
+    let leech = 0;
+    let cdr = 0;
+    let moveSpd = 1.0;
+    let skillDmg = 1.0;
+    let healBonus = 1.0;
+    let executeBonus = 0;
+    let hpPct = 0, mpPct = 0, apPct = 0, spPct = 0, armorPct = 0;
+    let iLvlSum = 0, eqCount = 0;
+    const ancientCounts = {};
+
+    // Equipment bonuses
+    for (const slot of Object.keys(this.equipment)) {
+      const itm = this.equipment[slot];
+      if (!itm) continue;
+      eqCount++;
+      iLvlSum += itm.iLvl || 1;
+      const es = getItemEffectiveStats(itm);
+      ap += es.ap; sp += es.sp; armor += es.armor; maxHp += es.hp;
+      crit += es.crit; haste += es.haste; excRate += es.excRate;
+      dmgRed += es.dmgRed; hpPct += es.hpPct; leech += es.leech;
+      moveSpd += es.moveSpd;
+      if (itm.ancientSet) ancientCounts[itm.ancientSet] = (ancientCounts[itm.ancientSet] || 0) + 1;
+    }
+    // Ancient Set Bonuses (2p / 4p)
+    let activeSetBonus = [];
+    for (const [setName, count] of Object.entries(ancientCounts)) {
+      if (count >= 2) {
+        excRate += 10; apPct += 0.10; spPct += 0.10;
+        activeSetBonus.push(`${setName} (2p): +10% Poder, +10% Exc`);
+      }
+      if (count >= 4) {
+        doubleRate += 12; crit += 10;
+        activeSetBonus.push(`${setName} (4p): +12% Doble Daño, +10% Crítico`);
+      }
+    }
+
+    // Talent bonuses
+    for (const tree of cls.trees) {
+      for (const node of tree.nodes) {
+        const pts = this.talents[node.id] || 0;
+        if (!pts) continue;
+        const v = node.val * pts;
+        switch (node.stat) {
+          case 'armorPct': armorPct += v; break;
+          case 'hpPct': hpPct += v; break;
+          case 'mpPct': mpPct += v; break;
+          case 'apPct': apPct += v; break;
+          case 'spPct': spPct += v; break;
+          case 'dmgRed': dmgRed += v; break;
+          case 'skillDmg': skillDmg += v; break;
+          case 'critFlat': crit += v; break;
+          case 'hasteFlat': haste += v; break;
+          case 'excRate': excRate += v; break;
+          case 'leech': leech += v; break;
+          case 'cdr': cdr += v; break;
+          case 'moveSpd': moveSpd += v; break;
+          case 'healPct': healBonus += v; spPct += pts * 0.08; break;
+          case 'execute': executeBonus += v; break;
+          case 'capstone_tank': armorPct += 0.15; healBonus += 0.10; break;
+        }
+      }
+    }
+
+    // Master Tree bonuses
+    for (const m of MASTER_TREE) {
+      const pts = this.masterTalents[m.id] || 0;
+      if (!pts) continue;
+      if (m.stat === 'masterDmg') { apPct += m.val * pts; spPct += m.val * pts; }
+      if (m.stat === 'masterDef') { armorPct += m.val * pts; hpPct += 0.04 * pts; }
+      if (m.stat === 'excRate') excRate += m.val * pts;
+      if (m.stat === 'doubleRate') doubleRate += m.val * pts;
+      if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; }
+    }
+
+    // Active Buffs
+    let dmgMult = 1.0, dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
+    for (const bf of Object.values(this.player.buffs)) {
+      if (bf.hpMult) maxHp *= bf.hpMult;
+      if (bf.armorMult) armor *= bf.armorMult;
+      if (bf.dmgMult) dmgMult *= bf.dmgMult;
+      if (bf.dmgTakenMult) dmgTakenMult *= bf.dmgTakenMult;
+      if (bf.critFlat) crit += bf.critFlat;
+      if (bf.spdMult) moveSpd *= bf.spdMult;
+      if (bf.reflect) reflect = Math.max(reflect, bf.reflect);
+      if (bf.ignoreDef) ignoreDef = true;
+    }
+
+    maxHp = Math.round(maxHp * (1 + hpPct));
+    maxMp = Math.round(maxMp * (1 + mpPct));
+    ap = Math.round(ap * (1 + apPct));
+    sp = Math.round(sp * (1 + spPct));
+    armor = Math.round(armor * (1 + armorPct));
+
+    this.computed = {
+      maxHp, maxMp, ap, sp, armor,
+      crit: Math.min(85, Math.round(crit * 10) / 10),
+      haste: Math.min(60, Math.round(haste)),
+      excRate: Math.min(75, Math.round(excRate)),
+      doubleRate: Math.min(45, Math.round(doubleRate)),
+      dmgRed: Math.min(0.68, dmgRed),
+      dmgTakenMult, dmgMult, reflect, ignoreDef,
+      leech: Math.min(0.35, leech),
+      cdr: Math.min(0.42, cdr),
+      moveSpd: Math.min(1.85, moveSpd),
+      skillDmg, healBonus, executeBonus,
+      iLvl: eqCount ? Math.round(iLvlSum / Math.max(4, eqCount)) : 1,
+      activeSetBonus
+    };
+
+    this.player.maxHp = maxHp;
+    this.player.maxMp = maxMp;
+    if (refill) {
+      this.player.hp = maxHp;
+      this.player.mp = maxMp;
+    } else {
+      this.player.hp = Math.min(this.player.hp, maxHp);
+      this.player.mp = Math.min(this.player.mp, maxMp);
+    }
+  }
+
+  enterZone(zoneId) {
+    const z = ZONES[zoneId];
+    if (!z) return;
+    this.zoneId = zoneId;
+    this.player.x = z.spawn.x;
+    this.player.z = z.spawn.z;
+    this.player.y = terrainHeight(zoneId, z.spawn.x, z.spawn.z);
+    this.player.vy = 0;
+    this.player.yaw = z.spawn.yaw;
+    this.player.pitch = -0.04;
+    this.player.casting = null;
+    this.targetId = null;
+    this.mobs = [];
+    this.drops = [];
+    this.vfx = [];
+    this.telegraphs = [];
+    this.remotePlayers.clear();
+    this.capturePoints = (z.capturePoints || []).map(cp => ({ ...cp }));
+    this.pvpScore = { ally: 0, enemy: 0 };
+
+    if (this.onlineMode && this.net) {
+      // Request immediate server snapshot for this zone
+      this.net.send({
+        t: 'move', zoneId,
+        x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw,
+        isMoving: false, attackAnim: 0, hp: Math.round(this.player.hp), maxHp: this.player.maxHp,
+        level: this.level, masterLevel: this.masterLevel,
+        wingsTier: this.equipment.wings?.wingsTier || 0, wingColor: this.equipment.wings?.wingColor || null
+      });
+    } else {
+      // Offline mode: spawn local mobs
+      for (const sp of z.spawns) {
+        for (let i = 0; i < sp.count; i++) {
+          this.spawnMob(sp.tpl, sp.cx, sp.cz, sp.r);
+        }
+      }
+    }
+
+    this.pushBanner(z.name, z.subtitle, z.type === 'raid' ? '#c084fc' : z.type === 'pvp' ? '#f87171' : '#f5b041');
+    this.addChat('system', `Entraste a ${z.name} — ${z.subtitle}.`);
+    if (zoneId === 'bloodcastle') {
+      this.addChat('world', `[Mazmorra] Arcángel: ¡Cruza el Puente de Sangre, derriba la Puerta de Cristal y vence al Guardián!`);
+    } else if (zoneId === 'kalima') {
+      this.addChat('world', `[Banda] Lord of Kundun: ¡Insensatos! ¡Nadie sale con vida del Santuario de Kalima!`);
+      sound.playBossWarn();
+    } else if (zoneId === 'kanturu') {
+      this.addChat('world', `[Banda Master] Nightmare y Selupan custodian los secretos ancestrales de Kanturu y LaCleon.`);
+      sound.playBossWarn();
+    } else if (zoneId === 'loren_pvp') {
+      this.addChat('world', `[PvP Valle de Loren] ¡Captura los 3 altares y derrota campeones rivales hasta alcanzar 1000 pts de Facción!`);
+    }
+    if (this.onUiNotify) this.onUiNotify();
+  }
+
+  spawnMob(tplId, cx, cz, radius) {
+    const tpl = MOB_TEMPLATES[tplId];
+    if (!tpl) return;
+    const angle = Math.random() * Math.PI * 2;
+    const dist = Math.random() * radius;
+    const x = cx + Math.cos(angle) * dist;
+    const z = cz + Math.sin(angle) * dist;
+
+    // Scale PvP rivals dynamically to player level!
+    const effLv = tpl.pvp ? Math.max(2, this.level) : tpl.level;
+    const pvpScale = tpl.pvp ? (0.45 + effLv * 0.085) : 1.0;
+
+    const maxHp = Math.round(tpl.hp * pvpScale);
+    const dmg = Math.round(tpl.dmg * pvpScale);
+
+    this.mobs.push({
+      uid: 'mob_' + (++this.uidCounter),
+      tplId,
+      name: tpl.name,
+      level: effLv,
+      rank: tpl.rank,
+      pvp: !!tpl.pvp,
+      shape: tpl.shape,
+      wings: !!tpl.wings,
+      scale: tpl.scale,
+      bodyRgb: hexToRgb(tpl.bodyColor),
+      accentRgb: hexToRgb(tpl.accentColor),
+      homeX: cx, homeZ: cz, homeR: radius,
+      x, z, y: terrainHeight(this.zoneId, x, z),
+      yaw: Math.random() * Math.PI * 2,
+      hp: maxHp, maxHp, dmg,
+      xp: Math.round(tpl.xp * (tpl.pvp ? pvpScale : 1)),
+      zen: Math.round(tpl.zen * (tpl.pvp ? pvpScale : 1)),
+      speed: tpl.speed,
+      range: tpl.range,
+      mechanics: tpl.mechanics || [],
+      mechCds: {},
+      casting: null,
+      atkCd: 0,
+      stunTimer: 0,
+      slowTimer: 0,
+      sunderTimer: 0,
+      weakTimer: 0,
+      aggro: false,
+      dead: false,
+      respawnTimer: 0,
+      walkPhase: Math.random() * 6,
+      swingAnim: 0,
+      hitFlash: 0
+    });
+  }
+
+  addChat(channel, text) {
+    const t = new Date();
+    const ts = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+    this.chatLog.push({ channel, text, ts });
+    if (this.chatLog.length > 80) this.chatLog.shift();
+  }
+
+  pushBanner(title, sub = '', color = '#f5b041') {
+    this.banners.push({ title, sub, color, life: 3.4, maxLife: 3.4 });
+  }
+
+  spawnFloatingText(x, y, z, text, color = '#ffffff', big = false) {
+    this.floatingTexts.push({
+      x: x + (Math.random() - 0.5) * 0.7,
+      y: y + 2.2,
+      z: z + (Math.random() - 0.5) * 0.7,
+      text, color, big, life: 1.35, maxLife: 1.35
+    });
+  }
+
+  spawnVfx(kind, x, y, z, hexColor, opts = {}) {
+    this.vfx.push({
+      kind, x, y, z,
+      vx: opts.vx || 0, vy: opts.vy || 0, vz: opts.vz || 0,
+      rgb: hexToRgb(hexColor || '#ffaa33'),
+      radius: opts.radius || 5,
+      scale: opts.scale || 0.75,
+      life: opts.life || 0.55,
+      maxLife: opts.life || 0.55
+    });
+  }
+
+  // Target selection (Tab or aim — includes opposing-faction players in Valle de Loren PvP!)
+  getTargetableEntities() {
+    const list = this.mobs.filter(m => !m.dead && Math.hypot(m.x - this.player.x, m.z - this.player.z) < 42);
+    if (this.onlineMode && this.zoneId === 'loren_pvp') {
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.factionId !== this.factionId && Math.hypot(rp.x - this.player.x, rp.z - this.player.z) < 42) {
+          list.push({
+            uid: 'player:' + rp.id,
+            isRemotePlayer: true,
+            playerId: rp.id,
+            name: `${rp.name} [Jugador PvP]`,
+            level: rp.level,
+            rank: 'pvp',
+            hp: rp.hp, maxHp: rp.maxHp,
+            x: rp.x, y: rp.y, z: rp.z,
+            scale: 1.15,
+            casting: null
+          });
+        }
+      }
+    }
+    return list;
+  }
+
+  tabTarget() {
+    const alive = this.getTargetableEntities()
+      .sort((a, b) => Math.hypot(a.x - this.player.x, a.z - this.player.z) - Math.hypot(b.x - this.player.x, b.z - this.player.z));
+    if (!alive.length) { this.targetId = null; return; }
+    const idx = alive.findIndex(m => m.uid === this.targetId);
+    this.targetId = alive[(idx + 1) % alive.length].uid;
+    sound.playClick();
+  }
+
+  getTarget() {
+    if (!this.targetId) return null;
+    if (this.targetId.startsWith('player:')) {
+      const pid = this.targetId.slice(7);
+      const rp = this.remotePlayers.get(pid);
+      if (!rp || this.zoneId !== 'loren_pvp') { this.targetId = null; return null; }
+      return {
+        uid: this.targetId, isRemotePlayer: true, playerId: rp.id,
+        name: `${rp.name} [Jugador PvP]`, level: rp.level, rank: 'pvp',
+        hp: rp.hp, maxHp: rp.maxHp, x: rp.x, y: rp.y, z: rp.z, scale: 1.15, casting: null
+      };
+    }
+    const m = this.mobs.find(x => x.uid === this.targetId && !x.dead);
+    if (!m) { this.targetId = null; return null; }
+    return m;
+  }
+
+  ensureAutoTarget(maxRange = 30) {
+    let t = this.getTarget();
+    if (t) return t;
+    const fx = Math.sin(this.player.yaw), fz = Math.cos(this.player.yaw);
+    let best = null, bestScore = Infinity;
+    for (const m of this.getTargetableEntities()) {
+      const dx = m.x - this.player.x, dz = m.z - this.player.z;
+      const d = Math.hypot(dx, dz);
+      if (d > maxRange) continue;
+      const dot = (dx * fx + dz * fz) / (d || 1);
+      if (dot < 0.25 && d > 5) continue;
+      const score = d * (1.5 - dot);
+      if (score < bestScore) { bestScore = score; best = m; }
+    }
+    if (best) this.targetId = best.uid;
+    return best;
+  }
+
+  useSkill(index) {
+    const skill = this.classData.skills[index];
+    if (!skill) return;
+    const p = this.player;
+    if (p.casting) return;
+    if ((p.cooldowns[skill.id] || 0) > 0) return;
+    if (p.mp < skill.mp) {
+      this.spawnFloatingText(p.x, p.y, p.z, '¡Sin Maná!', '#60a5fa');
+      return;
+    }
+
+    let target = null;
+    if (skill.type === 'melee' || skill.type === 'ranged' || skill.type === 'ranged_aoe') {
+      target = this.ensureAutoTarget(skill.range + 4);
+      if (!target) {
+        this.spawnFloatingText(p.x, p.y, p.z, 'Sin objetivo (TAB)', '#fbbf24');
+        return;
+      }
+      const dist = Math.hypot(target.x - p.x, target.z - p.z);
+      if (dist > skill.range + target.scale) {
+        this.spawnFloatingText(p.x, p.y, p.z, '¡Fuera de alcance!', '#f87171');
+        return;
+      }
+    }
+
+    const castTime = skill.cast ? skill.cast / (1 + this.computed.haste / 100) : 0;
+    if (castTime > 0.08) {
+      p.casting = { skill, elapsed: 0, duration: castTime, targetId: target ? target.uid : null };
+      sound.playClick();
+    } else {
+      this.executeSkill(skill, target);
+    }
+  }
+
+  broadcastVfx(kind, x, y, z, color, opts = {}) {
+    this.spawnVfx(kind, x, y, z, color, opts);
+    if (this.onlineMode && this.net) {
+      this.net.send({ t: 'cast_vfx', kind, x, y, z, color, radius: opts.radius || 5, scale: opts.scale || 0.8, life: opts.life || 0.5 });
+    }
+  }
+
+  executeSkill(skill, target) {
+    const p = this.player;
+    const c = this.computed;
+    p.mp = Math.max(0, p.mp - skill.mp);
+    p.cooldowns[skill.id] = skill.cd * (1 - c.cdr);
+    p.attackAnim = 1.0;
+    sound.playSkill(skill.vfx);
+
+    if (skill.type === 'blink') {
+      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+      const b = ZONES[this.zoneId].bounds - 3;
+      p.x = Math.max(-b, Math.min(b, p.x + fx * skill.dist));
+      p.z = Math.max(-b, Math.min(b, p.z + fz * skill.dist));
+      if (this.zoneId === 'bloodcastle') p.x = Math.max(-7.8, Math.min(7.8, p.x));
+      p.y = terrainHeight(this.zoneId, p.x, p.z);
+      this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { radius: 2.2, life: 0.45 });
+      return;
+    }
+
+    if (skill.healPct) {
+      const amt = Math.round(p.maxHp * skill.healPct * c.healBonus);
+      p.hp = Math.min(p.maxHp, p.hp + amt);
+      this.spawnFloatingText(p.x, p.y, p.z, `+${amt} HP`, '#4ade80', true);
+      this.broadcastVfx('pillar', p.x, p.y, p.z, '#4ade80', { radius: 2.4, life: 0.65 });
+      // Share Fairy Elf heals with nearby allies online!
+      if (this.onlineMode && this.net && this.classId === 'fe') {
+        this.net.send({ t: 'ally_support', healPct: skill.healPct * 0.75 });
+      }
+    }
+
+    if (skill.buff) {
+      p.buffs[skill.buff.id] = { ...skill.buff, remain: skill.buff.dur };
+      this.recalcStats(false);
+      this.broadcastVfx('ring', p.x, p.y, p.z, skill.color, { radius: 4.5, life: 0.6 });
+      this.addChat('combat', `Activas [${skill.buff.name}] (${skill.buff.dur}s).`);
+      // Share Party/Raid Auras (Fairy Elf & Dark Lord) with nearby allies online!
+      if (this.onlineMode && this.net && (skill.buff.id === 'elvenbuff' || skill.buff.id === 'critaura')) {
+        this.net.send({ t: 'ally_support', buff: skill.buff });
+      }
+      if (skill.type === 'buff') return;
+    }
+    if (skill.type === 'heal') return;
+
+    const power = (this.classId === 'dw' || this.classId === 'sum') ? c.sp
+                : (this.classId === 'mg' || this.classId === 'fe') ? Math.max(c.ap, c.sp)
+                : c.ap;
+
+    const candidates = this.getTargetableEntities();
+    const hitList = [];
+    if (skill.type === 'aoe') {
+      this.broadcastVfx('ring', p.x, p.y, p.z, skill.color, { radius: skill.aoe, life: 0.55 });
+      for (const m of candidates) {
+        if (Math.hypot(m.x - p.x, m.z - p.z) <= skill.aoe + m.scale) hitList.push(m);
+      }
+    } else if (skill.type === 'ranged_aoe' && target) {
+      this.broadcastVfx('ring', target.x, target.y, target.z, skill.color, { radius: skill.aoe, life: 0.55 });
+      this.broadcastVfx('pillar', target.x, target.y, target.z, skill.color, { radius: 2.4, life: 0.5 });
+      for (const m of candidates) {
+        if (Math.hypot(m.x - target.x, m.z - target.z) <= skill.aoe + m.scale) hitList.push(m);
+      }
+    } else if (target) {
+      hitList.push(target);
+      this.broadcastVfx('orb', target.x, target.y + 1.5, target.z, skill.color, { scale: 1.1, life: 0.35 });
+    }
+
+    if (!hitList.length) return;
+    p.inCombat = 6;
+
+    for (const mob of hitList) {
+      let dmg = power * (skill.dmgMult || 1.2) * c.skillDmg * c.dmgMult * (0.92 + Math.random() * 0.16);
+      if (mob.sunderTimer > 0 || c.ignoreDef) dmg *= 1.22;
+      if (c.executeBonus > 0 && mob.hp / mob.maxHp < 0.45) dmg *= (1 + c.executeBonus);
+
+      const rollCrit = Math.random() * 100 < (c.crit + (skill.bonusCrit || 0));
+      const rollExc = Math.random() * 100 < c.excRate;
+      const rollDbl = Math.random() * 100 < c.doubleRate;
+
+      let label = '', color = '#f8fafc', big = false;
+      if (rollDbl) { dmg *= 2.15; label = ' ¡DOBLE!'; color = '#38bdf8'; big = true; }
+      else if (rollExc) { dmg *= 1.85; label = ' EXC!'; color = '#4ade80'; big = true; }
+      else if (rollCrit) { dmg *= 1.55; label = '!'; color = '#facc15'; big = true; }
+      dmg = Math.max(5, Math.round(dmg));
+
+      if (big) p.camShake = 0.45;
+      const totalLeech = c.leech + (skill.leechBonus || 0);
+      if (totalLeech > 0) p.hp = Math.min(p.maxHp, p.hp + Math.max(2, Math.round(dmg * totalLeech)));
+
+      // Real Player-vs-Player Hit online!
+      if (mob.isRemotePlayer && this.onlineMode && this.net) {
+        this.net.send({
+          t: 'pvp_hit',
+          targetPlayerId: mob.playerId,
+          dmg, tag: label, big,
+          skillName: skill.name,
+          stun: skill.stun || 0
+        });
+        continue;
+      }
+
+      // Online Authoritative Shared Mob/Boss Hit
+      if (this.onlineMode && this.net) {
+        mob.hitFlash = 0.22;
+        this.spawnFloatingText(mob.x, mob.y + mob.scale * 0.5, mob.z, `${dmg}${label}`, color, big);
+        this.net.send({
+          t: 'mob_hit',
+          mobUid: mob.uid,
+          dmg, tag: label, color, big,
+          interrupt: !!skill.interrupt,
+          stun: skill.stun || 0,
+          slow: skill.slow || 0,
+          debuff: skill.debuff || null
+        });
+        continue;
+      }
+
+      // Offline Single-Player Fallback
+      mob.hp -= dmg;
+      mob.aggro = true;
+      mob.hitFlash = 0.22;
+      this.spawnFloatingText(mob.x, mob.y + mob.scale * 0.5, mob.z, `${dmg}${label}`, color, big);
+      if (skill.interrupt && mob.casting) {
+        mob.casting = null;
+        this.telegraphs = this.telegraphs.filter(t => t.mobUid !== mob.uid);
+        this.spawnFloatingText(mob.x, mob.y + 1.5, mob.z, '¡INTERRUMPIDO!', '#fde047', true);
+        this.addChat('combat', `¡Interrumpiste el hechizo de ${mob.name}!`);
+        sound.playInterrupt();
+      }
+      if (skill.stun) mob.stunTimer = Math.max(mob.stunTimer, mob.rank === 'boss' ? skill.stun * 0.6 : skill.stun);
+      if (skill.slow) mob.slowTimer = Math.max(mob.slowTimer, skill.slow);
+      if (skill.debuff === 'sunder') mob.sunderTimer = 8;
+      if (skill.debuff === 'weakness') mob.weakTimer = 8;
+      if (mob.hp <= 0) this.onMobKilled(mob);
+    }
+  }
+
+  usePotion(kind) {
+    if (kind === 'hp') {
+      if (this.hpPots <= 0 || this.player.hp >= this.player.maxHp) return;
+      this.hpPots--;
+      const amt = Math.round(this.player.maxHp * 0.42);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + amt);
+      this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} HP`, '#4ade80');
+      sound.playSkill('heal');
+    } else {
+      if (this.mpPots <= 0 || this.player.mp >= this.player.maxMp) return;
+      this.mpPots--;
+      const amt = Math.round(this.player.maxMp * 0.55);
+      this.player.mp = Math.min(this.player.maxMp, this.player.mp + amt);
+      this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} MP`, '#60a5fa');
+      sound.playSkill('aura_blue');
+    }
+  }
+
+  onMobKilled(mob) {
+    mob.dead = true;
+    mob.casting = null;
+    mob.respawnTimer = mob.rank === 'boss' ? 35 : mob.pvp ? 16 : 12;
+    if (this.targetId === mob.uid) this.targetId = null;
+
+    // XP & Master XP (No-Reset WoW progression!)
+    this.gainXp(mob.xp);
+    const zenGain = Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12));
+    this.zen += zenGain;
+
+    // Zone Reputation
+    const repId = ZONES[this.zoneId].repId;
+    if (repId) {
+      const repAmt = mob.rank === 'boss' ? 180 : mob.rank === 'elite' ? 55 : mob.pvp ? 65 : 18;
+      this.gainReputation(repId, repAmt);
+    }
+
+    // PvP Honor & Battleground Score
+    if (mob.pvp) {
+      const honorGain = 95;
+      this.honor += honorGain;
+      this.pvpScore.ally += 180;
+      this.addChat('combat', `¡Derrotaste a ${mob.name}! +${honorGain} Honor, +180 pts para ${this.factionData.name}.`);
+      this.checkPvpVictory();
+    } else {
+      this.addChat('combat', `Derrotaste a ${mob.name} (+${mob.xp} XP, +${zenGain} Zen).`);
+    }
+
+    // Spawn 3D Drops (Items + Jewels!)
+    const dropChance = mob.rank === 'boss' ? 1.0 : mob.rank === 'elite' || mob.pvp ? 0.78 : 0.42;
+    if (Math.random() < dropChance) {
+      const forcedRar = mob.rank === 'boss'
+        ? (Math.random() < 0.45 ? 'legendary' : 'epic')
+        : (mob.rank === 'elite' || mob.pvp)
+          ? (Math.random() < 0.35 ? 'epic' : 'rare')
+          : null;
+      const itm = generateItem({
+        level: mob.level,
+        classId: this.classId,
+        rarity: forcedRar,
+        plus: mob.rank === 'boss' ? 7 : mob.rank === 'elite' ? 4 : 0
+      });
+      this.drops.push({
+        uid: 'drp_' + (++this.uidCounter),
+        kind: 'item',
+        item: itm,
+        label: getItemDisplayName(itm),
+        color: RARITIES[itm.rarity].color,
+        x: mob.x + (Math.random() - 0.5) * 1.4,
+        z: mob.z + (Math.random() - 0.5) * 1.4,
+        life: 60
+      });
+    }
+
+    // MU Online Jewel Drop with iconic DING!
+    const jewelChance = (mob.rank === 'boss' ? 1.0 : mob.rank === 'elite' ? 0.65 : 0.26) + (this.masterTalents.m_zen || 0) * 0.04;
+    if (Math.random() < jewelChance) {
+      const pool = mob.rank === 'boss' ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
+      const jKey = pool[Math.floor(Math.random() * pool.length)];
+      const j = JEWEL_INFO[jKey];
+      sound.playJewelDrop();
+      this.drops.push({
+        uid: 'drp_' + (++this.uidCounter),
+        kind: 'jewel',
+        jewel: jKey,
+        label: j.name,
+        color: j.color,
+        x: mob.x + (Math.random() - 0.5) * 1.8,
+        z: mob.z + (Math.random() - 0.5) * 1.8,
+        life: 60
+      });
+      this.addChat('loot', `✦ ¡Sonido cristalino! Cayó [${j.name}] de ${mob.name}.`);
+    }
+
+    // Occasional potions
+    if (Math.random() < 0.45) { this.hpPots++; this.mpPots++; }
+
+    // Update Quest Objectives
+    this.notifyQuestKill(mob.tplId);
+
+    if (mob.rank === 'boss') {
+      this.pushBanner(`¡JEFE DERROTADO: ${mob.name}!`, 'Botín Épico/Legendario y Joyas en el suelo', '#ff9f1a');
+      sound.playLevelUp();
+    }
+  }
+
+  pickupDrop(drop) {
+    if (drop.kind === 'jewel') {
+      this.jewels[drop.jewel] = (this.jewels[drop.jewel] || 0) + 1;
+      this.addChat('loot', `Recogiste [${drop.label}].`);
+      this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, `+1 ${drop.label}`, drop.color, true);
+      sound.playJewelDrop();
+    } else if (drop.kind === 'item') {
+      if (this.inventory.length >= 32) {
+        this.addChat('system', 'Tu mochila está llena (32/32). Vende o equipa objetos [B].');
+        return false;
+      }
+      this.inventory.push(drop.item);
+      this.addChat('loot', `Recogiste [${drop.label}] (iLvl ${drop.item.iLvl}).`);
+      this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, drop.label, drop.color, drop.item.rarity === 'epic' || drop.item.rarity === 'legendary');
+      sound.playClick();
+    }
+    return true;
+  }
+
+  gainXp(amount) {
+    if (this.level < 60) {
+      this.xp += amount;
+      while (this.level < 60 && this.xp >= this.xpForNextLevel(this.level)) {
+        this.xp -= this.xpForNextLevel(this.level);
+        this.level++;
+        this.talentPoints++;
+        this.recalcStats(true);
+        sound.playLevelUp();
+        this.spawnVfx('pillar', this.player.x, this.player.y, this.player.z, '#facc15', { radius: 3.4, life: 1.2 });
+        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, '+1 Punto de Talento [N] • Sin Resets (Progresión WoW)', '#facc15');
+        this.addChat('system', `¡Has alcanzado el Nivel ${this.level}! Ganaste +1 Punto de Talento.`);
+      }
+    } else if (this.masterLevel < 40) {
+      this.masterXp += amount;
+      while (this.masterLevel < 40 && this.masterXp >= this.masterXpForNext(this.masterLevel)) {
+        this.masterXp -= this.masterXpForNext(this.masterLevel);
+        this.masterLevel++;
+        this.masterPoints++;
+        this.recalcStats(true);
+        sound.playLevelUp();
+        this.pushBanner(`¡MASTER LEVEL ${this.masterLevel}!`, '+1 Punto de Árbol Master Season 6 [N]', '#c084fc');
+        this.addChat('system', `¡Has subido a Master Level ${this.masterLevel}!`);
+      }
+    }
+  }
+
+  gainReputation(repId, amt) {
+    const prevTier = getRepTier(this.reputations[repId] || 0).current.name;
+    this.reputations[repId] = (this.reputations[repId] || 0) + amt;
+    const newTier = getRepTier(this.reputations[repId]).current.name;
+    if (newTier !== prevTier) {
+      this.pushBanner(`Reputación: ${newTier}`, REPUTATIONS[repId].name, REPUTATIONS[repId].color);
+      this.addChat('system', `¡Ahora eres ${newTier} con ${REPUTATIONS[repId].name}!`);
+    }
+  }
+
+  // Quests
+  isQuestAvailable(qId) {
+    const q = QUESTS[qId];
+    if (!q || this.activeQuests[qId] || this.completedQuests[qId]) return false;
+    if (q.pre && !this.completedQuests[q.pre]) return false;
+    return true;
+  }
+
+  isQuestReady(qId) {
+    const q = QUESTS[qId];
+    const aq = this.activeQuests[qId];
+    return !!(q && aq && aq.progress >= q.objective.count);
+  }
+
+  acceptQuest(qId, silent = false) {
+    if (!this.isQuestAvailable(qId)) return false;
+    this.activeQuests[qId] = { progress: 0 };
+    if (!silent) {
+      this.addChat('system', `Misión aceptada: [${QUESTS[qId].title}]`);
+      sound.playClick();
+    }
+    return true;
+  }
+
+  notifyQuestKill(tplId) {
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (!q || q.objective.type !== 'kill_any') continue;
+      if (q.objective.targets.includes(tplId) && aq.progress < q.objective.count) {
+        aq.progress++;
+        this.addChat('system', `Misión [${q.title}]: ${aq.progress}/${q.objective.count}`);
+        if (aq.progress >= q.objective.count) {
+          sound.playQuestComplete();
+          this.pushBanner('¡Misión Lista para Entregar!', `${q.title} — Abre [L] o vuelve con el NPC`, '#fde047');
+        }
+      }
+    }
+  }
+
+  notifyQuestChaos() {
+    const aq = this.activeQuests.q_chaos_1;
+    if (aq && aq.progress < 1) {
+      aq.progress = 1;
+      sound.playQuestComplete();
+      this.pushBanner('¡Misión Lista para Entregar!', 'El Arte de la Chaos Machine', '#fde047');
+    }
+  }
+
+  completeQuest(qId) {
+    if (!this.isQuestReady(qId)) return false;
+    const q = QUESTS[qId];
+    delete this.activeQuests[qId];
+    this.completedQuests[qId] = true;
+
+    const r = q.rewards;
+    if (r.xp) this.gainXp(r.xp);
+    if (r.zen) this.zen += r.zen;
+    if (r.honor) this.honor += r.honor;
+    if (r.repId && r.rep) this.gainReputation(r.repId, r.rep);
+    if (r.jewels) {
+      for (const [jk, qty] of Object.entries(r.jewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
+    }
+    if (r.item) {
+      const rewardItem = r.item.slot === 'wings'
+        ? createWingsItem(r.item.tier || 1)
+        : generateItem({ level: Math.max(this.level, q.reqLv + 2), classId: this.classId, slot: r.item.slot, rarity: r.item.rarity, plus: r.item.plus || 0, bind: 'BoP' });
+      this.inventory.push(rewardItem);
+      this.addChat('loot', `Recompensa de misión: [${getItemDisplayName(rewardItem)}]`);
+    }
+    sound.playQuestComplete();
+    this.pushBanner(`¡Misión Completada!`, `${q.title} (+${r.xp} XP, +${r.zen} Zen)`, '#4ade80');
+    this.save();
+    return true;
+  }
+
+  getNpcMarker(npc) {
+    for (const qId of (npc.quests || [])) if (this.isQuestReady(qId)) return '?';
+    for (const qId of (npc.quests || [])) if (this.isQuestAvailable(qId)) return '!';
+    for (const qId of (npc.quests || [])) if (this.activeQuests[qId]) return '?_grey';
+    return null;
+  }
+
+  // Equipment & Jewels
+  equipItem(uid) {
+    const idx = this.inventory.findIndex(i => i.uid === uid);
+    if (idx < 0) return false;
+    const itm = this.inventory[idx];
+    const prev = this.equipment[itm.slot];
+    this.inventory.splice(idx, 1);
+    if (prev) this.inventory.push(prev);
+    this.equipment[itm.slot] = itm;
+    this.recalcStats(false);
+    sound.playClick();
+    this.save();
+    return true;
+  }
+
+  sellItem(uid) {
+    const idx = this.inventory.findIndex(i => i.uid === uid);
+    if (idx < 0) return false;
+    const itm = this.inventory.splice(idx, 1)[0];
+    this.zen += itm.value;
+    this.addChat('loot', `Vendiste [${getItemDisplayName(itm)}] por ${itm.value} Zen.`);
+    sound.playClick();
+    return true;
+  }
+
+  applyJewel(item, jewelKey) {
+    if (!item || (this.jewels[jewelKey] || 0) <= 0) return { ok: false, msg: 'No tienes esa Joya.' };
+    if (jewelKey === 'bless') {
+      if (item.plus >= 6) return { ok: false, msg: 'Bless funciona hasta +6. Usa Jewel of Soul para +7 a +9.' };
+      this.jewels.bless--;
+      item.plus++;
+      this.recalcStats(false);
+      this.notifyQuestChaos();
+      sound.playForge(true);
+      return { ok: true, msg: `¡Éxito 100%! ${item.name} ahora es +${item.plus}.` };
+    }
+    if (jewelKey === 'soul') {
+      if (item.plus < 6 || item.plus >= 9) return { ok: false, msg: 'Soul se usa en objetos +6 a +8 (hasta +9).' };
+      this.jewels.soul--;
+      const chance = item.luck ? 90 : 75;
+      if (Math.random() * 100 < chance) {
+        item.plus++;
+        this.recalcStats(false);
+        this.notifyQuestChaos();
+        sound.playForge(true);
+        return { ok: true, msg: `¡Éxito! ${item.name} brilla en +${item.plus}.` };
+      } else {
+        item.plus = Math.max(0, item.plus - 1);
+        this.recalcStats(false);
+        sound.playForge(false);
+        return { ok: false, msg: `Falló Soul... ${item.name} bajó a +${item.plus}.` };
+      }
+    }
+    if (jewelKey === 'life') {
+      if ((item.addOpt || 0) >= 16) return { ok: false, msg: 'Opción Adicional ya está al máximo (+16).' };
+      this.jewels.life--;
+      item.addOpt = (item.addOpt || 0) + 4;
+      this.recalcStats(false);
+      this.notifyQuestChaos();
+      sound.playForge(true);
+      return { ok: true, msg: `¡Éxito! Opción Adicional aumentada a +${item.addOpt}.` };
+    }
+    return { ok: false, msg: 'Usa la Chaos Machine para Chaos y Harmony.' };
+  }
+
+  chaosUpgradeHigh(item, useHarmony = false) {
+    if (!item) return { ok: false, msg: 'Selecciona un objeto.' };
+    if (item.plus < 9 || item.plus >= 15) return { ok: false, msg: 'Requiere equipo entre +9 y +14.' };
+    const needBless = item.plus - 8;
+    const needSoul = item.plus - 8;
+    const zenCost = 400 * (item.plus - 8);
+    if ((this.jewels.chaos || 0) < 1 || (this.jewels.bless || 0) < needBless || (this.jewels.soul || 0) < needSoul || this.zen < zenCost) {
+      return { ok: false, msg: `Faltan materiales: 1 Chaos, ${needBless} Bless, ${needSoul} Soul y ${zenCost} Zen.` };
+    }
+    if (useHarmony && (this.jewels.harmony || 0) < 1) return { ok: false, msg: 'No tienes Jewel of Harmony.' };
+
+    this.jewels.chaos--;
+    this.jewels.bless -= needBless;
+    this.jewels.soul -= needSoul;
+    this.zen -= zenCost;
+    if (useHarmony) this.jewels.harmony--;
+
+    const baseRate = Math.max(52, 85 - (item.plus - 9) * 6) + (item.luck ? 12 : 0);
+    this.notifyQuestChaos();
+    if (Math.random() * 100 < baseRate) {
+      item.plus++;
+      this.recalcStats(false);
+      sound.playForge(true);
+      this.pushBanner(`¡CHAOS MACHINE +${item.plus}!`, getItemDisplayName(item), '#facc15');
+      this.save();
+      return { ok: true, msg: `¡FORJA EXITOSA! ${getItemDisplayName(item)} ahora brilla con aura Season 6!` };
+    } else {
+      if (!useHarmony) item.plus = Math.max(9, item.plus - 1);
+      this.recalcStats(false);
+      sound.playForge(false);
+      return { ok: false, msg: useHarmony ? 'La mezcla falló, ¡pero Harmony protegió tu objeto sin perder nivel!' : `La mezcla falló. Bajó a +${item.plus}.` };
+    }
+  }
+
+  chaosCraftRecipe(recipeId) {
+    const rec = CHAOS_RECIPES.find(r => r.id === recipeId);
+    if (!rec) return { ok: false, msg: 'Receta inválida.' };
+    for (const [k, qty] of Object.entries(rec.cost)) {
+      if (k === 'zen') { if (this.zen < qty) return { ok: false, msg: `Necesitas ${qty} Zen.` }; }
+      else if ((this.jewels[k] || 0) < qty) return { ok: false, msg: `Necesitas ${qty}x ${JEWEL_INFO[k].name}.` };
+    }
+    for (const [k, qty] of Object.entries(rec.cost)) {
+      if (k === 'zen') this.zen -= qty; else this.jewels[k] -= qty;
+    }
+    this.notifyQuestChaos();
+    if (Math.random() * 100 < rec.chance) {
+      const created = rec.make(this.classId, this.level);
+      this.inventory.push(created);
+      sound.playForge(true);
+      this.pushBanner('¡COMBINACIÓN ÉPICA EXITOSA!', getItemDisplayName(created), RARITIES[created.rarity].color);
+      this.save();
+      return { ok: true, msg: `¡Forjaste [${getItemDisplayName(created)}]! Revisa tu mochila [B].` };
+    } else {
+      sound.playForge(false);
+      return { ok: false, msg: 'La Chaos Machine falló la combinación. ¡Inténtalo de nuevo!' };
+    }
+  }
+
+  // Talents
+  investTalent(nodeId) {
+    if (this.talentPoints <= 0) return false;
+    for (const tree of this.classData.trees) {
+      const treeTotal = tree.nodes.reduce((s, n) => s + (this.talents[n.id] || 0), 0);
+      const node = tree.nodes.find(n => n.id === nodeId);
+      if (node) {
+        const cur = this.talents[nodeId] || 0;
+        if (cur >= node.max) return false;
+        if (node.req && treeTotal < node.req) return false;
+        this.talents[nodeId] = cur + 1;
+        this.talentPoints--;
+        this.recalcStats(false);
+        sound.playClick();
+        this.save();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  investMaster(mId) {
+    if (this.masterPoints <= 0) return false;
+    const node = MASTER_TREE.find(m => m.id === mId);
+    if (!node) return false;
+    const cur = this.masterTalents[mId] || 0;
+    if (cur >= node.max) return false;
+    this.masterTalents[mId] = cur + 1;
+    this.masterPoints--;
+    this.recalcStats(false);
+    sound.playClick();
+    this.save();
+    return true;
+  }
+
+  // Auction House (Shared Multiplayer Server OR Local Fallback)
+  buyAuction(id) {
+    const idx = this.auctionListings.findIndex(a => a.id === id);
+    if (idx < 0) return { ok: false, msg: 'Subasta ya expirada.' };
+    const a = this.auctionListings[idx];
+    if (this.zen < a.buyout) return { ok: false, msg: 'No tienes suficiente Zen.' };
+    if (a.type === 'item' && this.inventory.length >= 32) return { ok: false, msg: 'Mochila llena.' };
+
+    if (this.onlineMode && this.net) {
+      this.net.send({ t: 'ah_buy', id });
+      return { ok: true, msg: 'Procesando compra en el servidor...' };
+    }
+
+    this.zen -= a.buyout;
+    this.auctionListings.splice(idx, 1);
+    if (a.type === 'item') {
+      this.inventory.push(a.item);
+      this.addChat('loot', `Compraste [${getItemDisplayName(a.item)}] en la Subasta por ${a.buyout} Zen.`);
+    } else {
+      this.jewels[a.jewel] = (this.jewels[a.jewel] || 0) + a.qty;
+      this.addChat('loot', `Compraste [${a.name}] en la Subasta por ${a.buyout} Zen.`);
+    }
+    sound.playForge(true);
+    this.save();
+    return { ok: true, msg: '¡Compra exitosa!' };
+  }
+
+  postAuction(itemUid, price) {
+    const idx = this.inventory.findIndex(i => i.uid === itemUid);
+    if (idx < 0) return { ok: false, msg: 'Objeto no encontrado.' };
+    const itm = this.inventory[idx];
+    if (itm.bind === 'BoP') return { ok: false, msg: 'Los objetos Ligados al Recoger (BoP) no pueden subastarse.' };
+    const cleanPrice = Math.max(50, Math.round(Number(price) || itm.value * 1.4));
+    this.inventory.splice(idx, 1);
+
+    if (this.onlineMode && this.net) {
+      this.net.send({ t: 'ah_post', item: itm, buyout: cleanPrice });
+      this.save();
+      sound.playClick();
+      return { ok: true, msg: '¡Publicado en la Casa de Subastas del Servidor!' };
+    }
+
+    this.myListings.push({ id: 'myah_' + (++this.uidCounter), item: itm, buyout: cleanPrice, timer: 12 + Math.random() * 14 });
+    this.addChat('system', `Publicaste [${getItemDisplayName(itm)}] en la Casa de Subastas por ${cleanPrice} Zen.`);
+    sound.playClick();
+    return { ok: true, msg: '¡Publicado en Subasta!' };
+  }
+
+  checkPvpVictory() {
+    if (this.zoneId !== 'loren_pvp') return;
+    if (this.pvpScore.ally >= 1000) {
+      this.pvpScore.ally = 0;
+      this.pvpScore.enemy = 0;
+      this.honor += 300;
+      this.zen += 2000;
+      this.gainReputation('pvp', 320);
+      const reward = generateItem({ level: Math.max(10, this.level), classId: this.classId, rarity: 'epic', plus: 7, bind: 'BoP' });
+      this.inventory.push(reward);
+      this.pushBanner(`¡VICTORIA DE ${this.factionData.name.toUpperCase()}!`, '+300 Honor, +2000 Zen y Botín PvP Épico', '#4ea8ff');
+      sound.playLevelUp();
+    }
+  }
+
+  // Main Simulation Step
+  update(dt, input) {
+    if (!this.started) return;
+    const p = this.player;
+    const c = this.computed;
+    const zone = ZONES[this.zoneId];
+
+    // Timers
+    if (p.attackAnim > 0) p.attackAnim = Math.max(0, p.attackAnim - dt * 3.6);
+    if (p.camShake > 0) p.camShake = Math.max(0, p.camShake - dt * 3.0);
+    if (p.inCombat > 0) p.inCombat = Math.max(0, p.inCombat - dt);
+
+    for (const k of Object.keys(p.cooldowns)) {
+      if (p.cooldowns[k] > 0) p.cooldowns[k] = Math.max(0, p.cooldowns[k] - dt);
+    }
+
+    let buffExpired = false;
+    for (const [k, bf] of Object.entries(p.buffs)) {
+      bf.remain -= dt;
+      if (bf.remain <= 0) { delete p.buffs[k]; buffExpired = true; }
+    }
+    if (buffExpired) this.recalcStats(false);
+
+    // Player Movement (True First-Person WASD + Jump + Sprint)
+    let moveF = (input.w ? 1 : 0) - (input.s ? 1 : 0);
+    let moveS = (input.d ? 1 : 0) - (input.a ? 1 : 0);
+    if (input.turnLeft) p.yaw += dt * 2.1;
+    if (input.turnRight) p.yaw -= dt * 2.1;
+
+    const mag = Math.hypot(moveF, moveS);
+    p.isMoving = mag > 0.05;
+    if (p.isMoving) {
+      moveF /= mag; moveS /= mag;
+      const spd = 10.6 * c.moveSpd * (input.shift ? 1.38 : 1.0);
+      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+      const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
+      let nx = p.x + (fx * moveF + rx * moveS) * spd * dt;
+      let nz = p.z + (fz * moveF + rz * moveS) * spd * dt;
+      const lim = zone.bounds - 3;
+      nx = Math.max(-lim, Math.min(lim, nx));
+      nz = Math.max(-lim, Math.min(lim, nz));
+      if (this.zoneId === 'bloodcastle' && nz < 48 && nz > -38) {
+        nx = Math.max(-8.1, Math.min(8.1, nx));
+      }
+      p.x = nx; p.z = nz;
+      p.walkPhase += dt * (input.shift ? 13 : 9.5);
+    }
+
+    // Jump & Gravity
+    const groundY = terrainHeight(this.zoneId, p.x, p.z);
+    if (input.jump && p.grounded) {
+      p.vy = 9.2;
+      p.grounded = false;
+    }
+    p.vy -= 24 * dt;
+    p.y += p.vy * dt;
+    if (p.y <= groundY) {
+      p.y = groundY;
+      p.vy = 0;
+      p.grounded = true;
+    }
+
+    // Casting progress
+    if (p.casting) {
+      p.casting.elapsed += dt;
+      if (p.casting.elapsed >= p.casting.duration) {
+        const { skill, targetId } = p.casting;
+        p.casting = null;
+        const prevT = this.targetId;
+        if (targetId) this.targetId = targetId;
+        const t = this.getTarget();
+        this.targetId = prevT;
+        this.executeSkill(skill, t);
+      }
+    }
+
+    // Natural Regen (faster out of combat like WoW)
+    this.regenTimer += dt;
+    if (this.regenTimer >= 1.0) {
+      this.regenTimer = 0;
+      const hpReg = p.inCombat > 0 ? p.maxHp * 0.015 : p.maxHp * 0.075;
+      const mpReg = p.inCombat > 0 ? p.maxMp * 0.05 : p.maxMp * 0.14;
+      p.hp = Math.min(p.maxHp, p.hp + Math.round(hpReg));
+      p.mp = Math.min(p.maxMp, p.mp + Math.round(mpReg));
+    }
+
+    // Auto-pickup nearby 3D Drops
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const dr = this.drops[i];
+      dr.life -= dt;
+      if (dr.life <= 0) { this.drops.splice(i, 1); continue; }
+      if (Math.hypot(dr.x - p.x, dr.z - p.z) < 3.4) {
+        if (this.pickupDrop(dr)) this.drops.splice(i, 1);
+      }
+    }
+
+    // Smoothly interpolate Remote 3D Players!
+    const lerp = Math.min(1, dt * 11);
+    for (const rp of this.remotePlayers.values()) {
+      rp.x += (rp.tx - rp.x) * lerp;
+      rp.y += (rp.ty - rp.y) * lerp;
+      rp.z += (rp.tz - rp.z) * lerp;
+      let dyaw = rp.tyaw - rp.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      rp.yaw += dyaw * lerp;
+      if (rp.isMoving) rp.walkPhase += dt * 9.5;
+      if (rp.attackAnim > 0) rp.attackAnim = Math.max(0, rp.attackAnim - dt * 3.6);
+    }
+
+    if (this.onlineMode) {
+      // Online Mode: Smoothly interpolate authoritative server mobs & Raid Bosses
+      for (const m of this.mobs) {
+        if (m.dead) continue;
+        if (m.tx !== undefined) {
+          const moved = Math.hypot(m.tx - m.x, m.tz - m.z);
+          m.x += (m.tx - m.x) * lerp;
+          m.y += (m.ty - m.y) * lerp;
+          m.z += (m.tz - m.z) * lerp;
+          m.yaw = m.tyaw;
+          if (moved > 0.04) m.walkPhase += dt * 7;
+        }
+        if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
+        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 3.5);
+      }
+      if (this.net) this.net.tick(dt);
+    } else {
+      // Offline Single-Player Fallback Simulation
+      for (const m of this.mobs) {
+        if (m.dead) {
+          m.respawnTimer -= dt;
+          if (m.respawnTimer <= 0) {
+            m.dead = false; m.hp = m.maxHp; m.aggro = false; m.casting = null;
+            m.x = m.homeX + (Math.random() - 0.5) * m.homeR;
+            m.z = m.homeZ + (Math.random() - 0.5) * m.homeR;
+            m.y = terrainHeight(this.zoneId, m.x, m.z);
+          }
+          continue;
+        }
+        if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
+        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 3.5);
+        if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
+        if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
+        if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);
+        if (m.weakTimer > 0) m.weakTimer = Math.max(0, m.weakTimer - dt);
+        if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
+        for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
+
+        const dx = p.x - m.x, dz = p.z - m.z;
+        const dist = Math.hypot(dx, dz);
+        const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
+        const inSafe = Math.hypot(p.x, p.z) < (zone.safeRadius || 0) && zone.type === 'open';
+
+        if (inSafe) { m.aggro = false; m.casting = null; }
+        else if (dist < (m.rank === 'boss' ? 24 : m.pvp ? 22 : 14)) m.aggro = true;
+        if (distHome > 44 && m.rank !== 'boss') { m.aggro = false; m.hp = m.maxHp; }
+
+        if (m.casting) {
+          m.casting.elapsed += dt;
+          m.yaw = Math.atan2(dx, dz);
+          if (m.casting.elapsed >= m.casting.duration) {
+            const mech = m.casting.mech; m.casting = null;
+            if (mech.type === 'heal_interrupt') {
+              const hAmt = Math.round(m.maxHp * mech.healPct);
+              m.hp = Math.min(m.maxHp, m.hp + hAmt);
+              this.spawnFloatingText(m.x, m.y + 1.5, m.z, `+${hAmt} CURA`, '#4ade80', true);
+              this.addChat('combat', `¡${m.name} completó [${mech.name}] y recuperó ${hAmt} HP!`);
+            } else if (mech.type === 'cast_interrupt') {
+              this.damagePlayer(Math.round(m.dmg * mech.dmgMult), `${m.name}: ${mech.name}`);
+              this.spawnVfx('pillar', p.x, p.y, p.z, mech.color, { radius: 2.2, life: 0.55 });
+            }
+          }
+          continue;
+        }
+
+        if (m.aggro) {
+          m.yaw = Math.atan2(dx, dz);
+          if (m.mechanics.length && dist < 24) {
+            for (const mech of m.mechanics) {
+              if ((m.mechCds[mech.name] || 0) <= 0) {
+                if (mech.type === 'heal_interrupt' && m.hp / m.maxHp > 0.72) continue;
+                m.mechCds[mech.name] = mech.cd;
+                m.casting = { mech, name: mech.name, elapsed: 0, duration: mech.cast, interruptible: mech.type !== 'aoe_ground' };
+                sound.playBossWarn();
+                if (mech.type === 'aoe_ground') {
+                  this.telegraphs.push({
+                    mobUid: m.uid, name: mech.name, x: p.x, z: p.z, radius: mech.radius,
+                    elapsed: 0, duration: mech.cast, dmg: Math.round(m.dmg * mech.dmgMult),
+                    rgb: hexToRgb(mech.color), color: mech.color
+                  });
+                  this.pushBanner(`¡ALERTA: ${mech.name}!`, '¡Sal de la zona marcada en el suelo!', mech.color);
+                } else {
+                  this.pushBanner(`¡INTERRUMPE: ${mech.name}!`, `Usa tu habilidad [4] contra ${m.name}`, '#fde047');
+                }
+                break;
+              }
+            }
+          }
+          if (dist > m.range && m.speed > 0) {
+            const spd = m.speed * (m.slowTimer > 0 ? 0.5 : 1.0);
+            m.x += (dx / dist) * spd * dt;
+            m.z += (dz / dist) * spd * dt;
+            m.y = terrainHeight(this.zoneId, m.x, m.z);
+            m.walkPhase += dt * 7;
+          } else if (m.atkCd <= 0) {
+            m.atkCd = 1.65; m.swingAnim = 1.0;
+            const raw = Math.round(m.dmg * (m.weakTimer > 0 ? 0.72 : 1.0) * (0.88 + Math.random() * 0.24));
+            this.damagePlayer(raw, m.name);
+            if (c.reflect > 0) {
+              const ref = Math.round(raw * c.reflect);
+              m.hp -= ref;
+              this.spawnFloatingText(m.x, m.y, m.z, `${ref} Reflejo`, '#e879f9');
+              if (m.hp <= 0) this.onMobKilled(m);
+            }
+          }
+        } else if (m.speed > 0 && distHome > m.homeR + 3) {
+          const hx = m.homeX - m.x, hz = m.homeZ - m.z;
+          const hd = Math.hypot(hx, hz) || 1;
+          m.x += (hx / hd) * m.speed * 0.6 * dt;
+          m.z += (hz / hd) * m.speed * 0.6 * dt;
+          m.yaw = Math.atan2(hx, hz);
+          m.y = terrainHeight(this.zoneId, m.x, m.z);
+          m.walkPhase += dt * 4;
+        }
+      }
+
+      for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+        const tg = this.telegraphs[i];
+        tg.elapsed += dt;
+        if (tg.elapsed >= tg.duration) {
+          this.telegraphs.splice(i, 1);
+          this.spawnVfx('pillar', tg.x, terrainHeight(this.zoneId, tg.x, tg.z), tg.z, tg.color, { radius: tg.radius * 0.55, life: 0.65 });
+          if (Math.hypot(p.x - tg.x, p.z - tg.z) <= tg.radius) {
+            this.damagePlayer(tg.dmg, tg.name); p.camShake = 0.85;
+          } else {
+            this.spawnFloatingText(p.x, p.y, p.z, '¡ESQUIVADO!', '#4ade80', true);
+          }
+        }
+      }
+
+      if (this.zoneId === 'loren_pvp' && this.capturePoints.length) {
+        let allyOwned = 0, enemyOwned = 0;
+        for (const cp of this.capturePoints) {
+          if (Math.hypot(p.x - cp.x, p.z - cp.z) < 6.5 && cp.owner !== 'ally') {
+            cp.progress = Math.min(100, cp.progress + dt * 28);
+            if (cp.progress >= 100) {
+              cp.owner = 'ally'; this.honor += 65;
+              this.addChat('world', `[Valle de Loren] ¡${this.playerName} capturó ${cp.name} para ${this.factionData.name}! (+65 Honor)`);
+              sound.playQuestComplete();
+            }
+          }
+          if (cp.owner === 'ally') allyOwned++;
+          if (cp.owner === 'enemy') enemyOwned++;
+        }
+        this.pvpScore.ally = Math.min(1000, this.pvpScore.ally + allyOwned * dt * 10);
+        this.pvpScore.enemy = Math.min(1000, this.pvpScore.enemy + enemyOwned * dt * 6);
+        if (this.pvpScore.ally >= 1000) this.checkPvpVictory();
+      }
+    }
+
+    // Update VFX, Floating Texts, Banners
+    for (let i = this.vfx.length - 1; i >= 0; i--) {
+      const v = this.vfx[i];
+      v.life -= dt; v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
+      if (v.life <= 0) this.vfx.splice(i, 1);
+    }
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.life -= dt; ft.y += dt * 1.45;
+      if (ft.life <= 0) this.floatingTexts.splice(i, 1);
+    }
+    for (let i = this.banners.length - 1; i >= 0; i--) {
+      this.banners[i].life -= dt;
+      if (this.banners[i].life <= 0) this.banners.splice(i, 1);
+    }
+
+    // Local AH timer (offline mode only)
+    for (let i = this.myListings.length - 1; i >= 0; i--) {
+      const ml = this.myListings[i];
+      ml.timer -= dt;
+      if (ml.timer <= 0) {
+        this.myListings.splice(i, 1);
+        this.zen += ml.buyout;
+        this.addChat('loot', `[Casa de Subastas] ¡Vendiste [${getItemDisplayName(ml.item)}] por ${ml.buyout} Zen!`);
+        sound.playJewelDrop();
+      }
+    }
+
+    // Ambient chatter (offline mode only)
+    if (!this.onlineMode) {
+      this.ambientChatTimer -= dt;
+      if (this.ambientChatTimer <= 0) {
+        this.ambientChatTimer = 26 + Math.random() * 20;
+        const chatter = [
+          '[Mundo] ArthasDK: LFM Kalima Raid (Lord of Kundun) — falta 1 Fairy Elf Healer y 1 DPS!',
+          '[Mundo] SylvanasElf: Vendo Wings of Dragon +7 en Casa de Subastas [H]!',
+          '[Invasión] ¡Los Dragones Dorados patrullan Lorencia y Noria! Caza élites para Joyas de Chaos.',
+          '[Mundo] JainaDW: Consejo: usa tu habilidad [4] para interrumpir la Regeneración de Kundun en Kalima.',
+          '[PvP] Mariscal de Loren: ¡La batalla por el Trono de Loren está activa en el Buscador [I]!'
+        ];
+        this.addChat('world', chatter[Math.floor(Math.random() * chatter.length)]);
+      }
+    }
+
+    this.saveTimer -= dt;
+    if (this.saveTimer <= 0) { this.saveTimer = 15; this.save(); }
+  }
+
+  damagePlayer(rawDmg, sourceName) {
+    const p = this.player;
+    const c = this.computed;
+    const armorMit = c.armor / (c.armor + 160 + this.level * 12);
+    const finalDmg = Math.max(2, Math.round(rawDmg * (1 - armorMit) * (1 - c.dmgRed) * c.dmgTakenMult));
+    p.hp -= finalDmg;
+    p.inCombat = 6;
+    p.camShake = Math.max(p.camShake, 0.35);
+    this.spawnFloatingText(p.x, p.y, p.z, `-${finalDmg}`, '#ff5252');
+
+    if (p.hp <= 0) {
+      if (this.onlineMode && this.net && this.zoneId === 'loren_pvp' && this.lastPvpAttackerId) {
+        this.net.send({ t: 'pvp_killed', killerId: this.lastPvpAttackerId });
+        this.lastPvpAttackerId = null;
+      }
+      p.hp = p.maxHp;
+      p.mp = p.maxMp;
+      p.casting = null;
+      const z = ZONES[this.zoneId];
+      p.x = z.spawn.x; p.z = z.spawn.z; p.y = terrainHeight(this.zoneId, p.x, p.z);
+      for (const m of this.mobs) m.aggro = false;
+      this.telegraphs = [];
+      this.pushBanner('Has Caído en Combate', 'El Ángel de la Resurrección te restauró en el punto seguro', '#f87171');
+      this.addChat('combat', `Fuiste derrotado por ${sourceName} y resucitado en la zona segura.`);
+    }
+  }
+}

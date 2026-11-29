@@ -1,0 +1,394 @@
+// MU: Crónicas de Lorencia — Multiplayer Authoritative Server (HTTP Static + WebSocket + Accounts + Shared World + Shared AH)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { attachWebSocketServer } from './ws.js';
+import { RealmDB } from './db.js';
+import { WorldSim } from './worldSim.js';
+import { ZONES } from '../src/data/world.js';
+import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
+import { getItemDisplayName } from '../src/data/items.js';
+
+const PORT = Number(process.env.PORT || 4173);
+const HOST = process.env.HOST || '0.0.0.0';
+const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js':   'application/javascript; charset=utf-8',
+  '.css':  'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg':  'image/svg+xml',
+  '.png':  'image/png',
+  '.ico':  'image/x-icon'
+};
+
+const db = new RealmDB();
+const onlinePlayers = new Map(); // clientId -> player session
+
+function getPlayersInZone(zoneId) {
+  const arr = [];
+  for (const p of onlinePlayers.values()) {
+    if (p.authenticated && p.zoneId === zoneId) arr.push(p);
+  }
+  return arr;
+}
+
+function getPlayerById(id) {
+  return onlinePlayers.get(id) || null;
+}
+
+function broadcastZone(zoneId, payload, excludeId = null) {
+  const raw = JSON.stringify(payload);
+  for (const p of onlinePlayers.values()) {
+    if (p.authenticated && p.zoneId === zoneId && p.id !== excludeId) {
+      p.ws.send(raw);
+    }
+  }
+}
+
+function broadcastAll(payload, excludeId = null) {
+  const raw = JSON.stringify(payload);
+  for (const p of onlinePlayers.values()) {
+    if (p.authenticated && p.id !== excludeId) p.ws.send(raw);
+  }
+}
+
+function sendToPlayer(id, payload) {
+  const p = onlinePlayers.get(id);
+  if (p) p.ws.send(payload);
+}
+
+const world = new WorldSim({
+  broadcastZone,
+  broadcastAll,
+  sendToPlayer,
+  getPlayersInZone,
+  getPlayerById
+});
+
+// HTTP Server (serves frontend static assets + /health + /api/status)
+const server = http.createServer((req, res) => {
+  const reqUrl = (req.url || '/').split('?')[0];
+
+  if (reqUrl === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, online: onlinePlayers.size, uptimeSec: Math.round(process.uptime()) }));
+    return;
+  }
+
+  if (reqUrl === '/api/status') {
+    const roster = [];
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated) roster.push({ name: p.name, classId: p.classId, factionId: p.factionId, level: p.level, zoneId: p.zoneId });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+    res.end(JSON.stringify({ ok: true, realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)', online: roster.length, players: roster }));
+    return;
+  }
+
+  // Safe static file resolution
+  let relPath = reqUrl === '/' ? '/index.html' : reqUrl;
+  try { relPath = decodeURIComponent(relPath); } catch {}
+  const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+  const fullPath = path.join(ROOT_DIR, safePath);
+
+  // Never serve server/ private data over HTTP!
+  if (!fullPath.startsWith(ROOT_DIR) || safePath.startsWith('/server') || safePath.startsWith('server')) {
+    res.writeHead(403); res.end('Forbidden'); return;
+  }
+
+  fs.stat(fullPath, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404); res.end('Not found'); return;
+    }
+    const ext = path.extname(fullPath);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    fs.createReadStream(fullPath).pipe(res);
+  });
+});
+
+// WebSocket Gateway
+const wss = attachWebSocketServer(server, '/ws');
+
+wss.on('connection', ws => {
+  const session = {
+    id: ws.id,
+    ws,
+    authenticated: false,
+    accountKey: null,
+    isGuest: false,
+    name: 'Viajero',
+    classId: 'dk',
+    factionId: 'alliance',
+    level: 1,
+    masterLevel: 0,
+    hp: 220, maxHp: 220,
+    zoneId: 'lorencia',
+    x: 0, y: 0, z: 12, yaw: Math.PI,
+    isMoving: false,
+    attackAnim: 0,
+    wingsTier: 0,
+    wingColor: null
+  };
+  onlinePlayers.set(ws.id, session);
+
+  // Send immediate welcome & online player count for start screen badge
+  ws.send({ t: 'hello', id: ws.id, online: [...onlinePlayers.values()].filter(p => p.authenticated).length });
+
+  ws.on('message', raw => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg.t !== 'string') return;
+
+    // 1. Authentication (Register / Login / Guest Quick-Join)
+    if (msg.t === 'auth_register' || msg.t === 'auth_login' || msg.t === 'auth_guest') {
+      let character = null;
+
+      if (msg.t === 'auth_register') {
+        const res = db.register(msg.username, msg.password, msg.character || null);
+        if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
+        session.accountKey = res.account.username;
+        character = res.account.character;
+      } else if (msg.t === 'auth_login') {
+        const res = db.login(msg.username, msg.password);
+        if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
+        // Disconnect duplicate session on same account cleanly
+        for (const other of onlinePlayers.values()) {
+          if (other.id !== session.id && other.accountKey === res.account.username) {
+            other.ws.send({ t: 'chat', channel: 'system', text: 'Se inició sesión con esta cuenta desde otro lugar.' });
+            other.ws.close();
+          }
+        }
+        session.accountKey = res.account.username;
+        character = res.account.character;
+      } else {
+        session.isGuest = true;
+        session.accountKey = null;
+        character = msg.character || null;
+      }
+
+      session.authenticated = true;
+      session.name = String(character?.playerName || msg.name || 'Héroe').trim().slice(0, 18) || 'Héroe';
+      const cid = character?.classId || msg.classId;
+      const fid = character?.factionId || msg.factionId;
+      session.classId = CLASS_DATA[cid] ? cid : 'dk';
+      session.factionId = FACTION_DATA[fid] ? fid : 'alliance';
+      session.level = character?.level || 1;
+      session.masterLevel = character?.masterLevel || 0;
+      session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
+      session.wingsTier = character?.equipment?.wings?.wingsTier || 0;
+      session.wingColor = character?.equipment?.wings?.wingColor || null;
+
+      const claimed = session.accountKey ? db.claimPendingSales(session.accountKey) : { zen: 0, logs: [] };
+
+      ws.send({
+        t: 'auth_ok',
+        id: session.id,
+        accountKey: session.accountKey,
+        character,
+        pendingZen: claimed.zen,
+        salesLog: claimed.logs,
+        auctions: db.getAuctions(),
+        roster: getRosterSummary()
+      });
+
+      ws.send(world.getZoneSnapshot(session.zoneId));
+      broadcastAll({
+        t: 'chat',
+        channel: 'system',
+        text: `✦ ${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
+      }, session.id);
+      broadcastRoster();
+      return;
+    }
+
+    if (!session.authenticated) return;
+
+    // 2. Real-time Player Transform & Visual State Sync
+    if (msg.t === 'move') {
+      if (ZONES[msg.zoneId] && msg.zoneId !== session.zoneId) {
+        session.zoneId = msg.zoneId;
+        ws.send(world.getZoneSnapshot(session.zoneId));
+        broadcastRoster();
+      }
+      session.x = Number(msg.x) || 0;
+      session.y = Number(msg.y) || 0;
+      session.z = Number(msg.z) || 0;
+      session.yaw = Number(msg.yaw) || 0;
+      session.isMoving = !!msg.isMoving;
+      session.attackAnim = Number(msg.attackAnim) || 0;
+      session.hp = Number(msg.hp) || session.hp;
+      session.maxHp = Number(msg.maxHp) || session.maxHp;
+      session.level = Number(msg.level) || session.level;
+      session.masterLevel = Number(msg.masterLevel) || 0;
+      session.wingsTier = Number(msg.wingsTier) || 0;
+      session.wingColor = msg.wingColor || null;
+      return;
+    }
+
+    // 3. Shared Spell VFX broadcast
+    if (msg.t === 'cast_vfx') {
+      broadcastZone(session.zoneId, {
+        t: 'vfx',
+        kind: msg.kind,
+        x: Number(msg.x) || session.x,
+        y: Number(msg.y) || session.y,
+        z: Number(msg.z) || session.z,
+        color: msg.color || '#facc15',
+        radius: Number(msg.radius) || 5,
+        scale: Number(msg.scale) || 0.8,
+        life: Number(msg.life) || 0.5
+      }, session.id);
+      return;
+    }
+
+    // 4. Shared Combat against World Mobs & Raid Bosses
+    if (msg.t === 'mob_hit') {
+      world.handleMobDamage(session, msg);
+      return;
+    }
+
+    // 5. Real PvP Hit in Valle de Loren
+    if (msg.t === 'pvp_hit') {
+      world.handlePvpHit(session, msg);
+      return;
+    }
+
+    if (msg.t === 'pvp_killed') {
+      const killer = getPlayerById(msg.killerId);
+      if (killer && killer.zoneId === 'loren_pvp') {
+        const z = world.zones.loren_pvp;
+        if (killer.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
+        else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
+        sendToPlayer(killer.id, { t: 'pvp_kill_credit', victimName: session.name, honor: 120 });
+        broadcastZone('loren_pvp', {
+          t: 'chat', channel: 'combat',
+          text: `⚔ [PvP] ¡${killer.name} derrotó a ${session.name} en el Valle de Loren! (+150 pts de Facción)`
+        });
+      }
+      return;
+    }
+
+    // 6. Co-op Ally Heal & Buffs
+    if (msg.t === 'ally_support') {
+      world.handleAllySupport(session, msg);
+      return;
+    }
+
+    // 7. Global & Zone Real Chat + Realm Announcements
+    if (msg.t === 'chat') {
+      const text = String(msg.text || '').trim().slice(0, 180);
+      if (!text) return;
+      const fac = FACTION_DATA[session.factionId]?.short || 'Reino';
+      broadcastAll({
+        t: 'chat',
+        channel: 'world',
+        text: `[${fac}] ${session.name}: ${text}`
+      });
+      return;
+    }
+
+    if (msg.t === 'announce') {
+      const text = String(msg.text || '').trim().slice(0, 180);
+      if (text) broadcastAll({ t: 'chat', channel: 'system', text });
+      return;
+    }
+
+    // 8. Save Character Snapshot to Server DB
+    if (msg.t === 'save_char' && session.accountKey && msg.character) {
+      db.saveCharacter(session.accountKey, msg.character);
+      return;
+    }
+
+    // 9. Real Player-to-Player Shared Auction House!
+    if (msg.t === 'ah_list') {
+      ws.send({ t: 'ah_sync', auctions: db.getAuctions() });
+      return;
+    }
+
+    if (msg.t === 'ah_post' && msg.item) {
+      const listing = db.postAuction({
+        item: msg.item,
+        sellerName: session.name,
+        sellerAccount: session.accountKey,
+        buyout: msg.buyout
+      });
+      broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() });
+      broadcastAll({
+        t: 'chat', channel: 'loot',
+        text: `[Subasta] ${session.name} publicó [${getItemDisplayName(listing.item)}] por ${listing.buyout} Zen.`
+      });
+      return;
+    }
+
+    if (msg.t === 'ah_buy') {
+      const res = db.buyAuction(msg.id);
+      if (!res.ok) {
+        ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
+        return;
+      }
+      const l = res.listing;
+      ws.send({ t: 'ah_buy_res', ok: true, listing: l, auctions: db.getAuctions() });
+      broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() }, session.id);
+
+      // Pay real seller (live if online, or queued in RealmDB if offline!)
+      if (!l.isNpc) {
+        const msgTxt = `[Subasta] ¡${session.name} compró tu [${getItemDisplayName(l.item)}] por ${l.buyout} Zen!`;
+        const onlineSeller = [...onlinePlayers.values()].find(p =>
+          (l.sellerAccount && p.accountKey === l.sellerAccount) || (!l.sellerAccount && p.name === l.seller)
+        );
+        if (onlineSeller) {
+          onlineSeller.ws.send({ t: 'ah_sale_paid', zen: l.buyout, text: msgTxt });
+        } else if (l.sellerAccount) {
+          db.creditOfflineSale(l.sellerAccount, l.buyout, msgTxt);
+        }
+      }
+      return;
+    }
+  });
+
+  ws.on('close', () => {
+    const wasAuth = session.authenticated;
+    onlinePlayers.delete(ws.id);
+    if (wasAuth) {
+      broadcastAll({ t: 'chat', channel: 'system', text: `${session.name} abandonó el reino.` });
+      broadcastRoster();
+    }
+  });
+});
+
+function getRosterSummary() {
+  const list = [];
+  for (const p of onlinePlayers.values()) {
+    if (!p.authenticated) continue;
+    list.push({
+      id: p.id, name: p.name, classId: p.classId, factionId: p.factionId,
+      level: p.level, masterLevel: p.masterLevel, zoneId: p.zoneId
+    });
+  }
+  return list;
+}
+
+function broadcastRoster() {
+  broadcastAll({ t: 'roster', players: getRosterSummary() });
+}
+
+// Authoritative Simulation & Snapshot Tick (10 Hz)
+const TICK_MS = 100;
+setInterval(() => {
+  world.step(TICK_MS / 1000);
+  // Broadcast compact snapshots only to active zones
+  const activeZones = new Set();
+  for (const p of onlinePlayers.values()) {
+    if (p.authenticated) activeZones.add(p.zoneId);
+  }
+  for (const zId of activeZones) {
+    const snap = world.getZoneSnapshot(zId);
+    if (snap) broadcastZone(zId, snap);
+  }
+}, TICK_MS);
+
+server.listen(PORT, HOST, () => {
+  console.log(`[MU-S6-WoW] Multiplayer Server listening on http://${HOST}:${PORT} (WebSocket /ws)`);
+});

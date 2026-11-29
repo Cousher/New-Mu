@@ -1,0 +1,210 @@
+// MU: Crónicas de Lorencia (Season 6 x Warcraft — First-Person 3D MMORPG) Main Loop & Controls
+import { GameRenderer } from './engine/renderer.js';
+import { GameState } from './game/state.js';
+import { NetClient } from './net/client.js';
+import { HudManager } from './ui/hud.js';
+import { PanelManager } from './ui/panels.js';
+import { projectToScreen } from './engine/math.js';
+import { sound } from './engine/audio.js';
+
+const canvas = document.getElementById('glCanvas');
+const state = new GameState();
+state.net = new NetClient(state);
+const renderer = new GameRenderer(canvas);
+
+// Preview Lorencia in 3D behind character creation screen!
+state.enterZone('lorencia');
+state.started = false;
+
+const panels = new PanelManager(state, () => {
+  hud.rebuildSkillBar();
+  onResize();
+});
+
+const hud = new HudManager(state, renderer, {
+  openPanel: name => panels.open(name)
+});
+
+state.onUiNotify = () => {
+  if (panels.isOpen()) panels.render();
+};
+
+function onResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.resize(w, h);
+  hud.resize(w, h);
+}
+window.addEventListener('resize', onResize);
+onResize();
+
+// Input Handling (First-Person WASD + Mouse Look + Pointer Lock + WoW Hotkeys)
+const input = { w: false, a: false, s: false, d: false, shift: false, jump: false, turnLeft: false, turnRight: false };
+let isDraggingLook = false;
+let lastMouseX = 0, lastMouseY = 0;
+let dragMoved = 0;
+
+function interactNearest() {
+  const near = hud.findNearbyInteractable();
+  if (!near) return;
+  if (near.type === 'portal') {
+    state.enterZone(near.obj.target);
+  } else if (near.type === 'npc') {
+    const npc = near.obj;
+    if (npc.role === 'chaos') panels.open('chaos');
+    else if (npc.role === 'auction') panels.open('auction');
+    else if (npc.role === 'dungeon' || npc.role === 'pvp') panels.open('dungeon');
+    else panels.open('quests');
+  }
+}
+
+function tryClickTarget3D(clientX, clientY) {
+  const vp = renderer.viewProj;
+  let best = null, bestD = 54;
+  for (const m of state.getTargetableEntities()) {
+    const sc = projectToScreen(m.x, m.y + 1.4 * m.scale, m.z, vp, renderer.width, renderer.height);
+    if (!sc || !sc.visible) continue;
+    const d = Math.hypot(sc.x - clientX, sc.y - clientY);
+    if (d < bestD) { bestD = d; best = m; }
+  }
+  if (best) {
+    state.targetId = best.uid;
+    sound.playClick();
+    return true;
+  }
+  return false;
+}
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+canvas.addEventListener('mousedown', e => {
+  if (!state.started || panels.isOpen()) return;
+  sound.ensure();
+  if (document.pointerLockElement === canvas) {
+    if (e.button === 0) state.useSkill(0);
+    if (e.button === 2) state.useSkill(1);
+    return;
+  }
+  isDraggingLook = true;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+  dragMoved = 0;
+});
+
+canvas.addEventListener('dblclick', () => {
+  if (!state.started || panels.isOpen()) return;
+  canvas.requestPointerLock?.();
+});
+
+window.addEventListener('mouseup', e => {
+  if (isDraggingLook && dragMoved < 6 && e.button === 0 && state.started && !panels.isOpen()) {
+    if (!tryClickTarget3D(e.clientX, e.clientY)) {
+      state.useSkill(0);
+    }
+  }
+  isDraggingLook = false;
+});
+
+window.addEventListener('mousemove', e => {
+  if (!state.started || panels.isOpen()) return;
+  const sens = 0.0036;
+  if (document.pointerLockElement === canvas) {
+    state.player.yaw -= e.movementX * sens;
+    state.player.pitch = Math.max(-1.12, Math.min(1.12, state.player.pitch - e.movementY * sens));
+  } else if (isDraggingLook) {
+    const dx = e.clientX - lastMouseX;
+    const dy = e.clientY - lastMouseY;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+    dragMoved += Math.abs(dx) + Math.abs(dy);
+    state.player.yaw -= dx * sens * 1.15;
+    state.player.pitch = Math.max(-1.12, Math.min(1.12, state.player.pitch - dy * sens * 1.15));
+  }
+});
+
+document.getElementById('btnPointerLock')?.addEventListener('click', () => {
+  if (!state.started) return;
+  canvas.requestPointerLock?.();
+});
+
+window.addEventListener('keydown', e => {
+  if (!state.started) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+  const k = e.key.toLowerCase();
+  if (k === 'escape') {
+    if (panels.isOpen()) panels.close();
+    else if (document.pointerLockElement) document.exitPointerLock?.();
+    return;
+  }
+  if (k === 'c') { panels.open('character'); return; }
+  if (k === 'b') { panels.open('inventory'); return; }
+  if (k === 'n') { panels.open('talents'); return; }
+  if (k === 'l') { panels.open('quests'); return; }
+  if (k === 'i') { panels.open('dungeon'); return; }
+  if (k === 'g') { panels.open('chaos'); return; }
+  if (k === 'h') { panels.open('auction'); return; }
+  if (k === 'm') { panels.open('map'); return; }
+  if (k === 'o') { panels.open('online'); return; }
+
+  if (panels.isOpen()) return;
+
+  if (k === 'w' || e.key === 'ArrowUp') input.w = true;
+  if (k === 's' || e.key === 'ArrowDown') input.s = true;
+  if (k === 'a') input.a = true;
+  if (k === 'd') input.d = true;
+  if (e.key === 'ArrowLeft') input.turnLeft = true;
+  if (e.key === 'ArrowRight') input.turnRight = true;
+  if (e.key === 'Shift') input.shift = true;
+  if (e.code === 'Space') { e.preventDefault(); input.jump = true; }
+
+  if (k === 'tab') { e.preventDefault(); state.tabTarget(); }
+  if (k === 'f') interactNearest();
+  if (k === 'v') { state.player.thirdPerson = !state.player.thirdPerson; sound.playClick(); }
+  if (k === 'q') state.usePotion('hp');
+  if (k === 'e') state.usePotion('mp');
+  if (k >= '1' && k <= '6') state.useSkill(Number(k) - 1);
+});
+
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'w' || e.key === 'ArrowUp') input.w = false;
+  if (k === 's' || e.key === 'ArrowDown') input.s = false;
+  if (k === 'a') input.a = false;
+  if (k === 'd') input.d = false;
+  if (e.key === 'ArrowLeft') input.turnLeft = false;
+  if (e.key === 'ArrowRight') input.turnRight = false;
+  if (e.key === 'Shift') input.shift = false;
+  if (e.code === 'Space') input.jump = false;
+});
+
+// Expose for debugging/testing
+window.__MU_GAME__ = { state, renderer, hud, panels };
+
+// Main 60 FPS Loop
+let lastTime = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  const timeSec = now / 1000;
+
+  if (!state.started) {
+    // Atmospheric orbiting camera over 3D Lorencia on title screen!
+    const a = timeSec * 0.18;
+    state.player.x = Math.sin(a) * 16;
+    state.player.z = 5 + Math.cos(a) * 16;
+    state.player.y = 4.2;
+    state.player.yaw = Math.atan2(-state.player.x, 5 - state.player.z);
+    state.player.pitch = -0.22;
+    state.player.thirdPerson = true; // hide viewmodel on menu backdrop
+    renderer.render(state, timeSec);
+    state.player.thirdPerson = false;
+  } else {
+    state.update(dt, input);
+    renderer.render(state, timeSec);
+    hud.update(now);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);

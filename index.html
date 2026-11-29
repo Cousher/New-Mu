@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MU: Crónicas de Lorencia — Season 6 × Warcraft (1ª Persona)</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23141720'/%3E%3Cpath d='M12 2l7 6-7 14L5 8z' fill='%23f3ce74'/%3E%3C/svg%3E" />
+  <meta name="description" content="Prototipo jugable 3D en Primera Persona que fusiona MU Online Season 6 (7 clases, Lorencia, Noria, Devias, Blood Castle, Kalima/Kundun, Kanturu/Selupan, Chaos Machine y Alas) con World of Warcraft (sin resets, talentos, misiones, raids y PvP)." />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <!-- 3D First-Person WebGL Canvas + 2D Projected Nameplates Overlay -->
+  <canvas id="glCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+
+  <!-- ==================== CHARACTER CREATION / START SCREEN ==================== -->
+  <div id="startScreen">
+    <div class="start-card">
+      <div class="start-header">
+        <h1>MU: CRÓNICAS DE LORENCIA</h1>
+        <div class="start-sub">MU Online Season 6 × World of Warcraft • Multijugador 3D en 1ª Persona • Sin Resets</div>
+        <div id="serverStatusBadge" class="srv-badge offline">○ Conectando al servidor multijugador...</div>
+      </div>
+
+      <div class="start-row">
+        <div>
+          <label class="field-label" for="heroNameInput">Nombre del Héroe</label>
+          <input id="heroNameInput" type="text" value="Aldric" maxlength="18" placeholder="Tu nombre..." />
+        </div>
+        <div>
+          <span class="field-label">Facción PvP (Valle de Loren)</span>
+          <div class="faction-row">
+            <button class="faction-btn selected" data-faction="alliance">
+              <div class="fb-title" style="color:#4ea8ff">Alianza de la Luz</div>
+              <div class="fb-sub">Arcángel • Lorencia y Noria</div>
+            </button>
+            <button class="faction-btn" data-faction="legion">
+              <div class="fb-title" style="color:#f87171">Legión de Kundun</div>
+              <div class="fb-sub">Sombras • Devias y Kalima</div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <span class="field-label">Elige una de las 7 Clases de MU Online Season 6 (con 3 ramas de talentos WoW)</span>
+      <div id="classSelectGrid" class="class-grid"></div>
+      <div id="classSelectDetail" class="class-detail"></div>
+
+      <div class="auth-box">
+        <div class="auth-inputs">
+          <input id="accUserInput" type="text" maxlength="18" placeholder="Usuario de cuenta (opcional)" autocomplete="username" />
+          <input id="accPassInput" type="password" maxlength="32" placeholder="Contraseña (mín. 4 caracteres)" autocomplete="current-password" />
+          <button id="btnLoginOnline" class="btn-sub">Iniciar Sesión</button>
+          <button id="btnRegisterOnline" class="btn-sub">Crear Cuenta Online</button>
+        </div>
+        <div id="authErrorMsg" class="auth-err hidden"></div>
+      </div>
+
+      <div class="start-actions">
+        <button id="btnStartGame" class="btn-gold">Entrar Online Rápido (1ª Persona)</button>
+        <button id="btnContinueGame" class="btn-sub hidden">Continuar Guardado Local</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== IN-GAME WOW x MU HUD ==================== -->
+  <div id="gameHud" class="hidden">
+    <!-- Player Unit Frame -->
+    <div class="unit-frame wow-panel">
+      <div class="uf-top">
+        <div class="uf-crest">
+          <span id="ufCrest"></span>
+          <span id="ufLevel" class="uf-lv">1</span>
+        </div>
+        <div class="uf-id">
+          <div id="ufName" class="uf-name">Aldric</div>
+          <div id="ufClass" class="uf-class">Dark Knight • Luz</div>
+        </div>
+      </div>
+      <div class="bar-wrap">
+        <div id="ufHpBar" class="bar-fill bar-hp" style="width:100%"></div>
+        <div id="ufHpText" class="bar-txt">220 / 220</div>
+      </div>
+      <div class="bar-wrap">
+        <div id="ufMpBar" class="bar-fill bar-mp" style="width:100%"></div>
+        <div id="ufMpText" class="bar-txt">90 / 90</div>
+      </div>
+      <div class="uf-foot">
+        <span id="ufZen" style="color:#facc15;font-weight:700">950 Zen</span>
+        <span id="ufIlvl" style="color:#93c5fd;font-weight:700">iLvl 5</span>
+      </div>
+      <div class="uf-controls">
+        <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Ver jugadores conectados y viajar en Party [O]">● Online: 1</button>
+        <button id="btnCamMode" class="mini-ctrl">Vista: 1ª Persona [V]</button>
+        <button id="btnPointerLock" class="mini-ctrl" title="Bloquea el ratón estilo FPS (ESC para soltar)">Modo Ratón FPS</button>
+        <button id="btnMute" class="mini-ctrl">Audio: ON</button>
+      </div>
+      <div id="ufBuffs" class="uf-buffs"></div>
+    </div>
+
+    <!-- Target Unit Frame -->
+    <div id="targetFrame" class="target-frame wow-panel hidden">
+      <div id="tfName" class="tf-name">Objetivo</div>
+      <div id="tfMeta" class="tf-meta">Niv. 1</div>
+      <div class="bar-wrap">
+        <div id="tfHpBar" class="bar-fill bar-hp" style="width:100%"></div>
+        <div id="tfHpText" class="bar-txt">100 / 100</div>
+      </div>
+      <div id="tfCastWrap" class="cast-wrap hidden">
+        <div id="tfCastBar" class="cast-fill" style="width:0%"></div>
+        <div id="tfCastName" class="cast-txt">Casteando...</div>
+      </div>
+    </div>
+
+    <!-- Center Zone / Boss / Level-Up Banner -->
+    <div id="centerBanner" class="hidden"></div>
+
+    <!-- Nearby NPC / Portal Interact Prompt -->
+    <div id="interactPrompt" class="hidden">[F] Interactuar</div>
+
+    <!-- Minimap & Quest Tracker -->
+    <div class="right-rail">
+      <div class="minimap-box wow-panel">
+        <div class="mini-head">
+          <b id="miniZoneName">Lorencia</b>
+          <span id="miniCoords" class="mini-coords">0, 8</span>
+        </div>
+        <div class="mini-ring">
+          <span class="mini-n">N</span>
+          <canvas id="minimapCanvas" width="146" height="146"></canvas>
+        </div>
+        <div class="mini-btns">
+          <button class="mini-ctrl" data-panel="map">Mapa [M]</button>
+          <button class="mini-ctrl" data-panel="dungeon">Raids/PvP [I]</button>
+        </div>
+      </div>
+      <div id="questTracker" class="quest-tracker"></div>
+    </div>
+
+    <!-- Chat & Combat Log -->
+    <div class="chat-box">
+      <div class="chat-tabs">
+        <button class="chat-tab active" data-channel="all">Todo</button>
+        <button class="chat-tab" data-channel="combat">Combate</button>
+        <button class="chat-tab" data-channel="loot">Botín</button>
+        <button class="chat-tab" data-channel="world">Mundo</button>
+      </div>
+      <div id="chatMessages"></div>
+      <input id="chatInput" type="text" placeholder="Chatea con el reino o escribe /help..." />
+    </div>
+
+    <!-- Bottom WoW Action Bar, XP Bar & Micro Menu -->
+    <div class="bottom-dock">
+      <div id="playerCastWrap" class="cast-wrap hidden">
+        <div id="playerCastBar" class="cast-fill" style="width:0%"></div>
+        <div id="playerCastName" class="cast-txt">Lanzando...</div>
+      </div>
+
+      <div class="action-bar wow-panel">
+        <div id="skillSlots"></div>
+        <div class="pot-sep"></div>
+        <button id="btnHpPot" class="pot-btn" title="Poción de Vida (Restaura 42% HP) [Q]">
+          <span class="sk-key">Q</span>
+          <span style="color:#f87171;font-weight:900;font-size:15px">HP</span>
+          <span id="hpPotQty" class="sk-name">12</span>
+        </button>
+        <button id="btnMpPot" class="pot-btn" title="Poción de Maná (Restaura 55% MP) [E]">
+          <span class="sk-key">E</span>
+          <span style="color:#60a5fa;font-weight:900;font-size:15px">MP</span>
+          <span id="mpPotQty" class="sk-name">10</span>
+        </button>
+      </div>
+
+      <div class="xp-bar-wrap">
+        <div id="xpBarFill"></div>
+        <div id="xpBarText">NIVEL 1/60 — Progresión Sin Resets</div>
+      </div>
+
+      <div class="micro-menu">
+        <button class="mm-btn" data-panel="character">[C] Personaje</button>
+        <button class="mm-btn" data-panel="inventory">[B] Mochila</button>
+        <button class="mm-btn" data-panel="talents">[N] Talentos <span id="badgeTalents" class="mm-badge hidden"></span></button>
+        <button class="mm-btn" data-panel="quests">[L] Misiones <span id="badgeQuests" class="mm-badge hidden"></span></button>
+        <button class="mm-btn" data-panel="dungeon">[I] Raids / PvP</button>
+        <button class="mm-btn" data-panel="chaos">[G] Chaos</button>
+        <button class="mm-btn" data-panel="auction">[H] Subastas</button>
+        <button class="mm-btn" data-panel="online">[O] Online</button>
+        <button class="mm-btn" data-panel="map">[M] Mapa</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL CONTAINER ==================== -->
+  <div id="modalBackdrop" class="hidden">
+    <div class="modal-window wow-panel">
+      <div class="modal-head">
+        <h2 id="modalTitle">Panel</h2>
+        <button id="modalClose" aria-label="Cerrar">✕</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
