@@ -16,10 +16,19 @@ const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js':   'application/javascript; charset=utf-8',
+  '.mjs':  'application/javascript; charset=utf-8',
   '.css':  'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg':  'image/svg+xml',
   '.png':  'image/png',
+  '.jpg':  'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.glb':  'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin':  'application/octet-stream',
+  '.hdr':  'application/octet-stream',
+  '.wasm': 'application/wasm',
   '.ico':  'image/x-icon'
 };
 

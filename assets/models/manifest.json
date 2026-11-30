@@ -1,0 +1,8 @@
+{
+  "models": {},
+  "_comment": "Coloca archivos .glb aquí y regístralos bajo 'models'. Claves disponibles: dk, dw, fe, mg, dl, sum, rf, budge_dragon, bull_fighter, skeleton_war, lich_elite, kundun_boss, selupan_boss, bc_boss, maya_nightmare, npc_commander, npc_goblin, weapon_sword, weapon_staff, weapon_bow.",
+  "_example": {
+    "kundun_boss": { "url": "assets/models/kundun.glb", "height": 5.2, "yawOffset": 0 },
+    "dk": { "url": "assets/models/knight.glb", "height": 2.1, "yawOffset": 0 }
+  }
+}
