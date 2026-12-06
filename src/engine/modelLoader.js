@@ -1,4 +1,5 @@
-// Production GLTF/GLB Asset Container, URL-Deduplicated Loader, Skeletal AnimationMixer & MU Season 6 Bone-Attached Wings/Horns
+// Production GLTF/GLB Asset Container for Authentic MU Online Season 6 Models
+// Features: URL deduplication, per-zone lazy preloading, real MU bone-attached Wings, Prop & Weapon instantiation, Skeletal AnimationMixer
 import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
 
@@ -6,9 +7,12 @@ export class ModelLibrary {
   constructor() {
     this.loader = new GLTFLoader();
     this.manifest = {};
-    this.urlCache = new Map();     // resolvedUrl -> { scene, animations, baseHeight, minY, centerX, centerZ }
+    this.manifestReady = false;
+    this.urlCache = new Map();     // resolvedUrl -> { scene, animations, baseHeight, minY, centerX, centerZ, size }
     this.urlInFlight = new Map();  // resolvedUrl -> Promise
     this.cache = new Map();        // key -> { url, cfg, asset }
+    this.loadedZones = new Set();
+    this.pendingZones = new Set(['core', 'lorencia']);
     this.onModelReady = null;
     this.basePath = (location.pathname.endsWith('/')
       ? location.pathname
@@ -28,12 +32,22 @@ export class ModelLibrary {
       const data = await res.json();
       if (data && data.models && typeof data.models === 'object') {
         this.manifest = data.models;
-        for (const [key, cfg] of Object.entries(this.manifest)) {
-          if (cfg && cfg.url) this.preload(key, cfg);
-        }
+        this.manifestReady = true;
+        for (const z of this.pendingZones) this.ensureZone(z);
       }
     } catch {
-      // Optional manifest — sculpted Three.js rigs cover any unloaded entity seamlessly
+      // Optional manifest — procedural rigs cover offline fallback seamlessly
+    }
+  }
+
+  ensureZone(zoneId) {
+    this.pendingZones.add(zoneId);
+    if (!this.manifestReady || this.loadedZones.has(zoneId)) return;
+    this.loadedZones.add(zoneId);
+    for (const [key, cfg] of Object.entries(this.manifest)) {
+      if (cfg && cfg.url && (!cfg.zone || cfg.zone === zoneId)) {
+        this.preload(key, cfg);
+      }
     }
   }
 
@@ -54,13 +68,13 @@ export class ModelLibrary {
               if (obj.material) {
                 const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
                 for (const m of mats) {
-                  if ('envMapIntensity' in m) m.envMapIntensity = 0.85;
-                  if ('roughness' in m && m.roughness < 0.35) m.roughness = 0.45;
+                  if ('envMapIntensity' in m) m.envMapIntensity = 0.65;
+                  if ('roughness' in m && m.roughness < 0.32) m.roughness = 0.42;
                 }
               }
             }
           });
-          // Measure canonical bounding box once in rest pose
+          root.updateMatrixWorld(true);
           const box = new THREE.Box3().setFromObject(root);
           const size = new THREE.Vector3();
           const center = new THREE.Vector3();
@@ -73,7 +87,8 @@ export class ModelLibrary {
             baseHeight: Math.max(0.05, size.y),
             minY: box.min.y,
             centerX: center.x,
-            centerZ: center.z
+            centerZ: center.z,
+            size
           };
           this.urlCache.set(url, asset);
           this.urlInFlight.delete(url);
@@ -99,7 +114,7 @@ export class ModelLibrary {
     });
   }
 
-  async loadFromFile(key, file, height = 2.25, yawOffset = 0) {
+  async loadFromFile(key, file, height = 2.2, yawOffset = 0) {
     const url = URL.createObjectURL(file);
     try {
       const asset = await this.loadAssetUrl(url);
@@ -116,6 +131,81 @@ export class ModelLibrary {
     return this.cache.has(key);
   }
 
+  // Instantiate a static or animated World Prop / First-Person Weapon GLB normalized to targetHeight!
+  instantiateProp(key, targetHeight = null, opts = {}) {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    const { cfg, asset } = entry;
+    const wrapper = new THREE.Group();
+
+    const desiredH = targetHeight || cfg.height || 1.0;
+    const maxDim = opts.fitMaxDim
+      ? Math.max(asset.size.x, asset.size.y, asset.size.z, 0.05)
+      : asset.baseHeight;
+    const s = desiredH / maxDim;
+
+    if (opts.staticMesh) {
+      // Ultra-fast static prop path: bakes MU_Root matrix & shares GPU geometry/materials (zero SkinnedMesh/Mixer cost!)
+      const cloned = new THREE.Group();
+      asset.scene.updateMatrixWorld(true);
+      asset.scene.traverse(obj => {
+        if (obj.isMesh) {
+          const m = new THREE.Mesh(obj.geometry, obj.material);
+          m.applyMatrix4(obj.matrixWorld);
+          m.castShadow = opts.castShadow !== false;
+          m.receiveShadow = opts.receiveShadow !== false;
+          cloned.add(m);
+        }
+      });
+      cloned.scale.setScalar(s);
+      if (opts.centerOrigin) {
+        cloned.position.set(-asset.centerX * s, -(asset.minY + asset.baseHeight * 0.5) * s, -asset.centerZ * s);
+      } else {
+        cloned.position.set(-asset.centerX * s, -asset.minY * s, -asset.centerZ * s);
+      }
+      wrapper.add(cloned);
+      return { group: wrapper, inner: cloned, materials: [], mixer: null };
+    }
+
+    const cloned = SkeletonUtils.clone(asset.scene);
+    cloned.scale.setScalar(s);
+
+    if (opts.centerOrigin) {
+      cloned.position.set(-asset.centerX * s, -(asset.minY + asset.baseHeight * 0.5) * s, -asset.centerZ * s);
+    } else {
+      cloned.position.set(-asset.centerX * s, -asset.minY * s, -asset.centerZ * s);
+    }
+
+    const materials = [];
+    cloned.traverse(obj => {
+      if (obj.isMesh) {
+        obj.castShadow = opts.castShadow !== false;
+        obj.receiveShadow = opts.receiveShadow !== false;
+        if (obj.material) {
+          const cloneOne = m => {
+            const c = m.clone();
+            if (opts.envMapIntensity !== undefined) c.envMapIntensity = opts.envMapIntensity;
+            if (opts.roughness !== undefined) c.roughness = opts.roughness;
+            if (opts.metalness !== undefined) c.metalness = opts.metalness;
+            materials.push(c);
+            return c;
+          };
+          obj.material = Array.isArray(obj.material) ? obj.material.map(cloneOne) : cloneOne(obj.material);
+        }
+      }
+    });
+
+    wrapper.add(cloned);
+    let mixer = null;
+    if (asset.animations.length > 0 && opts.animate !== false) {
+      mixer = new THREE.AnimationMixer(cloned);
+      const act = mixer.clipAction(asset.animations[0]);
+      act.timeScale = opts.animSpeed || 0.75;
+      act.play();
+    }
+    return { group: wrapper, inner: cloned, materials, mixer };
+  }
+
   instantiate(key, targetScale = 1.0, opts = {}) {
     const entry = this.cache.get(key);
     if (!entry) return null;
@@ -124,10 +214,10 @@ export class ModelLibrary {
     const wrapper = new THREE.Group();
     const cloned = SkeletonUtils.clone(asset.scene);
 
-    // Hide duplicate weapons/shields specified in manifest (e.g. KayKit multi-weapon handslots)
     const hideSet = cfg.hideNodes ? new Set(cfg.hideNodes) : null;
     const tintColor = cfg.tint ? new THREE.Color(cfg.tint) : null;
     const isBoss = opts.shape === 'boss';
+    const isMu = !!cfg.isMu;
     const clonedMats = [];
     const shadowMeshes = [];
     let muUniforms = null;
@@ -146,12 +236,10 @@ export class ModelLibrary {
             const c = m.clone();
             if (tintColor && c.color) c.color.multiply(tintColor);
             if (isBoss) {
-              c.metalness = Math.max(c.metalness || 0, 0.45);
-              c.roughness = Math.min(c.roughness || 0.7, 0.42);
               muUniforms = injectMuEnchantShader(c, {
                 uMuTime: { value: 0 },
-                uMuLevel: { value: 0.48 },
-                uMuColor: { value: new THREE.Color(opts.accentRgb ? new THREE.Color().setRGB(opts.accentRgb[0], opts.accentRgb[1], opts.accentRgb[2], THREE.SRGBColorSpace) : 0xffb830) }
+                uMuLevel: { value: 0.34 },
+                uMuColor: { value: opts.accentRgb ? new THREE.Color().setRGB(opts.accentRgb[0], opts.accentRgb[1], opts.accentRgb[2], THREE.SRGBColorSpace) : new THREE.Color(0xffb830) }
               });
             }
             clonedMats.push(c);
@@ -162,79 +250,41 @@ export class ModelLibrary {
       }
     });
 
-    // Normalize character height and snap boots cleanly to y = 0
-    const desiredH = (cfg.height || 2.2) * targetScale;
+    // Normalize character height & snap feet cleanly to y = 0
+    const desiredH = (cfg.height || 2.15) * targetScale;
     const s = desiredH / asset.baseHeight;
     cloned.scale.setScalar(s);
     cloned.position.set(-asset.centerX * s, -asset.minY * s, -asset.centerZ * s);
     cloned.rotation.y = cfg.yawOffset || 0;
     wrapper.add(cloned);
 
-    // Attach MU Season 6 Sculpted Multi-Feather Wings & Boss Horns/Halo onto Skeleton Bones!
+    // Attach Authentic MU Online Wings (.glb!) onto Players (or Procedural fallback if not loaded yet)
+    // Note: Real MU Bosses (Kundun, Death Angel, Archangel) already include their own authentic MU wings!
     const geos = getSharedGeos();
     let wingSides = null;
-    let bossHalo = null;
+    let wingMixer = null;
 
-    if (opts.wings) {
-      const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
-      const chestBone = cloned.getObjectByName('chest') || cloned.getObjectByName('spine');
-      const wingScale = isBoss ? 1.38 : 1.0;
-      const wp = makeWingPair(wCol, geos, wingScale, isBoss ? 6 : 5);
-      if (chestBone) {
-        // Bone is already scaled by `cloned.scale`, so attach in unscaled local rig space
-        wp.wingRoot.position.set(0, 0.30, -0.28);
-        wp.wingRoot.scale.setScalar(0.88);
-        chestBone.add(wp.wingRoot);
+    if (opts.wings && !isBoss && !key.includes('archangel')) {
+      const wingKey = (opts.wingsTier || 2) >= 3 && this.has('wing_storm') ? 'wing_storm'
+                    : this.has('wing_dragon') ? 'wing_dragon' : null;
+      if (wingKey) {
+        const wProp = this.instantiateProp(wingKey, 2.75 * targetScale, { fitMaxDim: true, centerOrigin: true, castShadow: false, animSpeed: 1.05 });
+        if (wProp) {
+          wProp.group.position.set(0, desiredH * 0.72, -0.22 * targetScale);
+          wProp.group.rotation.y = Math.PI;
+          wrapper.add(wProp.group);
+          wingMixer = wProp.mixer;
+        }
       } else {
+        const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
+        const wp = makeWingPair(wCol, geos, 0.95 * targetScale, 5);
         wp.wingRoot.position.set(0, desiredH * 0.66, -0.22 * targetScale);
-        wp.wingRoot.scale.setScalar(targetScale);
         wrapper.add(wp.wingRoot);
-      }
-      wingSides = wp.sides;
-    }
-
-    if (isBoss) {
-      const headBone = cloned.getObjectByName('head');
-      const accCol = opts.accentRgb
-        ? new THREE.Color().setRGB(opts.accentRgb[0], opts.accentRgb[1], opts.accentRgb[2], THREE.SRGBColorSpace)
-        : new THREE.Color(0xf59e0b);
-      const hornMat = new THREE.MeshStandardMaterial({
-        color: accCol,
-        emissive: accCol.clone(),
-        emissiveIntensity: 0.45,
-        metalness: 0.88,
-        roughness: 0.22
-      });
-      const haloMat = new THREE.MeshStandardMaterial({
-        color: accCol,
-        emissive: accCol.clone(),
-        emissiveIntensity: 1.55,
-        roughness: 0.15
-      });
-
-      const crownGrp = new THREE.Group();
-      for (const dir of [-1, 1]) {
-        const horn = new THREE.Mesh(geos.horn, hornMat);
-        horn.position.set(dir * 0.22, 0.45, 0.04);
-        horn.scale.set(dir * 0.55, 0.72, 0.55);
-        crownGrp.add(horn);
-      }
-      bossHalo = new THREE.Mesh(geos.halo, haloMat);
-      bossHalo.position.set(0, 0.98, 0);
-      bossHalo.rotation.x = Math.PI / 2;
-      bossHalo.scale.setScalar(1.35);
-      crownGrp.add(bossHalo);
-
-      if (headBone) {
-        headBone.add(crownGrp);
-      } else {
-        crownGrp.position.set(0, desiredH * 0.86, 0);
-        crownGrp.scale.setScalar(targetScale);
-        wrapper.add(crownGrp);
+        wingSides = wp.sides;
       }
     }
 
-    // Skeletal AnimationMixer State Machine (Idle / Run / Attack / Hit)
+    // Skeletal AnimationMixer State Machine (Idle / Walk / Attack / Spin / Spell / Hit)
     let mixer = null;
     const actions = {};
     if (asset.animations.length > 0) {
@@ -243,15 +293,17 @@ export class ModelLibrary {
       const findRx = rx => asset.animations.find(c => rx.test(c.name));
 
       const idleClip = byName('Idle') || findRx(/idle|stand/i) || asset.animations[0];
-      const runClip  = byName('Running_A') || byName('Walking_A') || findRx(/run|walk/i) || idleClip;
+      const walkClip = byName('Walk') || byName('Running_A') || findRx(/walk|run/i) || idleClip;
       const atkClip  = (cfg.attackClip && byName(cfg.attackClip))
-                    || byName('1H_Melee_Attack_Slice_Diagonal')
-                    || findRx(/attack|slash|spell|cast/i)
-                    || runClip;
-      const hitClip  = byName('Hit_A') || findRx(/hit|damage/i);
+                    || byName('Attack')
+                    || byName('Spin')
+                    || byName('Spell')
+                    || findRx(/attack|slash|spin|spell/i)
+                    || walkClip;
+      const hitClip  = byName('Hit') || findRx(/hit|damage/i);
 
       if (idleClip) actions.idle = mixer.clipAction(idleClip);
-      if (runClip)  actions.walk = mixer.clipAction(runClip);
+      if (walkClip) actions.walk = mixer.clipAction(walkClip);
       if (atkClip)  actions.attack = mixer.clipAction(atkClip);
       if (hitClip)  actions.hit = mixer.clipAction(hitClip);
 
@@ -274,6 +326,7 @@ export class ModelLibrary {
     return {
       group: wrapper,
       isGlb: true,
+      isMu,
       setCastShadow(enabled) {
         for (const m of shadowMeshes) m.castShadow = enabled;
       },
@@ -281,27 +334,27 @@ export class ModelLibrary {
         if (mixer) {
           const moved = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
           lastWalkPhase = walkPhase;
-          if (moved) moveCooldown = 0.14;
+          if (moved) moveCooldown = 0.16;
           else moveCooldown = Math.max(0, moveCooldown - dt);
 
-          if (swingAnim > 0.06 && actions.attack) switchAction(actions.attack, 1.55);
-          else if (hitFlash > 0.55 && actions.hit) switchAction(actions.hit, 1.35);
-          else if (moveCooldown > 0 && actions.walk) switchAction(actions.walk, 1.15);
-          else if (actions.idle) switchAction(actions.idle, 1.0);
+          if (swingAnim > 0.06 && actions.attack) switchAction(actions.attack, 1.45);
+          else if (hitFlash > 0.55 && actions.hit) switchAction(actions.hit, 1.3);
+          else if (moveCooldown > 0 && actions.walk) switchAction(actions.walk, 1.25);
+          else if (actions.idle) switchAction(actions.idle, 0.9);
           mixer.update(dt);
         }
 
+        if (wingMixer) wingMixer.update(dt);
         if (wingSides) {
           const flap = Math.sin(timeSec * 4.2 + walkPhase * 0.5) * 0.22;
           for (const w of wingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
         }
-        if (bossHalo) bossHalo.rotation.z = timeSec * 1.4;
         if (muUniforms) muUniforms.uMuTime.value = timeSec;
 
         for (const m of clonedMats) {
           if (m.emissive) {
             if (hitFlash > 0.01) {
-              m.emissive.setRGB(hitFlash * 1.05, hitFlash * 0.22, hitFlash * 0.14);
+              m.emissive.setRGB(hitFlash * 0.95, hitFlash * 0.20, hitFlash * 0.12);
               m.emissiveIntensity = 1.0;
             } else {
               m.emissive.setRGB(0, 0, 0);

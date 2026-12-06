@@ -1,267 +1,66 @@
 {
   "models": {
-    "dk": {
-      "url": "assets/models/knight.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "hideNodes": ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "dw": {
-      "url": "assets/models/mage.glb",
-      "height": 2.2,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "hideNodes": ["1H_Wand", "Spellbook", "Spellbook_open"]
-    },
-    "fe": {
-      "url": "assets/models/rogue.glb",
-      "height": 2.15,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "hideNodes": ["Knife", "Knife_Offhand", "1H_Crossbow", "Throwable"]
-    },
-    "mg": {
-      "url": "assets/models/knight.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#c4b5fd",
-      "hideNodes": ["1H_Sword_Offhand", "1H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "dl": {
-      "url": "assets/models/mage.glb",
-      "height": 2.3,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#fcd34d",
-      "hideNodes": ["1H_Wand", "Spellbook", "Spellbook_open", "Mage_Hat"]
-    },
-    "sum": {
-      "url": "assets/models/mage.glb",
-      "height": 2.15,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#f472b6",
-      "hideNodes": ["2H_Staff", "Spellbook"]
-    },
-    "rf": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.3,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#fb923c",
-      "hideNodes": ["1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug"]
-    },
+    "dk": { "url": "assets/models/mu/dk_dragon.glb", "zone": "core", "height": 2.15, "yawOffset": 0, "attackClip": "Spin", "isMu": true },
+    "dw": { "url": "assets/models/mu/dw_legendary.glb", "zone": "core", "height": 2.12, "yawOffset": 0, "attackClip": "Spell", "isMu": true },
+    "fe": { "url": "assets/models/mu/fe_guardian.glb", "zone": "core", "height": 2.05, "yawOffset": 0, "attackClip": "Attack", "isMu": true },
+    "mg": { "url": "assets/models/mu/mg_blackdragon.glb", "zone": "core", "height": 2.18, "yawOffset": 0, "attackClip": "Spin", "isMu": true },
+    "dl": { "url": "assets/models/mu/mg_blackdragon.glb", "zone": "core", "height": 2.22, "yawOffset": 0, "attackClip": "Spell", "tint": "#fde68a", "isMu": true },
+    "sum": { "url": "assets/models/mu/fe_guardian.glb", "zone": "core", "height": 2.05, "yawOffset": 0, "attackClip": "Spell", "tint": "#f5d0fe", "isMu": true },
+    "rf": { "url": "assets/models/mu/dk_dragon.glb", "zone": "core", "height": 2.25, "yawOffset": 0, "attackClip": "Attack", "tint": "#fdba74", "isMu": true },
 
-    "npc_commander": {
-      "url": "assets/models/knight.glb",
-      "height": 2.35,
-      "yawOffset": 0,
-      "tint": "#fde68a",
-      "hideNodes": ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "npc_goblin": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.0,
-      "yawOffset": 0,
-      "tint": "#fbbf24",
-      "hideNodes": ["1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug"]
-    },
-    "npc_auction": {
-      "url": "assets/models/mage.glb",
-      "height": 2.2,
-      "yawOffset": 0,
-      "tint": "#93c5fd",
-      "hideNodes": ["1H_Wand", "2H_Staff", "Spellbook"]
-    },
-    "npc_archangel": {
-      "url": "assets/models/knight.glb",
-      "height": 2.4,
-      "yawOffset": 0,
-      "tint": "#fef08a",
-      "hideNodes": ["1H_Sword_Offhand", "1H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield", "Knight_Helmet"]
-    },
-    "npc_battlemaster": {
-      "url": "assets/models/knight.glb",
-      "height": 2.35,
-      "yawOffset": 0,
-      "tint": "#fca5a5",
-      "hideNodes": ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield"]
-    },
-    "npc_eo": {
-      "url": "assets/models/rogue.glb",
-      "height": 2.2,
-      "yawOffset": 0,
-      "tint": "#86efac",
-      "hideNodes": ["Knife", "Knife_Offhand", "1H_Crossbow", "Throwable"]
-    },
-    "npc_goblin_noria": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.05,
-      "yawOffset": 0,
-      "tint": "#fde047",
-      "hideNodes": ["1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug"]
-    },
-    "npc_zienna": {
-      "url": "assets/models/knight.glb",
-      "height": 2.3,
-      "yawOffset": 0,
-      "tint": "#93c5fd",
-      "hideNodes": ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "npc_bc_angel": {
-      "url": "assets/models/knight.glb",
-      "height": 2.35,
-      "yawOffset": 0,
-      "tint": "#fef08a",
-      "hideNodes": ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
+    "item_sword":  { "url": "assets/models/mu/item_sword_archangel.glb", "zone": "core", "height": 1.15, "isMu": true },
+    "item_shield": { "url": "assets/models/mu/item_shield_dragon.glb",   "zone": "core", "height": 0.64, "isMu": true },
+    "item_staff":  { "url": "assets/models/mu/item_staff_archangel.glb", "zone": "core", "height": 1.25, "isMu": true },
+    "item_bow":    { "url": "assets/models/mu/item_bow_elf.glb",         "zone": "core", "height": 1.05, "isMu": true },
+    "wing_dragon": { "url": "assets/models/mu/item_wing_dragon.glb",     "zone": "core", "height": 1.45, "isMu": true },
+    "wing_storm":  { "url": "assets/models/mu/item_wing_storm.glb",      "zone": "core", "height": 1.65, "isMu": true },
 
-    "bull_fighter": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#d97757",
-      "hideNodes": ["1H_Axe", "1H_Axe_Offhand", "Barbarian_Round_Shield", "Mug"]
-    },
-    "skeleton_war": {
-      "url": "assets/models/skeleton_warrior.glb",
-      "height": 2.2,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal"
-    },
-    "lich_elite": {
-      "url": "assets/models/skeleton_mage.glb",
-      "height": 2.35,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#c084fc"
-    },
-    "noria_goblin": {
-      "url": "assets/models/rogue.glb",
-      "height": 1.95,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#4ade80",
-      "hideNodes": ["1H_Crossbow", "2H_Crossbow", "Throwable"]
-    },
-    "stone_golem": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.4,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#94a3b8",
-      "hideNodes": ["1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug", "Barbarian_Hat", "Barbarian_Cape"]
-    },
-    "agon_elite": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.45,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#34d399",
-      "hideNodes": ["1H_Axe", "1H_Axe_Offhand", "Barbarian_Round_Shield", "Mug"]
-    },
-    "assassin_dev": {
-      "url": "assets/models/rogue.glb",
-      "height": 2.2,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#7dd3fc",
-      "hideNodes": ["1H_Crossbow", "2H_Crossbow", "Throwable"]
-    },
-    "yeti_dev": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.45,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#e2e8f0",
-      "hideNodes": ["1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug", "Barbarian_Hat"]
-    },
-    "ice_queen": {
-      "url": "assets/models/mage.glb",
-      "height": 2.35,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#bae6fd",
-      "hideNodes": ["1H_Wand", "Spellbook", "Spellbook_open"]
-    },
-    "bc_skeleton": {
-      "url": "assets/models/skeleton_warrior.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#f87171"
-    },
-    "bc_sorcerer": {
-      "url": "assets/models/skeleton_mage.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#f43f5e"
-    },
-    "bc_boss": {
-      "url": "assets/models/knight.glb",
-      "height": 2.45,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#dc2626",
-      "hideNodes": ["1H_Sword_Offhand", "1H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "kalima_guard": {
-      "url": "assets/models/skeleton_warrior.glb",
-      "height": 2.3,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#c084fc"
-    },
-    "kundun_boss": {
-      "url": "assets/models/skeleton_mage.glb",
-      "height": 2.55,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#d8b4fe"
-    },
-    "maya_nightmare": {
-      "url": "assets/models/knight.glb",
-      "height": 2.45,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#38bdf8",
-      "hideNodes": ["1H_Sword_Offhand", "1H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "pvp_dk": {
-      "url": "assets/models/knight.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "2H_Melee_Attack_Spin",
-      "tint": "#f87171",
-      "hideNodes": ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield"]
-    },
-    "pvp_dw": {
-      "url": "assets/models/mage.glb",
-      "height": 2.2,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#93c5fd",
-      "hideNodes": ["1H_Wand", "Spellbook", "Spellbook_open"]
-    },
-    "pvp_elf": {
-      "url": "assets/models/rogue.glb",
-      "height": 2.15,
-      "yawOffset": 0,
-      "attackClip": "Spellcast_Shoot",
-      "tint": "#86efac",
-      "hideNodes": ["Knife", "Knife_Offhand", "1H_Crossbow", "Throwable"]
-    },
-    "pvp_rf": {
-      "url": "assets/models/barbarian.glb",
-      "height": 2.25,
-      "yawOffset": 0,
-      "attackClip": "1H_Melee_Attack_Slice_Diagonal",
-      "tint": "#fb923c",
-      "hideNodes": ["1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug"]
-    }
+    "prop_tree1": { "url": "assets/models/mu/prop_lorencia_tree1.glb", "zone": "lorencia", "height": 8.6, "isMu": true },
+    "prop_tree2": { "url": "assets/models/mu/prop_lorencia_tree2.glb", "zone": "lorencia", "height": 9.2, "isMu": true },
+    "prop_house": { "url": "assets/models/mu/prop_lorencia_house.glb", "zone": "lorencia", "height": 6.4, "isMu": true },
+    "prop_gate":  { "url": "assets/models/mu/prop_lorencia_gate.glb",  "zone": "lorencia", "height": 7.8, "isMu": true },
+    "prop_lamp":  { "url": "assets/models/mu/prop_lorencia_lamp.glb",  "zone": "lorencia", "height": 4.2, "isMu": true },
+
+    "npc_commander":    { "url": "assets/models/mu/npc_commander.glb",    "zone": "lorencia", "height": 2.25, "yawOffset": 0, "isMu": true },
+    "npc_goblin":       { "url": "assets/models/mu/npc_chaos_goblin.glb", "zone": "lorencia", "height": 2.05, "yawOffset": 0, "isMu": true },
+    "npc_auction":      { "url": "assets/models/mu/npc_smith.glb",        "zone": "lorencia", "height": 2.15, "yawOffset": 0, "isMu": true },
+    "npc_archangel":    { "url": "assets/models/mu/npc_archangel.glb",    "zone": "lorencia", "height": 2.55, "yawOffset": 0, "isMu": true },
+    "npc_battlemaster": { "url": "assets/models/mu/npc_battlemaster.glb", "zone": "lorencia", "height": 2.25, "yawOffset": 0, "isMu": true },
+    "npc_eo":           { "url": "assets/models/mu/npc_elf.glb",          "zone": "noria",    "height": 2.15, "yawOffset": 0, "isMu": true },
+    "npc_goblin_noria": { "url": "assets/models/mu/npc_chaos_goblin.glb", "zone": "noria",    "height": 2.05, "yawOffset": 0, "isMu": true },
+    "npc_zienna":       { "url": "assets/models/mu/npc_zienna.glb",       "zone": "devias",   "height": 2.15, "yawOffset": 0, "isMu": true },
+    "npc_bc_angel":     { "url": "assets/models/mu/npc_archangel.glb",    "zone": "bloodcastle", "height": 2.55, "yawOffset": 0, "isMu": true },
+
+    "budge_dragon": { "url": "assets/models/mu/mob_budge_dragon.glb",    "zone": "lorencia", "height": 2.15, "yawOffset": 0, "isMu": true },
+    "bull_fighter": { "url": "assets/models/mu/mob_bull_fighter.glb",    "zone": "lorencia", "height": 2.35, "yawOffset": 0, "isMu": true },
+    "skeleton_war": { "url": "assets/models/mu/mob_skeleton_knight.glb", "zone": "lorencia", "height": 2.25, "yawOffset": 0, "isMu": true },
+    "lich_elite":   { "url": "assets/models/mu/mob_lich.glb",            "zone": "lorencia", "height": 2.40, "yawOffset": 0, "isMu": true },
+
+    "noria_goblin": { "url": "assets/models/mu/mob_goblin.glb",          "zone": "noria", "height": 2.0,  "yawOffset": 0, "isMu": true },
+    "beetle_mon":   { "url": "assets/models/mu/mob_agon.glb",            "zone": "noria", "height": 2.15, "yawOffset": 0, "isMu": true },
+    "stone_golem":  { "url": "assets/models/mu/mob_stone_golem.glb",     "zone": "noria", "height": 2.55, "yawOffset": 0, "isMu": true },
+    "agon_elite":   { "url": "assets/models/mu/mob_agon.glb",            "zone": "noria", "height": 2.50, "yawOffset": 0, "isMu": true },
+
+    "ice_monster":  { "url": "assets/models/mu/mob_yeti.glb",            "zone": "devias", "height": 2.30, "yawOffset": 0, "tint": "#bae6fd", "isMu": true },
+    "assassin_dev": { "url": "assets/models/mu/mob_assassin.glb",        "zone": "devias", "height": 2.20, "yawOffset": 0, "isMu": true },
+    "yeti_dev":     { "url": "assets/models/mu/mob_yeti.glb",            "zone": "devias", "height": 2.50, "yawOffset": 0, "isMu": true },
+    "ice_queen":    { "url": "assets/models/mu/mob_ice_queen.glb",       "zone": "devias", "height": 2.40, "yawOffset": 0, "isMu": true },
+
+    "bc_skeleton":  { "url": "assets/models/mu/mob_blood_soldier.glb",   "zone": "bloodcastle", "height": 2.25, "yawOffset": 0, "isMu": true },
+    "bc_sorcerer":  { "url": "assets/models/mu/mob_magic_skeleton.glb",  "zone": "bloodcastle", "height": 2.25, "yawOffset": 0, "isMu": true },
+    "crystal_gate": { "url": "assets/models/mu/mob_bc_statue.glb",       "zone": "bloodcastle", "height": 2.45, "yawOffset": 0, "isMu": true },
+    "bc_boss":      { "url": "assets/models/mu/boss_death_angel.glb",    "zone": "bloodcastle", "height": 2.50, "yawOffset": 0, "isMu": true },
+
+    "kalima_guard": { "url": "assets/models/mu/mob_skeleton_knight.glb", "zone": "kalima", "height": 2.30, "yawOffset": 0, "tint": "#d8b4fe", "isMu": true },
+    "kundun_boss":  { "url": "assets/models/mu/boss_kundun.glb",         "zone": "kalima", "height": 2.55, "yawOffset": 0, "isMu": true },
+
+    "kanturu_twin":   { "url": "assets/models/mu/mob_blood_soldier.glb", "zone": "kanturu", "height": 2.30, "yawOffset": 0, "tint": "#7dd3fc", "isMu": true },
+    "maya_nightmare": { "url": "assets/models/mu/boss_maya_hand.glb",    "zone": "kanturu", "height": 2.55, "yawOffset": 0, "isMu": true },
+    "selupan_boss":   { "url": "assets/models/mu/boss_selupan.glb",      "zone": "kanturu", "height": 2.45, "yawOffset": 0, "isMu": true },
+
+    "pvp_dk":  { "url": "assets/models/mu/dk_dragon.glb",      "zone": "loren_pvp", "height": 2.18, "yawOffset": 0, "attackClip": "Spin", "tint": "#fca5a5", "isMu": true },
+    "pvp_dw":  { "url": "assets/models/mu/dw_legendary.glb",   "zone": "loren_pvp", "height": 2.15, "yawOffset": 0, "attackClip": "Spell", "tint": "#93c5fd", "isMu": true },
+    "pvp_elf": { "url": "assets/models/mu/fe_guardian.glb",    "zone": "loren_pvp", "height": 2.10, "yawOffset": 0, "attackClip": "Attack", "tint": "#86efac", "isMu": true },
+    "pvp_rf":  { "url": "assets/models/mu/mg_blackdragon.glb", "zone": "loren_pvp", "height": 2.22, "yawOffset": 0, "attackClip": "Attack", "tint": "#fdba74", "isMu": true }
   }
 }

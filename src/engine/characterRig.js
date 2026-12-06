@@ -192,7 +192,7 @@ export function getSharedGeos() {
   return _geos;
 }
 
-// MU Season 6 +7..+15 Excellent / Ancient animated diagonal shimmer injected into Three.js PBR shaders
+// MU Season 6 +7..+15 Excellent / Ancient animated diagonal shimmer injected into Three.js PBR shaders (scale-independent world space!)
 export function injectMuEnchantShader(material, uniforms = { uMuTime: { value: 0 }, uMuLevel: { value: 0 }, uMuColor: { value: new THREE.Color(0xffc940) } }) {
   material.userData.muUniforms = uniforms;
   material.onBeforeCompile = shader => {
@@ -200,22 +200,22 @@ export function injectMuEnchantShader(material, uniforms = { uMuTime: { value: 0
     shader.uniforms.uMuLevel = uniforms.uMuLevel;
     shader.uniforms.uMuColor = uniforms.uMuColor;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMuLocalPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMuLocalPos = position;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMuWorldPos;')
+      .replace('#include <project_vertex>', 'vMuWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uMuTime;\nuniform float uMuLevel;\nuniform vec3 uMuColor;\nvarying vec3 vMuLocalPos;')
+      .replace('#include <common>', '#include <common>\nuniform float uMuTime;\nuniform float uMuLevel;\nuniform vec3 uMuColor;\nvarying vec3 vMuWorldPos;')
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         if (uMuLevel > 0.01) {
-          float diag = sin((vMuLocalPos.y * 11.0 + vMuLocalPos.x * 7.5) - uMuTime * 4.4);
-          float band = smoothstep(0.66, 0.98, diag);
-          float pulse = 0.72 + 0.28 * sin(uMuTime * 5.0 + vMuLocalPos.y * 4.0);
-          totalEmissiveRadiance += uMuColor * (band * 0.85 + 0.14 * pulse) * uMuLevel;
+          float diag = sin((vMuWorldPos.y * 3.6 + vMuWorldPos.x * 2.4 + vMuWorldPos.z * 2.1) - uMuTime * 4.2);
+          float band = smoothstep(0.62, 0.98, diag);
+          float pulse = 0.72 + 0.28 * sin(uMuTime * 4.5 + vMuWorldPos.y * 1.8);
+          totalEmissiveRadiance += uMuColor * (band * 0.75 + 0.12 * pulse) * uMuLevel;
         }`
       );
   };
-  material.customProgramCacheKey = () => 'mu_s6_enchant_pbr_v1';
+  material.customProgramCacheKey = () => 'mu_s6_enchant_pbr_v2';
   return uniforms;
 }
 
@@ -622,14 +622,14 @@ export function createViewmodelRig(weaponType, textures) {
 
   const metalTex = textures.metal;
   const bladeMat = new THREE.MeshPhysicalMaterial({
-    color: 0x8ea0b8,
-    metalness: 0.92,
-    roughness: 0.22,
-    clearcoat: 0.65,
-    iridescence: 0.35,
+    color: 0x7d8ea6,
+    metalness: 0.72,
+    roughness: 0.34,
+    clearcoat: 0.25,
+    iridescence: 0.20,
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0.0,
-    envMapIntensity: 1.0
+    envMapIntensity: 0.55
   });
   const muEnchant = injectMuEnchantShader(bladeMat);
 

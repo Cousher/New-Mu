@@ -13,7 +13,7 @@ import { RARITIES } from '../data/items.js';
 import { hexToRgb, terrainHeight } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
 import { ModelLibrary } from './modelLoader.js';
-import { createCharacterRig, createViewmodelRig, getSharedGeos } from './characterRig.js';
+import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
 
 // =========================================================================
 // CUSTOM GLSL SHADERS (HDR Sky Dome, Volcanic Lava Sea, Water, Portals)
@@ -255,16 +255,16 @@ export class GameRenderer {
     this.scene.environmentIntensity = 0.36;
     this.camera = new THREE.PerspectiveCamera(64, this.width / Math.max(1, this.height), 0.15, 360);
 
-    // First-Person Viewmodel Scene + Camera (zero wall/mob clipping, same HDR IBL + UnrealBloom!)
+    // First-Person Viewmodel Scene + Camera (zero wall/mob clipping, balanced HDR lighting with zero specular blowout)
     this.viewScene = new THREE.Scene();
     this.viewScene.environment = this.envTexture;
-    this.viewScene.environmentIntensity = 0.48;
+    this.viewScene.environmentIntensity = 0.24;
     this.viewCamera = new THREE.PerspectiveCamera(56, this.width / Math.max(1, this.height), 0.05, 12);
-    const vKey = new THREE.DirectionalLight(0xfff0d6, 1.25);
-    vKey.position.set(1.5, 2.4, 2.0);
-    const vRim = new THREE.DirectionalLight(0x7cb8ff, 0.72);
-    vRim.position.set(-2.2, 1.2, -1.6);
-    const vHemi = new THREE.HemisphereLight(0xd8e8ff, 0x3b2c20, 0.45);
+    const vKey = new THREE.DirectionalLight(0xfff0d6, 0.78);
+    vKey.position.set(1.4, 2.2, 2.0);
+    const vRim = new THREE.DirectionalLight(0x7cb8ff, 0.42);
+    vRim.position.set(-2.0, 1.2, -1.6);
+    const vHemi = new THREE.HemisphereLight(0xd8e8ff, 0x3b2c20, 0.40);
     this.viewScene.add(vKey, vRim, vHemi);
 
     // Post-Processing Pipeline: World RenderPass -> Viewmodel RenderPass -> UnrealBloomPass -> ACES OutputPass
@@ -275,9 +275,9 @@ export class GameRenderer {
     this.viewPass.clearDepth = true;
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(this.width, this.height),
-      0.22, // cinematic subtle Unreal bloom strength
-      0.42, // crisp halo radius
-      1.32  // strict HDR threshold: only true emissives (runes, flames, lava, wings) bloom!
+      0.20, // cinematic subtle Unreal bloom strength
+      0.40, // crisp halo radius
+      1.45  // strict HDR threshold: runes, flames, lava & wings glow without blowing out metal weapons!
     );
     this.outputPass = new OutputPass();
     this.composer.addPass(this.worldPass);
@@ -325,10 +325,21 @@ export class GameRenderer {
     );
     this.scene.add(this.skyMesh);
 
-    // PBR Textures + Real GLB Model Library (getOrCreateRig upgrades each entity seamlessly as its GLB arrives!)
+    // PBR Textures + Real MU Season 6 GLB Model Library (upgrades entities, weapons & Lorencia props seamlessly as GLBs arrive!)
     this.textures = buildPbrTextures(this.threeRenderer);
     this.models = new ModelLibrary();
-    this.models.onModelReady = () => { this.playerRigKey = ''; };
+    this.models.onModelReady = key => {
+      if (!key) return;
+      if (key.startsWith('wing_') || ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf'].includes(key)) {
+        this.playerRigKey = '';
+      }
+      if (key.startsWith('item_')) {
+        this.viewmodelDirty = true;
+      }
+      if (key.startsWith('prop_') && this.currentZoneId === 'lorencia') {
+        this.populateLorenciaMuProps();
+      }
+    };
     this.particleSprite = createSoftParticleTexture();
 
     // Dynamic Scene Containers
@@ -342,6 +353,11 @@ export class GameRenderer {
     this.animatedProps = [];
     this.flickerLights = [];
     this.portalMaterials = [];
+    this.muPropMixers = [];
+    this.fallbackLorenciaGroup = null;
+    this.lorenciaMuPropGroup = null;
+    this.lorenciaMuTreesGroup = null;
+    this.lorenciaMuPlaced = new Set();
     this.weatherPoints = null;
     this.weatherData = null;
 
@@ -353,6 +369,7 @@ export class GameRenderer {
     this.playerRigKey = '';
     this.viewmodel = null;
     this.viewmodelType = '';
+    this.viewmodelDirty = false;
 
     // Selection Ring + Dynamic VFX Pools
     const ringGeo = new THREE.RingGeometry(0.80, 1.0, 40);
@@ -548,6 +565,7 @@ export class GameRenderer {
   // =========================================================================
   buildZone(zoneId) {
     this.currentZoneId = zoneId;
+    this.models.ensureZone(zoneId);
     const zone = ZONES[zoneId];
 
     // Clear previous zone meshes & entity rigs
@@ -562,6 +580,11 @@ export class GameRenderer {
     this.animatedProps = [];
     this.flickerLights = [];
     this.portalMaterials = [];
+    this.muPropMixers = [];
+    this.fallbackLorenciaGroup = null;
+    this.lorenciaMuPropGroup = null;
+    this.lorenciaMuTreesGroup = null;
+    this.lorenciaMuPlaced.clear();
 
     // Atmospheric Fog + Sky + Sun + Hemisphere IBL (convert sRGB zone palette -> linear HDR!)
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
@@ -917,11 +940,137 @@ export class GameRenderer {
       this.addTorch(tx, 0, tz, 0xff922b, lit);
     }
 
-    // 6. Instanced Pine Forest + Sculpted Field Rocks (High-FPS GPU InstancedMesh!)
-    this.addInstancedForest('lorencia', 74, 0x26542b, 0x1d4222);
+    // 6. Fallback Pine Forest (auto-hidden as soon as authentic MU Season 6 Lorencia Trees arrive!)
+    this.fallbackLorenciaGroup = new THREE.Group();
+    this.zoneGroup.add(this.fallbackLorenciaGroup);
+    this.addInstancedForest('lorencia', 74, 0x26542b, 0x1d4222, this.fallbackLorenciaGroup);
+
+    // 7. Authentic MU Online Season 6 Lorencia Props (Trees, Medieval Houses, Gothic Gates & Street Lamps)
+    this.lorenciaMuPropGroup = new THREE.Group();
+    this.zoneGroup.add(this.lorenciaMuPropGroup);
+    this.populateLorenciaMuProps();
   }
 
-  addInstancedForest(zoneId, count, colTop, colBot) {
+  populateLorenciaMuProps() {
+    if (this.currentZoneId !== 'lorencia' || !this.lorenciaMuPropGroup) return;
+
+    // A) Authentic MU Lorencia Trees (replaces primitive cone forest cleanly!)
+    const hasT1 = this.models.has('prop_tree1');
+    const hasT2 = this.models.has('prop_tree2');
+    const treeSig = `${hasT1 ? 1 : 0}_${hasT2 ? 1 : 0}`;
+    if ((hasT1 || hasT2) && !this.lorenciaMuPlaced.has(`trees_${treeSig}`)) {
+      this.lorenciaMuPlaced.add(`trees_${treeSig}`);
+      if (this.fallbackLorenciaGroup) this.fallbackLorenciaGroup.visible = false;
+      if (this.lorenciaMuTreesGroup) {
+        this.lorenciaMuPropGroup.remove(this.lorenciaMuTreesGroup);
+      }
+      this.lorenciaMuTreesGroup = new THREE.Group();
+      this.lorenciaMuPropGroup.add(this.lorenciaMuTreesGroup);
+
+      // Exclusion circles so Lorencia trees never block houses, portals, or main East/West/North roads
+      const clearZones = [
+        [0, 0, 26], [23.5, 4.5, 9], [-23.5, 4.5, 9], [25, -22, 9], [-25, -22, 9],
+        [22.5, 16, 7], [-22.5, 16, 7], [20, -12, 6], [-20, -12, 6], [0, -23, 7]
+      ];
+      let placed = 0;
+      for (let i = 0; i < 140 && placed < 32; i++) {
+        const ang = (i * 2.399963) % (Math.PI * 2);
+        const rad = 28 + ((i * 37.3) % 54);
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+        if (clearZones.some(([cx, cz, cr]) => Math.hypot(x - cx, z - cz) < cr)) continue;
+
+        const key = (hasT1 && hasT2) ? (placed % 2 === 0 ? 'prop_tree1' : 'prop_tree2')
+                  : hasT1 ? 'prop_tree1' : 'prop_tree2';
+        const h = (key === 'prop_tree2' ? 9.2 : 8.4) * (0.85 + ((i * 19.7) % 10) * 0.045);
+        const prop = this.models.instantiateProp(key, h, {
+          staticMesh: true,
+          castShadow: placed < 12,
+          receiveShadow: true
+        });
+        if (!prop) continue;
+        const y = terrainHeight('lorencia', x, z);
+        prop.group.position.set(x, y - 0.18, z);
+        prop.group.rotation.y = ang * 1.7;
+        this.lorenciaMuTreesGroup.add(prop.group);
+        placed++;
+      }
+    }
+
+    // B) Authentic MU Lorencia Medieval Houses flanking the town plaza
+    if (this.models.has('prop_house') && !this.lorenciaMuPlaced.has('prop_house')) {
+      this.lorenciaMuPlaced.add('prop_house');
+      const houses = [
+        [23.5, 4.5, -Math.PI / 2, 7.2],
+        [-23.5, 4.5, Math.PI / 2, 7.2],
+        [25.0, -22.0, -Math.PI * 0.72, 6.8],
+        [-25.0, -22.0, Math.PI * 0.72, 6.8]
+      ];
+      for (const [hx, hz, ry, hh] of houses) {
+        const prop = this.models.instantiateProp('prop_house', hh, {
+          staticMesh: true,
+          castShadow: true,
+          receiveShadow: true
+        });
+        if (!prop) continue;
+        prop.group.position.set(hx, terrainHeight('lorencia', hx, hz) - 0.12, hz);
+        prop.group.rotation.y = ry;
+        this.lorenciaMuPropGroup.add(prop.group);
+      }
+    }
+
+    // C) Authentic MU Lorencia Gothic Exit Gates leading East & West to hunting grounds
+    if (this.models.has('prop_gate') && !this.lorenciaMuPlaced.has('prop_gate')) {
+      this.lorenciaMuPlaced.add('prop_gate');
+      const gates = [
+        [22.5, 16.0, Math.PI / 2, 6.6],
+        [-22.5, 16.0, -Math.PI / 2, 6.6]
+      ];
+      for (const [gx, gz, ry, gh] of gates) {
+        const prop = this.models.instantiateProp('prop_gate', gh, {
+          staticMesh: true,
+          castShadow: true,
+          receiveShadow: true
+        });
+        if (!prop) continue;
+        prop.group.position.set(gx, terrainHeight('lorencia', gx, gz) - 0.1, gz);
+        prop.group.rotation.y = ry;
+        this.lorenciaMuPropGroup.add(prop.group);
+      }
+    }
+
+    // D) Authentic MU Lorencia Medieval Street Lamps along the royal plaza
+    if (this.models.has('prop_lamp') && !this.lorenciaMuPlaced.has('prop_lamp')) {
+      this.lorenciaMuPlaced.add('prop_lamp');
+      const lamps = [
+        [-10.5, -10.5, Math.PI * 0.25],
+        [10.5, -10.5, -Math.PI * 0.25],
+        [-12.5, 10.5, Math.PI * 0.75],
+        [12.5, 10.5, -Math.PI * 0.75]
+      ];
+      const bulbGeo = new THREE.SphereGeometry(0.18, 10, 8);
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color: 0xffd268, emissive: 0xffa828, emissiveIntensity: 2.1, roughness: 0.2
+      });
+      for (const [lx, lz, ry] of lamps) {
+        const prop = this.models.instantiateProp('prop_lamp', 4.4, {
+          staticMesh: true,
+          castShadow: false,
+          receiveShadow: true
+        });
+        if (!prop) continue;
+        const ly = terrainHeight('lorencia', lx, lz);
+        prop.group.position.set(lx, ly - 0.05, lz);
+        prop.group.rotation.y = ry;
+        const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+        bulb.position.set(0, 3.85, 0.45);
+        prop.group.add(bulb);
+        this.lorenciaMuPropGroup.add(prop.group);
+      }
+    }
+  }
+
+  addInstancedForest(zoneId, count, colTop, colBot, targetGroup = this.zoneGroup) {
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.48, 3.6, 8);
     const foliage1Geo = new THREE.ConeGeometry(2.55, 4.6, 9);
     const foliage2Geo = new THREE.ConeGeometry(1.95, 3.8, 9);
@@ -962,7 +1111,7 @@ export class GameRenderer {
       idx++;
     }
     trunks.count = leaves1.count = leaves2.count = idx;
-    this.zoneGroup.add(trunks, leaves1, leaves2);
+    targetGroup.add(trunks, leaves1, leaves2);
   }
 
   buildNoriaArchitecture() {
@@ -1135,13 +1284,83 @@ export class GameRenderer {
     return rig;
   }
 
+  createMuViewmodel(wt) {
+    const needSword = (wt === 'sword_shield' || wt === 'runeblade') && this.models.has('item_sword');
+    const needStaff = (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') && this.models.has('item_staff');
+    const needBow   = wt === 'bow' && this.models.has('item_bow');
+    if (!needSword && !needStaff && !needBow) return null;
+
+    const root = new THREE.Group();
+    const rightHand = new THREE.Group();
+    const leftHand = new THREE.Group();
+    root.add(rightHand, leftHand);
+
+    const muEnchant = { uMuTime: { value: 0 }, uMuLevel: { value: 0 }, uMuColor: { value: new THREE.Color(0xffc940) } };
+    const spinners = [];
+    const propOpts = { fitMaxDim: true, centerOrigin: true, castShadow: false, receiveShadow: false, envMapIntensity: 0.30, roughness: 0.46, metalness: 0.24 };
+    const attachEnchant = mats => {
+      for (const m of mats) injectMuEnchantShader(m, muEnchant);
+    };
+
+    if (needSword) {
+      const sword = this.models.instantiateProp('item_sword', 1.04, propOpts);
+      if (sword) {
+        // MU sword length runs along +Z in glTF (tip +Z, pommel -Z) -> RotX(-90°) stands blade UP, then RotY twists ornate broad face 3/4 toward camera!
+        sword.group.rotation.order = 'YXZ';
+        sword.group.rotation.set(-Math.PI / 2, Math.PI * 0.38, 0);
+        sword.group.position.set(0, 0.24, 0);
+        attachEnchant(sword.materials);
+        rightHand.add(sword.group);
+      }
+      if (wt === 'sword_shield' && this.models.has('item_shield')) {
+        const shield = this.models.instantiateProp('item_shield', 0.48, propOpts);
+        if (shield) {
+          // MU Dragon Shield is upright along +Y with ornate front emblem along -X -> RotY(-90°) faces ornate front toward camera/front cleanly
+          shield.group.rotation.set(0, -Math.PI / 2, 0);
+          attachEnchant(shield.materials);
+          leftHand.add(shield.group);
+        }
+      } else if (wt === 'runeblade') {
+        const geos = getSharedGeos();
+        const runeMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.35, roughness: 0.15 });
+        const orb = new THREE.Mesh(geos.crystal, runeMat);
+        orb.scale.setScalar(0.45);
+        leftHand.add(orb);
+        spinners.push(orb);
+      }
+    } else if (needStaff) {
+      const staff = this.models.instantiateProp('item_staff', 1.24, propOpts);
+      if (staff) {
+        staff.group.rotation.set(-Math.PI / 2, 0, 0);
+        staff.group.position.set(0, 0.32, 0);
+        attachEnchant(staff.materials);
+        rightHand.add(staff.group);
+      }
+    } else if (needBow) {
+      const bow = this.models.instantiateProp('item_bow', 0.96, propOpts);
+      if (bow) {
+        bow.group.rotation.set(0, Math.PI / 2, 0);
+        attachEnchant(bow.materials);
+        leftHand.add(bow.group);
+      }
+    }
+
+    return {
+      root,
+      weaponType: wt,
+      isMu: true,
+      dyn: { bladeMat: null, runeMat: null, muEnchant, rightHand, leftHand, spinners }
+    };
+  }
+
   updateViewmodel(state, timeSec, dt) {
     const cls = state.classData;
     const wt = cls.weaponType;
-    if (!this.viewmodel || this.viewmodelType !== wt) {
+    if (!this.viewmodel || this.viewmodelType !== wt || this.viewmodelDirty) {
       if (this.viewmodel) this.viewScene.remove(this.viewmodel.root);
-      this.viewmodel = createViewmodelRig(wt, this.textures);
+      this.viewmodel = this.createMuViewmodel(wt) || createViewmodelRig(wt, this.textures);
       this.viewmodelType = wt;
+      this.viewmodelDirty = false;
       this.viewScene.add(this.viewmodel.root);
     }
 
@@ -1157,8 +1376,8 @@ export class GameRenderer {
     this.prevYaw = p.yaw;
     this.swayYaw += (Math.max(-0.14, Math.min(0.14, dYaw * 1.9)) - this.swayYaw) * Math.min(1, dt * 12);
 
-    const bobX = p.isMoving ? Math.sin(timeSec * 8.5) * 0.036 : Math.sin(timeSec * 1.8) * 0.008;
-    const bobY = p.isMoving ? Math.abs(Math.cos(timeSec * 8.5)) * 0.036 : Math.cos(timeSec * 1.8) * 0.007;
+    const bobX = p.isMoving ? Math.sin(timeSec * 8.5) * 0.032 : Math.sin(timeSec * 1.8) * 0.007;
+    const bobY = p.isMoving ? Math.abs(Math.cos(timeSec * 8.5)) * 0.032 : Math.cos(timeSec * 1.8) * 0.006;
     const sw = p.attackAnim || 0;
     const swingArc = Math.sin(sw * Math.PI);
 
@@ -1168,45 +1387,49 @@ export class GameRenderer {
     const pulse = 0.72 + 0.28 * Math.sin(timeSec * 5.2);
     if (muEnchant) {
       muEnchant.uMuTime.value = timeSec;
-      muEnchant.uMuLevel.value = plus >= 13 ? 0.42 : enchant * 0.30;
+      muEnchant.uMuLevel.value = this.viewmodel.isMu
+        ? (plus >= 13 ? 0.24 : enchant * 0.16)
+        : (plus >= 13 ? 0.32 : enchant * 0.22);
       if (plus >= 13) muEnchant.uMuColor.value.setHex(0xffc940);
       else muEnchant.uMuColor.value.setRGB(rarCol[0], rarCol[1], rarCol[2], THREE.SRGBColorSpace);
     }
-    if (plus >= 13) {
-      bladeMat.emissive.setRGB(0.22 * pulse, 0.16 * pulse, 0.04 * pulse);
-      bladeMat.emissiveIntensity = 0.20;
-      bladeMat.iridescence = 0.70;
-      runeMat.emissive.setRGB(1.0, 0.72, 0.16);
-      runeMat.emissiveIntensity = 1.45 * pulse;
-    } else if (plus >= 7) {
-      bladeMat.emissive.setRGB(rarCol[0] * 0.18 * enchant, rarCol[1] * 0.18 * enchant, rarCol[2] * 0.18 * enchant);
-      bladeMat.emissiveIntensity = 0.20;
-      runeMat.emissive.setRGB(rarCol[0], rarCol[1], rarCol[2]);
-      runeMat.emissiveIntensity = 1.25 * pulse;
-    } else {
-      bladeMat.emissive.setRGB(0, 0, 0);
-      bladeMat.emissiveIntensity = 0;
-      runeMat.emissive.setRGB(rarCol[0], rarCol[1], rarCol[2]);
-      runeMat.emissiveIntensity = 0.85;
+    if (bladeMat && runeMat) {
+      if (plus >= 13) {
+        bladeMat.emissive.setRGB(0.18 * pulse, 0.13 * pulse, 0.03 * pulse);
+        bladeMat.emissiveIntensity = 0.16;
+        bladeMat.iridescence = 0.55;
+        runeMat.emissive.setRGB(1.0, 0.72, 0.16);
+        runeMat.emissiveIntensity = 1.35 * pulse;
+      } else if (plus >= 7) {
+        bladeMat.emissive.setRGB(rarCol[0] * 0.15 * enchant, rarCol[1] * 0.15 * enchant, rarCol[2] * 0.15 * enchant);
+        bladeMat.emissiveIntensity = 0.16;
+        runeMat.emissive.setRGB(rarCol[0], rarCol[1], rarCol[2]);
+        runeMat.emissiveIntensity = 1.15 * pulse;
+      } else {
+        bladeMat.emissive.setRGB(0, 0, 0);
+        bladeMat.emissiveIntensity = 0;
+        runeMat.emissive.setRGB(rarCol[0], rarCol[1], rarCol[2]);
+        runeMat.emissiveIntensity = 0.80;
+      }
     }
 
     if (wt === 'sword_shield' || wt === 'runeblade') {
-      rightHand.position.set(0.56 + bobX + this.swayYaw * 0.35 - swingArc * 0.28, -0.46 - bobY + swingArc * 0.14, -0.96 - swingArc * 0.26);
-      rightHand.rotation.set(-0.22 - swingArc * 0.92, -0.26 + swingArc * 0.55 + this.swayYaw * 0.5, 0.18 + swingArc * 0.45);
+      rightHand.position.set(0.56 + bobX + this.swayYaw * 0.30 - swingArc * 0.26, -0.40 - bobY + swingArc * 0.14, -1.06 - swingArc * 0.24);
+      rightHand.rotation.set(-0.18 - swingArc * 0.88, -0.34 + swingArc * 0.52 + this.swayYaw * 0.45, 0.16 + swingArc * 0.42);
 
       if (wt === 'sword_shield') {
-        leftHand.position.set(-0.62 - bobX * 0.5 + this.swayYaw * 0.25, -0.24 - bobY + swingArc * 0.05, -1.08);
-        leftHand.rotation.set(0.06, 0.44 + this.swayYaw * 0.3, -0.04);
+        leftHand.position.set(-0.64 - bobX * 0.45 + this.swayYaw * 0.22, -0.39 - bobY + swingArc * 0.04, -1.16);
+        leftHand.rotation.set(0.08, 0.34 + this.swayYaw * 0.28, -0.05);
       } else {
-        leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.0) * 0.02, -0.96);
+        leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.0) * 0.02, -0.98);
       }
     } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
-      rightHand.position.set(0.54 + bobX + this.swayYaw * 0.3, -0.44 - bobY, -0.98 - swingArc * 0.16);
-      rightHand.rotation.set(-0.18 - swingArc * 0.45, -0.15, 0.14);
-      leftHand.position.set(-0.56 - bobX, -0.32 - bobY + Math.sin(timeSec * 3.2) * 0.025, -0.96);
+      rightHand.position.set(0.52 + bobX + this.swayYaw * 0.28, -0.40 - bobY, -1.04 - swingArc * 0.16);
+      rightHand.rotation.set(-0.16 - swingArc * 0.45, -0.18, 0.14);
+      leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.2) * 0.025, -0.98);
     } else if (wt === 'bow') {
-      leftHand.position.set(-0.42 - bobX, -0.16 - bobY, -0.92 + swingArc * 0.10);
-      leftHand.rotation.set(0, 0.24, 0);
+      leftHand.position.set(-0.42 - bobX, -0.18 - bobY, -0.96 + swingArc * 0.10);
+      leftHand.rotation.set(0, 0.22, 0);
     } else {
       const pL = sw > 0.5 ? Math.sin((sw - 0.5) * 2 * Math.PI) : 0;
       const pR = sw <= 0.5 && sw > 0 ? Math.sin(sw * 2 * Math.PI) : 0;
@@ -1268,7 +1491,8 @@ export class GameRenderer {
     this.sunLight.target.position.set(snapX, p.y, snapZ);
     this.sunLight.position.set(snapX + sDir.x * 58, p.y + sDir.y * 58, snapZ + sDir.z * 58);
 
-    // Animate props & flickering torch PointLights
+    // Animate props, MU swaying trees & flickering torch PointLights
+    for (const mx of this.muPropMixers) mx.update(dt);
     for (const ap of this.animatedProps) {
       if (ap.bob) ap.mesh.position.y = ap.baseY + Math.sin(timeSec * 2.6 + ap.mesh.position.x) * ap.bob;
       if (ap.spinY) ap.mesh.rotation.y += dt * ap.spinY;
@@ -1325,7 +1549,7 @@ export class GameRenderer {
       const bodyRgb = rp.factionId === 'legion' ? [0.42, 0.14, 0.20] : [0.16, 0.28, 0.48];
       const accentRgb = hexToRgb(rCls.color);
       const hasWings = (rp.wingsTier || 0) > 0;
-      const sig = `${rp.classId}_${rp.factionId}_${hasWings ? 1 : 0}`;
+      const sig = `${rp.classId}_${rp.factionId}_${rp.wingsTier || 0}_${this.models.has('wing_dragon') ? 1 : 0}`;
       const rig = this.getOrCreateRig(this.remoteRigs, rp.id, rp.classId, {
         sig,
         scale: 1.08,
@@ -1333,6 +1557,7 @@ export class GameRenderer {
         accentRgb,
         isPlayer: true,
         wings: hasWings,
+        wingsTier: rp.wingsTier || 0,
         wingColor: rp.wingColor ? hexToRgb(rp.wingColor) : accentRgb
       });
       rig.group.position.set(rp.x, rp.y, rp.z);
@@ -1388,7 +1613,7 @@ export class GameRenderer {
       const pulse = 0.90 + 0.12 * Math.sin(timeSec * 6.0);
       this.targetRing.position.set(targetPos[0], targetPos[1], targetPos[2]);
       this.targetRing.scale.setScalar(targetScale * pulse);
-      this.targetRing.rotation.z = timeSec * 1.5;
+      this.targetRing.rotation.y = timeSec * 1.5;
     } else {
       this.targetRing.visible = false;
     }
@@ -1396,7 +1621,8 @@ export class GameRenderer {
     // 5. Local Player Hero (3rd-Person [V]) OR First-Person AAA Viewmodel
     if (p.thirdPerson && state.started) {
       const wings = state.equipment.wings;
-      const pKey = `${state.classId}_${wings ? wings.wingColor || '1' : '0'}`;
+      const wTier = wings ? (wings.wingsTier || 2) : 0;
+      const pKey = `${state.classId}_${wTier}_${wings ? wings.wingColor || '1' : '0'}_${this.models.has('wing_dragon') ? 1 : 0}_${this.models.has('wing_storm') ? 1 : 0}`;
       if (!this.playerRig || this.playerRigKey !== pKey) {
         if (this.playerRig) this.entityGroup.remove(this.playerRig.group);
         const wantGlb = this.models.has(state.classId);
@@ -1406,6 +1632,7 @@ export class GameRenderer {
           accentRgb: hexToRgb(state.classData.color),
           isPlayer: true,
           wings: !!wings,
+          wingsTier: wTier,
           wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.82, 0.3]
         };
         this.playerRig = wantGlb

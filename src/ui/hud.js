@@ -167,11 +167,41 @@ export class HudManager {
 
     ctx.textAlign = 'center';
 
-    // Portals 3D Labels
+    // NPC Nameplates + Iconic WoW Floating ! / ? Quest Markers! (drawn first so distant portals never overlap closer NPCs)
+    const npcScreenRects = [];
+    for (const npc of (z.npcs || [])) {
+      const ny = terrainHeight(s.zoneId, npc.x, npc.z) + 3.1;
+      const sc = projectToScreen(npc.x, ny, npc.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 38) continue;
+      npcScreenRects.push(sc);
+
+      const marker = s.getNpcMarker(npc);
+      if (marker) {
+        const bob = Math.sin(performance.now() * 0.006) * 4;
+        ctx.font = '900 28px Georgia, serif';
+        ctx.fillStyle = '#000';
+        ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x + 1.5, sc.y - 25 + bob);
+        ctx.fillStyle = marker === '?_grey' ? '#9ca3af' : '#facc15';
+        ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x, sc.y - 26 + bob);
+      }
+
+      ctx.font = '700 12px Georgia, serif';
+      ctx.fillStyle = '#000';
+      ctx.fillText(npc.name, sc.x + 1, sc.y + 1);
+      ctx.fillStyle = '#7dffb3';
+      ctx.fillText(npc.name, sc.x, sc.y);
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillStyle = '#d6c7a1';
+      ctx.fillText(`<${npc.title}>`, sc.x, sc.y + 13);
+    }
+
+    // Portals 3D Labels (elevated & hidden when occluded behind a closer NPC nameplate)
     for (const pt of (z.portals || [])) {
-      const py = terrainHeight(s.zoneId, pt.x, pt.z) + 4.8;
+      const py = terrainHeight(s.zoneId, pt.x, pt.z) + 5.6;
       const sc = projectToScreen(pt.x, py, pt.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 44) continue;
+      if (!sc || !sc.visible || sc.depth > 32) continue;
+      const blockedByNpc = npcScreenRects.some(n => n.depth < sc.depth && Math.abs(n.x - sc.x) < 120 && Math.abs(n.y - sc.y) < 46);
+      if (blockedByNpc) continue;
       ctx.font = '700 12px Georgia, serif';
       ctx.fillStyle = 'rgba(12, 14, 20, 0.78)';
       const tw = ctx.measureText(pt.label).width + 14;
@@ -194,32 +224,6 @@ export class HudManager {
       ctx.fillRect(sc.x - 62, sc.y - 15, 124, 22);
       ctx.fillStyle = col;
       ctx.fillText(`${cp.name} (${Math.round(cp.progress)}%)`, sc.x, sc.y);
-    }
-
-    // NPC Nameplates + Iconic WoW Floating ! / ? Quest Markers!
-    for (const npc of (z.npcs || [])) {
-      const ny = terrainHeight(s.zoneId, npc.x, npc.z) + 3.2;
-      const sc = projectToScreen(npc.x, ny, npc.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 38) continue;
-
-      const marker = s.getNpcMarker(npc);
-      if (marker) {
-        const bob = Math.sin(performance.now() * 0.006) * 4;
-        ctx.font = '900 28px Georgia, serif';
-        ctx.fillStyle = '#000';
-        ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x + 1.5, sc.y - 25 + bob);
-        ctx.fillStyle = marker === '?_grey' ? '#9ca3af' : '#facc15';
-        ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x, sc.y - 26 + bob);
-      }
-
-      ctx.font = '700 12px Georgia, serif';
-      ctx.fillStyle = '#000';
-      ctx.fillText(npc.name, sc.x + 1, sc.y + 1);
-      ctx.fillStyle = '#7dffb3';
-      ctx.fillText(npc.name, sc.x, sc.y);
-      ctx.font = '600 11px system-ui, sans-serif';
-      ctx.fillStyle = '#d6c7a1';
-      ctx.fillText(`<${npc.title}>`, sc.x, sc.y + 13);
     }
 
     // Mob & Boss WoW Nameplates in 3D space

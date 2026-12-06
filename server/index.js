@@ -82,7 +82,7 @@ const server = http.createServer((req, res) => {
 
   if (reqUrl === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + CC0 GLB Rigs + A* Nav', online: onlinePlayers.size, uptimeSec: Math.round(process.uptime()) }));
+    res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + MU Season 6 GLB + A* Nav', online: onlinePlayers.size, uptimeSec: Math.round(process.uptime()) }));
     return;
   }
 
@@ -92,7 +92,7 @@ const server = http.createServer((req, res) => {
       if (p.authenticated) roster.push({ name: p.name, classId: p.classId, factionId: p.factionId, level: p.level, zoneId: p.zoneId });
     }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + CC0 GLB Rigs + A* Nav', realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)', online: roster.length, players: roster }));
+    res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + MU Season 6 GLB + A* Nav', realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)', online: roster.length, players: roster }));
     return;
   }
 

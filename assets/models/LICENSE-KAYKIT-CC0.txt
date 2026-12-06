@@ -1,6 +1,0 @@
-KayKit Character Packs (Adventurers 1.0 & Skeletons 1.0)
-Created by Kay Lousberg (https://www.kaylousberg.com)
-License: Creative Commons Zero v1.0 Universal (CC0 1.0 Public Domain)
-https://creativecommons.org/publicdomain/zero/1.0/
-
-Optimized for web delivery (7 core MMORPG skeletal animation clips retained per .glb).
