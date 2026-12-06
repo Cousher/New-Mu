@@ -2,6 +2,7 @@
 import { ZONES, MOB_TEMPLATES } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
+import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
 
 export class WorldSim {
   constructor(callbacks) {
@@ -38,15 +39,7 @@ export class WorldSim {
     const dist = total > 1 ? radius * (0.35 + Math.random() * 0.65) : Math.random() * radius;
     let rx = cx + Math.cos(angle) * dist;
     let rz = cz + Math.sin(angle) * dist;
-    if (def.type === 'open') {
-      const dTown = Math.hypot(rx, rz);
-      const minTown = (def.safeRadius || 18) + 3.5;
-      if (dTown < minTown) {
-        const s = minTown / Math.max(0.1, dTown);
-        rx *= s; rz *= s;
-      }
-    }
-    const safe = resolveObstacleCollision(zoneId, rx, rz, 0.9);
+    const safe = findNearestMuWalkable(zoneId, rx, rz, { avoidSafe: def.type === 'open' || zoneId === 'kanturu', maxRadiusTiles: 16 });
     const x = safe.x, z = safe.z;
     return {
       uid: 'smob_' + (++this.uidSeq),
@@ -296,8 +289,14 @@ export class WorldSim {
             m.casting = null;
             m.aggroTarget = null;
             m.contributors.clear();
-            m.x = m.homeX + (Math.random() - 0.5) * m.homeR;
-            m.z = m.homeZ + (Math.random() - 0.5) * m.homeR;
+            const safeSp = findNearestMuWalkable(
+              zId,
+              m.homeX + (Math.random() - 0.5) * m.homeR,
+              m.homeZ + (Math.random() - 0.5) * m.homeR,
+              { avoidSafe: def.type === 'open' || zId === 'kanturu', maxRadiusTiles: 16 }
+            );
+            m.x = safeSp.x;
+            m.z = safeSp.z;
             m.y = terrainHeight(zId, m.x, m.z);
           }
           continue;
@@ -318,15 +317,14 @@ export class WorldSim {
         if (m.aggroTarget) {
           const cur = players.find(p => p.id === m.aggroTarget);
           if (cur) {
-            const inSafe = Math.hypot(cur.x, cur.z) < (def.safeRadius || 0) && def.type === 'open';
+            const inSafe = isMuSafeZone(zId, cur.x, cur.z);
             const d = Math.hypot(cur.x - m.x, cur.z - m.z);
             if (!inSafe && d < 36) target = cur;
           }
         }
         if (!target) {
           for (const p of players) {
-            const inSafe = Math.hypot(p.x, p.z) < (def.safeRadius || 0) && def.type === 'open';
-            if (inSafe) continue;
+            if (isMuSafeZone(zId, p.x, p.z)) continue;
             const d = Math.hypot(p.x - m.x, p.z - m.z);
             if (d < bestDist) { bestDist = d; target = p; }
           }
@@ -341,7 +339,7 @@ export class WorldSim {
             const wp = findNextWaypoint(zId, m.x, m.z, m.homeX, m.homeZ);
             const hx = wp.x - m.x, hz = wp.z - m.z;
             const hd = Math.hypot(hx, hz) || 1;
-            const pos = resolveObstacleCollision(zId, m.x + (hx / hd) * m.speed * 0.65 * dt, m.z + (hz / hd) * m.speed * 0.65 * dt, 0.75 * m.scale);
+            const pos = resolveObstacleCollision(zId, m.x + (hx / hd) * m.speed * 0.65 * dt, m.z + (hz / hd) * m.speed * 0.65 * dt, 0.75 * m.scale, m.x, m.z);
             m.x = pos.x; m.z = pos.z;
             m.yaw = Math.atan2(hx, hz);
             m.y = terrainHeight(zId, m.x, m.z);
@@ -401,7 +399,7 @@ export class WorldSim {
           const wp = findNextWaypoint(zId, m.x, m.z, target.x, target.z);
           const wx = wp.x - m.x, wz = wp.z - m.z;
           const wd = Math.hypot(wx, wz) || 1;
-          const pos = resolveObstacleCollision(zId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale);
+          const pos = resolveObstacleCollision(zId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale, m.x, m.z);
           m.x = pos.x; m.z = pos.z;
           m.yaw = Math.atan2(wx, wz);
           m.y = terrainHeight(zId, m.x, m.z);

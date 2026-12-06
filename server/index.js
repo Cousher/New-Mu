@@ -8,10 +8,19 @@ import { WorldSim } from './worldSim.js';
 import { ZONES } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { getItemDisplayName } from '../src/data/items.js';
+import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
 
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+
+for (const zoneId of Object.keys(MU_MAP_ORIGINS)) {
+  const fp = path.join(ROOT_DIR, 'assets', 'maps', zoneId, 'terrain.bin');
+  if (fs.existsSync(fp)) {
+    const buf = fs.readFileSync(fp);
+    registerMuTerrainBuffer(zoneId, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  }
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

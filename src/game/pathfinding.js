@@ -1,110 +1,61 @@
-// Shared Obstacle Collision & Fast Grid A* Pathfinding (used by both Node.js Server WorldSim and Browser Client)
-// Inspired by tech-leads-club/nj-mmo authoritative terrain-aware navigation.
+// Shared Real 1:1 MU EncTerrain*.att Walkability Collision & Grid A* Pathfinding
+// Used by both Node.js Authoritative Server (WorldSim) and Browser Client!
+import {
+  MU_TILE_SCALE,
+  getMuTerrainSync,
+  isMuWalkableTile,
+  worldToMuTile,
+  muTileToWorld,
+  findNearestMuWalkable
+} from '../engine/muMapData.js';
 
-export const ZONE_OBSTACLES = {
-  lorencia: [
-    { x: 0, z: -6.5, r: 3.9 },     // Royal Marble Fountain
-    { x: -6.8, z: -18, r: 3.1 },   // Castle Gatehouse Left Tower
-    { x: 6.8, z: -18, r: 3.1 },    // Castle Gatehouse Right Tower
-    { x: -11, z: 3, r: 3.6 },      // Chaos Machine Arcane Forge
-    { x: 11, z: 3, r: 3.4 }        // Auction House Pavilion
-  ],
-  noria: [
-    { x: 0, z: -10, r: 3.1 }, // Elven Moonwell Shrine
-    ...Array.from({ length: 8 }, (_, i) => {
-      const a = (i / 8) * Math.PI * 2;
-      return { x: Math.cos(a) * 16, z: Math.sin(a) * 16, r: 1.25 };
-    })
-  ],
-  devias: [
-    { x: -7.0, z: -15, r: 2.7 },
-    { x: 7.0, z: -15, r: 2.7 },
-    { x: 0, z: -53, r: 2.9 } // Devias 2 Frozen Watchtower Outpost
-  ],
-  bloodcastle: [
-    // Archway buttresses along the blood bridge
-    ...([38, 18, -2, -22, -42].flatMap(az => [
-      { x: -9.5, z: az, r: 1.7 },
-      { x: 9.5, z: az, r: 1.7 }
-    ]))
-  ],
-  kalima: [
-    ...Array.from({ length: 8 }, (_, i) => {
-      const a = (i / 8) * Math.PI * 2;
-      return { x: Math.cos(a) * 28, z: -10 + Math.sin(a) * 28, r: 2.0 };
-    })
-  ],
-  kanturu: [
-    ...Array.from({ length: 6 }, (_, i) => {
-      const a = (i / 6) * Math.PI * 2;
-      return { x: Math.cos(a) * 36, z: -10 + Math.sin(a) * 36, r: 2.0 };
-    })
-  ],
-  loren_pvp: [
-    { x: -24, z: 16, r: 2.9 },
-    { x: 24, z: 16, r: 2.9 },
-    { x: -24, z: -22, r: 2.9 },
-    { x: 24, z: -22, r: 2.9 }
-  ]
-};
+export const ZONE_OBSTACLES = {};
 
-export function resolveObstacleCollision(zoneId, x, z, radius = 0.75) {
-  let nx = x, nz = z;
-
-  // Keep entities safely on the Blood Castle elevated bridge
-  if (zoneId === 'bloodcastle') {
-    const maxW = (nz > 46 || nz < -34) ? 16 : 8.5 - radius;
-    if (nx > maxW) nx = maxW;
-    if (nx < -maxW) nx = -maxW;
+function canStandMu(data, zoneId, wx, wz, pad) {
+  const check = (x, z) => {
+    const { tx, ty } = worldToMuTile(zoneId, x, z);
+    return isMuWalkableTile(data, Math.floor(tx), Math.floor(ty), false);
+  };
+  if (!check(wx, wz)) return false;
+  if (pad > 0.05) {
+    if (!check(wx + pad, wz)) return false;
+    if (!check(wx - pad, wz)) return false;
+    if (!check(wx, wz + pad)) return false;
+    if (!check(wx, wz - pad)) return false;
   }
-
-  const obs = ZONE_OBSTACLES[zoneId];
-  if (!obs) return { x: nx, z: nz };
-
-  for (const o of obs) {
-    const dx = nx - o.x;
-    const dz = nz - o.z;
-    const minDist = o.r + radius;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < minDist * minDist) {
-      if (d2 < 1e-6) {
-        nx = o.x + minDist;
-      } else {
-        const d = Math.sqrt(d2);
-        nx = o.x + (dx / d) * minDist;
-        nz = o.z + (dz / d) * minDist;
-      }
-    }
-  }
-  return { x: nx, z: nz };
+  return true;
 }
 
-function isBlockedCell(zoneId, gx, gz, cellSize) {
-  const wx = gx * cellSize;
-  const wz = gz * cellSize;
-  if (zoneId === 'bloodcastle' && Math.abs(wx) > 8.2 && wz <= 46 && wz >= -34) return true;
-  const obs = ZONE_OBSTACLES[zoneId];
-  if (!obs) return false;
-  for (const o of obs) {
-    const pad = o.r + 0.85;
-    const dx = wx - o.x, dz = wz - o.z;
-    if (dx * dx + dz * dz < pad * pad) return true;
+export function resolveObstacleCollision(zoneId, x, z, radius = 0.65, prevX = null, prevZ = null) {
+  const data = getMuTerrainSync(zoneId);
+  if (!data) return { x, z };
+
+  // Keep player/mob collision footprint sleek enough to glide comfortably through Lorencia doorways & Blood Castle bridge!
+  const pad = Math.min(0.42, Math.max(0.15, radius * 0.45));
+  if (canStandMu(data, zoneId, x, z, pad)) {
+    return { x, z };
   }
-  return false;
+
+  // Smooth axis-separated wall sliding when moving from a previous valid position
+  if (prevX !== null && prevZ !== null) {
+    if (canStandMu(data, zoneId, x, prevZ, pad)) return { x, z: prevZ };
+    if (canStandMu(data, zoneId, prevX, z, pad)) return { x: prevX, z };
+    if (canStandMu(data, zoneId, prevX, prevZ, pad * 0.5)) return { x: prevX, z: prevZ };
+  }
+
+  // Fallback: snap cleanly to the nearest walkable MU tile
+  return findNearestMuWalkable(zoneId, x, z, { avoidSafe: false, maxRadiusTiles: 18 });
 }
 
-function hasDirectLine(zoneId, sx, sz, tx, tz) {
-  const obs = ZONE_OBSTACLES[zoneId];
-  if (!obs || obs.length === 0) return true;
+function hasDirectLineMu(data, zoneId, sx, sz, tx, tz) {
   const dx = tx - sx, dz = tz - sz;
-  const len2 = dx * dx + dz * dz;
-  if (len2 < 1.0) return true;
-  for (const o of obs) {
-    const t = Math.max(0, Math.min(1, ((o.x - sx) * dx + (o.z - sz) * dz) / len2));
-    const px = sx + dx * t, pz = sz + dz * t;
-    const pad = o.r + 0.7;
-    const ex = px - o.x, ez = pz - o.z;
-    if (ex * ex + ez * ez < pad * pad) return false;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.8) return true;
+  const steps = Math.min(64, Math.ceil(dist / 0.85));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const { tx: mx, ty: my } = worldToMuTile(zoneId, sx + dx * t, sz + dz * t);
+    if (!isMuWalkableTile(data, Math.floor(mx), Math.floor(my), false)) return false;
   }
   return true;
 }
@@ -114,18 +65,21 @@ const DIRS = [
   [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414]
 ];
 
-// Fast bounded A* returning the next world-space waypoint (falls back cleanly to straight line when clear!)
+// Fast bounded A* directly on MU Online's 256x256 EncTerrain*.att tile grid!
 export function findNextWaypoint(zoneId, sx, sz, tx, tz) {
-  if (hasDirectLine(zoneId, sx, sz, tx, tz)) return { x: tx, z: tz };
+  const data = getMuTerrainSync(zoneId);
+  if (!data) return { x: tx, z: tz };
+  if (hasDirectLineMu(data, zoneId, sx, sz, tx, tz)) return { x: tx, z: tz };
 
-  const cell = 2.0;
-  const sgx = Math.round(sx / cell), sgz = Math.round(sz / cell);
-  const tgx = Math.round(tx / cell), tgz = Math.round(tz / cell);
-  if (sgx === tgx && sgz === tgz) return { x: tx, z: tz };
+  const st = worldToMuTile(zoneId, sx, sz);
+  const ed = worldToMuTile(zoneId, tx, tz);
+  const sgx = Math.floor(st.tx), sgy = Math.floor(st.ty);
+  const tgx = Math.floor(ed.tx), tgy = Math.floor(ed.ty);
+  if (sgx === tgx && sgy === tgy) return { x: tx, z: tz };
 
-  const key = (x, z) => `${x},${z}`;
-  const startK = key(sgx, sgz);
-  const open = [{ x: sgx, z: sgz, g: 0, f: Math.hypot(tgx - sgx, tgz - sgz) }];
+  const key = (x, y) => (y << 8) | x;
+  const startK = key(sgx, sgy);
+  const open = [{ x: sgx, y: sgy, g: 0, f: Math.hypot(tgx - sgx, tgy - sgy) }];
   const gScore = new Map([[startK, 0]]);
   const cameFrom = new Map();
   const closed = new Set();
@@ -134,40 +88,46 @@ export function findNextWaypoint(zoneId, sx, sz, tx, tz) {
   let bestH = bestNode.f;
   let steps = 0;
 
-  while (open.length > 0 && steps++ < 140) {
+  while (open.length > 0 && steps++ < 180) {
     let bestIdx = 0;
     for (let i = 1; i < open.length; i++) {
       if (open[i].f < open[bestIdx].f) bestIdx = i;
     }
     const cur = open.splice(bestIdx, 1)[0];
-    const ck = key(cur.x, cur.z);
+    const ck = key(cur.x, cur.y);
     if (closed.has(ck)) continue;
     closed.add(ck);
 
-    const hCur = Math.hypot(tgx - cur.x, tgz - cur.z);
+    const hCur = Math.hypot(tgx - cur.x, tgy - cur.y);
     if (hCur < bestH) { bestH = hCur; bestNode = cur; }
-    if (cur.x === tgx && cur.z === tgz) { bestNode = cur; break; }
+    if (cur.x === tgx && cur.y === tgy) { bestNode = cur; break; }
 
-    for (const [dx, dz, cost] of DIRS) {
-      const nx = cur.x + dx, nz = cur.z + dz;
-      const nk = key(nx, nz);
+    for (const [dx, dy, cost] of DIRS) {
+      const nx = cur.x + dx, ny = cur.y + dy;
+      if (nx < 2 || nx >= 254 || ny < 2 || ny >= 254) continue;
+      const nk = key(nx, ny);
       if (closed.has(nk)) continue;
-      if ((nx !== tgx || nz !== tgz) && isBlockedCell(zoneId, nx, nz, cell)) continue;
+      if ((nx !== tgx || ny !== tgy) && !isMuWalkableTile(data, nx, ny, false)) continue;
+      // Avoid diagonal corner-cutting through walls
+      if (dx !== 0 && dy !== 0) {
+        if (!isMuWalkableTile(data, cur.x + dx, cur.y, false) || !isMuWalkableTile(data, cur.x, cur.y + dy, false)) continue;
+      }
       const ng = cur.g + cost;
       if (ng < (gScore.get(nk) ?? Infinity)) {
         gScore.set(nk, ng);
         cameFrom.set(nk, cur);
-        open.push({ x: nx, z: nz, g: ng, f: ng + Math.hypot(tgx - nx, tgz - nz) });
+        open.push({ x: nx, y: ny, g: ng, f: ng + Math.hypot(tgx - nx, tgy - ny) });
       }
     }
   }
 
-  // Walk back to the first step after start
   let node = bestNode;
-  let prev = cameFrom.get(key(node.x, node.z));
-  while (prev && (prev.x !== sgx || prev.z !== sgz)) {
+  let prev = cameFrom.get(key(node.x, node.y));
+  while (prev && (prev.x !== sgx || prev.y !== sgy)) {
     node = prev;
-    prev = cameFrom.get(key(node.x, node.z));
+    prev = cameFrom.get(key(node.x, node.y));
   }
-  return { x: node.x * cell, z: node.z * cell };
+  return muTileToWorld(zoneId, node.x + 0.5, node.y + 0.5);
 }
+
+export { MU_TILE_SCALE };

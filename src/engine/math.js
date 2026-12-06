@@ -113,6 +113,8 @@ export function projectToScreen(x, y, z, viewProj, width, height) {
   };
 }
 
+import { getMuTerrainHeight } from './muMapData.js';
+
 export function hexToRgb(hex) {
   const clean = hex.replace('#', '');
   const n = parseInt(clean, 16);
@@ -120,18 +122,7 @@ export function hexToRgb(hex) {
 }
 
 export function terrainHeight(zoneId, x, z) {
-  if (zoneId === 'bloodcastle') {
-    // Narrow elevated bridge along x in [-9, 9], lava pit below outside
-    if (Math.abs(x) <= 9.5 || z > 46 || z < -34) return 0;
-    return -5.5;
-  }
-  if (zoneId === 'kalima' || zoneId === 'kanturu' || zoneId === 'loren_pvp') {
-    const r = Math.hypot(x, z);
-    return r > 35 ? Math.sin(x * 0.08) * Math.cos(z * 0.08) * 1.4 : 0;
-  }
-  const distCenter = Math.hypot(x, z);
-  if (distCenter < 22) return 0;
-  const blend = Math.min(1, (distCenter - 22) / 14);
-  const h = (Math.sin(x * 0.065) * Math.cos(z * 0.065) * 2.2 + Math.sin(x * 0.14 + z * 0.11) * 0.75) * blend;
-  return h;
+  const muH = getMuTerrainHeight(zoneId, x, z);
+  if (muH !== null) return muH;
+  return 2.15;
 }

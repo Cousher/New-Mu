@@ -1,4 +1,14 @@
-// MU Online Season 6 x World of Warcraft — 7 3D Zones, NPCs, Quests, Reputations, Boss Mechanics & PvP
+// MU Online Season 6 x World of Warcraft — 7 Authentic 1:1 MU Zones, NPCs, Quests, Reputations, Boss Mechanics & PvP
+import { muTileToWorld } from '../engine/muMapData.js';
+
+const P = (z, tx, ty) => {
+  const p = muTileToWorld(z, tx, ty);
+  return { x: +p.x.toFixed(1), z: +p.z.toFixed(1) };
+};
+const S = (z, tx, ty, r, tpl, count) => {
+  const p = muTileToWorld(z, tx, ty);
+  return { tpl, count, cx: +p.x.toFixed(1), cz: +p.z.toFixed(1), r };
+};
 
 export const REPUTATIONS = {
   lorencia: { id: 'lorencia', name: 'Guardia de Lorencia', color: '#f5b041', desc: 'Defensores del reino humano y guardianes del puente sur.' },
@@ -38,44 +48,45 @@ export const ZONES = {
     repId: 'lorencia',
     groundTex: 'grass',
     roadTex: 'cobble',
-    skyTop: [0.09, 0.14, 0.24],
-    skyHorizon: [0.36, 0.30, 0.22],
-    fogColor: [0.22, 0.20, 0.17],
+    skyTop: [0.08, 0.13, 0.22],
+    skyHorizon: [0.34, 0.28, 0.21],
+    fogColor: [0.16, 0.16, 0.14],
     fogDensity: 0.0085,
     sunDir: [0.45, 0.72, 0.52],
-    sunColor: [1.0, 0.90, 0.72],
+    sunColor: [1.0, 0.90, 0.74],
     ambient: [0.30, 0.29, 0.27],
     weather: 'embers',
-    bounds: 92,
-    spawn: { x: 0, z: 12, yaw: Math.PI },
-    safeRadius: 21,
+    bounds: 340,
+    spawn: { ...P('lorencia', 135, 131), yaw: Math.PI * 0.5 }, // Facing East toward Lorencia Fountain & Plaza!
+    safeRadius: 24,
     architecture: 'lorencia',
     portals: [
-      { id: 'to_noria', target: 'noria', label: 'Portal a Noria (Niv. 15+)', x: 20, z: -12, color: '#4ade80' },
-      { id: 'to_devias', target: 'devias', label: 'Portal a Devias (Niv. 28+)', x: -20, z: -12, color: '#60a5fa' },
-      { id: 'to_bc', target: 'bloodcastle', label: 'Mazmorra: Blood Castle', x: 0, z: -23, color: '#ff4d4d' }
+      { id: 'to_noria', target: 'noria', label: 'Portal a Noria (Niv. 15+)', ...P('lorencia', 150, 129), color: '#4ade80' },
+      { id: 'to_devias', target: 'devias', label: 'Portal a Devias (Niv. 28+)', ...P('lorencia', 134, 146), color: '#60a5fa' },
+      { id: 'to_bc', target: 'bloodcastle', label: 'Mazmorra: Blood Castle', ...P('lorencia', 146, 118), color: '#ff4d4d' }
     ],
     npcs: [
-      { id: 'npc_commander', name: 'Comandante Liam', title: 'Guardia de Lorencia', x: 0, z: 2.5, role: 'quest', color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_bc_1'] },
-      { id: 'npc_goblin',    name: 'Chaos Goblin', title: 'Maestro de la Chaos Machine', x: -11, z: 3, role: 'chaos', color: '#fbbf24', quests: ['q_chaos_1'] },
-      { id: 'npc_auction',   name: 'Subastador Hans', title: 'Casa de Subastas', x: 11, z: 3, role: 'auction', color: '#60a5fa', quests: [] },
-      { id: 'npc_archangel', name: 'Mensajero del Arcángel', title: 'Buscador de Bandas & Mazmorras', x: 7.5, z: -13, role: 'dungeon', color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
-      { id: 'npc_battlemaster', name: 'Mariscal de Loren', title: 'Campo de Batalla PvP', x: -7.5, z: -13, role: 'pvp', color: '#f87171', quests: ['q_pvp_1'] }
+      { id: 'npc_commander', name: 'Comandante Liam', title: 'Guardia de Lorencia', ...P('lorencia', 138, 131), role: 'quest', color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_bc_1'] },
+      { id: 'npc_goblin',    name: 'Chaos Goblin', title: 'Maestro de la Chaos Machine', ...P('lorencia', 132, 134), role: 'chaos', color: '#fbbf24', quests: ['q_chaos_1'] },
+      { id: 'npc_auction',   name: 'Subastador Hans', title: 'Casa de Subastas', ...P('lorencia', 142, 135), role: 'auction', color: '#60a5fa', quests: [] },
+      { id: 'npc_archangel', name: 'Mensajero del Arcángel', title: 'Buscador de Bandas & Mazmorras', ...P('lorencia', 145, 123), role: 'dungeon', color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
+      { id: 'npc_battlemaster', name: 'Mariscal de Loren', title: 'Campo de Batalla PvP', ...P('lorencia', 130, 121), role: 'pvp', color: '#f87171', quests: ['q_pvp_1'] }
     ],
     spawns: [
-      // Puerta Este & Pradera Sureste (Spots clásicos de inicio)
-      { tpl: 'budge_dragon', count: 7, cx: 31,  cz: 14,  r: 10 },
-      { tpl: 'budge_dragon', count: 7, cx: 34,  cz: 38,  r: 11 },
-      // Camino Sur (Puente de Lorencia) & Puerta Oeste
-      { tpl: 'bull_fighter', count: 6, cx: 0,   cz: 40,  r: 11 },
-      { tpl: 'bull_fighter', count: 7, cx: -32, cz: 16,  r: 10 },
-      { tpl: 'bull_fighter', count: 6, cx: -36, cz: 42,  r: 11 },
-      // Cementerio Noreste & Ruinas del Norte
-      { tpl: 'skeleton_war', count: 6, cx: 38,  cz: -28, r: 11 },
-      { tpl: 'skeleton_war', count: 5, cx: 16,  cz: -48, r: 11 },
+      // Puerta Este & Pradera Sureste (Spots clásicos de Lorencia)
+      S('lorencia', 181, 131, 11, 'budge_dragon', 7),
+      S('lorencia', 176, 103, 12, 'budge_dragon', 7),
+      // Puente Sur & Puerta Oeste
+      S('lorencia', 135, 86,  12, 'bull_fighter', 6),
+      S('lorencia', 150, 78,  12, 'bull_fighter', 6),
+      S('lorencia', 92,  128, 11, 'bull_fighter', 7),
+      S('lorencia', 86,  148, 12, 'bull_fighter', 6),
+      // Cementerio Norte & Ruinas Noreste
+      S('lorencia', 135, 175, 12, 'skeleton_war', 6),
+      S('lorencia', 158, 172, 12, 'skeleton_war', 5),
       // Altar del Lich (Noroeste — Escolta + Élites)
-      { tpl: 'skeleton_war', count: 4, cx: -34, cz: -24, r: 10 },
-      { tpl: 'lich_elite',   count: 2, cx: -40, cz: -34, r: 9 }
+      S('lorencia', 112, 168, 11, 'skeleton_war', 4),
+      S('lorencia', 98,  168, 10, 'lich_elite',   2)
     ]
   },
 
@@ -89,38 +100,34 @@ export const ZONES = {
     groundTex: 'moss',
     roadTex: 'cobble',
     skyTop: [0.04, 0.16, 0.18],
-    skyHorizon: [0.16, 0.38, 0.30],
-    fogColor: [0.10, 0.24, 0.20],
-    fogDensity: 0.0095,
+    skyHorizon: [0.16, 0.36, 0.28],
+    fogColor: [0.09, 0.20, 0.16],
+    fogDensity: 0.0085,
     sunDir: [0.3, 0.8, 0.45],
-    sunColor: [0.78, 1.0, 0.85],
+    sunColor: [0.82, 1.0, 0.88],
     ambient: [0.24, 0.36, 0.30],
     weather: 'pollen',
-    bounds: 92,
-    spawn: { x: 0, z: 10, yaw: Math.PI },
-    safeRadius: 18,
+    bounds: 340,
+    spawn: { ...P('noria', 174, 123), yaw: 0.25 }, // Facing South-East toward Noria Plaza & Real MU Chaos Machine!
+    safeRadius: 20,
     architecture: 'noria',
     portals: [
-      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', x: 0, z: 18, color: '#f5b041' },
-      { id: 'to_dev', target: 'devias', label: 'Portal a Devias', x: -16, z: -12, color: '#60a5fa' }
+      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', ...P('noria', 167, 122), color: '#f5b041' },
+      { id: 'to_dev', target: 'devias', label: 'Portal a Devias', ...P('noria', 186, 118), color: '#60a5fa' }
     ],
     npcs: [
-      { id: 'npc_eo', name: 'Centinela Eo', title: 'Cónclave de Noria', x: 0, z: 0, role: 'quest', color: '#4ade80', quests: ['q_nor_1', 'q_nor_2'] },
-      { id: 'npc_goblin_noria', name: 'Chaos Goblin Ancestral', title: 'Forja de Alas S6', x: 11, z: 2, role: 'chaos', color: '#fbbf24', quests: [] }
+      { id: 'npc_eo', name: 'Centinela Eo', title: 'Cónclave de Noria', ...P('noria', 176, 119), role: 'quest', color: '#4ade80', quests: ['q_nor_1', 'q_nor_2'] },
+      { id: 'npc_goblin_noria', name: 'Chaos Goblin Ancestral', title: 'Forja de Alas S6', ...P('noria', 180, 102), role: 'chaos', color: '#fbbf24', quests: [] }
     ],
     spawns: [
-      // Claro Este & Sendero Sureste
-      { tpl: 'noria_goblin', count: 7, cx: 30,  cz: 12,  r: 10 },
-      { tpl: 'noria_goblin', count: 6, cx: 28,  cz: 38,  r: 11 },
-      // Bosque Oeste & Lago Suroeste
-      { tpl: 'beetle_mon',   count: 7, cx: -30, cz: 14,  r: 10 },
-      { tpl: 'beetle_mon',   count: 6, cx: -28, cz: 38,  r: 11 },
-      // Ruinas de Piedra (Noreste) & Cañón Norte
-      { tpl: 'stone_golem',  count: 6, cx: 32,  cz: -32, r: 11 },
-      { tpl: 'stone_golem',  count: 5, cx: 0,   cz: -44, r: 11 },
-      // Santuario de Agon (Noroeste)
-      { tpl: 'noria_goblin', count: 4, cx: -28, cz: -24, r: 9 },
-      { tpl: 'agon_elite',   count: 3, cx: -34, cz: -36, r: 10 }
+      S('noria', 150, 121, 11, 'noria_goblin', 7),
+      S('noria', 148, 98,  12, 'noria_goblin', 6),
+      S('noria', 174, 144, 12, 'beetle_mon',   7),
+      S('noria', 156, 142, 12, 'beetle_mon',   6),
+      S('noria', 214, 122, 12, 'stone_golem',  6),
+      S('noria', 212, 98,  12, 'stone_golem',  5),
+      S('noria', 174, 68,  11, 'noria_goblin', 4),
+      S('noria', 168, 56,  11, 'agon_elite',   3)
     ]
   },
 
@@ -134,37 +141,33 @@ export const ZONES = {
     groundTex: 'snow',
     roadTex: 'ice',
     skyTop: [0.06, 0.12, 0.26],
-    skyHorizon: [0.42, 0.56, 0.72],
-    fogColor: [0.30, 0.42, 0.56],
-    fogDensity: 0.0105,
+    skyHorizon: [0.40, 0.54, 0.70],
+    fogColor: [0.24, 0.34, 0.46],
+    fogDensity: 0.0085,
     sunDir: [-0.4, 0.65, 0.5],
-    sunColor: [0.85, 0.94, 1.0],
+    sunColor: [0.88, 0.95, 1.0],
     ambient: [0.34, 0.40, 0.48],
     weather: 'snow',
-    bounds: 92,
-    spawn: { x: 0, z: 10, yaw: Math.PI },
-    safeRadius: 18,
+    bounds: 340,
+    spawn: { ...P('devias', 219, 24), yaw: Math.PI }, // Facing North into Devias Castle Plaza!
+    safeRadius: 22,
     architecture: 'devias',
     portals: [
-      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', x: 0, z: 18, color: '#f5b041' },
-      { id: 'to_kal', target: 'kalima', label: 'Banda: Santuario de Kalima', x: 0, z: -18, color: '#a855f7' }
+      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', ...P('devias', 221, 31), color: '#f5b041' },
+      { id: 'to_kal', target: 'kalima', label: 'Banda: Santuario de Kalima', ...P('devias', 213, 31), color: '#a855f7' }
     ],
     npcs: [
-      { id: 'npc_zienna', name: 'Capitana Zienna', title: 'Centinelas de Devias', x: 0, z: 0, role: 'quest', color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2'] }
+      { id: 'npc_zienna', name: 'Capitana Zienna', title: 'Centinelas de Devias', ...P('devias', 217, 27), role: 'quest', color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2'] }
     ],
     spawns: [
-      // Puerta Helada Este & Glaciar Sureste
-      { tpl: 'ice_monster',  count: 7, cx: 31,  cz: 12,  r: 10 },
-      { tpl: 'ice_monster',  count: 6, cx: 28,  cz: 38,  r: 11 },
-      // Campamento Oeste & Páramo Suroeste
-      { tpl: 'assassin_dev', count: 7, cx: -31, cz: 12,  r: 10 },
-      { tpl: 'assassin_dev', count: 6, cx: -28, cz: 38,  r: 11 },
-      // Barranco de Yetis (Noreste) & Devias 2 (Paso Norte)
-      { tpl: 'yeti_dev',     count: 7, cx: 34,  cz: -34, r: 11 },
-      { tpl: 'yeti_dev',     count: 6, cx: 6,   cz: -46, r: 11 },
-      // Trono de la Ice Queen (Devias 3 Noroeste)
-      { tpl: 'assassin_dev', count: 4, cx: -28, cz: -26, r: 9 },
-      { tpl: 'ice_queen',    count: 3, cx: -36, cz: -38, r: 10 }
+      S('devias', 221, 78,  12, 'ice_monster',  7),
+      S('devias', 206, 82,  12, 'ice_monster',  6),
+      S('devias', 167, 36,  12, 'assassin_dev', 7),
+      S('devias', 164, 58,  12, 'assassin_dev', 6),
+      S('devias', 240, 104, 11, 'yeti_dev',     7),
+      S('devias', 178, 72,  12, 'yeti_dev',     6),
+      S('devias', 144, 26,  11, 'assassin_dev', 4),
+      S('devias', 126, 26,  11, 'ice_queen',    3)
     ]
   },
 
@@ -178,31 +181,31 @@ export const ZONES = {
     groundTex: 'lava',
     roadTex: 'darkstone',
     skyTop: [0.16, 0.03, 0.04],
-    skyHorizon: [0.44, 0.10, 0.06],
-    fogColor: [0.28, 0.07, 0.06],
-    fogDensity: 0.011,
+    skyHorizon: [0.42, 0.09, 0.06],
+    fogColor: [0.22, 0.05, 0.05],
+    fogDensity: 0.0085,
     sunDir: [0.2, 0.6, -0.5],
-    sunColor: [1.0, 0.48, 0.30],
+    sunColor: [1.0, 0.52, 0.34],
     ambient: [0.34, 0.16, 0.14],
     weather: 'embers',
-    bounds: 88,
-    spawn: { x: 0, z: 56, yaw: Math.PI },
-    safeRadius: 10,
+    bounds: 340,
+    spawn: { ...P('bloodcastle', 14, 12), yaw: Math.PI }, // Facing North straight down the iconic Blood Castle Bridge!
+    safeRadius: 8,
     architecture: 'bloodcastle',
     portals: [
-      { id: 'exit_bc', target: 'lorencia', label: 'Salir a Lorencia', x: 0, z: 66, color: '#f5b041' }
+      { id: 'exit_bc', target: 'lorencia', label: 'Salir a Lorencia', ...P('bloodcastle', 11, 8), color: '#f5b041' }
     ],
     npcs: [
-      { id: 'npc_bc_angel', name: 'Arcángel Herido', title: 'Misión de Mazmorra', x: 0, z: 60, role: 'quest', color: '#fde047', quests: ['q_bc_1'] }
+      { id: 'npc_bc_angel', name: 'Arcángel Herido', title: 'Misión de Mazmorra', ...P('bloodcastle', 14, 8), role: 'quest', color: '#fde047', quests: ['q_bc_1'] }
     ],
     spawns: [
-      { tpl: 'bc_skeleton',  count: 6, cx: 0, cz: 34,  r: 6.5 },
-      { tpl: 'bc_sorcerer',  count: 6, cx: 0, cz: 14,  r: 6.5 },
-      { tpl: 'bc_skeleton',  count: 5, cx: 0, cz: -4,  r: 6.0 },
-      { tpl: 'bc_sorcerer',  count: 4, cx: 0, cz: -12, r: 5.5 },
-      { tpl: 'crystal_gate', count: 1, cx: 0, cz: -20, r: 0.1 },
-      { tpl: 'bc_skeleton',  count: 2, cx: 0, cz: -34, r: 5.5 },
-      { tpl: 'bc_boss',      count: 1, cx: 0, cz: -44, r: 0.5 }
+      S('bloodcastle', 14, 30, 2.2, 'bc_skeleton',  6),
+      S('bloodcastle', 14, 44, 2.2, 'bc_sorcerer',  6),
+      S('bloodcastle', 14, 56, 2.2, 'bc_skeleton',  5),
+      S('bloodcastle', 14, 66, 2.0, 'bc_sorcerer',  4),
+      S('bloodcastle', 14, 75, 0.1, 'crystal_gate', 1),
+      S('bloodcastle', 14, 88, 1.4, 'bc_skeleton',  2),
+      S('bloodcastle', 14, 93, 0.5, 'bc_boss',      1)
     ]
   },
 
@@ -215,101 +218,101 @@ export const ZONES = {
     repId: 'archangel',
     groundTex: 'rune',
     roadTex: 'darkstone',
-    skyTop: [0.05, 0.03, 0.14],
-    skyHorizon: [0.22, 0.10, 0.34],
-    fogColor: [0.12, 0.07, 0.20],
-    fogDensity: 0.010,
+    skyTop: [0.04, 0.07, 0.12],
+    skyHorizon: [0.12, 0.22, 0.28],
+    fogColor: [0.08, 0.14, 0.17],
+    fogDensity: 0.009,
     sunDir: [0.1, 0.75, -0.4],
-    sunColor: [0.76, 0.56, 1.0],
-    ambient: [0.24, 0.18, 0.32],
+    sunColor: [0.72, 0.88, 1.0],
+    ambient: [0.22, 0.26, 0.34],
     weather: 'arcane',
-    bounds: 78,
-    spawn: { x: 0, z: 42, yaw: Math.PI },
-    safeRadius: 12,
+    bounds: 340,
+    spawn: { ...P('kalima', 13, 19), yaw: Math.PI * 0.5 }, // Facing East down the Kalima cavern!
+    safeRadius: 8,
     architecture: 'kalima',
     portals: [
-      { id: 'exit_kal', target: 'lorencia', label: 'Portal a Lorencia', x: 0, z: 50, color: '#f5b041' }
+      { id: 'exit_kal', target: 'lorencia', label: 'Portal a Lorencia', ...P('kalima', 13, 14), color: '#f5b041' }
     ],
     npcs: [],
     spawns: [
-      { tpl: 'kalima_guard', count: 5, cx: 0,   cz: 14,  r: 9 },
-      { tpl: 'kalima_guard', count: 4, cx: -18, cz: -2,  r: 8 },
-      { tpl: 'kalima_guard', count: 4, cx: 18,  cz: -2,  r: 8 },
-      { tpl: 'kalima_guard', count: 3, cx: 0,   cz: -15, r: 7 },
-      { tpl: 'kundun_boss',  count: 1, cx: 0,   cz: -28, r: 0.5 }
+      S('kalima', 34,  16, 6.5, 'kalima_guard', 5),
+      S('kalima', 66,  14, 6.5, 'kalima_guard', 4),
+      S('kalima', 104, 18, 6.5, 'kalima_guard', 4),
+      S('kalima', 116, 46, 5.5, 'kalima_guard', 3),
+      S('kalima', 112, 86, 1.0, 'kundun_boss',  1)
     ]
   },
 
   kanturu: {
     id: 'kanturu',
-    name: 'Kanturu & LaCleon',
+    name: 'Ruinas de Kanturu',
     subtitle: 'Banda Endgame — Maya y Selupan (Master)',
     type: 'raid',
     reqLv: 48,
     repId: 'archangel',
     groundTex: 'darkstone',
     roadTex: 'ice',
-    skyTop: [0.03, 0.07, 0.12],
-    skyHorizon: [0.14, 0.26, 0.32],
-    fogColor: [0.09, 0.16, 0.21],
-    fogDensity: 0.010,
+    skyTop: [0.04, 0.08, 0.14],
+    skyHorizon: [0.18, 0.28, 0.34],
+    fogColor: [0.11, 0.17, 0.22],
+    fogDensity: 0.008,
     sunDir: [-0.3, 0.7, 0.4],
-    sunColor: [0.65, 0.92, 1.0],
-    ambient: [0.22, 0.28, 0.34],
+    sunColor: [0.78, 0.94, 1.0],
+    ambient: [0.24, 0.28, 0.34],
     weather: 'snow',
-    bounds: 82,
-    spawn: { x: 0, z: 44, yaw: Math.PI },
+    bounds: 340,
+    spawn: { ...P('kanturu', 28, 218), yaw: Math.PI * 0.5 }, // Open safe clearing facing East into Kanturu Ruins!
     safeRadius: 12,
     architecture: 'kanturu',
     portals: [
-      { id: 'exit_kan', target: 'lorencia', label: 'Portal a Lorencia', x: 0, z: 52, color: '#f5b041' }
+      { id: 'exit_kan', target: 'lorencia', label: 'Portal a Lorencia', ...P('kanturu', 19, 214), color: '#f5b041' }
     ],
     npcs: [],
     spawns: [
-      { tpl: 'kanturu_twin',   count: 5, cx: 0,   cz: 22,  r: 10 },
-      { tpl: 'kanturu_twin',   count: 5, cx: -20, cz: 2,   r: 9 },
-      { tpl: 'kanturu_twin',   count: 5, cx: 20,  cz: 6,   r: 9 },
-      { tpl: 'kanturu_twin',   count: 3, cx: 2,   cz: -22, r: 8 },
-      { tpl: 'maya_nightmare', count: 1, cx: 20,  cz: -14, r: 0.5 },
-      { tpl: 'selupan_boss',   count: 1, cx: -14, cz: -34, r: 0.5 }
+      S('kanturu', 44,  222, 7.5, 'kanturu_twin',   5),
+      S('kanturu', 66,  228, 8.0, 'kanturu_twin',   5),
+      S('kanturu', 90,  231, 8.0, 'kanturu_twin',   5),
+      S('kanturu', 123, 224, 7.5, 'kanturu_twin',   3),
+      S('kanturu', 138, 218, 1.0, 'maya_nightmare', 1),
+      S('kanturu', 150, 198, 1.0, 'selupan_boss',   1)
     ]
   },
 
   loren_pvp: {
     id: 'loren_pvp',
     name: 'Valle de Loren (PvP)',
-    subtitle: 'Campo de Batalla de Facciones & Arena',
+    subtitle: 'Campo de Batalla de Facciones & Asedio',
     type: 'pvp',
     reqLv: 1,
     repId: 'pvp',
     groundTex: 'cobble',
     roadTex: 'darkstone',
     skyTop: [0.14, 0.08, 0.08],
-    skyHorizon: [0.42, 0.24, 0.16],
-    fogColor: [0.24, 0.16, 0.13],
-    fogDensity: 0.008,
+    skyHorizon: [0.40, 0.24, 0.16],
+    fogColor: [0.22, 0.15, 0.12],
+    fogDensity: 0.0075,
     sunDir: [0.5, 0.6, 0.4],
-    sunColor: [1.0, 0.78, 0.56],
+    sunColor: [1.0, 0.80, 0.60],
     ambient: [0.30, 0.25, 0.22],
     weather: 'embers',
-    bounds: 84,
-    spawn: { x: 0, z: 48, yaw: Math.PI },
-    safeRadius: 11,
+    bounds: 340,
+    spawn: { ...P('loren_pvp', 95, 38), yaw: Math.PI }, // Facing North toward Castle Siege Bridge & Fortress!
+    safeRadius: 10,
     architecture: 'loren_pvp',
     portals: [
-      { id: 'exit_pvp', target: 'lorencia', label: 'Abandonar Campo de Batalla', x: 0, z: 56, color: '#f5b041' }
+      { id: 'exit_pvp', target: 'lorencia', label: 'Abandonar Campo de Batalla', ...P('loren_pvp', 95, 26), color: '#f5b041' }
     ],
     capturePoints: [
-      { id: 'cp_north', name: 'Puente Norte', x: 0, z: -32, owner: 'enemy', progress: 0 },
-      { id: 'cp_center', name: 'Trono de Loren', x: 0, z: 0, owner: 'neutral', progress: 0 },
-      { id: 'cp_east', name: 'Bastión del Este', x: 30, z: -6, owner: 'ally', progress: 100 }
+      { id: 'cp_south',  name: 'Puente de Loren',        ...P('loren_pvp', 95, 62),  owner: 'ally',    progress: 100 },
+      { id: 'cp_center', name: 'Patio Real de Loren',    ...P('loren_pvp', 95, 98),  owner: 'neutral', progress: 0 },
+      { id: 'cp_north',  name: 'Puerta del Dragón',      ...P('loren_pvp', 95, 146), owner: 'enemy',   progress: 0 }
     ],
     npcs: [],
     spawns: [
-      { tpl: 'pvp_dk',  count: 3, cx: -12, cz: -4,  r: 8 },
-      { tpl: 'pvp_dw',  count: 3, cx: 14,  cz: -14, r: 8 },
-      { tpl: 'pvp_elf', count: 2, cx: 0,   cz: -28, r: 7 },
-      { tpl: 'pvp_rf',  count: 2, cx: 26,  cz: -12, r: 7 }
+      S('loren_pvp', 88,  56,  7.0, 'pvp_dk',  3),
+      S('loren_pvp', 104, 84,  7.5, 'pvp_dw',  3),
+      S('loren_pvp', 95,  108, 7.0, 'pvp_elf', 2),
+      S('loren_pvp', 95,  142, 7.0, 'pvp_rf',  2)
     ]
   }
 };

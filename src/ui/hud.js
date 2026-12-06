@@ -1,5 +1,6 @@
-// Live WoW x MU Season 6 HUD, 3D Nameplates Overlay, Circular Minimap & Action Bars
+// Live WoW x MU Season 6 HUD, 3D Nameplates Overlay, Real 1:1 MU Minimap & Action Bars
 import { projectToScreen, terrainHeight } from '../engine/math.js';
+import { worldToMuTile, MU_TILE_SCALE } from '../engine/muMapData.js';
 import { ZONES, QUESTS } from '../data/world.js';
 import { svgIcon } from './icons.js';
 import { sound } from '../engine/audio.js';
@@ -62,13 +63,13 @@ export class HudManager {
       btn.addEventListener('click', () => this.cb.openPanel(btn.dataset.panel));
     });
 
-    // Mute & Camera toggle
+    // Mute & Camera toggle (1ª Persona -> 3ª Persona -> MU Clásica)
     document.getElementById('btnMute')?.addEventListener('click', e => {
       sound.muted = !sound.muted;
       e.currentTarget.textContent = sound.muted ? 'Audio: OFF' : 'Audio: ON';
     });
     document.getElementById('btnCamMode')?.addEventListener('click', () => {
-      this.state.player.thirdPerson = !this.state.player.thirdPerson;
+      this.state.cycleCameraMode();
       sound.playClick();
     });
     document.getElementById('btnGfxQuality')?.addEventListener('click', e => {
@@ -345,51 +346,34 @@ export class HudManager {
 
     // Zone backdrop tint
     const bgMap = {
-      lorencia: '#26301d', noria: '#163327', devias: '#283d52',
-      bloodcastle: '#361212', kalima: '#1c1230', kanturu: '#132633', loren_pvp: '#33241c'
+      lorencia: '#1a2216', noria: '#12261d', devias: '#1c2b3a',
+      bloodcastle: '#2c0e0e', kalima: '#101b22', kanturu: '#111e28', loren_pvp: '#261b15'
     };
     ctx.fillStyle = bgMap[s.zoneId] || '#1e242b';
     ctx.fillRect(0, 0, size, size);
 
-    // Grid circles
-    ctx.strokeStyle = 'rgba(218,180,96,0.16)';
+    const toMini = (wx, wz) => [r + (wx - p.x) * scale, r + (wz - p.z) * scale];
+
+    // Draw Authentic 1:1 MU Terrain Minimap (roads, rivers, safe plazas, bridges, walls, chasms!)
+    const muMini = this.renderer?.muWorld?.getMinimapCanvas(s.zoneId);
+    if (muMini) {
+      const pTile = worldToMuTile(s.zoneId, p.x, p.z);
+      // 1 MU tile = MU_TILE_SCALE world units = (MU_TILE_SCALE * scale) minimap pixels
+      const pxPerTile = MU_TILE_SCALE * scale;
+      const drawW = 256 * pxPerTile;
+      const drawH = 256 * pxPerTile;
+      // On muMini canvas: x = tx, y = 255 - ty (North is UP!)
+      const pMiniX = pTile.tx * pxPerTile;
+      const pMiniY = (255 - pTile.ty) * pxPerTile;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(muMini, r - pMiniX, r - pMiniY, drawW, drawH);
+    }
+
+    // Subtle radar rings over authentic MU minimap
+    ctx.strokeStyle = 'rgba(218,180,96,0.20)';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(r, r, r * 0.45, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(r, r, r * 0.80, 0, Math.PI * 2); ctx.stroke();
-
-    const toMini = (wx, wz) => [r + (wx - p.x) * scale, r + (wz - p.z) * scale];
-
-    // Zone Geography on Minimap: Safe Plazas, Cardinal Roads, Bridges & Siege Walls
-    if (s.zoneId === 'bloodcastle') {
-      ctx.fillStyle = 'rgba(130,115,110,0.48)';
-      const bx = r + (0 - p.x) * scale - 9 * scale;
-      ctx.fillRect(bx, 0, 18 * scale, size);
-    } else if (s.zoneId === 'lorencia' || s.zoneId === 'noria' || s.zoneId === 'devias') {
-      const [cx0, cy0] = toMini(0, 0);
-      // 4 cardinal hunting roads
-      ctx.strokeStyle = s.zoneId === 'devias' ? 'rgba(186,230,253,0.34)' : 'rgba(214,195,156,0.32)';
-      ctx.lineWidth = Math.max(3, 5.4 * scale);
-      ctx.beginPath();
-      ctx.moveTo(cx0 - 62 * scale, cy0); ctx.lineTo(cx0 + 62 * scale, cy0);
-      ctx.moveTo(cx0, cy0 - 62 * scale); ctx.lineTo(cx0, cy0 + 62 * scale);
-      ctx.stroke();
-      // Safe town plaza circle
-      ctx.fillStyle = s.zoneId === 'devias' ? 'rgba(147,197,253,0.22)' : 'rgba(214,195,156,0.22)';
-      ctx.strokeStyle = 'rgba(250,204,21,0.38)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(cx0, cy0, (z.safeRadius + 2) * scale, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-    } else if (s.zoneId === 'loren_pvp') {
-      const [wxL, wyT] = toMini(-24, -22);
-      const [wxR, wyB] = toMini(24, 16);
-      ctx.strokeStyle = 'rgba(218,185,135,0.48)';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(wxL, wyT); ctx.lineTo(wxL, wyB);
-      ctx.moveTo(wxR, wyT); ctx.lineTo(wxR, wyB);
-      ctx.stroke();
-    }
 
     // Portals
     for (const pt of (z.portals || [])) {
@@ -507,7 +491,8 @@ export class HudManager {
       onlineBtn.textContent = s.onlineMode ? `● Online: ${Math.max(1, s.roster.length)}` : '○ Local';
       onlineBtn.style.borderColor = s.onlineMode ? '#22c55e' : '#64748b';
     }
-    document.getElementById('btnCamMode').textContent = p.thirdPerson ? 'Vista: 3ª Persona [V]' : 'Vista: 1ª Persona [V]';
+    const camLabels = ['Vista: 1ª Persona [V]', 'Vista: 3ª Persona [V]', 'Vista: MU Clásica [V]'];
+    document.getElementById('btnCamMode').textContent = camLabels[p.cameraMode || (p.thirdPerson ? 1 : 0)];
     const gfxBtn = document.getElementById('btnGfxQuality');
     if (gfxBtn && this.renderer) {
       const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : 'MEDIO';
@@ -580,9 +565,10 @@ export class HudManager {
       ? `MASTER LEVEL ${s.masterLevel}/40 — ${xpCur} / ${xpMax} Master XP (Sin Resets)`
       : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP (Progresión WoW Sin Resets)`;
 
-    // Minimap Header
+    // Minimap Header (authentic MU Online tile coordinates!)
+    const muCoord = worldToMuTile(s.zoneId, p.x, p.z);
     document.getElementById('miniZoneName').textContent = z.name;
-    document.getElementById('miniCoords').textContent = `${Math.round(p.x)}, ${Math.round(p.z)}`;
+    document.getElementById('miniCoords').textContent = `${Math.round(muCoord.tx)}, ${Math.round(muCoord.ty)}`;
 
     // Micro-menu badges (Talent Points & Ready Quests)
     const talBadge = document.getElementById('badgeTalents');

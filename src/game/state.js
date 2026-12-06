@@ -4,6 +4,7 @@ import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/w
 import { generateItem, createWingsItem, makeItemUid, getItemEffectiveStats, getItemDisplayName, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
 import { hexToRgb, terrainHeight } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
+import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
 import { sound } from '../engine/audio.js';
 
 export const PVP_RANKS = [
@@ -59,13 +60,14 @@ export class GameState {
     this.floatingTexts = [];
     this.banners = [];
 
-    // Live 3D entities
+    // Live 3D entities (cameraMode: 0 = 1ª Persona, 1 = 3ª Persona, 2 = Clásica MU Isométrica)
     this.player = {
-      x: 0, y: 0, z: 8, vy: 0,
-      yaw: Math.PI, pitch: -0.04,
+      x: 0, y: 2.15, z: 0, vy: 0,
+      yaw: Math.PI * 0.5, pitch: -0.04,
       hp: 220, maxHp: 220, mp: 90, maxMp: 90,
       grounded: true, isMoving: false,
       walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
+      cameraMode: 0,
       thirdPerson: false,
       buffs: {},
       cooldowns: {},
@@ -101,6 +103,29 @@ export class GameState {
     this.remotePlayers = new Map(); // id -> remote player entity
     this.roster = [];               // global online player summary
     this.lastPvpAttackerId = null;
+
+    // Snap player & offline mobs onto exact MU terrain height/walkability the instant terrain.bin loads!
+    onMuTerrainReady(zId => {
+      if (zId !== this.zoneId) return;
+      const safeP = findNearestMuWalkable(zId, this.player.x, this.player.z, { avoidSafe: false, maxRadiusTiles: 16 });
+      this.player.x = safeP.x;
+      this.player.z = safeP.z;
+      this.player.y = terrainHeight(zId, safeP.x, safeP.z);
+      if (!this.onlineMode) {
+        const def = ZONES[zId];
+        for (const m of this.mobs) {
+          if (m.dead) continue;
+          const sp = findNearestMuWalkable(zId, m.x, m.z, { avoidSafe: def?.type === 'open' || zId === 'kanturu', maxRadiusTiles: 16 });
+          m.x = sp.x; m.z = sp.z; m.y = terrainHeight(zId, sp.x, sp.z);
+        }
+      }
+    });
+  }
+
+  cycleCameraMode() {
+    this.player.cameraMode = ((this.player.cameraMode || 0) + 1) % 3;
+    this.player.thirdPerson = this.player.cameraMode > 0;
+    return this.player.cameraMode;
   }
 
   get classData() { return CLASS_DATA[this.classId]; }
@@ -205,10 +230,11 @@ export class GameState {
     this.recalcStats(true);
     const targetZone = ZONES[d.zoneId] ? d.zoneId : 'lorencia';
     this.enterZone(targetZone);
-    if (Number.isFinite(d.px) && Number.isFinite(d.pz) && Math.abs(d.px) < 120 && Math.abs(d.pz) < 120) {
-      this.player.x = d.px;
-      this.player.z = d.pz;
-      this.player.y = terrainHeight(targetZone, d.px, d.pz);
+    if (Number.isFinite(d.px) && Number.isFinite(d.pz) && Math.abs(d.px) < 350 && Math.abs(d.pz) < 350) {
+      const safeP = findNearestMuWalkable(targetZone, d.px, d.pz, { avoidSafe: false, maxRadiusTiles: 16 });
+      this.player.x = safeP.x;
+      this.player.z = safeP.z;
+      this.player.y = terrainHeight(targetZone, safeP.x, safeP.z);
       if (Number.isFinite(d.pyaw)) this.player.yaw = d.pyaw;
     }
     this.started = true;
@@ -501,15 +527,7 @@ export class GameState {
     const dist = total > 1 ? radius * (0.35 + Math.random() * 0.65) : Math.random() * radius;
     let rx = cx + Math.cos(angle) * dist;
     let rz = cz + Math.sin(angle) * dist;
-    if (def && def.type === 'open') {
-      const dTown = Math.hypot(rx, rz);
-      const minTown = (def.safeRadius || 18) + 3.5;
-      if (dTown < minTown) {
-        const sc = minTown / Math.max(0.1, dTown);
-        rx *= sc; rz *= sc;
-      }
-    }
-    const safe = resolveObstacleCollision(this.zoneId, rx, rz, 0.9);
+    const safe = findNearestMuWalkable(this.zoneId, rx, rz, { avoidSafe: def?.type === 'open' || this.zoneId === 'kanturu', maxRadiusTiles: 16 });
     const x = safe.x;
     const z = safe.z;
 
@@ -1443,7 +1461,7 @@ export class GameState {
       const lim = zone.bounds - 3;
       nx = Math.max(-lim, Math.min(lim, nx));
       nz = Math.max(-lim, Math.min(lim, nz));
-      const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.72);
+      const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.65, p.x, p.z);
       p.x = res.x; p.z = res.z;
       p.walkPhase += dt * (input.shift ? 13 : 9.5);
     }
@@ -1533,8 +1551,13 @@ export class GameState {
           m.respawnTimer -= dt;
           if (m.respawnTimer <= 0) {
             m.dead = false; m.hp = m.maxHp; m.aggro = false; m.casting = null;
-            m.x = m.homeX + (Math.random() - 0.5) * m.homeR;
-            m.z = m.homeZ + (Math.random() - 0.5) * m.homeR;
+            const safeSp = findNearestMuWalkable(
+              this.zoneId,
+              m.homeX + (Math.random() - 0.5) * m.homeR,
+              m.homeZ + (Math.random() - 0.5) * m.homeR,
+              { avoidSafe: zone.type === 'open' || this.zoneId === 'kanturu', maxRadiusTiles: 16 }
+            );
+            m.x = safeSp.x; m.z = safeSp.z;
             m.y = terrainHeight(this.zoneId, m.x, m.z);
           }
           continue;
@@ -1551,7 +1574,7 @@ export class GameState {
         const dx = p.x - m.x, dz = p.z - m.z;
         const dist = Math.hypot(dx, dz);
         const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
-        const inSafe = Math.hypot(p.x, p.z) < (zone.safeRadius || 0) && zone.type === 'open';
+        const inSafe = isMuSafeZone(this.zoneId, p.x, p.z);
 
         if (inSafe) { m.aggro = false; m.casting = null; }
         else if (dist < (m.rank === 'boss' ? 24 : m.pvp ? 22 : 14)) m.aggro = true;
@@ -1603,7 +1626,7 @@ export class GameState {
             const wp = findNextWaypoint(this.zoneId, m.x, m.z, p.x, p.z);
             const wx = wp.x - m.x, wz = wp.z - m.z;
             const wd = Math.hypot(wx, wz) || 1;
-            const pos = resolveObstacleCollision(this.zoneId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale);
+            const pos = resolveObstacleCollision(this.zoneId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale, m.x, m.z);
             m.x = pos.x; m.z = pos.z;
             m.yaw = Math.atan2(wx, wz);
             m.y = terrainHeight(this.zoneId, m.x, m.z);

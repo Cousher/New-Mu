@@ -267,7 +267,7 @@ window.addEventListener('keydown', e => {
 
   if (k === 'tab') { e.preventDefault(); state.tabTarget(); }
   if (k === 'f') interactNearest();
-  if (k === 'v') { state.player.thirdPerson = !state.player.thirdPerson; sound.playClick(); }
+  if (k === 'v') { state.cycleCameraMode(); sound.playClick(); }
   if (k === 'q') state.usePotion('hp');
   if (k === 'e') state.usePotion('mp');
   if (k >= '1' && k <= '6') state.useSkill(Number(k) - 1);
@@ -296,16 +296,20 @@ function frame(now) {
   const timeSec = now / 1000;
 
   if (!state.started) {
-    // Atmospheric orbiting camera over 3D Lorencia on title screen!
-    const a = timeSec * 0.18;
-    state.player.x = Math.sin(a) * 16;
-    state.player.z = 5 + Math.cos(a) * 16;
-    state.player.y = 4.2;
-    state.player.yaw = Math.atan2(-state.player.x, 5 - state.player.z);
-    state.player.pitch = -0.22;
+    // Atmospheric orbiting camera over real 1:1 3D Lorencia Plaza & Fountain on title screen!
+    const a = timeSec * 0.14;
+    const focusX = 6.5, focusZ = 2.5;
+    state.player.x = focusX + Math.sin(a) * 18;
+    state.player.z = focusZ + Math.cos(a) * 18;
+    state.player.y = 8.5;
+    state.player.yaw = Math.atan2(focusX - state.player.x, focusZ - state.player.z);
+    state.player.pitch = -0.34;
+    const prevMode = state.player.cameraMode;
+    state.player.cameraMode = 1;
     state.player.thirdPerson = true; // hide viewmodel on menu backdrop
     renderer.render(state, timeSec);
-    state.player.thirdPerson = false;
+    state.player.cameraMode = prevMode;
+    state.player.thirdPerson = prevMode > 0;
   } else {
     state.update(dt, input);
     renderer.render(state, timeSec);

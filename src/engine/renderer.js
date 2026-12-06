@@ -13,6 +13,7 @@ import { RARITIES } from '../data/items.js';
 import { hexToRgb, terrainHeight } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
 import { ModelLibrary } from './modelLoader.js';
+import { MuWorldRenderer } from './muWorldRenderer.js';
 import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
 
 // =========================================================================
@@ -118,13 +119,13 @@ uniform float uTime;
 uniform sampler2D uMap;
 varying vec2 vUv;
 void main() {
-  vec2 uv1 = vUv * 20.0 + vec2(uTime * 0.06, -uTime * 0.04);
-  vec2 uv2 = vUv * 12.0 - vec2(uTime * 0.04, uTime * 0.05);
+  vec2 uv1 = vUv * 20.0 + vec2(uTime * 0.04, -uTime * 0.03);
+  vec2 uv2 = vUv * 12.0 - vec2(uTime * 0.03, uTime * 0.04);
   vec3 c1 = texture2D(uMap, uv1).rgb;
   vec3 c2 = texture2D(uMap, uv2).rgb;
-  float heat = smoothstep(0.28, 0.85, (c1.r + c2.r) * 0.55);
-  vec3 darkCrust = vec3(0.11, 0.02, 0.01);
-  vec3 magma = mix(vec3(1.15, 0.24, 0.03), vec3(2.2, 1.25, 0.25), heat);
+  float heat = smoothstep(0.42, 0.90, (c1.r + c2.r) * 0.55);
+  vec3 darkCrust = vec3(0.06, 0.012, 0.008);
+  vec3 magma = mix(vec3(0.55, 0.10, 0.02), vec3(1.18, 0.38, 0.06), heat);
   vec3 col = mix(darkCrust, magma, heat);
   gl_FragColor = vec4(col, 1.0);
 }
@@ -151,11 +152,11 @@ uniform float uTime;
 uniform vec3 uColor;
 varying vec2 vUv;
 void main() {
-  float spiral = sin(vUv.x * 18.85 + vUv.y * 10.0 - uTime * 5.2) * 0.5 + 0.5;
-  float bands  = sin(vUv.y * 22.0 - uTime * 4.5) * 0.5 + 0.5;
-  float edgeFade = sin(vUv.y * 3.14159);
-  vec3 col = uColor * (0.95 + spiral * 1.15 + bands * 0.55);
-  gl_FragColor = vec4(col, (0.28 + 0.48 * spiral) * edgeFade);
+  float spiral = sin(vUv.x * 18.85 + vUv.y * 10.0 - uTime * 4.2) * 0.5 + 0.5;
+  float bands  = sin(vUv.y * 22.0 - uTime * 3.8) * 0.5 + 0.5;
+  float edgeFade = sin(vUv.y * 3.14159) * (1.0 - vUv.y * 0.45);
+  vec3 col = uColor * (0.65 + spiral * 0.55 + bands * 0.25);
+  gl_FragColor = vec4(col, (0.10 + 0.22 * spiral) * edgeFade);
 }
 `;
 
@@ -425,13 +426,14 @@ export class GameRenderer {
       if (key.startsWith('item_')) {
         this.viewmodelDirty = true;
       }
-      if (key.startsWith('prop_')) {
-        if (this.currentZoneId === 'lorencia') this.populateLorenciaMuProps();
-        else if (this.currentZoneId === 'noria') this.populateNoriaMuProps();
-        else if (this.currentZoneId === 'devias') this.populateDeviasMuProps();
+      if (key.startsWith('drop_')) {
+        for (const dv of this.dropVisuals.values()) this.vfxGroup.remove(dv.grp);
+        this.dropVisuals.clear();
       }
     };
     this.particleSprite = createSoftParticleTexture();
+    this.muWorld = new MuWorldRenderer(maxAniso, this.particleSprite);
+    this.portalGroups = [];
 
     // Dynamic Scene Containers
     this.zoneGroup = new THREE.Group();
@@ -658,7 +660,7 @@ export class GameRenderer {
   }
 
   // =========================================================================
-  // ZONE WORLD BUILDER (128x128 Terrain + Gothic Architecture + Instanced Foliage)
+  // ZONE WORLD BUILDER (Authentic 1:1 MU Online Season 6 Terrain + Objects!)
   // =========================================================================
   buildZone(zoneId) {
     this.currentZoneId = zoneId;
@@ -677,73 +679,85 @@ export class GameRenderer {
     this.animatedProps = [];
     this.flickerLights = [];
     this.portalMaterials = [];
+    this.portalGroups = [];
     this.muPropMixers = [];
-    this.fallbackLorenciaGroup = null;
-    this.lorenciaMuPropGroup = null;
-    this.lorenciaMuTreesGroup = null;
-    this.lorenciaMuPlaced.clear();
-    this.fallbackNoriaGroup = null;
-    this.noriaMuPropGroup = null;
-    this.fallbackDeviasGroup = null;
-    this.deviasMuPropGroup = null;
-    this.deviasFallbackIce = null;
-    this.zoneMuPlaced.clear();
 
     // Atmospheric Fog + Sky + Sun + Hemisphere IBL (convert sRGB zone palette -> linear HDR!)
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
-    this.scene.fog = new THREE.FogExp2(fogCol, zone.fogDensity * 0.56);
+    const fogDens = zone.fogDensity * 0.56;
+    this.scene.fog = new THREE.FogExp2(fogCol, fogDens);
     this.skyUniforms.uSkyTop.value.setRGB(zone.skyTop[0], zone.skyTop[1], zone.skyTop[2]);
     this.skyUniforms.uSkyHorizon.value.setRGB(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]);
     this.skyUniforms.uSunDir.value.set(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize();
     this.skyUniforms.uSunColor.value.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]);
 
     this.sunLight.color.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2], THREE.SRGBColorSpace);
-    this.sunLight.intensity = zoneId === 'bloodcastle' ? 1.38 : zoneId === 'kalima' ? 1.32 : 1.58;
+    this.sunLight.intensity = zoneId === 'bloodcastle' ? 1.45 : zoneId === 'kalima' ? 1.38 : 1.65;
     this.hemiLight.color.setRGB(
-      Math.min(1, zone.skyHorizon[0] + 0.16),
-      Math.min(1, zone.skyHorizon[1] + 0.16),
-      Math.min(1, zone.skyHorizon[2] + 0.20),
+      Math.min(1, zone.skyHorizon[0] + 0.18),
+      Math.min(1, zone.skyHorizon[1] + 0.18),
+      Math.min(1, zone.skyHorizon[2] + 0.22),
       THREE.SRGBColorSpace
     );
     this.hemiLight.groundColor.setRGB(zone.ambient[0], zone.ambient[1], zone.ambient[2], THREE.SRGBColorSpace);
-    this.hemiLight.intensity = zoneId === 'kalima' ? 0.52 : 0.58;
+    this.hemiLight.intensity = zoneId === 'kalima' ? 0.62 : 0.68;
 
-    // 1. High-Resolution 128x128 Sculpted Terrain (or Bridge + Lava Sea in Blood Castle!)
+    // 1. Mount Authentic 1:1 MU Season 6 Terrain Splatmap + GPU-Instanced World Objects!
+    const muGroup = new THREE.Group();
+    muGroup.name = `MU_World_${zoneId}`;
+    this.zoneGroup.add(muGroup);
+    this.muWorld.mountZone(zone, muGroup, {
+      fogColor: fogCol,
+      fogDensity: fogDens,
+      onReady: phase => {
+        if (phase === 'terrain' && this.currentZoneId === zoneId) {
+          // Re-seat portals & capture altars cleanly onto exact MU TerrainHeight.OZB elevation!
+          for (const pg of this.portalGroups) {
+            pg.group.position.y = terrainHeight(zoneId, pg.x, pg.z);
+          }
+          for (const cv of this.captureVisuals.values()) {
+            cv.grp.position.y = terrainHeight(zoneId, cv.grp.position.x, cv.grp.position.z);
+          }
+        }
+      }
+    });
+
+    // Blood Castle glowing volcanic lava sea beneath the real MU Blood Castle Bridge chasm!
     if (zoneId === 'bloodcastle') {
-      this.buildBloodCastleWorld(zone);
-    } else {
-      this.buildOpenTerrain(zone);
-      this.buildHorizonRing(zone);
+      const lavaUni = { uTime: { value: 0 }, uMap: { value: this.textures.lava.map } };
+      this.animatedShaderUniforms.push(lavaUni);
+      const lavaPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(360, 360),
+        new THREE.ShaderMaterial({ vertexShader: LAVA_VS, fragmentShader: LAVA_FS, uniforms: lavaUni })
+      );
+      lavaPlane.rotation.x = -Math.PI / 2;
+      lavaPlane.position.set(0, -11.5, -55);
+      this.zoneGroup.add(lavaPlane);
+      const lavaGlow = new THREE.PointLight(0xff4a14, 10, 95, 1.4);
+      lavaGlow.position.set(0, -1.5, -45);
+      this.zoneGroup.add(lavaGlow);
     }
 
-    // 2. Zone-Specific Landmark Architecture & Instanced Nature
-    if (zone.architecture === 'lorencia') this.buildLorenciaArchitecture();
-    else if (zone.architecture === 'noria') this.buildNoriaArchitecture();
-    else if (zone.architecture === 'devias') this.buildDeviasArchitecture();
-    else if (zone.architecture === 'kalima') this.buildKalimaArchitecture();
-    else if (zone.architecture === 'kanturu') this.buildKanturuArchitecture();
-    else if (zone.architecture === 'loren_pvp') this.buildLorenPvpArchitecture();
-
-    // 3. Swirling HDR Portals
+    // 2. Swirling HDR Portals (sleek MU magic ground gates)
     for (const pt of (zone.portals || [])) {
       const py = terrainHeight(zoneId, pt.x, pt.z);
       const col = new THREE.Color(pt.color);
+      const pGrp = new THREE.Group();
+      pGrp.position.set(pt.x, py, pt.z);
 
-      // Glowing floor rune ring
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(2.35, 0.14, 12, 36),
-        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.6, metalness: 0.6, roughness: 0.2 })
+        new THREE.TorusGeometry(1.45, 0.09, 10, 32),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.15, metalness: 0.6, roughness: 0.25 })
       );
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(pt.x, py + 0.16, pt.z);
-      this.zoneGroup.add(ring);
+      ring.position.y = 0.12;
+      pGrp.add(ring);
       this.animatedProps.push({ mesh: ring, spinZ: 1.4 });
 
-      // Animated vortex cylinder
       const pUni = { uTime: { value: 0 }, uColor: { value: col } };
       this.animatedShaderUniforms.push(pUni);
       const vortex = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.95, 1.95, 5.2, 28, 1, true),
+        new THREE.CylinderGeometry(1.25, 1.25, 3.0, 24, 1, true),
         new THREE.ShaderMaterial({
           vertexShader: LAVA_VS,
           fragmentShader: PORTAL_FS,
@@ -754,16 +768,17 @@ export class GameRenderer {
           side: THREE.DoubleSide
         })
       );
-      vortex.position.set(pt.x, py + 2.65, pt.z);
-      this.zoneGroup.add(vortex);
+      vortex.position.y = 1.55;
+      pGrp.add(vortex);
 
-      // Portal point light
-      const pl = new THREE.PointLight(col, 6, 16, 1.7);
-      pl.position.set(pt.x, py + 2.4, pt.z);
-      this.zoneGroup.add(pl);
+      const pl = new THREE.PointLight(col, 3.5, 12, 1.7);
+      pl.position.y = 1.6;
+      pGrp.add(pl);
+      this.zoneGroup.add(pGrp);
+      this.portalGroups.push({ group: pGrp, x: pt.x, z: pt.z });
     }
 
-    // 4. GPU Weather Particle System (360 particles)
+    // 3. GPU Weather Particle System (360 particles)
     this.buildWeatherParticles(zone);
   }
 
@@ -2216,8 +2231,9 @@ export class GameRenderer {
     const zone = ZONES[state.zoneId];
     const p = state.player;
 
-    // 1. Update Camera (1st-Person Default or 3rd-Person [V]) with subtle combat impact recoil
-    const bob = p.isMoving && !p.thirdPerson ? Math.sin(timeSec * 8.5) * 0.075 : 0;
+    // 1. Update Camera (0 = 1st-Person, 1 = 3rd-Person, 2 = Clásica MU Online Isométrica!)
+    const camMode = p.cameraMode ?? (p.thirdPerson ? 1 : 0);
+    const bob = p.isMoving && camMode === 0 ? Math.sin(timeSec * 8.5) * 0.075 : 0;
     const shake = p.camShake || 0;
     const shakeYaw = shake > 0.01 ? Math.sin(timeSec * 52) * shake * 0.014 : 0;
     const shakePitch = shake > 0.01 ? Math.cos(timeSec * 44) * shake * 0.016 : 0;
@@ -2228,7 +2244,16 @@ export class GameRenderer {
     const lookY = Math.sin(effPitch);
     const lookZ = Math.cos(effYaw) * Math.cos(effPitch);
 
-    if (p.thirdPerson) {
+    if (camMode === 2) {
+      // Iconic MU Online Season 6 45-degree elevated isometric camera!
+      const isoYaw = effYaw;
+      const dist = 14.5;
+      const cx = p.x - Math.sin(isoYaw) * dist;
+      const cz = p.z - Math.cos(isoYaw) * dist;
+      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 4.5, p.y + 14.2);
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(p.x, p.y + 1.3, p.z);
+    } else if (camMode === 1) {
       const dist = 8.4;
       const cx = p.x - lookX * dist;
       const cz = p.z - lookZ * dist;
@@ -2243,9 +2268,10 @@ export class GameRenderer {
     this._vpMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.viewProj.set(this._vpMat.elements);
 
-    // Keep sky dome centered on camera & update animated shader uniforms
+    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain water/wind!
     this.skyMesh.position.copy(this.camera.position);
     this.skyUniforms.uTime.value = timeSec;
+    this.muWorld.update(timeSec);
     for (const u of this.animatedShaderUniforms) u.uTime.value = timeSec;
 
     // Snap directional shadow camera texels around player for razor-sharp, flicker-free shadows
@@ -2502,7 +2528,7 @@ export class GameRenderer {
       cv.flag.rotation.y = Math.sin(timeSec * 3.0) * 0.22;
     }
 
-    // 3D Dropped Loot Light Pillars (MU Online Iconic Blooming Drops!)
+    // Authentic MU Online 3D Dropped Items, Jewels & Box of Kundun!
     const activeDrops = new Set();
     for (const d of state.drops) {
       activeDrops.add(d.id);
@@ -2512,22 +2538,54 @@ export class GameRenderer {
         const grp = new THREE.Group();
         const dy = terrainHeight(state.zoneId, d.x, d.z);
         grp.position.set(d.x, dy, d.z);
-        const gem = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.42, 0),
-          new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.9, roughness: 0.1 })
+
+        // Pick authentic MU 3D model key by drop type
+        let dropKey = 'drop_box';
+        if (d.kind === 'zen') dropKey = 'drop_zen';
+        else if (d.kind === 'jewel') {
+          if (d.jewel === 'bless') dropKey = 'drop_bless';
+          else if (d.jewel === 'soul') dropKey = 'drop_soul';
+          else if (d.jewel === 'life') dropKey = 'drop_life';
+          else dropKey = 'drop_chaos';
+        }
+        const prop = this.models.has(dropKey)
+          ? this.models.instantiateProp(dropKey, null, { staticMesh: true, centerOrigin: true, castShadow: false })
+          : null;
+
+        let gem;
+        if (prop) {
+          gem = prop.group;
+        } else {
+          gem = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.32, 0),
+            new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.6, roughness: 0.15, metalness: 0.5 })
+          );
+        }
+
+        // Subtle MU ground aura ring & gentle sparkle halo (no giant distracting laser pillars!)
+        const ringGeo = new THREE.RingGeometry(0.32, 0.48, 24);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ring = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
         );
-        const beam = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.14, 0.24, 5.8, 12, 1, true),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+        ring.position.y = 0.06;
+
+        const halo = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: this.particleSprite, color: col, transparent: true, opacity: 0.52, blending: THREE.AdditiveBlending, depthWrite: false })
         );
-        beam.position.y = 2.9;
-        grp.add(gem, beam);
+        halo.position.y = 0.45;
+        halo.scale.set(1.15, 1.15, 1);
+
+        grp.add(gem, ring, halo);
         this.vfxGroup.add(grp);
-        dv = { grp, gem };
+        dv = { grp, gem, ring };
         this.dropVisuals.set(d.id, dv);
       }
-      dv.gem.position.y = 0.72 + Math.sin(timeSec * 4.0 + d.x) * 0.18;
-      dv.gem.rotation.y = timeSec * 2.8;
+      dv.grp.position.y = terrainHeight(state.zoneId, d.x, d.z);
+      dv.gem.position.y = 0.42 + Math.sin(timeSec * 3.6 + d.x) * 0.10;
+      dv.gem.rotation.y = timeSec * 2.4;
+      if (dv.ring) dv.ring.rotation.z = timeSec * 1.4;
     }
     for (const [id, dv] of this.dropVisuals.entries()) {
       if (!activeDrops.has(id)) {
