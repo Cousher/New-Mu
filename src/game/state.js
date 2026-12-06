@@ -3,6 +3,7 @@ import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
 import { generateItem, createWingsItem, getItemEffectiveStats, getItemDisplayName, RARITIES, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
 import { hexToRgb, terrainHeight } from '../engine/math.js';
+import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { sound } from '../engine/audio.js';
 
 export const PVP_RANKS = [
@@ -1221,15 +1222,15 @@ export class GameState {
     if (buffExpired) this.recalcStats(false);
 
     // Player Movement (True First-Person WASD + Jump + Sprint)
-    let moveF = (input.w ? 1 : 0) - (input.s ? 1 : 0);
-    let moveS = (input.d ? 1 : 0) - (input.a ? 1 : 0);
+    let moveF = (input.w ? 1 : 0) - (input.s ? 1 : 0) + (input.joyY || 0);
+    let moveS = (input.d ? 1 : 0) - (input.a ? 1 : 0) + (input.joyX || 0);
     if (input.turnLeft) p.yaw += dt * 2.1;
     if (input.turnRight) p.yaw -= dt * 2.1;
 
     const mag = Math.hypot(moveF, moveS);
     p.isMoving = mag > 0.05;
     if (p.isMoving) {
-      moveF /= mag; moveS /= mag;
+      if (mag > 1) { moveF /= mag; moveS /= mag; }
       const spd = 10.6 * c.moveSpd * (input.shift ? 1.38 : 1.0);
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
       const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
@@ -1238,10 +1239,8 @@ export class GameState {
       const lim = zone.bounds - 3;
       nx = Math.max(-lim, Math.min(lim, nx));
       nz = Math.max(-lim, Math.min(lim, nz));
-      if (this.zoneId === 'bloodcastle' && nz < 48 && nz > -38) {
-        nx = Math.max(-8.1, Math.min(8.1, nx));
-      }
-      p.x = nx; p.z = nz;
+      const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.72);
+      p.x = res.x; p.z = res.z;
       p.walkPhase += dt * (input.shift ? 13 : 9.5);
     }
 
@@ -1397,8 +1396,12 @@ export class GameState {
           }
           if (dist > m.range && m.speed > 0) {
             const spd = m.speed * (m.slowTimer > 0 ? 0.5 : 1.0);
-            m.x += (dx / dist) * spd * dt;
-            m.z += (dz / dist) * spd * dt;
+            const wp = findNextWaypoint(this.zoneId, m.x, m.z, p.x, p.z);
+            const wx = wp.x - m.x, wz = wp.z - m.z;
+            const wd = Math.hypot(wx, wz) || 1;
+            const pos = resolveObstacleCollision(this.zoneId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale);
+            m.x = pos.x; m.z = pos.z;
+            m.yaw = Math.atan2(wx, wz);
             m.y = terrainHeight(this.zoneId, m.x, m.z);
             m.walkPhase += dt * 7;
           } else if (m.atkCd <= 0) {
@@ -1413,10 +1416,11 @@ export class GameState {
             }
           }
         } else if (m.speed > 0 && distHome > m.homeR + 3) {
-          const hx = m.homeX - m.x, hz = m.homeZ - m.z;
+          const wp = findNextWaypoint(this.zoneId, m.x, m.z, m.homeX, m.homeZ);
+          const hx = wp.x - m.x, hz = wp.z - m.z;
           const hd = Math.hypot(hx, hz) || 1;
-          m.x += (hx / hd) * m.speed * 0.6 * dt;
-          m.z += (hz / hd) * m.speed * 0.6 * dt;
+          const pos = resolveObstacleCollision(this.zoneId, m.x + (hx / hd) * m.speed * 0.6 * dt, m.z + (hz / hd) * m.speed * 0.6 * dt, 0.75 * m.scale);
+          m.x = pos.x; m.z = pos.z;
           m.yaw = Math.atan2(hx, hz);
           m.y = terrainHeight(this.zoneId, m.x, m.z);
           m.walkPhase += dt * 4;

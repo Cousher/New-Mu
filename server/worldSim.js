@@ -1,6 +1,7 @@
 // Authoritative Shared World Simulation for MU: Crónicas de Lorencia (7 Zones, Raid Bosses, Threat, Co-op Loot & PvP)
 import { ZONES, MOB_TEMPLATES } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
+import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 
 export class WorldSim {
   constructor(callbacks) {
@@ -322,10 +323,11 @@ export class WorldSim {
           m.aggroTarget = null;
           m.casting = null;
           if (distHome > m.homeR + 3 && m.speed > 0) {
-            const hx = m.homeX - m.x, hz = m.homeZ - m.z;
+            const wp = findNextWaypoint(zId, m.x, m.z, m.homeX, m.homeZ);
+            const hx = wp.x - m.x, hz = wp.z - m.z;
             const hd = Math.hypot(hx, hz) || 1;
-            m.x += (hx / hd) * m.speed * 0.65 * dt;
-            m.z += (hz / hd) * m.speed * 0.65 * dt;
+            const pos = resolveObstacleCollision(zId, m.x + (hx / hd) * m.speed * 0.65 * dt, m.z + (hz / hd) * m.speed * 0.65 * dt, 0.75 * m.scale);
+            m.x = pos.x; m.z = pos.z;
             m.yaw = Math.atan2(hx, hz);
             m.y = terrainHeight(zId, m.x, m.z);
           }
@@ -378,11 +380,15 @@ export class WorldSim {
           }
         }
 
-        // Chase or Melee/Ranged Attack
+        // Chase (A* obstacle-aware navigation) or Melee/Ranged Attack
         if (dist > m.range && m.speed > 0) {
           const spd = m.speed * (m.slowTimer > 0 ? 0.5 : 1.0);
-          m.x += (dx / dist) * spd * dt;
-          m.z += (dz / dist) * spd * dt;
+          const wp = findNextWaypoint(zId, m.x, m.z, target.x, target.z);
+          const wx = wp.x - m.x, wz = wp.z - m.z;
+          const wd = Math.hypot(wx, wz) || 1;
+          const pos = resolveObstacleCollision(zId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale);
+          m.x = pos.x; m.z = pos.z;
+          m.yaw = Math.atan2(wx, wz);
           m.y = terrainHeight(zId, m.x, m.z);
         } else if (m.atkCd <= 0) {
           m.atkCd = 1.65;

@@ -38,11 +38,79 @@ function onResize() {
 window.addEventListener('resize', onResize);
 onResize();
 
-// Input Handling (First-Person WASD + Mouse Look + Pointer Lock + WoW Hotkeys)
-const input = { w: false, a: false, s: false, d: false, shift: false, jump: false, turnLeft: false, turnRight: false };
+// Input Handling (First-Person WASD + Mouse Look + Pointer Lock + Mobile Touch + WoW Hotkeys)
+const input = { w: false, a: false, s: false, d: false, shift: false, jump: false, turnLeft: false, turnRight: false, joyX: 0, joyY: 0 };
 let isDraggingLook = false;
 let lastMouseX = 0, lastMouseY = 0;
 let dragMoved = 0;
+
+// Mobile / Touch Controls (Virtual Joystick + Right-Side Camera Look Drag)
+(() => {
+  const joy = document.getElementById('touchJoy');
+  const stick = document.getElementById('touchStick');
+  let joyId = null, joyCx = 0, joyCy = 0;
+  let lookId = null, lookX = 0, lookY = 0;
+
+  if (joy && stick) {
+    joy.addEventListener('touchstart', e => {
+      const t = e.changedTouches[0];
+      joyId = t.identifier;
+      const r = joy.getBoundingClientRect();
+      joyCx = r.left + r.width / 2;
+      joyCy = r.top + r.height / 2;
+      e.preventDefault();
+    }, { passive: false });
+    joy.addEventListener('touchmove', e => {
+      for (const t of e.changedTouches) {
+        if (t.identifier !== joyId) continue;
+        const maxR = 38;
+        let dx = t.clientX - joyCx, dy = t.clientY - joyCy;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        input.joyX = dx / maxR;
+        input.joyY = -dy / maxR;
+        stick.style.transform = `translate(${dx}px, ${dy}px)`;
+        e.preventDefault();
+      }
+    }, { passive: false });
+    const resetJoy = e => {
+      for (const t of e.changedTouches) {
+        if (t.identifier !== joyId) continue;
+        joyId = null; input.joyX = 0; input.joyY = 0;
+        stick.style.transform = 'translate(0px, 0px)';
+      }
+    };
+    joy.addEventListener('touchend', resetJoy);
+    joy.addEventListener('touchcancel', resetJoy);
+  }
+
+  canvas.addEventListener('touchstart', e => {
+    if (!state.started || panels.isOpen()) return;
+    sound.ensure();
+    const t = e.changedTouches[0];
+    if (lookId === null) { lookId = t.identifier; lookX = t.clientX; lookY = t.clientY; }
+  }, { passive: true });
+  canvas.addEventListener('touchmove', e => {
+    if (!state.started || panels.isOpen()) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier !== lookId) continue;
+      const dx = t.clientX - lookX, dy = t.clientY - lookY;
+      lookX = t.clientX; lookY = t.clientY;
+      state.player.yaw -= dx * 0.0055;
+      state.player.pitch = Math.max(-1.12, Math.min(1.12, state.player.pitch - dy * 0.0045));
+    }
+  }, { passive: true });
+  const endLook = e => {
+    for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null;
+  };
+  canvas.addEventListener('touchend', endLook);
+  canvas.addEventListener('touchcancel', endLook);
+})();
+
+// Register Service Worker to cache heavy .glb models & Three.js bundle (while keeping code always fresh!)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost') && !location.pathname.includes('/dist/')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 
 function interactNearest() {
   const near = hud.findNearbyInteractable();

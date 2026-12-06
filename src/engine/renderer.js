@@ -237,7 +237,7 @@ export class GameRenderer {
     this.threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.threeRenderer.setSize(this.width, this.height, false);
     this.threeRenderer.shadowMap.enabled = true;
-    this.threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.threeRenderer.shadowMap.type = THREE.PCFShadowMap;
     this.threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.threeRenderer.toneMappingExposure = 0.90;
     this.threeRenderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -325,10 +325,10 @@ export class GameRenderer {
     );
     this.scene.add(this.skyMesh);
 
-    // PBR Textures + Real GLB Model Library
+    // PBR Textures + Real GLB Model Library (getOrCreateRig upgrades each entity seamlessly as its GLB arrives!)
     this.textures = buildPbrTextures(this.threeRenderer);
     this.models = new ModelLibrary();
-    this.models.onModelReady = () => this.clearEntityRigs();
+    this.models.onModelReady = () => { this.playerRigKey = ''; };
     this.particleSprite = createSoftParticleTexture();
 
     // Dynamic Scene Containers
@@ -376,8 +376,39 @@ export class GameRenderer {
     this.swayYaw = 0;
     this.lastTimeSec = 0;
 
-    // Low-HP vignette CSS overlay support
+    // Live FPS Telemetry + Auto-Performance Governor + Top-12 Dynamic Shadow Budget (from OpenMu-Client-Babylon)
+    this.fps = 60;
+    this._fpsFrames = 0;
+    this._fpsAccum = 0;
+    this._lowFpsSec = 0;
+    this._autoDowngraded = false;
+    this._lastShadowRankSec = -1;
+    this._contextLost = false;
+
     this.setupDragDropGlb();
+    this.setupContextLossRecovery();
+  }
+
+  setupContextLossRecovery() {
+    this.canvas.addEventListener('webglcontextlost', e => {
+      e.preventDefault();
+      this._contextLost = true;
+      let banner = document.getElementById('webglLostBanner');
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'webglLostBanner';
+        banner.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(8,10,16,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#f5e6c8;font-family:system-ui,sans-serif;text-align:center;padding:24px;';
+        banner.innerHTML = '<div style="font-size:20px;font-weight:700;color:#f5b041;">Contexto WebGL pausado por la GPU</div><div style="max-width:420px;font-size:14px;color:#cbd5e1;">El navegador liberó memoria gráfica (común al cambiar de app en celular). Pulsa para restaurar la escena 3D sin perder tu progreso.</div><button onclick="location.reload()" style="padding:10px 20px;border-radius:8px;border:1px solid #f5b041;background:#2a1f10;color:#fde68a;font-weight:700;cursor:pointer;">Recargar Escena 3D</button>';
+        document.body.appendChild(banner);
+      }
+      banner.style.display = 'flex';
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this._contextLost = false;
+      const banner = document.getElementById('webglLostBanner');
+      if (banner) banner.style.display = 'none';
+      this.resize(this.width, this.height);
+    });
   }
 
   setupDragDropGlb() {
@@ -390,7 +421,7 @@ export class GameRenderer {
       const g = window.__MU_GAME__;
       const key = g?.state?.classId || 'dk';
       try {
-        await this.models.loadFromFile(key, file, 2.15, 0);
+        await this.models.loadFromFile(key, file, 2.25, 0);
         g?.state?.addLog(`Modelo 3D .glb cargado en vivo (${file.name}) para clase ${key.toUpperCase()} — pulsa [V] para verlo en 3ª persona.`, 'system');
       } catch {
         g?.state?.addLog(`No se pudo cargar ${file.name} como modelo .glb.`, 'combat');
@@ -398,12 +429,12 @@ export class GameRenderer {
     });
   }
 
-  async loadCustomGlb(slotKey, file, height = 2.15) {
+  async loadCustomGlb(slotKey, file, height = 2.25) {
     return this.models.loadFromFile(slotKey, file, height, 0);
   }
 
-  toggleQuality() {
-    this.quality = this.quality === 'ultra' ? 'medium' : 'ultra';
+  setQuality(mode) {
+    this.quality = mode === 'medium' ? 'medium' : 'ultra';
     this.threeRenderer.setPixelRatio(this.quality === 'ultra' ? Math.min(window.devicePixelRatio || 1, 1.75) : 1.0);
     this.sunLight.shadow.mapSize.set(this.quality === 'ultra' ? 2048 : 1024, this.quality === 'ultra' ? 2048 : 1024);
     if (this.sunLight.shadow.map) {
@@ -411,7 +442,58 @@ export class GameRenderer {
       this.sunLight.shadow.map = null;
     }
     this.resize(this.width, this.height);
+    const btn = document.getElementById('btnGfxQuality');
+    if (btn) btn.textContent = this.quality === 'ultra' ? `Gráficos: ULTRA` : `Gráficos: MEDIO`;
     return this.quality;
+  }
+
+  toggleQuality() {
+    this._autoDowngraded = true; // User explicitly chose mode; don't override
+    return this.setQuality(this.quality === 'ultra' ? 'medium' : 'ultra');
+  }
+
+  updatePerformanceGovernor(dt, state) {
+    this._fpsFrames++;
+    this._fpsAccum += dt;
+    if (this._fpsAccum >= 0.5) {
+      this.fps = Math.round(this._fpsFrames / this._fpsAccum);
+      this._fpsFrames = 0;
+      this._fpsAccum = 0;
+
+      // Auto-light mode if real user GPU stays under 24 FPS for 3.5s (skip headless webdriver benchmarks)
+      if (!this._autoDowngraded && this.quality === 'ultra' && state.started && !navigator.webdriver) {
+        if (this.fps < 24) {
+          this._lowFpsSec += 0.5;
+          if (this._lowFpsSec >= 3.5) {
+            this._autoDowngraded = true;
+            this.setQuality('medium');
+            state.addLog('Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes reactivar ULTRA en el botón Gráficos.', 'system');
+          }
+        } else {
+          this._lowFpsSec = 0;
+        }
+      }
+    }
+  }
+
+  // Top-12 Nearest Shadow Caster Budget (re-ranked every 0.25s, saves >50% shadow draw calls in crowds)
+  updateShadowBudget(p, timeSec) {
+    if (timeSec - this._lastShadowRankSec < 0.25) return;
+    this._lastShadowRankSec = timeSec;
+    const maxCasters = this.quality === 'ultra' ? 12 : 6;
+    const candidates = [];
+    for (const map of [this.mobRigs, this.npcRigs, this.remoteRigs]) {
+      for (const rig of map.values()) {
+        if (!rig.setCastShadow) continue;
+        const pos = rig.group.position;
+        const d2 = (pos.x - p.x) ** 2 + (pos.z - p.z) ** 2;
+        candidates.push({ rig, d2 });
+      }
+    }
+    candidates.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < candidates.length; i++) {
+      candidates[i].rig.setCastShadow(i < maxCasters && candidates[i].d2 < 1600);
+    }
   }
 
   resize(w, h) {
@@ -1041,7 +1123,7 @@ export class GameRenderer {
 
     let rig = null;
     if (wantGlb) {
-      rig = this.models.instantiate(modelKey, opts.scale || 1.0);
+      rig = this.models.instantiate(modelKey, opts.scale || 1.0, opts);
     }
     if (!rig) {
       rig = createCharacterRig(opts, this.textures);
@@ -1080,19 +1162,25 @@ export class GameRenderer {
     const sw = p.attackAnim || 0;
     const swingArc = Math.sin(sw * Math.PI);
 
-    // MU Season 6 +7..+15 Enchantment Aura & Rune Glow
-    const { bladeMat, runeMat, rightHand, leftHand, spinners } = this.viewmodel.dyn;
+    // MU Season 6 +7..+15 Enchantment Aura, Diagonal Shimmer Wave & Rune Glow
+    const { bladeMat, runeMat, muEnchant, rightHand, leftHand, spinners } = this.viewmodel.dyn;
     const enchant = plus >= 7 ? Math.min(1.0, (plus - 5) / 10) : 0;
     const pulse = 0.72 + 0.28 * Math.sin(timeSec * 5.2);
+    if (muEnchant) {
+      muEnchant.uMuTime.value = timeSec;
+      muEnchant.uMuLevel.value = plus >= 13 ? 0.42 : enchant * 0.30;
+      if (plus >= 13) muEnchant.uMuColor.value.setHex(0xffc940);
+      else muEnchant.uMuColor.value.setRGB(rarCol[0], rarCol[1], rarCol[2], THREE.SRGBColorSpace);
+    }
     if (plus >= 13) {
-      bladeMat.emissive.setRGB(0.28 * pulse, 0.20 * pulse, 0.05 * pulse);
-      bladeMat.emissiveIntensity = 0.24;
-      bladeMat.iridescence = 0.65;
+      bladeMat.emissive.setRGB(0.22 * pulse, 0.16 * pulse, 0.04 * pulse);
+      bladeMat.emissiveIntensity = 0.20;
+      bladeMat.iridescence = 0.70;
       runeMat.emissive.setRGB(1.0, 0.72, 0.16);
       runeMat.emissiveIntensity = 1.45 * pulse;
     } else if (plus >= 7) {
-      bladeMat.emissive.setRGB(rarCol[0] * 0.22 * enchant, rarCol[1] * 0.22 * enchant, rarCol[2] * 0.22 * enchant);
-      bladeMat.emissiveIntensity = 0.22;
+      bladeMat.emissive.setRGB(rarCol[0] * 0.18 * enchant, rarCol[1] * 0.18 * enchant, rarCol[2] * 0.18 * enchant);
+      bladeMat.emissiveIntensity = 0.20;
       runeMat.emissive.setRGB(rarCol[0], rarCol[1], rarCol[2]);
       runeMat.emissiveIntensity = 1.25 * pulse;
     } else {
@@ -1312,16 +1400,17 @@ export class GameRenderer {
       if (!this.playerRig || this.playerRigKey !== pKey) {
         if (this.playerRig) this.entityGroup.remove(this.playerRig.group);
         const wantGlb = this.models.has(state.classId);
+        const pOpts = {
+          scale: 1.08,
+          bodyRgb: [0.18, 0.26, 0.40],
+          accentRgb: hexToRgb(state.classData.color),
+          isPlayer: true,
+          wings: !!wings,
+          wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.82, 0.3]
+        };
         this.playerRig = wantGlb
-          ? this.models.instantiate(state.classId, 1.08)
-          : createCharacterRig({
-              scale: 1.08,
-              bodyRgb: [0.18, 0.26, 0.40],
-              accentRgb: hexToRgb(state.classData.color),
-              isPlayer: true,
-              wings: !!wings,
-              wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.82, 0.3]
-            }, this.textures);
+          ? this.models.instantiate(state.classId, 1.08, pOpts)
+          : createCharacterRig(pOpts, this.textures);
         if (!wantGlb) this.playerRig.group.scale.setScalar(1.08);
         this.playerRigKey = pKey;
         this.entityGroup.add(this.playerRig.group);
@@ -1338,8 +1427,12 @@ export class GameRenderer {
     this.viewPass.enabled = showFp;
     if (showFp) this.updateViewmodel(state, timeSec, dt);
 
-    // 6. Sync PvP Capture Points, Loot Beams, Boss Telegraphs & Spell VFX
+    // 6. Dynamic Shadow Budget, Performance Governor & Dynamic VFX
+    this.updateShadowBudget(p, timeSec);
+    this.updatePerformanceGovernor(dt, state);
     this.syncDynamicVfx(state, timeSec);
+
+    if (this._contextLost) return;
 
     // 7. Render Frame (ULTRA = EffectComposer + UnrealBloomPass + ACES OutputPass; MEDIO = Direct WebGL2 PBR)
     if (this.quality === 'ultra') {

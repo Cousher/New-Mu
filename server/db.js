@@ -38,17 +38,21 @@ export class RealmDB {
   }
 
   load() {
-    try {
-      if (!fs.existsSync(DB_FILE)) return;
-      const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        this.data.accounts = parsed.accounts || {};
-        this.data.auctions = Array.isArray(parsed.auctions) ? parsed.auctions : [];
-        this.data.nextAuctionId = parsed.nextAuctionId || 100;
+    const bakFile = DB_FILE.replace('.json', '.bak.json');
+    for (const file of [DB_FILE, bakFile]) {
+      try {
+        if (!fs.existsSync(file)) continue;
+        const raw = fs.readFileSync(file, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          this.data.accounts = parsed.accounts || {};
+          this.data.auctions = Array.isArray(parsed.auctions) ? parsed.auctions : [];
+          this.data.nextAuctionId = parsed.nextAuctionId || 100;
+          return;
+        }
+      } catch (err) {
+        console.error(`[RealmDB] Load error on ${path.basename(file)}:`, err.message);
       }
-    } catch (err) {
-      console.error('[RealmDB] Load error, starting fresh:', err.message);
     }
   }
 
@@ -57,11 +61,31 @@ export class RealmDB {
     this.dirty = false;
     try {
       const tmp = DB_FILE + '.tmp';
+      const bak = DB_FILE.replace('.json', '.bak.json');
+      if (fs.existsSync(DB_FILE)) {
+        try { fs.copyFileSync(DB_FILE, bak); } catch {}
+      }
       fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
       fs.renameSync(tmp, DB_FILE);
     } catch (err) {
       console.error('[RealmDB] Flush error:', err.message);
     }
+  }
+
+  getLeaderboard(limit = 20) {
+    return Object.values(this.data.accounts)
+      .filter(a => a && a.character)
+      .map(a => ({
+        name: a.character.name || a.username,
+        classId: a.character.classId || 'dk',
+        factionId: a.character.factionId || 'alliance',
+        level: a.character.level || 1,
+        masterLevel: a.character.masterLevel || 0,
+        pvpKills: a.character.pvpKills || 0,
+        zen: a.character.zen || 0
+      }))
+      .sort((a, b) => (b.level + b.masterLevel * 2) - (a.level + a.masterLevel * 2) || b.pvpKills - a.pvpKills)
+      .slice(0, limit);
   }
 
   seedNpcAuctions() {

@@ -192,7 +192,34 @@ export function getSharedGeos() {
   return _geos;
 }
 
-function makeWingPair(wingRgb, geos, scale = 1.0, featherCount = 5) {
+// MU Season 6 +7..+15 Excellent / Ancient animated diagonal shimmer injected into Three.js PBR shaders
+export function injectMuEnchantShader(material, uniforms = { uMuTime: { value: 0 }, uMuLevel: { value: 0 }, uMuColor: { value: new THREE.Color(0xffc940) } }) {
+  material.userData.muUniforms = uniforms;
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uMuTime = uniforms.uMuTime;
+    shader.uniforms.uMuLevel = uniforms.uMuLevel;
+    shader.uniforms.uMuColor = uniforms.uMuColor;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMuLocalPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMuLocalPos = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uMuTime;\nuniform float uMuLevel;\nuniform vec3 uMuColor;\nvarying vec3 vMuLocalPos;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (uMuLevel > 0.01) {
+          float diag = sin((vMuLocalPos.y * 11.0 + vMuLocalPos.x * 7.5) - uMuTime * 4.4);
+          float band = smoothstep(0.66, 0.98, diag);
+          float pulse = 0.72 + 0.28 * sin(uMuTime * 5.0 + vMuLocalPos.y * 4.0);
+          totalEmissiveRadiance += uMuColor * (band * 0.85 + 0.14 * pulse) * uMuLevel;
+        }`
+      );
+  };
+  material.customProgramCacheKey = () => 'mu_s6_enchant_pbr_v1';
+  return uniforms;
+}
+
+export function makeWingPair(wingRgb, geos = getSharedGeos(), scale = 1.0, featherCount = 5) {
   const wingRoot = new THREE.Group();
   const baseCol = new THREE.Color().setRGB(wingRgb[0], wingRgb[1], wingRgb[2], THREE.SRGBColorSpace);
   const tipMat = new THREE.MeshPhysicalMaterial({
@@ -548,9 +575,15 @@ export function createCharacterRig(opts, textures) {
     }
   }
 
+  const shadowMeshes = [];
+  root.traverse(obj => { if (obj.isMesh && obj.castShadow) shadowMeshes.push(obj); });
+
   return {
     group: root,
     isGlb: false,
+    setCastShadow(enabled) {
+      for (const m of shadowMeshes) m.castShadow = enabled;
+    },
     update(dt, walkPhase, swingAnim, hitFlash, timeSec) {
       const sw = Math.sin(walkPhase) * 0.56;
       if (animParts.leftLeg)  animParts.leftLeg.rotation.x = sw;
@@ -598,6 +631,7 @@ export function createViewmodelRig(weaponType, textures) {
     emissiveIntensity: 0.0,
     envMapIntensity: 1.0
   });
+  const muEnchant = injectMuEnchantShader(bladeMat);
 
   const goldMat = new THREE.MeshPhysicalMaterial({
     color: 0xd9a734,
@@ -626,7 +660,7 @@ export function createViewmodelRig(weaponType, textures) {
     clearcoat: 0.35
   });
 
-  const dyn = { bladeMat, runeMat, rightHand, leftHand, spinners: [] };
+  const dyn = { bladeMat, runeMat, muEnchant, rightHand, leftHand, spinners: [] };
 
   if (weaponType === 'sword_shield' || weaponType === 'runeblade') {
     // Right Hand: Armored Gauntlet + Sculpted Beveled MU Broadsword

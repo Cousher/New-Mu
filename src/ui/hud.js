@@ -471,6 +471,11 @@ export class HudManager {
       onlineBtn.style.borderColor = s.onlineMode ? '#22c55e' : '#64748b';
     }
     document.getElementById('btnCamMode').textContent = p.thirdPerson ? 'Vista: 3ª Persona [V]' : 'Vista: 1ª Persona [V]';
+    const gfxBtn = document.getElementById('btnGfxQuality');
+    if (gfxBtn && this.renderer) {
+      const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : 'MEDIO';
+      gfxBtn.textContent = `Gráficos: ${qLabel} • ${this.renderer.fps || 60} FPS`;
+    }
 
     // Buffs strip
     const buffEl = document.getElementById('ufBuffs');

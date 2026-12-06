@@ -12,6 +12,8 @@
     "node": ">=18.0.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "esbuild": "^0.28.2",
     "three": "^0.187.0"
   }
