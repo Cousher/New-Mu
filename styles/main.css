@@ -156,6 +156,18 @@ html, body {
 .auth-err {
   margin-top: 6px; color: #fca5a5; font-size: 12px; font-weight: 600;
 }
+.session-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 10px; margin-bottom: 8px; border-radius: 4px;
+  background: rgba(20, 48, 36, 0.72); border: 1px solid #2f855a;
+  color: #a7f3d0; font-size: 12px; font-weight: 600;
+}
+.btn-mini-link {
+  padding: 3px 8px; cursor: pointer; font-size: 11px; font-weight: 600;
+  background: rgba(15, 23, 42, 0.75); border: 1px solid #64748b; border-radius: 4px; color: #e2e8f0;
+}
+.btn-mini-link:hover { border-color: #f3ce74; color: #fff8e6; }
+.mini-ctrl.saved-ok { border-color: #22c55e; color: #86efac; }
 @media (max-width: 760px) {
   .auth-inputs { grid-template-columns: 1fr 1fr; }
 }

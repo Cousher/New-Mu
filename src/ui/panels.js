@@ -37,15 +37,51 @@ export class PanelManager {
     const startEl = document.getElementById('startScreen');
     const classGrid = document.getElementById('classSelectGrid');
     const detailEl = document.getElementById('classSelectDetail');
+    const startBtn = document.getElementById('btnStartGame');
     const contBtn = document.getElementById('btnContinueGame');
     const statusBadge = document.getElementById('serverStatusBadge');
     const authErrEl = document.getElementById('authErrorMsg');
+    const sessBanner = document.getElementById('savedSessionBanner');
+    const sessText = document.getElementById('savedSessionText');
+    const logoutBtn = document.getElementById('btnLogoutSession');
 
     let chosenClass = 'dk';
     let chosenFaction = 'alliance';
     let pendingAuthIntent = null; // { mode, name, classId, factionId }
 
-    if (this.state.hasSave()) contBtn.classList.remove('hidden');
+    const refreshStartButtons = () => {
+      const savedSess = this.state.net?.getSavedSession?.() || null;
+      const savedChar = this.state.peekSave();
+      const charTag = savedChar
+        ? `${savedChar.playerName} (${CLASS_DATA[savedChar.classId]?.name || 'Héroe'} Niv.${savedChar.level}${savedChar.masterLevel ? ' ML ' + savedChar.masterLevel : ''})`
+        : '';
+
+      if (savedSess) {
+        sessBanner?.classList.remove('hidden');
+        if (sessText) sessText.textContent = `☁ Cuenta recordada: @${savedSess.username} (guardado en la nube)`;
+        contBtn.classList.remove('hidden');
+        contBtn.className = 'btn-gold';
+        contBtn.textContent = charTag
+          ? `▶ Continuar: ${charTag} • @${savedSess.username}`
+          : `▶ Continuar Cuenta @${savedSess.username} (Nube)`;
+        startBtn.className = 'btn-sub';
+        startBtn.textContent = 'Nuevo Personaje (Invitado)';
+      } else if (savedChar) {
+        sessBanner?.classList.add('hidden');
+        contBtn.classList.remove('hidden');
+        contBtn.className = 'btn-gold';
+        contBtn.textContent = `▶ Continuar: ${charTag}`;
+        startBtn.className = 'btn-sub';
+        startBtn.textContent = 'Crear Nuevo Personaje';
+      } else {
+        sessBanner?.classList.add('hidden');
+        contBtn.classList.add('hidden');
+        startBtn.className = 'btn-gold';
+        startBtn.textContent = 'Entrar Online Rápido (1ª Persona)';
+      }
+    };
+
+    refreshStartButtons();
 
     const enterGameUi = () => {
       startEl.classList.add('hidden');
@@ -58,6 +94,13 @@ export class PanelManager {
       authErrEl.textContent = msg || '';
       authErrEl.classList.toggle('hidden', !msg);
     };
+
+    logoutBtn?.addEventListener('click', () => {
+      this.state.net?.clearSavedSession?.();
+      showAuthErr('');
+      refreshStartButtons();
+      sound.playClick();
+    });
 
     // Wire live server status & auth callback
     if (this.state.net) {
@@ -74,6 +117,7 @@ export class PanelManager {
 
       this.state.net.onAuthResult = res => {
         if (!res.ok) {
+          if (res.tokenInvalid) refreshStartButtons();
           showAuthErr(res.error);
           return;
         }
@@ -138,9 +182,34 @@ export class PanelManager {
       });
     });
 
-    // 1. Quick Online Join (Guest) or offline fallback
-    document.getElementById('btnStartGame').addEventListener('click', () => {
+    // 1. Continue Saved Character (Cloud session token first, or local save synced online!)
+    contBtn.addEventListener('click', () => {
       showAuthErr('');
+      const savedSess = this.state.net?.getSavedSession?.() || null;
+      if (savedSess && this.state.net?.connected) {
+        this.state.net.authenticate('auth_token', { token: savedSess.token });
+        return;
+      }
+      const savedChar = this.state.peekSave();
+      if (savedChar) {
+        if (this.state.net?.connected) {
+          this.state.net.authenticate('auth_guest', { name: savedChar.playerName, classId: savedChar.classId, factionId: savedChar.factionId, character: savedChar });
+        } else if (this.state.loadSave()) {
+          enterGameUi();
+        }
+      } else if (savedSess) {
+        showAuthErr('Esperando conexión con el servidor para cargar tu cuenta en la nube...');
+      }
+    });
+
+    // 2. Create New Character (Guest) — confirms before replacing an existing local save!
+    startBtn.addEventListener('click', () => {
+      showAuthErr('');
+      const savedChar = this.state.peekSave();
+      if (savedChar) {
+        const ok = window.confirm(`¿Crear un personaje nuevo desde Nivel 1?\nEsto reemplazará tu guardado local de ${savedChar.playerName} (Niv.${savedChar.level}).`);
+        if (!ok) return;
+      }
       const name = document.getElementById('heroNameInput').value || 'Aldric';
       pendingAuthIntent = { name, classId: chosenClass, factionId: chosenFaction };
       if (this.state.net?.connected) {
@@ -151,34 +220,30 @@ export class PanelManager {
       }
     });
 
-    // 2. Register Persistent Server Account
+    // 3. Register Persistent Server Account (optionally migrates existing local hero progress!)
     document.getElementById('btnRegisterOnline')?.addEventListener('click', () => {
+      showAuthErr('');
       const username = document.getElementById('accUserInput')?.value || '';
       const password = document.getElementById('accPassInput')?.value || '';
       const name = document.getElementById('heroNameInput').value || username || 'Aldric';
       pendingAuthIntent = { name, classId: chosenClass, factionId: chosenFaction };
       if (!this.state.net?.connected) { showAuthErr('El servidor online no está conectado.'); return; }
-      this.state.net.authenticate('auth_register', { username, password, name, classId: chosenClass, factionId: chosenFaction });
+      let importChar = null;
+      const savedChar = this.state.peekSave();
+      const hasProgress = savedChar && (savedChar.level > 1 || savedChar.xp > 0 || Object.keys(savedChar.completedQuests || {}).length > 0);
+      if (hasProgress && window.confirm(`¿Guardar tu héroe local (${savedChar.playerName} Niv.${savedChar.level}) en esta nueva cuenta online?\nPulsa Cancelar para empezar un héroe nuevo desde Nivel 1.`)) {
+        importChar = savedChar;
+      }
+      this.state.net.authenticate('auth_register', { username, password, name, classId: chosenClass, factionId: chosenFaction, character: importChar });
     });
 
-    // 3. Login Persistent Server Account
+    // 4. Login Persistent Server Account
     document.getElementById('btnLoginOnline')?.addEventListener('click', () => {
+      showAuthErr('');
       const username = document.getElementById('accUserInput')?.value || '';
       const password = document.getElementById('accPassInput')?.value || '';
       if (!this.state.net?.connected) { showAuthErr('El servidor online no está conectado.'); return; }
       this.state.net.authenticate('auth_login', { username, password });
-    });
-
-    // 4. Continue Local Save (joins online as guest with local save loaded if connected!)
-    contBtn.addEventListener('click', () => {
-      if (this.state.loadSave()) {
-        if (this.state.net?.connected) {
-          const snap = this.state.serializeCharacter();
-          this.state.net.authenticate('auth_guest', { name: snap.playerName, character: snap });
-        } else {
-          enterGameUi();
-        }
-      }
     });
 
     renderGrid();

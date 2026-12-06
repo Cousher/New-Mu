@@ -102,6 +102,39 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (reqUrl === '/api/save' && req.method === 'POST') {
+    let rawBody = '';
+    let aborted = false;
+    req.on('data', chunk => {
+      rawBody += chunk;
+      if (rawBody.length > 131072) {
+        aborted = true;
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const body = JSON.parse(rawBody || '{}');
+        const auth = db.loginWithToken(body.token);
+        if (!auth.ok || !body.character || typeof body.character !== 'object') {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false }));
+          return;
+        }
+        db.saveCharacter(auth.account.username, body.character, true);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false }));
+      }
+    });
+    return;
+  }
+
   // Safe static file resolution
   let relPath = reqUrl === '/' ? '/index.html' : reqUrl;
   try { relPath = decodeURIComponent(relPath); } catch {}
@@ -156,27 +189,46 @@ wss.on('connection', ws => {
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || typeof msg.t !== 'string') return;
 
-    // 1. Authentication (Register / Login / Guest Quick-Join)
-    if (msg.t === 'auth_register' || msg.t === 'auth_login' || msg.t === 'auth_guest') {
+    // 1. Authentication (Register / Login / Session Token / Guest Quick-Join)
+    if (msg.t === 'auth_register' || msg.t === 'auth_login' || msg.t === 'auth_token' || msg.t === 'auth_guest') {
       let character = null;
+      let sessionToken = null;
+      const resumeLive = !!msg.resumeLive;
+
+      const kickDuplicates = accountKey => {
+        for (const other of onlinePlayers.values()) {
+          if (other.id !== session.id && other.accountKey === accountKey) {
+            other.ws.send({ t: 'chat', channel: 'system', text: 'Se inició sesión con esta cuenta desde otro lugar.' });
+            other.ws.close();
+          }
+        }
+      };
 
       if (msg.t === 'auth_register') {
         const res = db.register(msg.username, msg.password, msg.character || null);
         if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
         session.accountKey = res.account.username;
+        sessionToken = res.account.sessionToken;
         character = res.account.character;
       } else if (msg.t === 'auth_login') {
         const res = db.login(msg.username, msg.password);
         if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
-        // Disconnect duplicate session on same account cleanly
-        for (const other of onlinePlayers.values()) {
-          if (other.id !== session.id && other.accountKey === res.account.username) {
-            other.ws.send({ t: 'chat', channel: 'system', text: 'Se inició sesión con esta cuenta desde otro lugar.' });
-            other.ws.close();
-          }
-        }
+        kickDuplicates(res.account.username);
         session.accountKey = res.account.username;
+        sessionToken = res.account.sessionToken;
         character = res.account.character;
+      } else if (msg.t === 'auth_token') {
+        const res = db.loginWithToken(msg.token);
+        if (!res.ok) { ws.send({ t: 'auth_err', error: res.error, tokenInvalid: true }); return; }
+        kickDuplicates(res.account.username);
+        session.accountKey = res.account.username;
+        sessionToken = res.account.sessionToken;
+        if (resumeLive && msg.character && typeof msg.character === 'object') {
+          db.saveCharacter(res.account.username, msg.character, true);
+          character = msg.character;
+        } else {
+          character = res.account.character;
+        }
       } else {
         session.isGuest = true;
         session.accountKey = null;
@@ -192,6 +244,8 @@ wss.on('connection', ws => {
       session.level = character?.level || 1;
       session.masterLevel = character?.masterLevel || 0;
       session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
+      if (Number.isFinite(character?.px)) session.x = character.px;
+      if (Number.isFinite(character?.pz)) session.z = character.pz;
       session.wingsTier = character?.equipment?.wings?.wingsTier || 0;
       session.wingColor = character?.equipment?.wings?.wingColor || null;
 
@@ -201,6 +255,8 @@ wss.on('connection', ws => {
         t: 'auth_ok',
         id: session.id,
         accountKey: session.accountKey,
+        sessionToken,
+        resumeLive,
         character,
         pendingZen: claimed.zen,
         salesLog: claimed.logs,
@@ -209,11 +265,13 @@ wss.on('connection', ws => {
       });
 
       ws.send(world.getZoneSnapshot(session.zoneId));
-      broadcastAll({
-        t: 'chat',
-        channel: 'system',
-        text: `✦ ${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
-      }, session.id);
+      if (!resumeLive) {
+        broadcastAll({
+          t: 'chat',
+          channel: 'system',
+          text: `✦ ${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
+        }, session.id);
+      }
       broadcastRoster();
       return;
     }
@@ -312,7 +370,11 @@ wss.on('connection', ws => {
 
     // 8. Save Character Snapshot to Server DB
     if (msg.t === 'save_char' && session.accountKey && msg.character) {
-      db.saveCharacter(session.accountKey, msg.character);
+      if (msg.character.level) session.level = msg.character.level;
+      if (msg.character.masterLevel !== undefined) session.masterLevel = msg.character.masterLevel;
+      if (ZONES[msg.character.zoneId]) session.zoneId = msg.character.zoneId;
+      db.saveCharacter(session.accountKey, msg.character, !!msg.force);
+      if (msg.force) ws.send({ t: 'save_ack', ts: Date.now() });
       return;
     }
 
@@ -365,6 +427,7 @@ wss.on('connection', ws => {
 
   ws.on('close', () => {
     const wasAuth = session.authenticated;
+    if (session.accountKey) db.flush();
     onlinePlayers.delete(ws.id);
     if (wasAuth) {
       broadcastAll({ t: 'chat', channel: 'system', text: `${session.name} abandonó el reino.` });
@@ -403,6 +466,17 @@ setInterval(() => {
     if (snap) broadcastZone(zId, snap);
   }
 }, TICK_MS);
+
+function gracefulShutdown(signal) {
+  console.log(`[MU-S6-WoW] Received ${signal}, flushing RealmDB to disk...`);
+  db.flush();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref?.();
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('beforeExit', () => db.flush());
 
 server.listen(PORT, HOST, () => {
   console.log(`[MU-S6-WoW] Multiplayer Server listening on http://${HOST}:${PORT} (WebSocket /ws)`);

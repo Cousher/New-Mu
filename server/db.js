@@ -20,11 +20,21 @@ function verifyPassword(password, stored) {
   return hash.length === orig.length && crypto.timingSafeEqual(hash, orig);
 }
 
+function generateToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function timingSafeStrEqual(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  return bufA.length > 0 && bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
 export class RealmDB {
   constructor() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     this.data = {
-      accounts: {},     // usernameLower -> { username, passHash, createdAt, character, pendingZen, salesLog }
+      accounts: {},     // usernameLower -> { username, passHash, sessionToken, createdAt, updatedAt, character, pendingZen, salesLog }
       auctions: [],     // shared live auction listings (NPC + real players!)
       nextAuctionId: 100
     };
@@ -33,7 +43,7 @@ export class RealmDB {
     if (!this.data.auctions.length) {
       this.seedNpcAuctions();
     }
-    this.flushTimer = setInterval(() => this.flush(), 4000);
+    this.flushTimer = setInterval(() => this.flush(), 2000);
     this.flushTimer.unref?.();
   }
 
@@ -68,6 +78,7 @@ export class RealmDB {
       fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
       fs.renameSync(tmp, DB_FILE);
     } catch (err) {
+      this.dirty = true;
       console.error('[RealmDB] Flush error:', err.message);
     }
   }
@@ -76,7 +87,7 @@ export class RealmDB {
     return Object.values(this.data.accounts)
       .filter(a => a && a.character)
       .map(a => ({
-        name: a.character.name || a.username,
+        name: a.character.playerName || a.character.name || a.username,
         classId: a.character.classId || 'dk',
         factionId: a.character.factionId || 'alliance',
         level: a.character.level || 1,
@@ -107,8 +118,10 @@ export class RealmDB {
     this.data.accounts[key] = {
       username: key,
       passHash: hashPassword(password),
+      sessionToken: generateToken(),
       createdAt: Date.now(),
-      character: characterInit,
+      updatedAt: Date.now(),
+      character: characterInit || null,
       pendingZen: 0,
       salesLog: []
     };
@@ -122,14 +135,33 @@ export class RealmDB {
     const acc = this.data.accounts[key];
     if (!acc) return { ok: false, error: 'Cuenta no encontrada. Puedes crear una cuenta nueva.' };
     if (!verifyPassword(password, acc.passHash)) return { ok: false, error: 'Contraseña incorrecta.' };
+    if (!acc.sessionToken) {
+      acc.sessionToken = generateToken();
+      this.dirty = true;
+      this.flush();
+    }
     return { ok: true, account: acc };
   }
 
-  saveCharacter(usernameKey, charData) {
+  loginWithToken(token) {
+    const t = String(token || '').trim();
+    if (t.length < 16) return { ok: false, error: 'Sesión expirada. Inicia sesión nuevamente.' };
+    for (const acc of Object.values(this.data.accounts)) {
+      if (acc && acc.sessionToken && timingSafeStrEqual(t, acc.sessionToken)) {
+        return { ok: true, account: acc };
+      }
+    }
+    return { ok: false, error: 'Sesión expirada. Inicia sesión nuevamente.' };
+  }
+
+  saveCharacter(usernameKey, charData, forceFlush = false) {
     const acc = this.data.accounts[usernameKey];
-    if (!acc) return;
+    if (!acc || !charData || typeof charData !== 'object') return false;
     acc.character = charData;
+    acc.updatedAt = Date.now();
     this.dirty = true;
+    if (forceFlush) this.flush();
+    return true;
   }
 
   claimPendingSales(usernameKey) {

@@ -47,8 +47,12 @@
       <div id="classSelectDetail" class="class-detail"></div>
 
       <div class="auth-box">
+        <div id="savedSessionBanner" class="session-banner hidden">
+          <span id="savedSessionText">☁ Cuenta guardada</span>
+          <button id="btnLogoutSession" class="btn-mini-link" type="button">Cambiar cuenta</button>
+        </div>
         <div class="auth-inputs">
-          <input id="accUserInput" type="text" maxlength="18" placeholder="Usuario de cuenta (opcional)" autocomplete="username" />
+          <input id="accUserInput" type="text" maxlength="18" placeholder="Usuario de cuenta (guarda en la nube)" autocomplete="username" />
           <input id="accPassInput" type="password" maxlength="32" placeholder="Contraseña (mín. 4 caracteres)" autocomplete="current-password" />
           <button id="btnLoginOnline" class="btn-sub">Iniciar Sesión</button>
           <button id="btnRegisterOnline" class="btn-sub">Crear Cuenta Online</button>
@@ -57,8 +61,8 @@
       </div>
 
       <div class="start-actions">
+        <button id="btnContinueGame" class="btn-gold hidden">▶ Continuar Partida Guardada</button>
         <button id="btnStartGame" class="btn-gold">Entrar Online Rápido (1ª Persona)</button>
-        <button id="btnContinueGame" class="btn-sub hidden">Continuar Guardado Local</button>
       </div>
     </div>
   </div>
@@ -95,6 +99,7 @@
         <button id="btnGfxQuality" class="mini-ctrl" title="Motor Three.js: Alternar UnrealBloom + Sombras 2048px PCFSoft">Gráficos: ULTRA</button>
         <button id="btnPointerLock" class="mini-ctrl" title="Bloquea el ratón estilo FPS (ESC para soltar)">Modo Ratón FPS</button>
         <button id="btnMute" class="mini-ctrl">Audio: ON</button>
+        <button id="btnSaveNow" class="mini-ctrl" title="Auto-guardado activo — clic para guardar ahora">✓ Guardado</button>
       </div>
       <div id="ufBuffs" class="uf-buffs"></div>
     </div>

@@ -29,6 +29,43 @@ state.onUiNotify = () => {
   if (panels.isOpen()) panels.render();
 };
 
+const saveBtnEl = document.getElementById('btnSaveNow');
+let saveFlashTimer = null;
+state.onSaveNotify = (cloudAck = false) => {
+  if (!saveBtnEl) return;
+  const isCloud = !!(state.onlineMode && state.accountKey);
+  saveBtnEl.textContent = isCloud ? '☁ Guardado' : '✓ Guardado';
+  saveBtnEl.title = isCloud
+    ? `Sincronizado en la nube (@${state.accountKey}) — clic para guardar ahora`
+    : 'Guardado localmente en este navegador (crea una cuenta para guardar en la nube)';
+  saveBtnEl.classList.add('saved-ok');
+  if (saveFlashTimer) clearTimeout(saveFlashTimer);
+  saveFlashTimer = setTimeout(() => {
+    saveBtnEl.classList.remove('saved-ok');
+  }, cloudAck ? 1400 : 800);
+};
+
+saveBtnEl?.addEventListener('click', () => {
+  if (!state.started) return;
+  state.save(true);
+  if (state.accountKey) state.net?.sendSaveBeacon(state.serializeCharacter());
+  state.addChat('system', state.accountKey
+    ? `✓ Progreso guardado en el servidor (@${state.accountKey}) y en este navegador.`
+    : '✓ Progreso guardado en este navegador (crea una cuenta para sincronizarlo en el servidor).');
+  sound.playClick();
+});
+
+function flushProgressOnLeave() {
+  if (!state.started) return;
+  state.save(true);
+  state.net?.sendSaveBeacon(state.serializeCharacter());
+}
+window.addEventListener('pagehide', flushProgressOnLeave);
+window.addEventListener('beforeunload', flushProgressOnLeave);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushProgressOnLeave();
+});
+
 function onResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;

@@ -82,11 +82,16 @@ export class GameState {
     this.pvpScore = { ally: 0, enemy: 0 };
 
     this.uidCounter = 1;
+    this.pvpKills = 0;
     this.regenTimer = 0;
     this.ambientChatTimer = 18;
     this.ahTickTimer = 15;
-    this.saveTimer = 20;
+    this.saveTimer = 12;
+    this.lastSaveAt = 0;
+    this.lastCloudSendAt = 0;
+    this.lastCloudSaveAt = 0;
     this.onUiNotify = null;
+    this.onSaveNotify = null;
 
     // Multiplayer Real-Time State
     this.net = null;
@@ -114,11 +119,14 @@ export class GameState {
       playerName: this.playerName, classId: this.classId, factionId: this.factionId,
       zoneId: this.zoneId, level: this.level, xp: this.xp,
       masterLevel: this.masterLevel, masterXp: this.masterXp,
-      zen: this.zen, honor: this.honor, hpPots: this.hpPots, mpPots: this.mpPots,
+      zen: this.zen, honor: this.honor, pvpKills: this.pvpKills || 0,
+      hpPots: this.hpPots, mpPots: this.mpPots,
       talentPoints: this.talentPoints, masterPoints: this.masterPoints,
       talents: this.talents, masterTalents: this.masterTalents,
       jewels: this.jewels, equipment: this.equipment, inventory: this.inventory,
-      reputations: this.reputations, activeQuests: this.activeQuests, completedQuests: this.completedQuests
+      reputations: this.reputations, activeQuests: this.activeQuests, completedQuests: this.completedQuests,
+      px: +this.player.x.toFixed(2), pz: +this.player.z.toFixed(2), pyaw: +this.player.yaw.toFixed(3),
+      savedAt: Date.now()
     };
   }
 
@@ -129,7 +137,7 @@ export class GameState {
       factionId: FACTION_DATA[d.factionId] ? d.factionId : 'alliance',
       level: d.level || 1, xp: d.xp || 0,
       masterLevel: d.masterLevel || 0, masterXp: d.masterXp || 0,
-      zen: d.zen ?? 900, honor: d.honor || 0,
+      zen: d.zen ?? 900, honor: d.honor || 0, pvpKills: d.pvpKills || 0,
       hpPots: d.hpPots ?? 10, mpPots: d.mpPots ?? 10,
       talentPoints: d.talentPoints ?? 0, masterPoints: d.masterPoints ?? 0,
       talents: d.talents || {}, masterTalents: d.masterTalents || {},
@@ -142,9 +150,17 @@ export class GameState {
     });
     if (!this.onlineMode) this.auctionListings = generateAuctionListings(this.level, this.classId);
     this.recalcStats(true);
-    this.enterZone(ZONES[d.zoneId] ? d.zoneId : 'lorencia');
+    const targetZone = ZONES[d.zoneId] ? d.zoneId : 'lorencia';
+    this.enterZone(targetZone);
+    if (Number.isFinite(d.px) && Number.isFinite(d.pz) && Math.abs(d.px) < 120 && Math.abs(d.pz) < 120) {
+      this.player.x = d.px;
+      this.player.z = d.pz;
+      this.player.y = terrainHeight(targetZone, d.px, d.pz);
+      if (Number.isFinite(d.pyaw)) this.player.yaw = d.pyaw;
+    }
     this.started = true;
-    this.addChat('system', `Personaje cargado: ${this.playerName} (${this.classData.name} Niv.${this.level}${this.masterLevel ? ' ML ' + this.masterLevel : ''})${this.onlineMode ? ' [ONLINE]' : ''}.`);
+    this.save(false); // Mirror loaded character into localStorage backup
+    this.addChat('system', `Personaje cargado: ${this.playerName} (${this.classData.name} Niv.${this.level}${this.masterLevel ? ' ML ' + this.masterLevel : ''})${this.accountKey ? ` [@${this.accountKey} • Nube]` : this.onlineMode ? ' [ONLINE • Local]' : ' [LOCAL]'}.`);
   }
 
   newGame({ name, classId, factionId }) {
@@ -157,6 +173,7 @@ export class GameState {
     this.masterXp = 0;
     this.zen = 950;
     this.honor = 0;
+    this.pvpKills = 0;
     this.hpPots = 12;
     this.mpPots = 10;
     this.talentPoints = 2; // Start with 2 points so players can try talents right away!
@@ -193,26 +210,42 @@ export class GameState {
     this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia (${this.onlineMode ? 'Multijugador Online' : 'Modo Local'} • 1ª Persona • Sin Resets)!`);
     this.addChat('system', `Controles: WASD mover, Arrastrar ratón o Modo FPS para mirar, 1–6 Habilidades, TAB objetivo, F interactuar, O jugadores online, V 1ª/3ª Persona.`);
     this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Consulta tu rastreador de misiones.`);
-    this.save();
+    this.save(true);
+  }
+
+  peekSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.playerName ? parsed : null;
+    } catch { return null; }
   }
 
   hasSave() {
-    try { return !!localStorage.getItem(SAVE_KEY); } catch { return false; }
+    return !!this.peekSave();
   }
 
-  save() {
+  save(force = false) {
+    if (!this.started) return;
     const payload = this.serializeCharacter();
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(payload)); } catch {}
+    const now = Date.now();
+    this.lastSaveAt = now;
     if (this.onlineMode && this.net && this.accountKey) {
-      this.net.send({ t: 'save_char', character: payload });
+      if (force || now - this.lastCloudSendAt >= 1200) {
+        this.lastCloudSendAt = now;
+        this.net.send({ t: 'save_char', character: payload, force: !!force });
+      }
     }
+    this.onSaveNotify?.(false);
   }
 
   loadSave() {
+    const parsed = this.peekSave();
+    if (!parsed) return false;
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return false;
-      this.applyCharacterData(JSON.parse(raw));
+      this.applyCharacterData(parsed);
       return true;
     } catch { return false; }
   }
@@ -403,6 +436,7 @@ export class GameState {
     } else if (zoneId === 'loren_pvp') {
       this.addChat('world', `[PvP Valle de Loren] ¡Captura los 3 altares y derrota campeones rivales hasta alcanzar 1000 pts de Facción!`);
     }
+    if (this.started) this.save(true);
     if (this.onUiNotify) this.onUiNotify();
   }
 
@@ -785,6 +819,7 @@ export class GameState {
       this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} MP`, '#60a5fa');
       sound.playSkill('aura_blue');
     }
+    this.save(false);
   }
 
   onMobKilled(mob) {
@@ -809,6 +844,7 @@ export class GameState {
     if (mob.pvp) {
       const honorGain = 95;
       this.honor += honorGain;
+      this.pvpKills = (this.pvpKills || 0) + 1;
       this.pvpScore.ally += 180;
       this.addChat('combat', `¡Derrotaste a ${mob.name}! +${honorGain} Honor, +180 pts para ${this.factionData.name}.`);
       this.checkPvpVictory();
@@ -872,6 +908,7 @@ export class GameState {
       this.pushBanner(`¡JEFE DERROTADO: ${mob.name}!`, 'Botín Épico/Legendario y Joyas en el suelo', '#ff9f1a');
       sound.playLevelUp();
     }
+    this.save(mob.rank === 'boss');
   }
 
   pickupDrop(drop) {
@@ -890,16 +927,19 @@ export class GameState {
       this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, drop.label, drop.color, drop.item.rarity === 'epic' || drop.item.rarity === 'legendary');
       sound.playClick();
     }
+    this.save(true);
     return true;
   }
 
   gainXp(amount) {
+    let leveledUp = false;
     if (this.level < 60) {
       this.xp += amount;
       while (this.level < 60 && this.xp >= this.xpForNextLevel(this.level)) {
         this.xp -= this.xpForNextLevel(this.level);
         this.level++;
         this.talentPoints++;
+        leveledUp = true;
         this.recalcStats(true);
         sound.playLevelUp();
         this.spawnVfx('pillar', this.player.x, this.player.y, this.player.z, '#facc15', { radius: 3.4, life: 1.2 });
@@ -912,12 +952,14 @@ export class GameState {
         this.masterXp -= this.masterXpForNext(this.masterLevel);
         this.masterLevel++;
         this.masterPoints++;
+        leveledUp = true;
         this.recalcStats(true);
         sound.playLevelUp();
         this.pushBanner(`¡MASTER LEVEL ${this.masterLevel}!`, '+1 Punto de Árbol Master Season 6 [N]', '#c084fc');
         this.addChat('system', `¡Has subido a Master Level ${this.masterLevel}!`);
       }
     }
+    this.save(leveledUp);
   }
 
   gainReputation(repId, amt) {
@@ -950,16 +992,19 @@ export class GameState {
     if (!silent) {
       this.addChat('system', `Misión aceptada: [${QUESTS[qId].title}]`);
       sound.playClick();
+      this.save(true);
     }
     return true;
   }
 
   notifyQuestKill(tplId) {
+    let updated = false;
     for (const [qId, aq] of Object.entries(this.activeQuests)) {
       const q = QUESTS[qId];
       if (!q || q.objective.type !== 'kill_any') continue;
       if (q.objective.targets.includes(tplId) && aq.progress < q.objective.count) {
         aq.progress++;
+        updated = true;
         this.addChat('system', `Misión [${q.title}]: ${aq.progress}/${q.objective.count}`);
         if (aq.progress >= q.objective.count) {
           sound.playQuestComplete();
@@ -967,6 +1012,7 @@ export class GameState {
         }
       }
     }
+    if (updated) this.save(false);
   }
 
   notifyQuestChaos() {
@@ -975,6 +1021,7 @@ export class GameState {
       aq.progress = 1;
       sound.playQuestComplete();
       this.pushBanner('¡Misión Lista para Entregar!', 'El Arte de la Chaos Machine', '#fde047');
+      this.save(true);
     }
   }
 
@@ -1001,7 +1048,7 @@ export class GameState {
     }
     sound.playQuestComplete();
     this.pushBanner(`¡Misión Completada!`, `${q.title} (+${r.xp} XP, +${r.zen} Zen)`, '#4ade80');
-    this.save();
+    this.save(true);
     return true;
   }
 
@@ -1023,7 +1070,7 @@ export class GameState {
     this.equipment[itm.slot] = itm;
     this.recalcStats(false);
     sound.playClick();
-    this.save();
+    this.save(true);
     return true;
   }
 
@@ -1541,7 +1588,7 @@ export class GameState {
     }
 
     this.saveTimer -= dt;
-    if (this.saveTimer <= 0) { this.saveTimer = 15; this.save(); }
+    if (this.saveTimer <= 0) { this.saveTimer = 10; this.save(false); }
   }
 
   damagePlayer(rawDmg, sourceName) {

@@ -4,6 +4,8 @@ import { RARITIES, JEWEL_INFO, generateItem, getItemDisplayName } from '../data/
 import { hexToRgb, terrainHeight } from '../engine/math.js';
 import { sound } from '../engine/audio.js';
 
+const SESSION_KEY = 'mu_s6_session_v1';
+
 export class NetClient {
   constructor(state) {
     this.state = state;
@@ -15,19 +17,59 @@ export class NetClient {
     this.onStatusChange = null;
     this.onAuthResult = null;
     this.onAhResponse = null;
+    this.authenticatedAsAccount = false;
 
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       this.connect();
     }
   }
 
+  getSavedSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.token && parsed.username ? parsed : null;
+    } catch { return null; }
+  }
+
+  setSavedSession(username, token) {
+    if (!username || !token) return;
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify({ username, token, savedAt: Date.now() })); } catch {}
+  }
+
+  clearSavedSession() {
+    this.authenticatedAsAccount = false;
+    try { localStorage.removeItem(SESSION_KEY); } catch {}
+  }
+
+  getApiBase() {
+    return (location.pathname.endsWith('/')
+      ? location.pathname
+      : location.pathname.replace(/\/[^/]*$/, '/')).replace(/\/dist\/$/, '/');
+  }
+
   getWsUrl() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Works both on root domain (mu.domain.com/ws) and subpath (domain.com/mu/ws)
-    const base = (location.pathname.endsWith('/')
-      ? location.pathname
-      : location.pathname.replace(/\/[^/]*$/, '/')).replace(/\/dist\/$/, '/');
-    return `${proto}//${location.host}${base}ws`;
+    return `${proto}//${location.host}${this.getApiBase()}ws`;
+  }
+
+  sendSaveBeacon(character) {
+    if (!this.authenticatedAsAccount && !this.state.accountKey) return false;
+    const sess = this.getSavedSession();
+    if (!sess || !sess.token || !character) return false;
+    if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
+    const url = `${this.getApiBase()}api/save`;
+    const body = JSON.stringify({ token: sess.token, character });
+    try {
+      if (navigator.sendBeacon) {
+        const blob = new Blob([body], { type: 'application/json' });
+        if (navigator.sendBeacon(url, blob)) return true;
+      }
+      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+      return true;
+    } catch { return false; }
   }
 
   connect() {
@@ -39,6 +81,23 @@ export class NetClient {
       ws.onopen = () => {
         this.connected = true;
         this.onStatusChange?.(true, this.onlineCount);
+        // Seamless auto-reauth if the player is already in-world (e.g. after server deploy or brief disconnect!)
+        if (this.state.started) {
+          const snap = this.state.serializeCharacter();
+          const sess = this.getSavedSession();
+          if (this.authenticatedAsAccount && sess && sess.token) {
+            this.send({ t: 'auth_token', token: sess.token, resumeLive: true, character: snap });
+          } else {
+            this.send({
+              t: 'auth_guest',
+              name: this.state.playerName,
+              classId: this.state.classId,
+              factionId: this.state.factionId,
+              resumeLive: true,
+              character: snap
+            });
+          }
+        }
       };
 
       ws.onmessage = e => {
@@ -53,9 +112,10 @@ export class NetClient {
         this.state.onlineMode = false;
         this.onStatusChange?.(false, 0);
         if (wasAuth && this.state.started) {
-          this.state.addChat('system', 'Desconectado del servidor. Intentando reconectar...');
+          this.state.save(false); // Always preserve latest snapshot locally on drop
+          this.state.addChat('system', 'Desconectado del servidor. Reconectando automáticamente...');
         }
-        setTimeout(() => this.connect(), 3500);
+        setTimeout(() => this.connect(), 3000);
       };
 
       ws.onerror = () => {};
@@ -89,7 +149,10 @@ export class NetClient {
     }
 
     if (msg.t === 'auth_err') {
-      this.onAuthResult?.({ ok: false, error: msg.error });
+      if (msg.tokenInvalid) this.clearSavedSession();
+      if (!s.started) {
+        this.onAuthResult?.({ ok: false, error: msg.error, tokenInvalid: !!msg.tokenInvalid });
+      }
       return;
     }
 
@@ -98,6 +161,10 @@ export class NetClient {
       s.onlineMode = true;
       s.myNetId = msg.id;
       s.accountKey = msg.accountKey || null;
+      this.authenticatedAsAccount = !!msg.accountKey;
+      if (msg.sessionToken && msg.accountKey) {
+        this.setSavedSession(msg.accountKey, msg.sessionToken);
+      }
       s.roster = msg.roster || [];
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
       if (msg.pendingZen > 0) {
@@ -105,7 +172,24 @@ export class NetClient {
         s.addChat('loot', `[Subasta] Recibiste ${msg.pendingZen} Zen por ventas mientras estabas desconectado.`);
       }
       for (const line of (msg.salesLog || [])) s.addChat('loot', line);
-      this.onAuthResult?.({ ok: true, character: msg.character });
+
+      // Live mid-session reconnect: preserve in-memory progress and sync immediately without resetting the player!
+      if (msg.resumeLive && s.started) {
+        s.save(true);
+        s.addChat('system', s.accountKey
+          ? `● Reconectado al servidor (@${s.accountKey}) — progreso sincronizado en la nube.`
+          : '● Reconectado al servidor multijugador.');
+        if (s.onUiNotify) s.onUiNotify();
+        return;
+      }
+
+      this.onAuthResult?.({ ok: true, character: msg.character, accountKey: msg.accountKey || null });
+      return;
+    }
+
+    if (msg.t === 'save_ack') {
+      s.lastCloudSaveAt = msg.ts || Date.now();
+      s.onSaveNotify?.(true);
       return;
     }
 
@@ -169,9 +253,11 @@ export class NetClient {
 
     if (msg.t === 'pvp_kill_credit') {
       s.honor += msg.honor || 120;
+      s.pvpKills = (s.pvpKills || 0) + 1;
       s.gainReputation('pvp', 95);
       s.pushBanner(`¡VICTORIA PvP!`, `Derrotaste a ${msg.victimName} (+${msg.honor || 120} Honor)`, '#f87171');
       sound.playLevelUp();
+      s.save(true);
       return;
     }
 
