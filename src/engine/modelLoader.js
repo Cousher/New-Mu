@@ -306,7 +306,40 @@ export class ModelLibrary {
       }
     }
 
-    // Skeletal AnimationMixer State Machine (Idle / Walk / Attack / Spin / Spell / Hit)
+    // Attach Authentic MU Online 3D Weapons & Shield onto Player Hand Bones (3rd-Person [V] & Multiplayer!)
+    if (opts.isPlayer) {
+      const mountRawItem = (boneName, itemKey) => {
+        const entryItem = this.cache.get(itemKey);
+        if (!entryItem) return;
+        let targetBone = null;
+        cloned.traverse(o => { if (o.name === boneName) targetBone = o; });
+        if (!targetBone) return;
+        const holder = new THREE.Group();
+        // Extract meshes directly under MU_Root (bone is already in MU Z-up cm space!)
+        entryItem.asset.scene.traverse(obj => {
+          if (obj.isMesh && obj.visible) {
+            const m = new THREE.Mesh(obj.geometry, obj.material);
+            m.castShadow = true;
+            m.receiveShadow = true;
+            holder.add(m);
+          }
+        });
+        targetBone.add(holder);
+      };
+      const wt = opts.weaponType || 'sword_shield';
+      if (wt === 'sword_shield') {
+        mountRawItem('knife_gdf', 'item_sword');
+        mountRawItem('hand_bofdgne01', 'item_shield');
+      } else if (wt === 'runeblade' || wt === 'claws') {
+        mountRawItem('knife_gdf', 'item_sword');
+      } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
+        mountRawItem('knife_gdf', 'item_staff');
+      } else if (wt === 'bow') {
+        mountRawItem('hand_bofdgne01', 'item_bow');
+      }
+    }
+
+    // Skeletal AnimationMixer State Machine (Idle / Walk / Attack / Attack2 / Spin / Slam / Stab / Spell / Bow / Hit)
     let mixer = null;
     const actions = {};
     if (asset.animations.length > 0) {
@@ -316,33 +349,60 @@ export class ModelLibrary {
 
       const idleClip = byName('Idle') || findRx(/idle|stand/i) || asset.animations[0];
       const walkClip = byName('Walk') || byName('Running_A') || findRx(/walk|run/i) || idleClip;
-      const atkClip  = (cfg.attackClip && byName(cfg.attackClip))
-                    || byName('Attack')
-                    || byName('Spin')
-                    || byName('Spell')
-                    || findRx(/attack|slash|spin|spell/i)
-                    || walkClip;
+      const atkClip  = byName('Attack') || (cfg.attackClip && byName(cfg.attackClip)) || findRx(/attack|slash/i) || walkClip;
+      const atk2Clip = byName('Attack2') || atkClip;
+      const spinClip = byName('Spin') || atkClip;
+      const slamClip = byName('Slam') || atkClip;
+      const stabClip = byName('Stab') || atkClip;
+      const spellClip = byName('Spell') || atkClip;
+      const bowClip  = byName('Bow') || atkClip;
       const hitClip  = byName('Hit') || findRx(/hit|damage/i);
+
+      const bindOneShot = clip => {
+        if (!clip) return null;
+        const a = mixer.clipAction(clip);
+        a.setLoop(THREE.LoopOnce, 1);
+        a.clampWhenFinished = false;
+        return a;
+      };
 
       if (idleClip) actions.idle = mixer.clipAction(idleClip);
       if (walkClip) actions.walk = mixer.clipAction(walkClip);
-      if (atkClip)  actions.attack = mixer.clipAction(atkClip);
-      if (hitClip)  actions.hit = mixer.clipAction(hitClip);
+      actions.attack  = bindOneShot(atkClip);
+      actions.attack2 = bindOneShot(atk2Clip);
+      actions.spin    = bindOneShot(spinClip);
+      actions.slam    = bindOneShot(slamClip);
+      actions.stab    = bindOneShot(stabClip);
+      actions.spell   = bindOneShot(spellClip);
+      actions.bow     = bindOneShot(bowClip);
+      if (hitClip) actions.hit = bindOneShot(hitClip);
 
       actions.idle?.play();
     }
 
     let currentAction = actions.idle || null;
+    let activeAttackAction = null;
     let lastWalkPhase = 0;
     let moveCooldown = 0;
+    let lastAttackSeq = -1;
+    let lastSwingAnim = 0;
 
-    const switchAction = (next, speed = 1.0) => {
+    const switchAction = (next, speed = 1.0, fade = 0.12, forceRestart = false) => {
       if (!next) return;
       next.timeScale = speed;
-      if (next === currentAction) return;
-      next.reset().fadeIn(0.14).play();
-      currentAction?.fadeOut(0.14);
+      if (next === currentAction && !forceRestart) return;
+      if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
+      next.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(fade).play();
       currentAction = next;
+    };
+
+    const pickAttackAction = (style, seq) => {
+      if (style === 'spin') return actions.spin || actions.attack;
+      if (style === 'slam') return actions.slam || actions.attack;
+      if (style === 'stab') return actions.stab || actions.attack;
+      if (style === 'spell' || style === 'buff') return actions.spell || actions.attack;
+      if (style === 'bow') return actions.bow || actions.attack;
+      return (seq % 2 === 1 && actions.attack2) ? actions.attack2 : actions.attack;
     };
 
     return {
@@ -352,17 +412,33 @@ export class ModelLibrary {
       setCastShadow(enabled) {
         for (const m of shadowMeshes) m.castShadow = enabled;
       },
-      update(dt, walkPhase, swingAnim, hitFlash, timeSec = 0) {
+      update(dt, walkPhase, swingAnim, hitFlash, timeSec = 0, attackStyle = 'slash', attackSeq = 0) {
         if (mixer) {
           const moved = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
           lastWalkPhase = walkPhase;
           if (moved) moveCooldown = 0.16;
           else moveCooldown = Math.max(0, moveCooldown - dt);
 
-          if (swingAnim > 0.06 && actions.attack) switchAction(actions.attack, 1.45);
-          else if (hitFlash > 0.55 && actions.hit) switchAction(actions.hit, 1.3);
-          else if (moveCooldown > 0 && actions.walk) switchAction(actions.walk, 1.25);
-          else if (actions.idle) switchAction(actions.idle, 0.9);
+          const seqTriggered = attackSeq > 0 && attackSeq !== lastAttackSeq;
+          const swingRose = swingAnim > lastSwingAnim + 0.25;
+          lastSwingAnim = swingAnim;
+
+          if ((seqTriggered || swingRose) && swingAnim > 0.05) {
+            lastAttackSeq = attackSeq;
+            const atkAct = pickAttackAction(attackStyle, attackSeq);
+            if (atkAct) {
+              activeAttackAction = atkAct;
+              const spd = attackStyle === 'spin' ? 1.25 : attackStyle === 'slam' ? 1.15 : 1.18;
+              switchAction(atkAct, spd, 0.06, true);
+            }
+          } else if (swingAnim > 0.05 && activeAttackAction) {
+            // Keep active one-shot attack animation playing smoothly to completion!
+          } else {
+            activeAttackAction = null;
+            if (hitFlash > 0.65 && actions.hit) switchAction(actions.hit, 1.25, 0.08);
+            else if (moveCooldown > 0 && actions.walk) switchAction(actions.walk, 1.15, 0.10);
+            else if (actions.idle) switchAction(actions.idle, 0.85, 0.14);
+          }
           mixer.update(dt);
         }
 

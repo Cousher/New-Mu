@@ -289,7 +289,7 @@ export class WorldSim {
         }
 
         if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
-        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 3.5);
+        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 1.45);
         if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
         if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
         if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);

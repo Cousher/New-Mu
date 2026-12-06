@@ -1,7 +1,7 @@
 // Smart Service Worker for New Mu (Inspired by OpenMu-Client-Babylon)
 // - Cache-First for immutable heavy 3D assets (.glb models & Three.js vendor bundle) -> instant reload!
 // - Network-First for app HTML/JS/CSS -> every GitHub Actions deploy goes live immediately with zero stale cache!
-const ASSET_CACHE = 'new-mu-3d-assets-v3';
+const ASSET_CACHE = 'new-mu-3d-assets-v4';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => {

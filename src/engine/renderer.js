@@ -325,12 +325,26 @@ export class GameRenderer {
     );
     this.scene.add(this.skyMesh);
 
+    // First-Person 3D Glowing Slash Crescent Trail (flashes dynamically along strike trajectory!)
+    const arcGeo = new THREE.RingGeometry(0.22, 0.33, 28, 1, -0.55, 2.05);
+    this.slashArcMat = new THREE.MeshBasicMaterial({
+      color: 0xff944d,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    this.slashArcMesh = new THREE.Mesh(arcGeo, this.slashArcMat);
+    this.slashArcMesh.visible = false;
+    this.viewScene.add(this.slashArcMesh);
+
     // PBR Textures + Real MU Season 6 GLB Model Library (upgrades entities, weapons & Lorencia props seamlessly as GLBs arrive!)
     this.textures = buildPbrTextures(this.threeRenderer);
     this.models = new ModelLibrary();
     this.models.onModelReady = key => {
       if (!key) return;
-      if (key.startsWith('wing_') || ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf'].includes(key)) {
+      if (key.startsWith('wing_') || key.startsWith('item_') || ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf'].includes(key)) {
         this.playerRigKey = '';
       }
       if (key.startsWith('item_')) {
@@ -1413,28 +1427,166 @@ export class GameRenderer {
       }
     }
 
-    if (wt === 'sword_shield' || wt === 'runeblade') {
-      rightHand.position.set(0.56 + bobX + this.swayYaw * 0.30 - swingArc * 0.26, -0.40 - bobY + swingArc * 0.14, -1.06 - swingArc * 0.24);
-      rightHand.rotation.set(-0.18 - swingArc * 0.88, -0.34 + swingArc * 0.52 + this.swayYaw * 0.45, 0.16 + swingArc * 0.42);
+    // 3-Phase Skill-Specific First-Person Combat Choreography (wind-up -> fast strike -> weighty recovery!)
+    const active = sw > 0.005;
+    const t = active ? Math.max(0, Math.min(1, 1 - sw)) : 0; // 0 -> 1 over ~0.54s
+    const style = p.attackStyle || 'slash';
+    const comboFlip = (p.attackSeq || 0) % 2 === 1;
+    const castProg = p.casting ? Math.min(1, p.casting.elapsed / Math.max(0.1, p.casting.duration)) : 0;
+    const castVib = castProg > 0 ? Math.sin(timeSec * 36) * 0.012 * castProg : 0;
 
-      if (wt === 'sword_shield') {
-        leftHand.position.set(-0.56 - bobX * 0.45 + this.swayYaw * 0.22, -0.28 - bobY + swingArc * 0.04, -1.08);
-        leftHand.rotation.set(0.06, 0.36 + this.swayYaw * 0.28, -0.04);
+    // Smooth ease helper: wind-up [0..0.22], explosive strike [0.22..0.48], smooth recovery [0.48..1.0]
+    const smooth = v => v * v * (3 - 2 * v);
+    let wind = 0, strike = 0;
+    if (active) {
+      if (t < 0.22) {
+        wind = smooth(t / 0.22);
+      } else if (t < 0.48) {
+        const u = (t - 0.22) / 0.26;
+        wind = 1 - smooth(u);
+        strike = smooth(u);
       } else {
-        leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.0) * 0.02, -0.98);
+        const u = (t - 0.48) / 0.52;
+        strike = 1 - smooth(u);
+      }
+    }
+
+    // Default resting poses
+    let rx = 0.56 + bobX + this.swayYaw * 0.30, ry = -0.40 - bobY, rz = -1.06;
+    let rrx = -0.18, rry = -0.34 + this.swayYaw * 0.45, rrz = 0.16;
+    let lx = -0.56 - bobX * 0.45 + this.swayYaw * 0.22, ly = -0.28 - bobY, lz = -1.08;
+    let lrx = 0.06, lry = 0.36 + this.swayYaw * 0.28, lrz = -0.04;
+
+    // Glowing 3D Slash Crescent Trail during impact window
+    let showArc = false;
+
+    if (wt === 'sword_shield' || wt === 'runeblade') {
+      if (active) {
+        if (style === 'spin') {
+          // Twisting Slash: wide horizontal whirlwind sweep right -> center -> far-left!
+          rx += wind * 0.22 - strike * 0.96;
+          ry += wind * 0.10 + strike * 0.06;
+          rz += wind * 0.14 - strike * 0.30;
+          rrx += wind * 0.30 - strike * 0.95;
+          rry += -wind * 0.55 + strike * 1.45;
+          rrz += -wind * 0.40 + strike * 1.28;
+          lx -= strike * 0.12;
+          lry += strike * 0.28;
+          showArc = true;
+          this.slashArcMesh.position.set(0.05 - strike * 0.18, -0.04, -1.12);
+          this.slashArcMesh.rotation.set(0.28, 0.0, -0.2 + strike * 1.15);
+          this.slashArcMesh.scale.set(1.38, 0.85, 1);
+        } else if (style === 'stab') {
+          // Death Stab: cock blade horizontal back -> explosive straight-forward crosshair lunge!
+          rx += wind * 0.06 - strike * 0.34;
+          ry += wind * 0.04 + strike * 0.18;
+          rz += wind * 0.28 - strike * 0.62;
+          rrx += -wind * 0.45 - strike * 1.18;
+          rry += wind * 0.10 + strike * 0.28;
+          rrz += strike * 0.22;
+          lx -= strike * 0.08;
+          lz += strike * 0.08;
+          showArc = true;
+          this.slashArcMesh.position.set(0.04, -0.06, -1.05 - strike * 0.35);
+          this.slashArcMesh.rotation.set(0.1, 0, Math.PI * 0.25);
+          this.slashArcMesh.scale.set(0.55 + strike * 0.35, 0.55 + strike * 0.35, 1);
+        } else if (style === 'slam') {
+          // Rageful Blow: heave sword high overhead -> crushing vertical ground smash!
+          rx += -wind * 0.20 - strike * 0.26;
+          ry += wind * 0.62 - strike * 0.44;
+          rz += wind * 0.18 - strike * 0.38;
+          rrx += wind * 0.88 - strike * 1.38;
+          rry += strike * 0.25;
+          rrz += -wind * 0.20 + strike * 0.35;
+          ly += wind * 0.14 - strike * 0.12;
+          showArc = true;
+          this.slashArcMesh.position.set(0.06, 0.16 - strike * 0.36, -1.12);
+          this.slashArcMesh.rotation.set(0.15, 0.35, -Math.PI * 0.48);
+          this.slashArcMesh.scale.set(1.15, 1.05, 1);
+        } else if (style === 'shield') {
+          // Escudo del Dragón: Crimson Glory Shield surges boldly forward-center in a heavy guard bash!
+          lx += -wind * 0.12 + strike * 0.42;
+          ly += wind * 0.04 + strike * 0.16;
+          lz += wind * 0.14 - strike * 0.30;
+          lrx += -strike * 0.16;
+          lry += -strike * 0.34;
+          lrz += -strike * 0.14;
+          rx += strike * 0.12;
+          rz += strike * 0.16;
+          rrx += strike * 0.28;
+        } else if (style === 'buff') {
+          // Swell Life / Battle Cry: raise both Archangel Sword and Shield in a heroic salute!
+          const lift = Math.sin(t * Math.PI);
+          rx -= lift * 0.10; ry += lift * 0.30; rz -= lift * 0.10;
+          rrx += lift * 0.42; rrz -= lift * 0.18;
+          lx += lift * 0.14; ly += lift * 0.20; lz -= lift * 0.08;
+        } else if (!comboFlip) {
+          // Primary Melee Combo Hit 1: Crisp diagonal slash from upper-right across center to lower-left!
+          rx += wind * 0.16 - strike * 0.72;
+          ry += wind * 0.24 - strike * 0.16;
+          rz += wind * 0.12 - strike * 0.28;
+          rrx += wind * 0.42 - strike * 1.08;
+          rry += -wind * 0.24 + strike * 0.88;
+          rrz += -wind * 0.34 + strike * 1.05;
+          lx -= strike * 0.08;
+          ly -= strike * 0.04;
+          showArc = true;
+          this.slashArcMesh.position.set(0.04, -0.02, -1.14);
+          this.slashArcMesh.rotation.set(0.18, 0.0, -0.65 + strike * 0.65);
+          this.slashArcMesh.scale.set(1.12, 0.92, 1);
+        } else {
+          // Primary Melee Combo Hit 2: Snappy reverse backhand diagonal sweep from lower-left up-right!
+          rx += -wind * 0.56 + strike * 0.24;
+          ry += -wind * 0.24 + strike * 0.28;
+          rz += wind * 0.08 - strike * 0.30;
+          rrx += -wind * 0.35 - strike * 0.85;
+          rry += wind * 0.85 - strike * 0.45;
+          rrz += wind * 1.10 - strike * 0.65;
+          lx -= strike * 0.06;
+          showArc = true;
+          this.slashArcMesh.position.set(0.02, -0.04, -1.14);
+          this.slashArcMesh.rotation.set(-0.18, 0.0, 2.15 - strike * 0.65);
+          this.slashArcMesh.scale.set(1.10, 0.88, 1);
+        }
+      }
+      rightHand.position.set(rx + castVib, ry + castProg * 0.14, rz);
+      rightHand.rotation.set(rrx + castProg * 0.22, rry, rrz);
+      if (wt === 'sword_shield') {
+        leftHand.position.set(lx, ly, lz);
+        leftHand.rotation.set(lrx, lry, lrz);
+      } else {
+        leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.0) * 0.02 + (active ? strike * 0.18 : 0), -0.98 - (active ? strike * 0.18 : 0));
       }
     } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
-      rightHand.position.set(0.52 + bobX + this.swayYaw * 0.28, -0.40 - bobY, -1.04 - swingArc * 0.16);
-      rightHand.rotation.set(-0.16 - swingArc * 0.45, -0.18, 0.14);
-      leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.2) * 0.025, -0.98);
+      const thrust = active ? strike : 0;
+      const pull = active ? wind : 0;
+      rightHand.position.set(0.52 + bobX + this.swayYaw * 0.28 - thrust * 0.16 + castVib, -0.40 - bobY + pull * 0.14 + castProg * 0.20, -1.04 + pull * 0.16 - thrust * 0.34);
+      rightHand.rotation.set(-0.16 + pull * 0.35 - thrust * 0.78 + castProg * 0.25, -0.18 + thrust * 0.22, 0.14 + thrust * 0.20);
+      leftHand.position.set(-0.56 - bobX + thrust * 0.14, -0.34 - bobY + Math.sin(timeSec * 3.2) * 0.025 + thrust * 0.16 + castProg * 0.12, -0.98 - thrust * 0.22);
     } else if (wt === 'bow') {
-      leftHand.position.set(-0.42 - bobX, -0.18 - bobY, -0.96 + swingArc * 0.10);
-      leftHand.rotation.set(0, 0.22, 0);
+      const draw = active ? wind : castProg;
+      const snap = active ? strike : 0;
+      leftHand.position.set(-0.42 - bobX + castVib, -0.18 - bobY + draw * 0.06 - snap * 0.04, -0.96 + draw * 0.18 - snap * 0.10);
+      leftHand.rotation.set(snap * 0.14, 0.22 - draw * 0.08, -draw * 0.06);
     } else {
-      const pL = sw > 0.5 ? Math.sin((sw - 0.5) * 2 * Math.PI) : 0;
-      const pR = sw <= 0.5 && sw > 0 ? Math.sin(sw * 2 * Math.PI) : 0;
-      leftHand.position.set(-0.48 + pL * 0.14 - bobX, -0.36 - bobY + pL * 0.10, -0.88 - pL * 0.40);
-      rightHand.position.set(0.48 - pR * 0.14 + bobX, -0.36 - bobY + pR * 0.10, -0.88 - pR * 0.40);
+      // Rage Fighter: rapid alternating left-right uppercut/hook punches!
+      const isLeft = comboFlip;
+      const pL = active && isLeft ? strike : 0;
+      const pR = active && !isLeft ? strike : 0;
+      const wL = active && isLeft ? wind : 0;
+      const wR = active && !isLeft ? wind : 0;
+      leftHand.position.set(-0.48 - wL * 0.10 + pL * 0.24 - bobX, -0.36 - bobY - wL * 0.08 + pL * 0.18, -0.88 + wL * 0.18 - pL * 0.56);
+      rightHand.position.set(0.48 + wR * 0.10 - pR * 0.24 + bobX, -0.36 - bobY - wR * 0.08 + pR * 0.18, -0.88 + wR * 0.18 - pR * 0.56);
+    }
+
+    // Update First-Person Glowing Slash Crescent visibility & color
+    if (showArc && t >= 0.18 && t <= 0.58) {
+      const u = (t - 0.18) / 0.40;
+      this.slashArcMesh.visible = true;
+      this.slashArcMat.color.set(p.attackColor || '#ff944d');
+      this.slashArcMat.opacity = Math.sin(u * Math.PI) * 0.90;
+    } else {
+      this.slashArcMesh.visible = false;
     }
 
     for (const sp of spinners) {
@@ -1457,12 +1609,17 @@ export class GameRenderer {
     const zone = ZONES[state.zoneId];
     const p = state.player;
 
-    // 1. Update Camera (1st-Person Default or 3rd-Person [V])
+    // 1. Update Camera (1st-Person Default or 3rd-Person [V]) with subtle combat impact recoil
     const bob = p.isMoving && !p.thirdPerson ? Math.sin(timeSec * 8.5) * 0.075 : 0;
+    const shake = p.camShake || 0;
+    const shakeYaw = shake > 0.01 ? Math.sin(timeSec * 52) * shake * 0.014 : 0;
+    const shakePitch = shake > 0.01 ? Math.cos(timeSec * 44) * shake * 0.016 : 0;
     const eyeH = 2.05 + bob;
-    const lookX = Math.sin(p.yaw) * Math.cos(p.pitch);
-    const lookY = Math.sin(p.pitch);
-    const lookZ = Math.cos(p.yaw) * Math.cos(p.pitch);
+    const effYaw = p.yaw + shakeYaw;
+    const effPitch = p.pitch + shakePitch;
+    const lookX = Math.sin(effYaw) * Math.cos(effPitch);
+    const lookY = Math.sin(effPitch);
+    const lookZ = Math.cos(effYaw) * Math.cos(effPitch);
 
     if (p.thirdPerson) {
       const dist = 8.4;
@@ -1549,13 +1706,14 @@ export class GameRenderer {
       const bodyRgb = rp.factionId === 'legion' ? [0.42, 0.14, 0.20] : [0.16, 0.28, 0.48];
       const accentRgb = hexToRgb(rCls.color);
       const hasWings = (rp.wingsTier || 0) > 0;
-      const sig = `${rp.classId}_${rp.factionId}_${rp.wingsTier || 0}_${this.models.has('wing_dragon') ? 1 : 0}`;
+      const sig = `${rp.classId}_${rp.factionId}_${rp.wingsTier || 0}_${this.models.has('wing_dragon') ? 1 : 0}_${this.models.has('item_sword') ? 1 : 0}`;
       const rig = this.getOrCreateRig(this.remoteRigs, rp.id, rp.classId, {
         sig,
         scale: 1.08,
         bodyRgb,
         accentRgb,
         isPlayer: true,
+        weaponType: rCls.weaponType,
         wings: hasWings,
         wingsTier: rp.wingsTier || 0,
         wingColor: rp.wingColor ? hexToRgb(rp.wingColor) : accentRgb
@@ -1622,7 +1780,8 @@ export class GameRenderer {
     if (p.thirdPerson && state.started) {
       const wings = state.equipment.wings;
       const wTier = wings ? (wings.wingsTier || 2) : 0;
-      const pKey = `${state.classId}_${wTier}_${wings ? wings.wingColor || '1' : '0'}_${this.models.has('wing_dragon') ? 1 : 0}_${this.models.has('wing_storm') ? 1 : 0}`;
+      const itemsReady = `${this.models.has('item_sword')?1:0}${this.models.has('item_shield')?1:0}${this.models.has('item_staff')?1:0}${this.models.has('item_bow')?1:0}`;
+      const pKey = `${state.classId}_${wTier}_${wings ? wings.wingColor || '1' : '0'}_${this.models.has('wing_dragon') ? 1 : 0}_${this.models.has('wing_storm') ? 1 : 0}_${itemsReady}`;
       if (!this.playerRig || this.playerRigKey !== pKey) {
         if (this.playerRig) this.entityGroup.remove(this.playerRig.group);
         const wantGlb = this.models.has(state.classId);
@@ -1631,6 +1790,7 @@ export class GameRenderer {
           bodyRgb: [0.18, 0.26, 0.40],
           accentRgb: hexToRgb(state.classData.color),
           isPlayer: true,
+          weaponType: state.classData.weaponType,
           wings: !!wings,
           wingsTier: wTier,
           wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.82, 0.3]
@@ -1645,7 +1805,7 @@ export class GameRenderer {
       this.playerRig.group.visible = true;
       this.playerRig.group.position.set(p.x, p.y, p.z);
       this.playerRig.group.rotation.y = p.yaw;
-      this.playerRig.update(dt, p.walkPhase || 0, p.attackAnim || 0, 0, timeSec);
+      this.playerRig.update(dt, p.walkPhase || 0, p.attackAnim || 0, 0, timeSec, p.attackStyle || 'slash', p.attackSeq || 0);
     } else if (this.playerRig) {
       this.playerRig.group.visible = false;
     }

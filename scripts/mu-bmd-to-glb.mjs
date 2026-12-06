@@ -658,7 +658,17 @@ async function convertToGlb(job) {
 // =========================================================================
 // 6. FULL MU ONLINE SEASON 6 CONVERSION BATCH
 // =========================================================================
-const PLAYER_ACTS = { Idle: 1, Walk: 15, Attack: 38, Spin: 54, Spell: 146 };
+const PLAYER_ACTS = {
+  Idle: 1,      // MU Heroic Idle
+  Walk: 25,     // MU Heroic Run stride
+  Attack: 39,   // MU One-Handed Sword Slash 1
+  Attack2: 40,  // MU Reverse Sword Slash 2 (combo)
+  Spin: 63,     // MU 360° Twisting Slash whirlwind
+  Slam: 64,     // MU Jumping Rageful Blow overhead slam
+  Stab: 65,     // MU Death Stab forward thrust
+  Spell: 146,   // MU Magic Spell cast
+  Bow: 51       // MU Elven Bow shot
+};
 
 const JOBS = [
   // --- HERO ARMOR SETS (Merged onto authentic MU Player.bmd skeleton!) ---

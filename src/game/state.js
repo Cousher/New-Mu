@@ -65,7 +65,7 @@ export class GameState {
       yaw: Math.PI, pitch: -0.04,
       hp: 220, maxHp: 220, mp: 90, maxMp: 90,
       grounded: true, isMoving: false,
-      walkPhase: 0, attackAnim: 0, camShake: 0,
+      walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
       thirdPerson: false,
       buffs: {},
       cooldowns: {},
@@ -558,6 +558,19 @@ export class GameState {
     return best;
   }
 
+  resolveAttackStyle(skill) {
+    const wt = this.classData?.weaponType || 'sword_shield';
+    if (skill.vfx === 'twisting') return 'spin';
+    if (skill.vfx === 'stab' || (skill.vfx === 'pierce' && skill.type === 'melee')) return 'stab';
+    if (skill.vfx === 'quake' || skill.icon === 'slam') return 'slam';
+    if (skill.vfx === 'shield') return 'shield';
+    if (skill.type === 'buff' || skill.type === 'heal') return 'buff';
+    if (wt === 'bow') return 'bow';
+    if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') return 'spell';
+    if (wt === 'claws') return 'punch';
+    return 'slash';
+  }
+
   useSkill(index) {
     const skill = this.classData.skills[index];
     if (!skill) return;
@@ -573,11 +586,26 @@ export class GameState {
     if (skill.type === 'melee' || skill.type === 'ranged' || skill.type === 'ranged_aoe') {
       target = this.ensureAutoTarget(skill.range + 4);
       if (!target) {
+        // Allow snappy free dry-swing on primary attack (Left-Click / Key 1) so weapon feels responsive anywhere
+        if (index === 0 && p.attackAnim <= 0.14) {
+          p.attackStyle = this.resolveAttackStyle(skill);
+          p.attackColor = skill.color || '#ff944d';
+          p.attackSeq = (p.attackSeq || 0) + 1;
+          p.attackAnim = 1.0;
+          sound.playSkill(skill.vfx);
+        }
         this.spawnFloatingText(p.x, p.y, p.z, 'Sin objetivo (TAB)', '#fbbf24');
         return;
       }
       const dist = Math.hypot(target.x - p.x, target.z - p.z);
       if (dist > skill.range + target.scale) {
+        if (index === 0 && p.attackAnim <= 0.14) {
+          p.attackStyle = this.resolveAttackStyle(skill);
+          p.attackColor = skill.color || '#ff944d';
+          p.attackSeq = (p.attackSeq || 0) + 1;
+          p.attackAnim = 1.0;
+          sound.playSkill(skill.vfx);
+        }
         this.spawnFloatingText(p.x, p.y, p.z, '¡Fuera de alcance!', '#f87171');
         return;
       }
@@ -604,7 +632,14 @@ export class GameState {
     const c = this.computed;
     p.mp = Math.max(0, p.mp - skill.mp);
     p.cooldowns[skill.id] = skill.cd * (1 - c.cdr);
+    const style = this.resolveAttackStyle(skill);
+    p.attackStyle = style;
+    p.attackColor = skill.color || '#ff944d';
+    p.attackSeq = (p.attackSeq || 0) + 1;
     p.attackAnim = 1.0;
+    if (style === 'slam') p.camShake = Math.max(p.camShake, 0.55);
+    else if (style === 'spin' || style === 'stab') p.camShake = Math.max(p.camShake, 0.28);
+    else if (style === 'slash' || style === 'punch') p.camShake = Math.max(p.camShake, 0.12);
     sound.playSkill(skill.vfx);
 
     if (skill.type === 'blink') {
@@ -1205,9 +1240,9 @@ export class GameState {
     const c = this.computed;
     const zone = ZONES[this.zoneId];
 
-    // Timers
-    if (p.attackAnim > 0) p.attackAnim = Math.max(0, p.attackAnim - dt * 3.6);
-    if (p.camShake > 0) p.camShake = Math.max(0, p.camShake - dt * 3.0);
+    // Timers (calibrated so full MU skeletal attack clips & 3-phase FP swings complete smoothly!)
+    if (p.attackAnim > 0) p.attackAnim = Math.max(0, p.attackAnim - dt * 1.85);
+    if (p.camShake > 0) p.camShake = Math.max(0, p.camShake - dt * 3.2);
     if (p.inCombat > 0) p.inCombat = Math.max(0, p.inCombat - dt);
 
     for (const k of Object.keys(p.cooldowns)) {
@@ -1303,7 +1338,7 @@ export class GameState {
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
       rp.yaw += dyaw * lerp;
       if (rp.isMoving) rp.walkPhase += dt * 9.5;
-      if (rp.attackAnim > 0) rp.attackAnim = Math.max(0, rp.attackAnim - dt * 3.6);
+      if (rp.attackAnim > 0) rp.attackAnim = Math.max(0, rp.attackAnim - dt * 1.85);
     }
 
     if (this.onlineMode) {
@@ -1319,7 +1354,7 @@ export class GameState {
           if (moved > 0.04) m.walkPhase += dt * 7;
         }
         if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
-        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 3.5);
+        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 1.45);
       }
       if (this.net) this.net.tick(dt);
     } else {
@@ -1336,7 +1371,7 @@ export class GameState {
           continue;
         }
         if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
-        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 3.5);
+        if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 1.45);
         if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
         if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
         if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);
