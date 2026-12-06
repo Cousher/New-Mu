@@ -357,14 +357,39 @@ export class HudManager {
     ctx.beginPath(); ctx.arc(r, r, r * 0.45, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(r, r, r * 0.80, 0, Math.PI * 2); ctx.stroke();
 
-    // Blood Castle bridge highlight on minimap
+    const toMini = (wx, wz) => [r + (wx - p.x) * scale, r + (wz - p.z) * scale];
+
+    // Zone Geography on Minimap: Safe Plazas, Cardinal Roads, Bridges & Siege Walls
     if (s.zoneId === 'bloodcastle') {
-      ctx.fillStyle = 'rgba(130,115,110,0.45)';
+      ctx.fillStyle = 'rgba(130,115,110,0.48)';
       const bx = r + (0 - p.x) * scale - 9 * scale;
       ctx.fillRect(bx, 0, 18 * scale, size);
+    } else if (s.zoneId === 'lorencia' || s.zoneId === 'noria' || s.zoneId === 'devias') {
+      const [cx0, cy0] = toMini(0, 0);
+      // 4 cardinal hunting roads
+      ctx.strokeStyle = s.zoneId === 'devias' ? 'rgba(186,230,253,0.34)' : 'rgba(214,195,156,0.32)';
+      ctx.lineWidth = Math.max(3, 5.4 * scale);
+      ctx.beginPath();
+      ctx.moveTo(cx0 - 62 * scale, cy0); ctx.lineTo(cx0 + 62 * scale, cy0);
+      ctx.moveTo(cx0, cy0 - 62 * scale); ctx.lineTo(cx0, cy0 + 62 * scale);
+      ctx.stroke();
+      // Safe town plaza circle
+      ctx.fillStyle = s.zoneId === 'devias' ? 'rgba(147,197,253,0.22)' : 'rgba(214,195,156,0.22)';
+      ctx.strokeStyle = 'rgba(250,204,21,0.38)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx0, cy0, (z.safeRadius + 2) * scale, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    } else if (s.zoneId === 'loren_pvp') {
+      const [wxL, wyT] = toMini(-24, -22);
+      const [wxR, wyB] = toMini(24, 16);
+      ctx.strokeStyle = 'rgba(218,185,135,0.48)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(wxL, wyT); ctx.lineTo(wxL, wyB);
+      ctx.moveTo(wxR, wyT); ctx.lineTo(wxR, wyB);
+      ctx.stroke();
     }
-
-    const toMini = (wx, wz) => [r + (wx - p.x) * scale, r + (wz - p.z) * scale];
 
     // Portals
     for (const pt of (z.portals || [])) {
@@ -389,13 +414,21 @@ export class HudManager {
       ctx.beginPath(); ctx.arc(mx, my, marker ? 4.2 : 3.2, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Mobs & Bosses
+    // Mobs, Elites & Raid Bosses
     for (const m of s.mobs) {
       if (m.dead) continue;
       const [mx, my] = toMini(m.x, m.z);
-      ctx.fillStyle = m.rank === 'boss' ? '#fbbf24' : m.rank === 'elite' ? '#c084fc' : '#f87171';
-      const rad = m.rank === 'boss' ? 5.2 : m.rank === 'elite' ? 3.8 : 2.5;
-      ctx.beginPath(); ctx.arc(mx, my, rad, 0, Math.PI * 2); ctx.fill();
+      if (m.rank === 'boss' || m.rank === 'elite') {
+        const d = m.rank === 'boss' ? 5.4 : 4.0;
+        ctx.fillStyle = m.rank === 'boss' ? '#fbbf24' : '#c084fc';
+        ctx.beginPath();
+        ctx.moveTo(mx, my - d); ctx.lineTo(mx + d, my); ctx.lineTo(mx, my + d); ctx.lineTo(mx - d, my);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#f87171';
+        ctx.beginPath(); ctx.arc(mx, my, 2.3, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
     // Remote Multiplayer Players on Minimap!

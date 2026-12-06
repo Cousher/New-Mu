@@ -10,14 +10,16 @@ export const ZONE_OBSTACLES = {
     { x: 11, z: 3, r: 3.4 }        // Auction House Pavilion
   ],
   noria: [
-    ...Array.from({ length: 10 }, (_, i) => {
-      const a = (i / 10) * Math.PI * 2;
-      return { x: Math.cos(a) * 16, z: Math.sin(a) * 16, r: 1.35 };
+    { x: 0, z: -10, r: 3.1 }, // Elven Moonwell Shrine
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 8) * Math.PI * 2;
+      return { x: Math.cos(a) * 16, z: Math.sin(a) * 16, r: 1.25 };
     })
   ],
   devias: [
-    { x: -7.5, z: -15, r: 2.3 },
-    { x: 7.5, z: -15, r: 2.3 }
+    { x: -7.0, z: -15, r: 2.7 },
+    { x: 7.0, z: -15, r: 2.7 },
+    { x: 0, z: -53, r: 2.9 } // Devias 2 Frozen Watchtower Outpost
   ],
   bloodcastle: [
     // Archway buttresses along the blood bridge

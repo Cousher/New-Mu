@@ -63,10 +63,19 @@ export const ZONES = {
       { id: 'npc_battlemaster', name: 'Mariscal de Loren', title: 'Campo de Batalla PvP', x: -7.5, z: -13, role: 'pvp', color: '#f87171', quests: ['q_pvp_1'] }
     ],
     spawns: [
-      { tpl: 'budge_dragon', count: 5, cx: 36, cz: 18, r: 16 },
-      { tpl: 'bull_fighter', count: 5, cx: -38, cz: 20, r: 17 },
-      { tpl: 'skeleton_war', count: 5, cx: 40, cz: -34, r: 18 },
-      { tpl: 'lich_elite',   count: 2, cx: -42, cz: -38, r: 12 }
+      // Puerta Este & Pradera Sureste (Spots clásicos de inicio)
+      { tpl: 'budge_dragon', count: 7, cx: 31,  cz: 14,  r: 10 },
+      { tpl: 'budge_dragon', count: 7, cx: 34,  cz: 38,  r: 11 },
+      // Camino Sur (Puente de Lorencia) & Puerta Oeste
+      { tpl: 'bull_fighter', count: 6, cx: 0,   cz: 40,  r: 11 },
+      { tpl: 'bull_fighter', count: 7, cx: -32, cz: 16,  r: 10 },
+      { tpl: 'bull_fighter', count: 6, cx: -36, cz: 42,  r: 11 },
+      // Cementerio Noreste & Ruinas del Norte
+      { tpl: 'skeleton_war', count: 6, cx: 38,  cz: -28, r: 11 },
+      { tpl: 'skeleton_war', count: 5, cx: 16,  cz: -48, r: 11 },
+      // Altar del Lich (Noroeste — Escolta + Élites)
+      { tpl: 'skeleton_war', count: 4, cx: -34, cz: -24, r: 10 },
+      { tpl: 'lich_elite',   count: 2, cx: -40, cz: -34, r: 9 }
     ]
   },
 
@@ -100,10 +109,18 @@ export const ZONES = {
       { id: 'npc_goblin_noria', name: 'Chaos Goblin Ancestral', title: 'Forja de Alas S6', x: 11, z: 2, role: 'chaos', color: '#fbbf24', quests: [] }
     ],
     spawns: [
-      { tpl: 'noria_goblin', count: 5, cx: 34, cz: 14, r: 16 },
-      { tpl: 'beetle_mon',   count: 5, cx: -34, cz: 12, r: 16 },
-      { tpl: 'stone_golem',  count: 4, cx: 30, cz: -38, r: 16 },
-      { tpl: 'agon_elite',   count: 2, cx: -32, cz: -40, r: 13 }
+      // Claro Este & Sendero Sureste
+      { tpl: 'noria_goblin', count: 7, cx: 30,  cz: 12,  r: 10 },
+      { tpl: 'noria_goblin', count: 6, cx: 28,  cz: 38,  r: 11 },
+      // Bosque Oeste & Lago Suroeste
+      { tpl: 'beetle_mon',   count: 7, cx: -30, cz: 14,  r: 10 },
+      { tpl: 'beetle_mon',   count: 6, cx: -28, cz: 38,  r: 11 },
+      // Ruinas de Piedra (Noreste) & Cañón Norte
+      { tpl: 'stone_golem',  count: 6, cx: 32,  cz: -32, r: 11 },
+      { tpl: 'stone_golem',  count: 5, cx: 0,   cz: -44, r: 11 },
+      // Santuario de Agon (Noroeste)
+      { tpl: 'noria_goblin', count: 4, cx: -28, cz: -24, r: 9 },
+      { tpl: 'agon_elite',   count: 3, cx: -34, cz: -36, r: 10 }
     ]
   },
 
@@ -136,10 +153,18 @@ export const ZONES = {
       { id: 'npc_zienna', name: 'Capitana Zienna', title: 'Centinelas de Devias', x: 0, z: 0, role: 'quest', color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2'] }
     ],
     spawns: [
-      { tpl: 'ice_monster', count: 5, cx: 36, cz: 12, r: 16 },
-      { tpl: 'assassin_dev',count: 5, cx: -36, cz: 10, r: 16 },
-      { tpl: 'yeti_dev',    count: 4, cx: 34, cz: -38, r: 16 },
-      { tpl: 'ice_queen',   count: 2, cx: -36, cz: -40, r: 13 }
+      // Puerta Helada Este & Glaciar Sureste
+      { tpl: 'ice_monster',  count: 7, cx: 31,  cz: 12,  r: 10 },
+      { tpl: 'ice_monster',  count: 6, cx: 28,  cz: 38,  r: 11 },
+      // Campamento Oeste & Páramo Suroeste
+      { tpl: 'assassin_dev', count: 7, cx: -31, cz: 12,  r: 10 },
+      { tpl: 'assassin_dev', count: 6, cx: -28, cz: 38,  r: 11 },
+      // Barranco de Yetis (Noreste) & Devias 2 (Paso Norte)
+      { tpl: 'yeti_dev',     count: 7, cx: 34,  cz: -34, r: 11 },
+      { tpl: 'yeti_dev',     count: 6, cx: 6,   cz: -46, r: 11 },
+      // Trono de la Ice Queen (Devias 3 Noroeste)
+      { tpl: 'assassin_dev', count: 4, cx: -28, cz: -26, r: 9 },
+      { tpl: 'ice_queen',    count: 3, cx: -36, cz: -38, r: 10 }
     ]
   },
 
@@ -171,10 +196,13 @@ export const ZONES = {
       { id: 'npc_bc_angel', name: 'Arcángel Herido', title: 'Misión de Mazmorra', x: 0, z: 60, role: 'quest', color: '#fde047', quests: ['q_bc_1'] }
     ],
     spawns: [
-      { tpl: 'bc_skeleton', count: 4, cx: 0, cz: 26, r: 7 },
-      { tpl: 'bc_sorcerer', count: 4, cx: 0, cz: 2, r: 7 },
+      { tpl: 'bc_skeleton',  count: 6, cx: 0, cz: 34,  r: 6.5 },
+      { tpl: 'bc_sorcerer',  count: 6, cx: 0, cz: 14,  r: 6.5 },
+      { tpl: 'bc_skeleton',  count: 5, cx: 0, cz: -4,  r: 6.0 },
+      { tpl: 'bc_sorcerer',  count: 4, cx: 0, cz: -12, r: 5.5 },
       { tpl: 'crystal_gate', count: 1, cx: 0, cz: -20, r: 0.1 },
-      { tpl: 'bc_boss', count: 1, cx: 0, cz: -44, r: 0.5 }
+      { tpl: 'bc_skeleton',  count: 2, cx: 0, cz: -34, r: 5.5 },
+      { tpl: 'bc_boss',      count: 1, cx: 0, cz: -44, r: 0.5 }
     ]
   },
 
@@ -204,8 +232,11 @@ export const ZONES = {
     ],
     npcs: [],
     spawns: [
-      { tpl: 'kalima_guard', count: 4, cx: 0, cz: 10, r: 14 },
-      { tpl: 'kundun_boss',  count: 1, cx: 0, cz: -28, r: 0.5 }
+      { tpl: 'kalima_guard', count: 5, cx: 0,   cz: 14,  r: 9 },
+      { tpl: 'kalima_guard', count: 4, cx: -18, cz: -2,  r: 8 },
+      { tpl: 'kalima_guard', count: 4, cx: 18,  cz: -2,  r: 8 },
+      { tpl: 'kalima_guard', count: 3, cx: 0,   cz: -15, r: 7 },
+      { tpl: 'kundun_boss',  count: 1, cx: 0,   cz: -28, r: 0.5 }
     ]
   },
 
@@ -235,9 +266,12 @@ export const ZONES = {
     ],
     npcs: [],
     spawns: [
-      { tpl: 'kanturu_twin', count: 3, cx: -18, cz: 8, r: 9 },
-      { tpl: 'maya_nightmare', count: 1, cx: 20, cz: -14, r: 0.5 },
-      { tpl: 'selupan_boss', count: 1, cx: -14, cz: -34, r: 0.5 }
+      { tpl: 'kanturu_twin',   count: 5, cx: 0,   cz: 22,  r: 10 },
+      { tpl: 'kanturu_twin',   count: 5, cx: -20, cz: 2,   r: 9 },
+      { tpl: 'kanturu_twin',   count: 5, cx: 20,  cz: 6,   r: 9 },
+      { tpl: 'kanturu_twin',   count: 3, cx: 2,   cz: -22, r: 8 },
+      { tpl: 'maya_nightmare', count: 1, cx: 20,  cz: -14, r: 0.5 },
+      { tpl: 'selupan_boss',   count: 1, cx: -14, cz: -34, r: 0.5 }
     ]
   },
 
@@ -272,10 +306,10 @@ export const ZONES = {
     ],
     npcs: [],
     spawns: [
-      { tpl: 'pvp_dk',  count: 1, cx: -14, cz: -8, r: 6 },
-      { tpl: 'pvp_dw',  count: 1, cx: 14, cz: -14, r: 6 },
-      { tpl: 'pvp_elf', count: 1, cx: 0, cz: -28, r: 6 },
-      { tpl: 'pvp_rf',  count: 1, cx: 22, cz: -22, r: 6 }
+      { tpl: 'pvp_dk',  count: 3, cx: -12, cz: -4,  r: 8 },
+      { tpl: 'pvp_dw',  count: 3, cx: 14,  cz: -14, r: 8 },
+      { tpl: 'pvp_elf', count: 2, cx: 0,   cz: -28, r: 7 },
+      { tpl: 'pvp_rf',  count: 2, cx: 26,  cz: -12, r: 7 }
     ]
   }
 };

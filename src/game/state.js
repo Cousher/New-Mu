@@ -471,7 +471,7 @@ export class GameState {
       // Offline mode: spawn local mobs
       for (const sp of z.spawns) {
         for (let i = 0; i < sp.count; i++) {
-          this.spawnMob(sp.tpl, sp.cx, sp.cz, sp.r);
+          this.spawnMob(sp.tpl, sp.cx, sp.cz, sp.r, i, sp.count);
         }
       }
     }
@@ -493,13 +493,25 @@ export class GameState {
     if (this.onUiNotify) this.onUiNotify();
   }
 
-  spawnMob(tplId, cx, cz, radius) {
+  spawnMob(tplId, cx, cz, radius, idx = 0, total = 1) {
     const tpl = MOB_TEMPLATES[tplId];
     if (!tpl) return;
-    const angle = Math.random() * Math.PI * 2;
-    const dist = Math.random() * radius;
-    const x = cx + Math.cos(angle) * dist;
-    const z = cz + Math.sin(angle) * dist;
+    const def = ZONES[this.zoneId];
+    const angle = total > 1 ? (idx / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.5 : Math.random() * Math.PI * 2;
+    const dist = total > 1 ? radius * (0.35 + Math.random() * 0.65) : Math.random() * radius;
+    let rx = cx + Math.cos(angle) * dist;
+    let rz = cz + Math.sin(angle) * dist;
+    if (def && def.type === 'open') {
+      const dTown = Math.hypot(rx, rz);
+      const minTown = (def.safeRadius || 18) + 3.5;
+      if (dTown < minTown) {
+        const sc = minTown / Math.max(0.1, dTown);
+        rx *= sc; rz *= sc;
+      }
+    }
+    const safe = resolveObstacleCollision(this.zoneId, rx, rz, 0.9);
+    const x = safe.x;
+    const z = safe.z;
 
     // Scale PvP rivals dynamically to player level!
     const effLv = tpl.pvp ? Math.max(2, this.level) : tpl.level;
@@ -878,7 +890,7 @@ export class GameState {
   onMobKilled(mob) {
     mob.dead = true;
     mob.casting = null;
-    mob.respawnTimer = mob.rank === 'boss' ? 35 : mob.pvp ? 16 : 12;
+    mob.respawnTimer = mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8;
     if (this.targetId === mob.uid) this.targetId = null;
 
     // XP & Master XP (No-Reset WoW progression!)

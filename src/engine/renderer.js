@@ -852,6 +852,133 @@ export class GameRenderer {
       curb.receiveShadow = true;
       this.zoneGroup.add(curb);
     }
+
+    // Terrain-conforming Roads, Trail Torches & GPU-Instanced Natural Rocks/Ruins
+    this.buildZoneRoadsAndClutter(zone);
+  }
+
+  addTerrainRoad(zoneId, x1, z1, x2, z2, width, mat) {
+    const dx = x2 - x1, dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 1) return;
+    const segs = Math.max(8, Math.round(len / 2.2));
+    const geo = new THREE.PlaneGeometry(width, len, 4, segs);
+    geo.rotateX(-Math.PI / 2);
+    const ux = dx / len, uz = dz / len;
+    const px = -uz, pz = ux; // perpendicular vector
+    const cx = (x1 + x2) * 0.5, cz = (z1 + z2) * 0.5;
+    const pos = geo.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i); // across width [-w/2, w/2]
+      const lz = pos.getZ(i); // along length [-len/2, len/2]
+      const wx = cx + ux * lz + px * lx;
+      const wz = cz + uz * lz + pz * lx;
+      const edge = Math.abs(lx) / (width * 0.5);
+      const wy = terrainHeight(zoneId, wx, wz) + 0.055 - edge * 0.02;
+      pos.setXYZ(i, wx, wy, wz);
+      const shade = 1.0 - edge * 0.24;
+      cols[i * 3] = shade; cols[i * 3 + 1] = shade * 0.98; cols[i * 3 + 2] = shade * 0.94;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    geo.computeVertexNormals();
+    const road = new THREE.Mesh(geo, mat);
+    road.receiveShadow = true;
+    this.zoneGroup.add(road);
+  }
+
+  addSpotSanctum(zoneId, x, z, colorHex, radius = 6.2, pillars = 4, stoneHex = 0x5c5368) {
+    const y = terrainHeight(zoneId, x, z);
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: colorHex, emissive: colorHex, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.4
+    });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.14, 10, 44), ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, y + 0.14, z);
+    this.zoneGroup.add(ring);
+    this.animatedProps.push({ mesh: ring, spinZ: 0.35 });
+
+    const obMat = this.makeMat('darkstone', stoneHex, { repeat: [1, 3], roughness: 0.72 });
+    for (let i = 0; i < pillars; i++) {
+      const a = (i / pillars) * Math.PI * 2 + 0.4;
+      const ox = x + Math.cos(a) * (radius + 1.2);
+      const oz = z + Math.sin(a) * (radius + 1.2);
+      const oy = terrainHeight(zoneId, ox, oz);
+      const h = 3.6 + (i % 2) * 1.1;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, h, 6), obMat);
+      col.position.set(ox, oy + h * 0.5 - 0.1, oz);
+      col.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.06;
+      col.castShadow = true; col.receiveShadow = true;
+      this.zoneGroup.add(col);
+    }
+  }
+
+  buildZoneRoadsAndClutter(zone) {
+    const zId = zone.id;
+    const roadMat = this.makeMat(zone.roadTex, 0xd8d0c2, {
+      repeat: [2, 14],
+      roughness: zone.roadTex === 'ice' ? 0.30 : 0.80,
+      metalness: zone.roadTex === 'ice' ? 0.14 : 0.04,
+      vertexColors: true
+    });
+
+    if (zId === 'lorencia' || zId === 'noria' || zId === 'devias') {
+      const r0 = zone.safeRadius + 1.5;
+      const r1 = 62;
+      // 4 cardinal MU hunting roads leading straight from town gates to farming spots!
+      this.addTerrainRoad(zId, r0, 0, r1, 0, 5.4, roadMat);
+      this.addTerrainRoad(zId, -r0, 0, -r1, 0, 5.4, roadMat);
+      this.addTerrainRoad(zId, 0, r0, 0, r1, 5.4, roadMat);
+      this.addTerrainRoad(zId, 0, -r0, 0, -r1, 5.4, roadMat);
+
+      // Trail signpost braziers along outer roads guiding players toward spots
+      const tCol = zId === 'noria' ? 0x4ade80 : zId === 'devias' ? 0x38bdf8 : 0xff9430;
+      for (const [tx, tz] of [[29, 3.8], [46, -3.8], [-29, 3.8], [-46, -3.8], [3.8, 29], [-3.8, 46], [3.8, -32], [-3.8, -46]]) {
+        this.addTorch(tx, terrainHeight(zId, tx, tz), tz, tCol, false);
+      }
+    } else if (zId === 'kalima') {
+      this.addTerrainRoad(zId, 0, 46, 0, -24, 7.2, roadMat);
+    } else if (zId === 'kanturu') {
+      this.addTerrainRoad(zId, 0, 46, 0, 4, 6.8, roadMat);
+      this.addTerrainRoad(zId, 0, 4, -14, -30, 5.4, roadMat);
+      this.addTerrainRoad(zId, 0, 4, 18, -12, 5.4, roadMat);
+    } else if (zId === 'loren_pvp') {
+      this.addTerrainRoad(zId, 0, 52, 0, -34, 6.8, roadMat);
+      this.addTerrainRoad(zId, -22, -4, 32, -6, 5.8, roadMat);
+    }
+
+    // Single-draw-call GPU-Instanced Natural Boulders enriching outer hunting zones
+    const rockCount = (zId === 'lorencia' || zId === 'noria' || zId === 'devias') ? 44 : 24;
+    const rockGeo = new THREE.DodecahedronGeometry(1.15, 1);
+    const rockTint = zId === 'devias' ? 0xa9c8e4 : zId === 'noria' ? 0x5c7c6a : zId === 'kalima' ? 0x4c3663 : zId === 'kanturu' ? 0x4b6375 : 0x7c766c;
+    const rockMat = this.makeMat('darkstone', rockTint, { repeat: [1, 1], roughness: 0.86, metalness: 0.08 });
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+    rocks.castShadow = false;
+    rocks.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    let rIdx = 0;
+    const minRad = (zId === 'lorencia' || zId === 'noria' || zId === 'devias') ? 26 : 24;
+    for (let i = 0; i < rockCount * 4 && rIdx < rockCount; i++) {
+      const ang = (i * 2.399963 + 0.7) % (Math.PI * 2);
+      const rad = minRad + ((i * 29.7) % (zone.bounds - minRad - 6));
+      const x = Math.cos(ang) * rad;
+      const z = Math.sin(ang) * rad;
+      // Keep cardinal roads and main plazas completely clear
+      if (Math.abs(x) < 6.5 || Math.abs(z) < 6.5) continue;
+      if (zId === 'loren_pvp' && Math.abs(x) < 28 && z > -26 && z < 20) continue;
+      const y = terrainHeight(zId, x, z);
+      const sx = 0.8 + ((i * 13.3) % 10) * 0.14;
+      const sy = 0.45 + ((i * 7.9) % 10) * 0.08;
+      const sz = 0.75 + ((i * 17.1) % 10) * 0.13;
+      dummy.position.set(x, y + sy * 0.32, z);
+      dummy.rotation.set(((i * 3.1) % 10) * 0.05, ang * 2.3, ((i * 5.7) % 10) * 0.05);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      rocks.setMatrixAt(rIdx++, dummy.matrix);
+    }
+    rocks.count = rIdx;
+    this.zoneGroup.add(rocks);
   }
 
   buildBloodCastleWorld() {
@@ -866,12 +993,21 @@ export class GameRenderer {
     lavaPlane.position.y = -5.4;
     this.zoneGroup.add(lavaPlane);
 
-    // 2. Elevated Darkstone Bridge + Start/End Platforms
+    // 2. Elevated Darkstone Bridge + Glowing Crimson Runic Carpet Runner
     const stoneMat = this.makeMat('darkstone', 0xc9b5be, { repeat: [4, 24], roughness: 0.72, normalScale: 1.35 });
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(19.2, 1.4, 132), stoneMat);
     bridge.position.set(0, -0.7, 10);
     bridge.receiveShadow = true;
     this.zoneGroup.add(bridge);
+
+    const runnerMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d, emissive: 0x991b1b, emissiveIntensity: 0.45, roughness: 0.75, metalness: 0.15
+    });
+    const runner = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 118), runnerMat);
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.set(0, 0.025, 6);
+    runner.receiveShadow = true;
+    this.zoneGroup.add(runner);
 
     const wallMat = this.makeMat('darkstone', 0x7c6a74, { repeat: [2, 12], roughness: 0.78 });
     // Low Gothic stone curb so the boiling volcanic lava sea glows visibly on both sides of the bridge
@@ -883,9 +1019,13 @@ export class GameRenderer {
       this.zoneGroup.add(curb);
     }
 
-    // 3. Repeating Beveled Gothic Pointed Archways resting on Stone Buttress Pillars!
+    // 3. Repeating Beveled Gothic Pointed Archways + Hanging Heraldic Blood Banners!
     const archGeo = createGothicArchGeo(17.2, 8.8, 1.45, 2.2);
     const archMat = this.makeMat('darkstone', 0x8f7c86, { repeat: [2, 2], roughness: 0.75, normalScale: 1.4 });
+    const bannerGeo = createSwallowtailBannerGeo(1.45, 3.8);
+    const bannerMat = new THREE.MeshStandardMaterial({
+      map: this.heraldicBannerTex, roughness: 0.68, emissive: 0x450a0a, emissiveIntensity: 0.35, side: THREE.DoubleSide
+    });
     const zPositions = [38, 18, -2, -22, -42];
     for (const az of zPositions) {
       const arch = new THREE.Mesh(archGeo, archMat);
@@ -895,16 +1035,35 @@ export class GameRenderer {
       this.zoneGroup.add(arch);
 
       for (const sx of [-9.5, 9.5]) {
-        // Buttress descending down into the lava sea
         const col = new THREE.Mesh(new THREE.BoxGeometry(2.4, 7.6, 2.6), archMat);
         col.position.set(sx, -2.2, az);
         col.castShadow = true;
         this.zoneGroup.add(col);
 
+        // Hanging Blood Castle banner flanking each gothic arch
+        const bn = new THREE.Mesh(bannerGeo, bannerMat);
+        bn.position.set(sx * 0.84, 7.2, az + 1.3);
+        this.zoneGroup.add(bn);
+        this.animatedProps.push({ mesh: bn, swayZ: 0.04 });
+
         // Flaming Iron Brazier mounted beside each arch
         this.addTorch(sx * 0.86, 0, az + 5.5, 0xff5a18, az === 18 || az === -2 || az === -22);
       }
     }
+
+    // 4. Golden Archangel Sanctum Pedestal behind the Bridge Boss at z = -51
+    const sanctumBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 6.0, 0.85, 16), archMat);
+    sanctumBase.position.set(0, 0.42, -51);
+    sanctumBase.receiveShadow = true;
+    this.zoneGroup.add(sanctumBase);
+    const sanctumRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4, 0.16, 10, 48),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 1.8 })
+    );
+    sanctumRing.rotation.x = Math.PI / 2;
+    sanctumRing.position.set(0, 0.92, -51);
+    this.zoneGroup.add(sanctumRing);
+    this.animatedProps.push({ mesh: sanctumRing, spinZ: 0.55 });
 
     // Warm volcanic under-glow light
     const lavaGlow = new THREE.PointLight(0xff4a14, 18, 95, 1.3);
@@ -1149,12 +1308,25 @@ export class GameRenderer {
       this.addTorch(tx, 0, tz, 0xff922b, lit);
     }
 
-    // 6. Fallback Pine Forest (auto-hidden as soon as authentic MU Season 6 Lorencia Trees arrive!)
+    // 6. Lorencia Outer Hunting Spot Landmarks (Skeleton Graveyard NE + Dark Lich Ritual Altar NW!)
+    const graveMat = this.makeMat('darkstone', 0x6f6c68, { repeat: [1, 2], roughness: 0.85 });
+    for (const [gx, gz, rot] of [[35, -24, 0.2], [41, -25, -0.3], [36, -32, 0.4], [42, -31, -0.15], [39, -22, 0.05], [34, -29, 0.25]]) {
+      const gy = terrainHeight('lorencia', gx, gz);
+      const stone = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.9, 0.34), graveMat);
+      stone.position.set(gx, gy + 0.9, gz);
+      stone.rotation.set(0.06, rot, (rot * 0.25));
+      stone.castShadow = true; stone.receiveShadow = true;
+      this.zoneGroup.add(stone);
+    }
+    this.addTorch(38, terrainHeight('lorencia', 38, -28), -28, 0x60a5fa, false);
+    this.addSpotSanctum('lorencia', -40, -34, 0xa855f7, 6.4, 4, 0x4b3b5e);
+
+    // 7. Fallback Pine Forest (auto-hidden as soon as authentic MU Season 6 Lorencia Trees arrive!)
     this.fallbackLorenciaGroup = new THREE.Group();
     this.zoneGroup.add(this.fallbackLorenciaGroup);
-    this.addInstancedForest('lorencia', 74, 0x26542b, 0x1d4222, this.fallbackLorenciaGroup);
+    this.addInstancedForest('lorencia', 82, 0x26542b, 0x1d4222, this.fallbackLorenciaGroup);
 
-    // 7. Authentic MU Online Season 6 Lorencia Props (Trees, Medieval Houses, Gothic Gates & Street Lamps)
+    // 8. Authentic MU Online Season 6 Lorencia Props (Trees, Medieval Houses, Gothic Gates & Street Lamps)
     this.lorenciaMuPropGroup = new THREE.Group();
     this.zoneGroup.add(this.lorenciaMuPropGroup);
     this.populateLorenciaMuProps();
@@ -1176,17 +1348,19 @@ export class GameRenderer {
       this.lorenciaMuTreesGroup = new THREE.Group();
       this.lorenciaMuPropGroup.add(this.lorenciaMuTreesGroup);
 
-      // Exclusion circles so Lorencia trees never block houses, portals, or main East/West/North roads
+      // Exclusion circles so Lorencia trees never block houses, portals, or main East/West/North/South roads
       const clearZones = [
-        [0, 0, 26], [23.5, 4.5, 9], [-23.5, 4.5, 9], [25, -22, 9], [-25, -22, 9],
-        [22.5, 16, 7], [-22.5, 16, 7], [20, -12, 6], [-20, -12, 6], [0, -23, 7]
+        [0, 0, 26], [25.5, 12.5, 9], [-25.5, 12.5, 9], [25, -22, 9], [-25, -22, 9],
+        [23, 0, 8], [-23, 0, 8], [0, 23, 8], [20, -12, 6], [-20, -12, 6], [0, -23, 7],
+        [-40, -34, 9], [38, -28, 8]
       ];
       let placed = 0;
-      for (let i = 0; i < 140 && placed < 32; i++) {
+      for (let i = 0; i < 220 && placed < 48; i++) {
         const ang = (i * 2.399963) % (Math.PI * 2);
-        const rad = 28 + ((i * 37.3) % 54);
+        const rad = 28 + ((i * 37.3) % 58);
         const x = Math.cos(ang) * rad;
         const z = Math.sin(ang) * rad;
+        if (Math.abs(x) < 6.5 || Math.abs(z) < 6.5) continue;
         if (clearZones.some(([cx, cz, cr]) => Math.hypot(x - cx, z - cz) < cr)) continue;
 
         const key = (hasT1 && hasT2) ? (placed % 2 === 0 ? 'prop_tree1' : 'prop_tree2')
@@ -1206,12 +1380,12 @@ export class GameRenderer {
       }
     }
 
-    // B) Authentic MU Lorencia Medieval Houses flanking the town plaza
+    // B) Authentic MU Lorencia Medieval Houses flanking the town plaza (clear of East/West roads!)
     if (this.models.has('prop_house') && !this.lorenciaMuPlaced.has('prop_house')) {
       this.lorenciaMuPlaced.add('prop_house');
       const houses = [
-        [23.5, 4.5, -Math.PI / 2, 7.2],
-        [-23.5, 4.5, Math.PI / 2, 7.2],
+        [25.5, 12.5, -Math.PI * 0.65, 7.0],
+        [-25.5, 12.5, Math.PI * 0.65, 7.0],
         [25.0, -22.0, -Math.PI * 0.72, 6.8],
         [-25.0, -22.0, Math.PI * 0.72, 6.8]
       ];
@@ -1228,12 +1402,25 @@ export class GameRenderer {
       }
     }
 
-    // C) Authentic MU Lorencia Gothic Exit Gates leading East & West to hunting grounds
+    // C) Open Walk-Through Gothic Stone Exit Archways straddling East, West & South hunting roads!
+    if (!this.lorenciaMuPlaced.has('exit_arches')) {
+      this.lorenciaMuPlaced.add('exit_arches');
+      const archGeo = createGothicArchGeo(7.6, 5.8, 1.15, 2.0);
+      const archMat = this.makeMat('wall', 0xd8cbb4, { repeat: [2, 2], roughness: 0.78, normalScale: 1.3 });
+      for (const [ax, az, ry] of [[23.0, 0.0, Math.PI / 2], [-23.0, 0.0, Math.PI / 2], [0.0, 23.0, 0]]) {
+        const arch = new THREE.Mesh(archGeo, archMat);
+        arch.position.set(ax, terrainHeight('lorencia', ax, az) - 0.05, az);
+        arch.rotation.y = ry;
+        arch.castShadow = true; arch.receiveShadow = true;
+        this.lorenciaMuPropGroup.add(arch);
+      }
+    }
+    // Decorative MU Lorencia Gatehouse Walls flanking the northern courtyard perimeter
     if (this.models.has('prop_gate') && !this.lorenciaMuPlaced.has('prop_gate')) {
       this.lorenciaMuPlaced.add('prop_gate');
       const gates = [
-        [22.5, 16.0, Math.PI / 2, 6.6],
-        [-22.5, 16.0, -Math.PI / 2, 6.6]
+        [24.0, -15.5, -Math.PI * 0.35, 6.2],
+        [-24.0, -15.5, Math.PI * 0.35, 6.2]
       ];
       for (const [gx, gz, ry, gh] of gates) {
         const prop = this.models.instantiateProp('prop_gate', gh, {
@@ -1326,7 +1513,7 @@ export class GameRenderer {
   buildNoriaArchitecture() {
     this.fallbackNoriaGroup = new THREE.Group();
     this.zoneGroup.add(this.fallbackNoriaGroup);
-    this.addInstancedForest('noria', 64, 0x2dd4bf, 0x115e59, this.fallbackNoriaGroup);
+    this.addInstancedForest('noria', 72, 0x2dd4bf, 0x115e59, this.fallbackNoriaGroup);
 
     const cryMat = new THREE.MeshPhysicalMaterial({
       color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 1.35,
@@ -1348,6 +1535,24 @@ export class GameRenderer {
       this.zoneGroup.add(c);
       this.animatedProps.push({ mesh: c, baseY: y + 2.35, bob: 0.28, spinY: 1.0 });
     }
+
+    // Elven Moonwell Water Shrine at (0, -10)
+    const moonBasin = new THREE.Mesh(createFountainBasinGeo(), pedMat);
+    moonBasin.scale.setScalar(0.82);
+    moonBasin.position.set(0, 0, -10);
+    moonBasin.castShadow = true; moonBasin.receiveShadow = true;
+    this.zoneGroup.add(moonBasin);
+    const moonWater = new THREE.Mesh(
+      new THREE.CircleGeometry(2.65, 28),
+      new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x059669, emissiveIntensity: 1.25, roughness: 0.15, metalness: 0.3 })
+    );
+    moonWater.rotation.x = -Math.PI / 2;
+    moonWater.position.set(0, 0.68, -10);
+    this.zoneGroup.add(moonWater);
+
+    // Agon Ancient Forest Sanctum (NW hunting spot)
+    this.addSpotSanctum('noria', -34, -36, 0x34d399, 6.4, 4, 0x3f6b56);
+
     this.addTorch(-10, 0, -6, 0x4ade80, true);
     this.addTorch(10, 0, -6, 0x4ade80, true);
 
@@ -1362,12 +1567,13 @@ export class GameRenderer {
       this.zoneMuPlaced.add('noria_trees');
       if (this.fallbackNoriaGroup) this.fallbackNoriaGroup.visible = false;
       let placed = 0;
-      for (let i = 0; i < 120 && placed < 28; i++) {
+      for (let i = 0; i < 200 && placed < 44; i++) {
         const ang = (i * 2.399963) % (Math.PI * 2);
-        const rad = 25 + ((i * 33.7) % 52);
+        const rad = 24 + ((i * 33.7) % 58);
         const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
-        if (Math.hypot(x, z) < 23) continue;
-        const h = 7.4 + ((i * 17.3) % 10) * 0.35;
+        if (Math.hypot(x, z) < 23 || Math.abs(x) < 6.5 || Math.abs(z) < 6.5) continue;
+        if (Math.hypot(x + 34, z + 36) < 9.5) continue;
+        const h = 7.4 + ((i * 17.3) % 10) * 0.38;
         const prop = this.models.instantiateProp('prop_noria_tree', h, { staticMesh: true, castShadow: placed < 10, receiveShadow: true });
         if (!prop) continue;
         prop.group.position.set(x, terrainHeight('noria', x, z) - 0.15, z);
@@ -1378,11 +1584,12 @@ export class GameRenderer {
     }
     if (this.models.has('prop_noria_flower') && !this.zoneMuPlaced.has('noria_flowers')) {
       this.zoneMuPlaced.add('noria_flowers');
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2 + 0.18;
-        const rad = 18.5 + (i % 3) * 4.2;
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2 + 0.18;
+        const rad = 18.5 + (i % 5) * 7.8;
         const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
-        const prop = this.models.instantiateProp('prop_noria_flower', 2.8 + (i % 3) * 0.5, { staticMesh: true, castShadow: false, receiveShadow: true });
+        if (Math.abs(x) < 5.5 || Math.abs(z) < 5.5) continue;
+        const prop = this.models.instantiateProp('prop_noria_flower', 2.8 + (i % 3) * 0.55, { staticMesh: true, castShadow: false, receiveShadow: true });
         if (!prop) continue;
         prop.group.position.set(x, terrainHeight('noria', x, z) - 0.08, z);
         prop.group.rotation.y = a * 2.1;
@@ -1394,7 +1601,7 @@ export class GameRenderer {
   buildDeviasArchitecture() {
     this.fallbackDeviasGroup = new THREE.Group();
     this.zoneGroup.add(this.fallbackDeviasGroup);
-    this.addInstancedForest('devias', 56, 0xcbe8ff, 0x3b6e8c, this.fallbackDeviasGroup);
+    this.addInstancedForest('devias', 68, 0xcbe8ff, 0x3b6e8c, this.fallbackDeviasGroup);
 
     const wallMat = this.makeMat('wall', 0xcbe0f5, { repeat: [3, 3], roughness: 0.70 });
     const roofMat = this.makeMat('roof', 0x3b6e9c, { repeat: [3, 2], roughness: 0.55 });
@@ -1407,6 +1614,15 @@ export class GameRenderer {
     for (const sx of [-7.0, 7.0]) {
       this.addCrenellatedTower(sx, -15, wallMat, roofMat, { height: 10.6, radius: 2.35 });
     }
+
+    // Devias 2 Frozen Watchtower Outpost guarding the Northern Yeti Pass (0, -53)
+    const wtY = terrainHeight('devias', 0, -53);
+    this.addCrenellatedTower(0, -53, wallMat, roofMat, { height: 11.2, radius: 2.45, yBase: wtY });
+    this.addTorch(-3.6, terrainHeight('devias', -3.6, -49), -49, 0x38bdf8, false);
+    this.addTorch(3.6, terrainHeight('devias', 3.6, -49), -49, 0x38bdf8, false);
+
+    // Devias 3 Ice Queen Crystal Throne Sanctum (-36, -38)
+    this.addSpotSanctum('devias', -36, -38, 0x38bdf8, 6.8, 5, 0x7ba4c7);
 
     // Fallback glacial spires (auto-replaced by authentic MU Devias Glacial Ice GLB!)
     this.deviasFallbackIce = new THREE.Group();
@@ -1438,12 +1654,13 @@ export class GameRenderer {
       this.zoneMuPlaced.add('devias_trees');
       if (this.fallbackDeviasGroup) this.fallbackDeviasGroup.visible = false;
       let placed = 0;
-      for (let i = 0; i < 120 && placed < 30; i++) {
+      for (let i = 0; i < 200 && placed < 46; i++) {
         const ang = (i * 2.399963) % (Math.PI * 2);
-        const rad = 24 + ((i * 35.1) % 52);
+        const rad = 24 + ((i * 35.1) % 58);
         const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
-        if (Math.hypot(x, z) < 22) continue;
-        const h = 7.8 + ((i * 13.7) % 10) * 0.38;
+        if (Math.hypot(x, z) < 22 || Math.abs(x) < 6.5 || Math.abs(z) < 6.5) continue;
+        if (Math.hypot(x + 36, z + 38) < 9.5 || Math.hypot(x, z + 53) < 8) continue;
+        const h = 7.8 + ((i * 13.7) % 10) * 0.40;
         const prop = this.models.instantiateProp('prop_devias_tree', h, { staticMesh: true, castShadow: placed < 10, receiveShadow: true });
         if (!prop) continue;
         prop.group.position.set(x, terrainHeight('devias', x, z) - 0.16, z);
@@ -1455,9 +1672,16 @@ export class GameRenderer {
     if (this.models.has('prop_devias_ice') && !this.zoneMuPlaced.has('devias_ice')) {
       this.zoneMuPlaced.add('devias_ice');
       if (this.deviasFallbackIce) this.deviasFallbackIce.visible = false;
-      const spots = [[-12.5, -14.5, 0.3, 6.8], [12.5, -14.5, -0.4, 6.8], [-19, 4, 1.2, 5.6], [19, 4, -1.1, 5.6]];
+      const spots = [
+        [-12.5, -14.5, 0.3, 6.8], [12.5, -14.5, -0.4, 6.8],
+        [-19, 4, 1.2, 5.6], [19, 4, -1.1, 5.6],
+        [36, -24, 0.6, 7.4], [44, -40, -0.8, 8.2],
+        [-44, -34, 1.4, 7.6], [-32, -46, -0.5, 7.2],
+        [36, 26, 0.9, 6.2], [-36, 28, -1.3, 6.4],
+        [14, -52, 0.2, 6.8], [-14, -52, -0.3, 6.8]
+      ];
       for (const [ix, iz, ry, ih] of spots) {
-        const prop = this.models.instantiateProp('prop_devias_ice', ih, { staticMesh: true, castShadow: true, receiveShadow: true });
+        const prop = this.models.instantiateProp('prop_devias_ice', ih, { staticMesh: true, castShadow: false, receiveShadow: true });
         if (!prop) continue;
         prop.group.position.set(ix, terrainHeight('devias', ix, iz) - 0.15, iz);
         prop.group.rotation.y = ry;
@@ -1488,6 +1712,12 @@ export class GameRenderer {
       cry.scale.set(0.8, 1.45, 0.8);
       this.zoneGroup.add(cry);
       this.animatedProps.push({ mesh: cry, baseY: y + 13.0, bob: 0.45, spinY: 1.4 });
+    }
+    // Ceremonial arcane braziers lining the grand approach to Kundun
+    for (const az of [32, 16, 0, -14]) {
+      for (const sx of [-6.4, 6.4]) {
+        this.addTorch(sx, terrainHeight('kalima', sx, az), az, 0xc084fc, az === 16);
+      }
     }
     // Arcane ritual halo beneath Lord of Kundun's throne
     const throneRing = new THREE.Mesh(
@@ -1530,6 +1760,11 @@ export class GameRenderer {
       this.animatedProps.push({ mesh: ring, spinY: 1.6 });
     }
 
+    // Illuminated cryo-beacons flanking the Refinery Entrance Walkway
+    for (const [bx, bz] of [[-5.6, 32], [5.6, 32], [-5.6, 16], [5.6, 16], [-10, -14], [12, -4]]) {
+      this.addTorch(bx, terrainHeight('kanturu', bx, bz), bz, 0x22d3ee, false);
+    }
+
     // Glowing Holographic Boss Arena Sanctums under Selupan (-14, -34) & Maya Hand (20, -14)
     for (const [bx, bz, col, r] of [[-14, -34, 0x38bdf8, 8.8], [20, -14, 0xa855f7, 7.6]]) {
       const by = terrainHeight('kanturu', bx, bz);
@@ -1549,6 +1784,7 @@ export class GameRenderer {
   buildLorenPvpArchitecture() {
     const wallMat = this.makeMat('wall', 0xbfa88e, { repeat: [4, 2], roughness: 0.78 });
     const roofMat = this.makeMat('roof', 0x7f1d1d, { repeat: [2, 2], roughness: 0.65 });
+    const woodMat = this.makeMat('wood', 0x7c502c, { repeat: [2, 1], roughness: 0.85 });
 
     // 4 Crenellated Siege Towers anchoring the Castle Siege Arena
     for (const [x, z] of [[-24, 16], [24, 16], [-24, -22], [24, -22]]) {
@@ -1568,6 +1804,15 @@ export class GameRenderer {
         merlon.castShadow = true;
         this.zoneGroup.add(merlon);
       }
+    }
+
+    // Tactical Wooden Siege Barricades flanking the Center Throne battlefield
+    for (const [bx, bz, ry] of [[-11, 10, 0.25], [11, 10, -0.25], [-11, -14, -0.25], [11, -14, 0.25]]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.35, 0.65), woodMat);
+      bar.position.set(bx, 0.68, bz);
+      bar.rotation.y = ry;
+      bar.castShadow = true; bar.receiveShadow = true;
+      this.zoneGroup.add(bar);
     }
 
     // Northern Citadel Arch framing the Siege Throne
@@ -2091,13 +2336,17 @@ export class GameRenderer {
       }
     }
 
-    // 4. Sync Monsters & Raid Bosses
+    // 4. Sync Monsters & Raid Bosses (with distance visibility culling & distant animation LOD for 45+ mobs!)
+    this.mobLodFrame = (this.mobLodFrame || 0) + 1;
     let targetPos = null;
     let targetScale = 1.4;
     const activeMobs = new Set();
+    let mobIdx = 0;
     for (const m of state.mobs) {
       if (m.dead) continue;
       activeMobs.add(m.uid);
+      const dx = m.x - p.x, dz = m.z - p.z;
+      const d2 = dx * dx + dz * dz;
       const my = terrainHeight(state.zoneId, m.x, m.z);
       const rig = this.getOrCreateRig(this.mobRigs, m.uid, m.tplId, {
         sig: `${m.tplId}_${m.wings ? 1 : 0}`,
@@ -2109,9 +2358,20 @@ export class GameRenderer {
       });
       rig.group.position.set(m.x, my, m.z);
       rig.group.rotation.y = m.yaw;
-      rig.update(dt, m.walkPhase || 0, m.swingAnim || 0, m.hitFlash || 0, timeSec);
 
-      if (state.targetId === m.uid) {
+      const isTarget = state.targetId === m.uid;
+      if (d2 > 98 * 98 && !isTarget) {
+        rig.group.visible = false;
+      } else {
+        rig.group.visible = true;
+        if (d2 <= 52 * 52 || isTarget || ((this.mobLodFrame + mobIdx) & 1) === 0) {
+          const stepDt = (d2 > 52 * 52 && !isTarget) ? dt * 2 : dt;
+          rig.update(stepDt, m.walkPhase || 0, m.swingAnim || 0, m.hitFlash || 0, timeSec);
+        }
+      }
+      mobIdx++;
+
+      if (isTarget) {
         targetPos = [m.x, my + 0.14, m.z];
         targetScale = 1.45 * m.scale;
       }

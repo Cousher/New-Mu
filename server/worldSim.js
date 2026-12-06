@@ -19,7 +19,7 @@ export class WorldSim {
     const mobs = [];
     for (const sp of def.spawns) {
       for (let i = 0; i < sp.count; i++) {
-        mobs.push(this.createMob(zoneId, sp.tpl, sp.cx, sp.cz, sp.r));
+        mobs.push(this.createMob(zoneId, sp.tpl, sp.cx, sp.cz, sp.r, i, sp.count));
       }
     }
     this.zones[zoneId] = {
@@ -31,12 +31,23 @@ export class WorldSim {
     };
   }
 
-  createMob(zoneId, tplId, cx, cz, radius) {
+  createMob(zoneId, tplId, cx, cz, radius, idx = 0, total = 1) {
     const tpl = MOB_TEMPLATES[tplId];
-    const angle = Math.random() * Math.PI * 2;
-    const dist = Math.random() * radius;
-    const x = cx + Math.cos(angle) * dist;
-    const z = cz + Math.sin(angle) * dist;
+    const def = ZONES[zoneId];
+    const angle = total > 1 ? (idx / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.5 : Math.random() * Math.PI * 2;
+    const dist = total > 1 ? radius * (0.35 + Math.random() * 0.65) : Math.random() * radius;
+    let rx = cx + Math.cos(angle) * dist;
+    let rz = cz + Math.sin(angle) * dist;
+    if (def.type === 'open') {
+      const dTown = Math.hypot(rx, rz);
+      const minTown = (def.safeRadius || 18) + 3.5;
+      if (dTown < minTown) {
+        const s = minTown / Math.max(0.1, dTown);
+        rx *= s; rz *= s;
+      }
+    }
+    const safe = resolveObstacleCollision(zoneId, rx, rz, 0.9);
+    const x = safe.x, z = safe.z;
     return {
       uid: 'smob_' + (++this.uidSeq),
       tplId,
@@ -91,7 +102,11 @@ export class WorldSim {
       wingColor: p.wingColor || null
     }));
 
-    const mobs = z.mobs.map(m => ({
+    const mobs = z.mobs.map(m => m.dead ? {
+      uid: m.uid,
+      tplId: m.tplId,
+      dead: true
+    } : {
       uid: m.uid,
       tplId: m.tplId,
       hp: Math.max(0, Math.round(m.hp)),
@@ -100,7 +115,7 @@ export class WorldSim {
       y: +m.y.toFixed(2),
       z: +m.z.toFixed(2),
       yaw: +m.yaw.toFixed(2),
-      dead: m.dead,
+      dead: false,
       stun: m.stunTimer > 0,
       slow: m.slowTimer > 0,
       sunder: m.sunderTimer > 0,
@@ -113,7 +128,7 @@ export class WorldSim {
         duration: m.casting.duration,
         interruptible: m.casting.interruptible
       } : null
-    }));
+    });
 
     return {
       t: 'zone_snap',
@@ -181,7 +196,7 @@ export class WorldSim {
     mob.hp = 0;
     mob.casting = null;
     mob.aggroTarget = null;
-    mob.respawnTimer = mob.rank === 'boss' ? 40 : mob.pvp ? 18 : 12;
+    mob.respawnTimer = mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8;
 
     const zoneDef = ZONES[z.id];
     const contributors = Array.from(mob.contributors.keys());

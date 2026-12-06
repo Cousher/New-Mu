@@ -363,6 +363,16 @@ export class NetClient {
       const tpl = MOB_TEMPLATES[sm.tplId];
       if (!tpl) continue;
       let m = mobMap.get(sm.uid);
+      if (sm.dead) {
+        if (s.targetId === sm.uid) s.targetId = null;
+        if (m) {
+          m.dead = true;
+          m.hp = 0;
+          m.casting = null;
+          nextMobs.push(m);
+        }
+        continue;
+      }
       if (!m) {
         m = {
           uid: sm.uid, tplId: sm.tplId,
@@ -372,14 +382,18 @@ export class NetClient {
           x: sm.x, y: sm.y, z: sm.z, yaw: sm.yaw,
           tx: sm.x, ty: sm.y, tz: sm.z, tyaw: sm.yaw,
           hp: sm.hp, maxHp: sm.maxHp,
-          dead: sm.dead, walkPhase: Math.random() * 6,
+          dead: false, walkPhase: Math.random() * 6,
           swingAnim: 0, hitFlash: 0, casting: null,
           sunderTimer: 0, weakTimer: 0, stunTimer: 0, slowTimer: 0
         };
       } else {
+        const wasDead = m.dead;
         m.tx = sm.x; m.ty = sm.y; m.tz = sm.z; m.tyaw = sm.yaw;
+        if (wasDead) {
+          m.x = sm.x; m.y = sm.y; m.z = sm.z; m.yaw = sm.yaw;
+        }
         m.hp = sm.hp; m.maxHp = sm.maxHp;
-        m.dead = sm.dead;
+        m.dead = false;
         m.hitFlash = Math.max(m.hitFlash, sm.hitFlash || 0);
         m.swingAnim = Math.max(m.swingAnim, sm.swingAnim || 0);
         m.sunderTimer = sm.sunder ? 2 : 0;
@@ -388,7 +402,6 @@ export class NetClient {
         m.slowTimer = sm.slow ? 1 : 0;
       }
       m.casting = sm.casting;
-      if (m.dead && s.targetId === m.uid) s.targetId = null;
       nextMobs.push(m);
     }
     s.mobs = nextMobs;
