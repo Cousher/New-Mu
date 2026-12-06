@@ -1,7 +1,7 @@
 // Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
-import { generateItem, createWingsItem, getItemEffectiveStats, getItemDisplayName, RARITIES, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
+import { generateItem, createWingsItem, makeItemUid, getItemEffectiveStats, getItemDisplayName, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
 import { hexToRgb, terrainHeight } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { sound } from '../engine/audio.js';
@@ -130,6 +130,58 @@ export class GameState {
     };
   }
 
+  sanitizeItems() {
+    const seen = new Set();
+    const fixItem = (itm, fallbackSlot = null) => {
+      if (!itm || typeof itm !== 'object') return null;
+      const slot = SLOTS[itm.slot] ? itm.slot : (SLOTS[fallbackSlot] ? fallbackSlot : 'ring');
+      const rarity = RARITIES[itm.rarity] ? itm.rarity : 'common';
+      let uid = typeof itm.uid === 'string' && itm.uid.trim() ? itm.uid : makeItemUid();
+      if (seen.has(uid)) uid = makeItemUid();
+      seen.add(uid);
+      return {
+        ...itm,
+        uid,
+        slot,
+        rarity,
+        name: itm.name || SLOTS[slot].name,
+        iLvl: Number.isFinite(Number(itm.iLvl)) ? Number(itm.iLvl) : 1,
+        plus: Math.max(0, Math.min(15, Number(itm.plus) || 0)),
+        addOpt: Math.max(0, Math.min(16, Number(itm.addOpt) || 0)),
+        value: Math.max(10, Math.round(Number(itm.value) || 50)),
+        stats: itm.stats && typeof itm.stats === 'object' ? itm.stats : {},
+        excOptions: Array.isArray(itm.excOptions) ? itm.excOptions : []
+      };
+    };
+
+    const nextEq = {};
+    const rawEq = this.equipment && typeof this.equipment === 'object' ? this.equipment : {};
+    for (const sl of Object.keys(SLOTS)) {
+      nextEq[sl] = fixItem(rawEq[sl], sl);
+    }
+    this.equipment = nextEq;
+
+    const rawInv = Array.isArray(this.inventory) ? this.inventory : [];
+    const nextInv = [];
+    for (const raw of rawInv) {
+      const fixed = fixItem(raw);
+      if (fixed) nextInv.push(fixed);
+    }
+    this.inventory = nextInv.slice(0, 32);
+  }
+
+  addItemToInventory(itm) {
+    if (!itm || this.inventory.length >= 32) return false;
+    const used = new Set([
+      ...Object.values(this.equipment).filter(Boolean).map(i => i.uid),
+      ...this.inventory.map(i => i.uid)
+    ]);
+    const copy = { ...itm };
+    if (!copy.uid || used.has(copy.uid)) copy.uid = makeItemUid();
+    this.inventory.push(copy);
+    return true;
+  }
+
   applyCharacterData(d) {
     Object.assign(this, {
       playerName: d.playerName || 'Héroe',
@@ -148,6 +200,7 @@ export class GameState {
       activeQuests: d.activeQuests || {},
       completedQuests: d.completedQuests || {}
     });
+    this.sanitizeItems();
     if (!this.onlineMode) this.auctionListings = generateAuctionListings(this.level, this.classId);
     this.recalcStats(true);
     const targetZone = ZONES[d.zoneId] ? d.zoneId : 'lorencia';
@@ -918,16 +971,16 @@ export class GameState {
       this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, `+1 ${drop.label}`, drop.color, true);
       sound.playJewelDrop();
     } else if (drop.kind === 'item') {
-      if (this.inventory.length >= 32) {
+      if (!this.addItemToInventory(drop.item)) {
         this.addChat('system', 'Tu mochila está llena (32/32). Vende o equipa objetos [B].');
         return false;
       }
-      this.inventory.push(drop.item);
       this.addChat('loot', `Recogiste [${drop.label}] (iLvl ${drop.item.iLvl}).`);
       this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, drop.label, drop.color, drop.item.rarity === 'epic' || drop.item.rarity === 'legendary');
       sound.playClick();
     }
     this.save(true);
+    if (this.onUiNotify) this.onUiNotify('inventory');
     return true;
   }
 
@@ -1043,7 +1096,7 @@ export class GameState {
       const rewardItem = r.item.slot === 'wings'
         ? createWingsItem(r.item.tier || 1)
         : generateItem({ level: Math.max(this.level, q.reqLv + 2), classId: this.classId, slot: r.item.slot, rarity: r.item.rarity, plus: r.item.plus || 0, bind: 'BoP' });
-      this.inventory.push(rewardItem);
+      this.addItemToInventory(rewardItem);
       this.addChat('loot', `Recompensa de misión: [${getItemDisplayName(rewardItem)}]`);
     }
     sound.playQuestComplete();
@@ -1061,27 +1114,76 @@ export class GameState {
 
   // Equipment & Jewels
   equipItem(uid) {
-    const idx = this.inventory.findIndex(i => i.uid === uid);
-    if (idx < 0) return false;
+    const idx = this.inventory.findIndex(i => i && i.uid === uid);
+    if (idx < 0) return { ok: false, msg: 'Objeto no encontrado en tu mochila.' };
     const itm = this.inventory[idx];
-    const prev = this.equipment[itm.slot];
+    const slot = SLOTS[itm.slot] ? itm.slot : null;
+    if (!slot) return { ok: false, msg: 'Este objeto no se puede equipar.' };
+    const prev = this.equipment[slot] || null;
     this.inventory.splice(idx, 1);
-    if (prev) this.inventory.push(prev);
-    this.equipment[itm.slot] = itm;
+    if (prev) this.inventory.splice(idx, 0, prev);
+    this.equipment[slot] = itm;
     this.recalcStats(false);
     sound.playClick();
     this.save(true);
-    return true;
+    return { ok: true, item: itm, slot, msg: `¡Equipaste ${getItemDisplayName(itm)}!` };
+  }
+
+  unequipItem(slot) {
+    if (!SLOTS[slot] || !this.equipment[slot]) return { ok: false, msg: 'No hay objeto equipado en esa ranura.' };
+    if (this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32). Vende un objeto primero.' };
+    const itm = this.equipment[slot];
+    this.equipment[slot] = null;
+    this.inventory.push(itm);
+    this.recalcStats(false);
+    sound.playClick();
+    this.save(true);
+    return { ok: true, item: itm, msg: `Desequipaste ${getItemDisplayName(itm)} a tu mochila.` };
   }
 
   sellItem(uid) {
-    const idx = this.inventory.findIndex(i => i.uid === uid);
-    if (idx < 0) return false;
+    const idx = this.inventory.findIndex(i => i && i.uid === uid);
+    if (idx < 0) return { ok: false, msg: 'Objeto no encontrado en tu mochila.' };
     const itm = this.inventory.splice(idx, 1)[0];
-    this.zen += itm.value;
-    this.addChat('loot', `Vendiste [${getItemDisplayName(itm)}] por ${itm.value} Zen.`);
+    const val = Math.max(10, Math.round(Number(itm.value) || 50));
+    this.zen += val;
+    this.addChat('loot', `Vendiste [${getItemDisplayName(itm)}] por ${val} Zen.`);
     sound.playClick();
-    return true;
+    this.save(true);
+    return { ok: true, value: val, msg: `Vendiste ${getItemDisplayName(itm)} por ${val} Zen.` };
+  }
+
+  sortInventory() {
+    const rarRank = { legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
+    this.inventory.sort((a, b) =>
+      (rarRank[b.rarity] || 0) - (rarRank[a.rarity] || 0) ||
+      (b.iLvl || 0) - (a.iLvl || 0) ||
+      (b.plus || 0) - (a.plus || 0) ||
+      String(a.name || '').localeCompare(String(b.name || ''))
+    );
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: 'Mochila ordenada por rareza y nivel de objeto (iLvl).' };
+  }
+
+  sellCommonItems() {
+    let count = 0, totalZen = 0;
+    const kept = [];
+    for (const itm of this.inventory) {
+      if (itm && itm.rarity === 'common') {
+        count++;
+        totalZen += Math.max(10, Math.round(Number(itm.value) || 50));
+      } else if (itm) {
+        kept.push(itm);
+      }
+    }
+    if (count === 0) return { ok: false, msg: 'No tienes objetos Comunes en tu mochila.' };
+    this.inventory = kept;
+    this.zen += totalZen;
+    this.addChat('loot', `Vendiste ${count} objeto${count === 1 ? '' : 's'} Común${count === 1 ? '' : 'es'} por ${totalZen.toLocaleString()} Zen.`);
+    sound.playClick();
+    this.save(true);
+    return { ok: true, count, totalZen, msg: `Vendiste ${count} objeto${count === 1 ? '' : 's'} Común${count === 1 ? '' : 'es'} por +${totalZen.toLocaleString()} Zen.` };
   }
 
   applyJewel(item, jewelKey) {
@@ -1093,6 +1195,7 @@ export class GameState {
       this.recalcStats(false);
       this.notifyQuestChaos();
       sound.playForge(true);
+      this.save(true);
       return { ok: true, msg: `¡Éxito 100%! ${item.name} ahora es +${item.plus}.` };
     }
     if (jewelKey === 'soul') {
@@ -1104,11 +1207,13 @@ export class GameState {
         this.recalcStats(false);
         this.notifyQuestChaos();
         sound.playForge(true);
+        this.save(true);
         return { ok: true, msg: `¡Éxito! ${item.name} brilla en +${item.plus}.` };
       } else {
         item.plus = Math.max(0, item.plus - 1);
         this.recalcStats(false);
         sound.playForge(false);
+        this.save(true);
         return { ok: false, msg: `Falló Soul... ${item.name} bajó a +${item.plus}.` };
       }
     }
@@ -1119,6 +1224,7 @@ export class GameState {
       this.recalcStats(false);
       this.notifyQuestChaos();
       sound.playForge(true);
+      this.save(true);
       return { ok: true, msg: `¡Éxito! Opción Adicional aumentada a +${item.addOpt}.` };
     }
     return { ok: false, msg: 'Usa la Chaos Machine para Chaos y Harmony.' };
@@ -1148,12 +1254,13 @@ export class GameState {
       this.recalcStats(false);
       sound.playForge(true);
       this.pushBanner(`¡CHAOS MACHINE +${item.plus}!`, getItemDisplayName(item), '#facc15');
-      this.save();
+      this.save(true);
       return { ok: true, msg: `¡FORJA EXITOSA! ${getItemDisplayName(item)} ahora brilla con aura Season 6!` };
     } else {
       if (!useHarmony) item.plus = Math.max(9, item.plus - 1);
       this.recalcStats(false);
       sound.playForge(false);
+      this.save(true);
       return { ok: false, msg: useHarmony ? 'La mezcla falló, ¡pero Harmony protegió tu objeto sin perder nivel!' : `La mezcla falló. Bajó a +${item.plus}.` };
     }
   }
@@ -1161,6 +1268,7 @@ export class GameState {
   chaosCraftRecipe(recipeId) {
     const rec = CHAOS_RECIPES.find(r => r.id === recipeId);
     if (!rec) return { ok: false, msg: 'Receta inválida.' };
+    if (this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32). Libera un espacio antes de forjar.' };
     for (const [k, qty] of Object.entries(rec.cost)) {
       if (k === 'zen') { if (this.zen < qty) return { ok: false, msg: `Necesitas ${qty} Zen.` }; }
       else if ((this.jewels[k] || 0) < qty) return { ok: false, msg: `Necesitas ${qty}x ${JEWEL_INFO[k].name}.` };
@@ -1171,13 +1279,14 @@ export class GameState {
     this.notifyQuestChaos();
     if (Math.random() * 100 < rec.chance) {
       const created = rec.make(this.classId, this.level);
-      this.inventory.push(created);
+      this.addItemToInventory(created);
       sound.playForge(true);
       this.pushBanner('¡COMBINACIÓN ÉPICA EXITOSA!', getItemDisplayName(created), RARITIES[created.rarity].color);
-      this.save();
+      this.save(true);
       return { ok: true, msg: `¡Forjaste [${getItemDisplayName(created)}]! Revisa tu mochila [B].` };
     } else {
       sound.playForge(false);
+      this.save(true);
       return { ok: false, msg: 'La Chaos Machine falló la combinación. ¡Inténtalo de nuevo!' };
     }
   }
@@ -1196,7 +1305,7 @@ export class GameState {
         this.talentPoints--;
         this.recalcStats(false);
         sound.playClick();
-        this.save();
+        this.save(true);
         return true;
       }
     }
@@ -1213,7 +1322,7 @@ export class GameState {
     this.masterPoints--;
     this.recalcStats(false);
     sound.playClick();
-    this.save();
+    this.save(true);
     return true;
   }
 
@@ -1233,19 +1342,19 @@ export class GameState {
     this.zen -= a.buyout;
     this.auctionListings.splice(idx, 1);
     if (a.type === 'item') {
-      this.inventory.push(a.item);
+      this.addItemToInventory(a.item);
       this.addChat('loot', `Compraste [${getItemDisplayName(a.item)}] en la Subasta por ${a.buyout} Zen.`);
     } else {
       this.jewels[a.jewel] = (this.jewels[a.jewel] || 0) + a.qty;
       this.addChat('loot', `Compraste [${a.name}] en la Subasta por ${a.buyout} Zen.`);
     }
     sound.playForge(true);
-    this.save();
+    this.save(true);
     return { ok: true, msg: '¡Compra exitosa!' };
   }
 
   postAuction(itemUid, price) {
-    const idx = this.inventory.findIndex(i => i.uid === itemUid);
+    const idx = this.inventory.findIndex(i => i && i.uid === itemUid);
     if (idx < 0) return { ok: false, msg: 'Objeto no encontrado.' };
     const itm = this.inventory[idx];
     if (itm.bind === 'BoP') return { ok: false, msg: 'Los objetos Ligados al Recoger (BoP) no pueden subastarse.' };
@@ -1254,7 +1363,7 @@ export class GameState {
 
     if (this.onlineMode && this.net) {
       this.net.send({ t: 'ah_post', item: itm, buyout: cleanPrice });
-      this.save();
+      this.save(true);
       sound.playClick();
       return { ok: true, msg: '¡Publicado en la Casa de Subastas del Servidor!' };
     }
@@ -1262,6 +1371,7 @@ export class GameState {
     this.myListings.push({ id: 'myah_' + (++this.uidCounter), item: itm, buyout: cleanPrice, timer: 12 + Math.random() * 14 });
     this.addChat('system', `Publicaste [${getItemDisplayName(itm)}] en la Casa de Subastas por ${cleanPrice} Zen.`);
     sound.playClick();
+    this.save(true);
     return { ok: true, msg: '¡Publicado en Subasta!' };
   }
 

@@ -12,6 +12,8 @@ export class PanelManager {
     this.onGameStarted = onGameStarted;
     this.activePanel = null;
     this.selectedItemUid = null;
+    this.selectedItemLoc = 'bag'; // 'bag' | 'eq'
+    this.selectedSlot = null;
     this.chaosTab = 'recipes';
     this.chaosTargetUid = null;
     this.chaosUseHarmony = true;
@@ -270,11 +272,22 @@ export class PanelManager {
     return !!this.activePanel;
   }
 
-  renderItemTooltipHtml(item) {
+  renderItemTooltipHtml(item, isEquipped = false) {
     if (!item) return '<div class="empty-tip">Selecciona un objeto para inspeccionar sus atributos WoW & MU.</div>';
-    const rar = RARITIES[item.rarity];
+    const rar = RARITIES[item.rarity] || RARITIES.common;
     const es = getItemEffectiveStats(item);
     const eq = this.state.equipment[item.slot];
+    let cmpHtml = '';
+    if (!isEquipped) {
+      if (!eq) {
+        cmpHtml = `<div class="wt-cmp" style="color:#facc15">★ Ranura [${SLOTS[item.slot]?.name || item.slot}] vacía — ¡mejora directa!</div>`;
+      } else {
+        const diff = (item.iLvl || 0) - (eq.iLvl || 0);
+        const col = diff > 0 ? '#4ade80' : diff < 0 ? '#f87171' : '#94a3b8';
+        const sym = diff > 0 ? `▲ +${diff}` : diff < 0 ? `▼ ${diff}` : '= 0';
+        cmpHtml = `<div class="wt-cmp" style="color:${col}">${sym} iLvl vs equipado (${getItemDisplayName(eq)}, iLvl ${eq.iLvl})</div>`;
+      }
+    }
     return `
       <div class="wow-tip" style="border-color:${rar.color}">
         <div class="wt-name" style="color:${rar.color}">${getItemDisplayName(item)}</div>
@@ -295,13 +308,14 @@ export class PanelManager {
         ${item.ancientSet ? `<div class="wt-anc">★ Conjunto Ancient [${item.ancientSet}] (2p: +10% Poder/Exc, 4p: +12% Doble Daño)</div>` : ''}
         ${(item.excOptions || []).map(o => `<div class="wt-exc">◆ ${o.label}</div>`).join('')}
         ${item.flavor ? `<div class="wt-flav">"${item.flavor}"</div>` : ''}
-        <div class="wt-val">Valor de venta: <b>${item.value} Zen</b> ${eq && eq.uid !== item.uid ? `• Equipado actual: iLvl ${eq.iLvl}` : ''}</div>
+        <div class="wt-val">Valor de venta: <b>${(item.value || 50).toLocaleString()} Zen</b>${cmpHtml}</div>
       </div>
     `;
   }
 
   render() {
     if (!this.activePanel) return;
+    const prevScroll = this.bodyEl.scrollTop;
     const titles = {
       character: 'Personaje y Equipo (MU Season 6 × WoW)',
       inventory: 'Mochila, Botín y Joyas de MU',
@@ -326,6 +340,7 @@ export class PanelManager {
       case 'map':       this.renderWorldMap(); break;
       case 'online':    this.renderOnlineRoster(); break;
     }
+    this.bodyEl.scrollTop = prevScroll;
   }
 
   renderCharacter() {
@@ -336,9 +351,9 @@ export class PanelManager {
 
     const slotCards = Object.values(SLOTS).map(sl => {
       const itm = s.equipment[sl.id];
-      const rar = itm ? RARITIES[itm.rarity] : null;
+      const rar = itm ? (RARITIES[itm.rarity] || RARITIES.common) : null;
       return `
-        <div class="eq-slot" style="${rar ? `border-color:${rar.color}` : ''}" data-eq-slot="${sl.id}">
+        <div class="eq-slot ${itm ? 'clickable' : ''}" style="${rar ? `border-color:${rar.color}` : ''}" data-eq-slot="${sl.id}" title="${itm ? 'Clic para inspeccionar, mejorar o desequipar en Mochila [B]' : 'Ranura vacía'}">
           <div class="eq-ico">${svgIcon(sl.icon, 20, rar ? rar.color : '#64748b')}</div>
           <div class="eq-info">
             <div class="eq-label">${sl.name}</div>
@@ -386,7 +401,23 @@ export class PanelManager {
       </div>
     `;
 
+    this.bodyEl.querySelectorAll('[data-eq-slot]').forEach(el => {
+      el.addEventListener('click', () => {
+        const sl = el.dataset.eqSlot;
+        const itm = s.equipment[sl];
+        if (!itm) return;
+        this.selectedItemLoc = 'eq';
+        this.selectedSlot = sl;
+        this.selectedItemUid = itm.uid;
+        this.activePanel = 'inventory';
+        this.feedbackMsg = '';
+        sound.playClick();
+        this.render();
+      });
+    });
+
     this.bodyEl.querySelector('#btnSwitchChar')?.addEventListener('click', () => {
+      s.save(true);
       this.close();
       document.getElementById('startScreen').classList.remove('hidden');
       document.getElementById('gameHud').classList.add('hidden');
@@ -395,16 +426,59 @@ export class PanelManager {
 
   renderInventory() {
     const s = this.state;
-    const allItems = [...Object.values(s.equipment).filter(Boolean), ...s.inventory];
-    let sel = allItems.find(i => i.uid === this.selectedItemUid) || s.inventory[0] || s.equipment.weapon;
-    if (sel) this.selectedItemUid = sel.uid;
-    const isEquipped = sel && Object.values(s.equipment).some(e => e && e.uid === sel.uid);
+    // Resolve exact selection by explicit location ('eq' vs 'bag') so duplicate/old UIDs can never collide!
+    let sel = null;
+    let isEquipped = false;
+    let selSlot = null;
 
+    if (this.selectedItemLoc === 'eq') {
+      if (this.selectedSlot && s.equipment[this.selectedSlot]) {
+        sel = s.equipment[this.selectedSlot];
+        selSlot = this.selectedSlot;
+        isEquipped = true;
+      } else {
+        for (const [sl, itm] of Object.entries(s.equipment)) {
+          if (itm && itm.uid === this.selectedItemUid) {
+            sel = itm; selSlot = sl; isEquipped = true; break;
+          }
+        }
+      }
+    } else if (this.selectedItemUid) {
+      const found = s.inventory.find(i => i && i.uid === this.selectedItemUid);
+      if (found) { sel = found; isEquipped = false; }
+    }
+
+    if (!sel) {
+      if (s.inventory.length > 0 && s.inventory[0]) {
+        sel = s.inventory[0];
+        isEquipped = false;
+        this.selectedItemLoc = 'bag';
+        this.selectedSlot = null;
+      } else {
+        for (const [sl, itm] of Object.entries(s.equipment)) {
+          if (itm) {
+            sel = itm; isEquipped = true; selSlot = sl;
+            this.selectedItemLoc = 'eq'; this.selectedSlot = sl;
+            break;
+          }
+        }
+      }
+    }
+    if (sel) this.selectedItemUid = sel.uid;
+
+    const commonCount = s.inventory.filter(i => i && i.rarity === 'common').length;
     const jewelBar = Object.values(JEWEL_INFO).map(j => `
       <div class="jewel-pill" title="${j.desc}" style="border-color:${j.color}">
         ${svgIcon('gem', 14, j.color)} <span style="color:${j.color}">${j.short}:</span> <b>${s.jewels[j.id] || 0}</b>
       </div>
     `).join('');
+
+    const canBless = sel && sel.plus < 6 && (s.jewels.bless || 0) > 0;
+    const canSoul  = sel && sel.plus >= 6 && sel.plus < 9 && (s.jewels.soul || 0) > 0;
+    const canLife  = sel && (sel.addOpt || 0) < 16 && (s.jewels.life || 0) > 0;
+    const blessLabel = !sel ? '' : sel.plus >= 6 ? `Bless (Máx +6 — usa Soul)` : `Usar Bless (+${sel.plus}→+${sel.plus + 1}) [${s.jewels.bless || 0}]`;
+    const soulLabel  = !sel ? '' : sel.plus < 6 ? `Soul (requiere +6) [${s.jewels.soul || 0}]` : sel.plus >= 9 ? `Soul (Máx +9 — usa Chaos [G])` : `Usar Soul (+${sel.plus}→+${sel.plus + 1}) [${s.jewels.soul || 0}]`;
+    const lifeLabel  = !sel ? '' : (sel.addOpt || 0) >= 16 ? `Life (Máx +16)` : `Usar Life (+${sel.addOpt || 0}→+${(sel.addOpt || 0) + 4}) [${s.jewels.life || 0}]`;
 
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
@@ -414,24 +488,33 @@ export class PanelManager {
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       <div class="inv-layout">
         <div class="inv-left">
-          <div class="sec-label">Equipo Puesto (clic para mejorar con Joyas)</div>
+          <div class="sec-label">Equipo Puesto (clic para mejorar • doble clic para desequipar)</div>
           <div class="bag-grid small-grid">
             ${Object.values(SLOTS).map(sl => {
               const itm = s.equipment[sl.id];
               if (!itm) return `<div class="bag-cell empty">${sl.name}</div>`;
-              const rar = RARITIES[itm.rarity];
-              return `<button class="bag-cell ${sel?.uid === itm.uid ? 'selected' : ''}" data-uid="${itm.uid}" style="border-color:${rar.color}">
+              const rar = RARITIES[itm.rarity] || RARITIES.common;
+              const isSel = isEquipped && selSlot === sl.id;
+              return `<button class="bag-cell ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (doble clic para desequipar)">
                 ${svgIcon(sl.icon, 18, rar.color)}
                 <span class="bc-plus">${itm.plus > 0 ? '+' + itm.plus : ''}</span>
                 <span class="bc-lbl">${itm.name.slice(0, 11)}</span>
               </button>`;
             }).join('')}
           </div>
-          <div class="sec-label" style="margin-top:10px">Mochila (${s.inventory.length}/32)</div>
+          <div class="bag-head-row">
+            <div class="sec-label">Mochila (${s.inventory.length}/32) — doble clic para equipar</div>
+            <div class="bag-tools">
+              ${s.inventory.length > 1 ? `<button class="mini-act-btn" id="actSortBag" title="Ordenar por rareza e iLvl">Ordenar</button>` : ''}
+              ${commonCount > 0 ? `<button class="mini-act-btn danger" id="actSellCommons" title="Vender todos los objetos Comunes de la mochila">Vender Comunes (${commonCount})</button>` : ''}
+            </div>
+          </div>
           <div class="bag-grid">
-            ${s.inventory.map(itm => {
-              const rar = RARITIES[itm.rarity];
-              return `<button class="bag-cell ${sel?.uid === itm.uid ? 'selected' : ''}" data-uid="${itm.uid}" style="border-color:${rar.color}">
+            ${s.inventory.map((itm, idx) => {
+              if (!itm) return '';
+              const rar = RARITIES[itm.rarity] || RARITIES.common;
+              const isSel = !isEquipped && sel?.uid === itm.uid;
+              return `<button class="bag-cell ${isSel ? 'selected' : ''}" data-loc="bag" data-idx="${idx}" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (doble clic para equipar)">
                 ${svgIcon(SLOTS[itm.slot]?.icon || 'orb', 18, rar.color)}
                 <span class="bc-plus">${itm.plus > 0 ? '+' + itm.plus : ''}</span>
                 <span class="bc-lbl">${itm.name.slice(0, 11)}</span>
@@ -440,30 +523,93 @@ export class PanelManager {
           </div>
         </div>
         <div class="inv-right">
-          ${this.renderItemTooltipHtml(sel)}
+          ${this.renderItemTooltipHtml(sel, isEquipped)}
           ${sel ? `
             <div class="inv-actions">
-              ${!isEquipped ? `<button class="btn-gold" id="actEquip">Equipar Objeto</button>` : `<span class="eq-tag">✓ Equipado actualmente</span>`}
-              <button class="btn-sub" id="actBless">Usar Bless (+0→+6) [${s.jewels.bless || 0}]</button>
-              <button class="btn-sub" id="actSoul">Usar Soul (+6→+9) [${s.jewels.soul || 0}]</button>
-              <button class="btn-sub" id="actLife">Usar Life (+AddOpt) [${s.jewels.life || 0}]</button>
-              ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${sel.value} Zen)</button>` : ''}
+              ${!isEquipped
+                ? `<button class="btn-gold" id="actEquip">Equipar Objeto</button>`
+                : `<div class="eq-tag">✓ Equipado en ${SLOTS[selSlot]?.name || sel.slot}</div>
+                   <button class="btn-sub" id="actUnequip">Desequipar a Mochila</button>`}
+              <button class="btn-sub" id="actBless" ${canBless ? '' : 'disabled'}>${blessLabel}</button>
+              <button class="btn-sub" id="actSoul" ${canSoul ? '' : 'disabled'}>${soulLabel}</button>
+              <button class="btn-sub" id="actLife" ${canLife ? '' : 'disabled'}>${lifeLabel}</button>
+              ${sel.plus >= 9 && sel.plus < 15 ? `<button class="btn-gold" id="actGoChaos">Subir +${sel.plus}→+${sel.plus + 1} en Chaos Machine [G]</button>` : ''}
+              ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${(sel.value || 50).toLocaleString()} Zen)</button>` : ''}
             </div>
           ` : ''}
         </div>
       </div>
     `;
 
-    this.bodyEl.querySelectorAll('[data-uid]').forEach(b => {
+    this.bodyEl.querySelectorAll('[data-loc]').forEach(b => {
       b.addEventListener('click', () => {
+        const key = `${b.dataset.loc}:${b.dataset.slot || ''}:${b.dataset.uid}`;
+        const now = performance.now();
+        const isDouble = this.lastBagClickKey === key && (now - this.lastBagClickAt) < 520;
+        this.lastBagClickKey = isDouble ? '' : key;
+        this.lastBagClickAt = now;
+
+        if (isDouble) {
+          if (b.dataset.loc === 'bag') {
+            const res = s.equipItem(b.dataset.uid);
+            this.feedbackMsg = res.msg;
+            if (res.ok) {
+              this.selectedItemLoc = 'eq';
+              this.selectedSlot = res.slot;
+              this.selectedItemUid = res.item.uid;
+            }
+          } else if (b.dataset.loc === 'eq' && b.dataset.slot) {
+            const res = s.unequipItem(b.dataset.slot);
+            this.feedbackMsg = res.msg;
+            if (res.ok) {
+              this.selectedItemLoc = 'bag';
+              this.selectedSlot = null;
+              this.selectedItemUid = res.item.uid;
+            }
+          }
+          this.render();
+          return;
+        }
+
+        this.selectedItemLoc = b.dataset.loc;
+        this.selectedSlot = b.dataset.slot || null;
         this.selectedItemUid = b.dataset.uid;
         this.feedbackMsg = '';
+        sound.playClick();
         this.render();
       });
     });
+
+    this.bodyEl.querySelector('#actSortBag')?.addEventListener('click', () => {
+      this.feedbackMsg = s.sortInventory().msg;
+      this.render();
+    });
+    this.bodyEl.querySelector('#actSellCommons')?.addEventListener('click', () => {
+      const res = s.sellCommonItems();
+      this.feedbackMsg = res.msg;
+      if (!isEquipped && !s.inventory.some(i => i && i.uid === this.selectedItemUid)) {
+        this.selectedItemUid = null;
+      }
+      this.render();
+    });
     this.bodyEl.querySelector('#actEquip')?.addEventListener('click', () => {
-      s.equipItem(sel.uid);
-      this.feedbackMsg = `¡Equipaste ${getItemDisplayName(sel)}!`;
+      const res = s.equipItem(sel.uid);
+      this.feedbackMsg = res.msg;
+      if (res.ok) {
+        this.selectedItemLoc = 'eq';
+        this.selectedSlot = res.slot;
+        this.selectedItemUid = res.item.uid;
+      }
+      this.render();
+    });
+    this.bodyEl.querySelector('#actUnequip')?.addEventListener('click', () => {
+      const res = s.unequipItem(selSlot);
+      this.feedbackMsg = res.msg;
+      if (res.ok) {
+        this.selectedItemLoc = 'bag';
+        this.selectedSlot = null;
+        this.selectedItemUid = res.item.uid;
+      }
       this.render();
     });
     this.bodyEl.querySelector('#actBless')?.addEventListener('click', () => {
@@ -478,10 +624,19 @@ export class PanelManager {
       this.feedbackMsg = s.applyJewel(sel, 'life').msg;
       this.render();
     });
+    this.bodyEl.querySelector('#actGoChaos')?.addEventListener('click', () => {
+      this.chaosTab = 'upgrade';
+      this.chaosTargetUid = sel.uid;
+      this.activePanel = 'chaos';
+      this.feedbackMsg = '';
+      sound.playClick();
+      this.render();
+    });
     this.bodyEl.querySelector('#actSell')?.addEventListener('click', () => {
-      s.sellItem(sel.uid);
+      const res = s.sellItem(sel.uid);
       this.selectedItemUid = null;
-      this.feedbackMsg = 'Objeto vendido.';
+      this.selectedItemLoc = 'bag';
+      this.feedbackMsg = res.msg;
       this.render();
     });
   }

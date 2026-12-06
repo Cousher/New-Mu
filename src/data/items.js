@@ -74,10 +74,14 @@ const WINGS_CATALOG = [
 
 let nextItemUid = 1000;
 
+export function makeItemUid() {
+  return 'itm_' + Date.now().toString(36) + '_' + (++nextItemUid).toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+}
+
 export function createWingsItem(tier = 1) {
   const w = WINGS_CATALOG[Math.max(0, Math.min(2, tier - 1))];
   return {
-    uid: 'itm_' + (++nextItemUid),
+    uid: makeItemUid(),
     name: w.name,
     slot: 'wings',
     rarity: w.rarity,
@@ -176,7 +180,7 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
   const luck = Math.random() < (0.35 + rar.excCount * 0.15);
 
   return {
-    uid: 'itm_' + (++nextItemUid),
+    uid: makeItemUid(),
     name,
     slot: chosenSlot,
     rarity: chosenRarity,

@@ -473,6 +473,8 @@ html, body {
   display: flex; align-items: center; gap: 8px; padding: 7px 9px;
   background: #131620; border: 1.5px solid #3c414f; border-radius: 5px;
 }
+.eq-slot.clickable { cursor: pointer; transition: 0.12s; }
+.eq-slot.clickable:hover { background: #1c2030; box-shadow: 0 0 0 1px #d9b45a; }
 .eq-label { font-size: 10.5px; color: #9c9484; text-transform: uppercase; }
 .eq-name { font-size: 12px; font-weight: 700; }
 .eq-ilvl { font-size: 10.5px; color: #b7ad9a; }
@@ -485,12 +487,23 @@ html, body {
 /* Inventory & Tooltip */
 .inv-layout { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
 .sec-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: #d6b66d; margin-bottom: 6px; font-weight: 700; }
+.bag-head-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0 6px; flex-wrap: wrap; }
+.bag-head-row .sec-label { margin-bottom: 0; }
+.bag-tools { display: flex; gap: 5px; }
+.mini-act-btn {
+  padding: 3px 8px; cursor: pointer; font-size: 11px; font-weight: 700;
+  background: #1b202d; border: 1px solid #6b5835; border-radius: 4px; color: #f3e4c3; transition: 0.12s;
+}
+.mini-act-btn:hover { border-color: #f3ce74; background: #292f40; }
+.mini-act-btn.danger { border-color: #9e4343; color: #fecaca; background: #311717; }
+.mini-act-btn.danger:hover { border-color: #ef4444; background: #471c1c; }
 .bag-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .bag-cell {
   position: relative; padding: 8px 4px; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   background: #12151f; border: 1.5px solid #404554; border-radius: 5px; color: #efe5cf;
 }
+.bag-cell:hover:not(.empty) { background: #1d2230; }
 .bag-cell.empty { opacity: 0.45; font-size: 10.5px; justify-content: center; cursor: default; }
 .bag-cell.selected { background: #26221a; box-shadow: 0 0 0 1px #fde047; }
 .bc-plus { position: absolute; top: 2px; right: 4px; font-size: 10px; font-weight: 800; color: #facc15; }
@@ -508,7 +521,9 @@ html, body {
 .wt-exc { font-size: 12px; color: #4ade80; }
 .wt-flav { font-size: 11.5px; color: #fde68a; font-style: italic; margin-top: 6px; }
 .wt-val { font-size: 11.5px; color: #cbbba0; margin-top: 8px; border-top: 1px solid #2d313d; padding-top: 6px; }
+.wt-cmp { font-size: 11.5px; font-weight: 700; margin-top: 4px; }
 .inv-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.inv-actions button:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
 .eq-tag { font-size: 12px; color: #4ade80; font-weight: 700; }
 .empty-tip { padding: 14px; background: #12151e; border: 1px dashed #4a4334; border-radius: 5px; color: #a79e8d; text-align: center; }
 

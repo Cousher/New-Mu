@@ -179,7 +179,7 @@ export class NetClient {
         s.addChat('system', s.accountKey
           ? `● Reconectado al servidor (@${s.accountKey}) — progreso sincronizado en la nube.`
           : '● Reconectado al servidor multijugador.');
-        if (s.onUiNotify) s.onUiNotify();
+        if (s.onUiNotify) s.onUiNotify('online');
         return;
       }
 
@@ -197,7 +197,7 @@ export class NetClient {
       s.roster = msg.players || [];
       this.onlineCount = s.roster.length;
       this.onStatusChange?.(true, this.onlineCount);
-      if (s.onUiNotify) s.onUiNotify();
+      if (s.onUiNotify) s.onUiNotify('online');
       return;
     }
 
@@ -266,10 +266,11 @@ export class NetClient {
       s.zen += 2000;
       s.gainReputation('pvp', 320);
       const reward = generateItem({ level: Math.max(10, s.level), classId: s.classId, rarity: 'epic', plus: 7, bind: 'BoP' });
-      s.inventory.push(reward);
+      s.addItemToInventory(reward);
       s.pushBanner(`¡VICTORIA DE FACCIÓN EN LOREN!`, '+300 Honor, +2000 Zen y Botín PvP Épico', '#4ea8ff');
       sound.playLevelUp();
-      s.save();
+      s.save(true);
+      if (s.onUiNotify) s.onUiNotify('inventory');
       return;
     }
 
@@ -290,7 +291,7 @@ export class NetClient {
 
     if (msg.t === 'ah_sync') {
       s.auctionListings = msg.auctions || [];
-      if (s.onUiNotify) s.onUiNotify();
+      if (s.onUiNotify) s.onUiNotify('auction');
       return;
     }
 
@@ -300,17 +301,17 @@ export class NetClient {
         const l = msg.listing;
         s.zen = Math.max(0, s.zen - l.buyout);
         if (l.type === 'item') {
-          s.inventory.push(l.item);
+          s.addItemToInventory(l.item);
           s.addChat('loot', `[Subasta] Compraste [${getItemDisplayName(l.item)}] por ${l.buyout} Zen.`);
         } else {
           s.jewels[l.jewel] = (s.jewels[l.jewel] || 0) + (l.qty || 1);
           s.addChat('loot', `[Subasta] Compraste [${l.name}] por ${l.buyout} Zen.`);
         }
         sound.playForge(true);
-        s.save();
+        s.save(true);
       }
       this.onAhResponse?.(msg);
-      if (s.onUiNotify) s.onUiNotify();
+      if (s.onUiNotify) s.onUiNotify('auction');
       return;
     }
 
@@ -318,8 +319,8 @@ export class NetClient {
       s.zen += msg.zen || 0;
       s.addChat('loot', msg.text);
       sound.playJewelDrop();
-      s.save();
-      if (s.onUiNotify) s.onUiNotify();
+      s.save(true);
+      if (s.onUiNotify) s.onUiNotify('auction');
     }
   }
 

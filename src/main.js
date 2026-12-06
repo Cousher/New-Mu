@@ -25,8 +25,9 @@ const hud = new HudManager(state, renderer, {
   openPanel: name => panels.open(name)
 });
 
-state.onUiNotify = () => {
-  if (panels.isOpen()) panels.render();
+state.onUiNotify = topic => {
+  if (!panels.isOpen()) return;
+  if (!topic || panels.activePanel === topic) panels.render();
 };
 
 const saveBtnEl = document.getElementById('btnSaveNow');
