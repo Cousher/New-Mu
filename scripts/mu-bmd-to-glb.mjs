@@ -522,6 +522,8 @@ async function convertToGlb(job) {
 
   for (const mb of meshBmds) {
     for (const m of mb.meshes) {
+      // MU Online skips dummy/hidden inner placeholder geometry marked with hide.jpg / hide_m.jpg
+      if (/^hide(_m)?\./i.test(m.textureName || '')) continue;
       const positions = [];
       const normals = [];
       const uvs = [];
@@ -709,16 +711,20 @@ const JOBS = [
   { outName: 'item_sword_archangel', folder: 'Item', bmdFiles: ['Sword19.bmd'], metallic: 0.65, roughness: 0.28 },
   { outName: 'item_shield_dragon', folder: 'Item', bmdFiles: ['Shield_18.bmd'], metallic: 0.55, roughness: 0.34 },
   { outName: 'item_staff_archangel', folder: 'Item', bmdFiles: ['Staff10.bmd'], metallic: 0.55, roughness: 0.32 },
-  { outName: 'item_bow_elf', folder: 'Item', bmdFiles: ['Bow19.bmd'], metallic: 0.45, roughness: 0.38 },
+  { outName: 'item_bow_elf', folder: 'Item', bmdFiles: ['Bow06.bmd'], metallic: 0.42, roughness: 0.38 },
   { outName: 'item_wing_dragon', folder: 'Item', bmdFiles: ['Wing03.bmd'], additiveGlow: true, metallic: 0.25, roughness: 0.35 },
   { outName: 'item_wing_storm', folder: 'Item', bmdFiles: ['Wing42.bmd'], additiveGlow: true, metallic: 0.25, roughness: 0.35 },
 
-  // --- REAL LORENCIA WORLD ARCHITECTURE & TREES ---
+  // --- REAL LORENCIA, NORIA & DEVIAS WORLD ARCHITECTURE & NATURE ---
   { outName: 'prop_lorencia_tree1', folder: 'Object1', bmdFiles: ['Tree01.bmd'], metallic: 0.05, roughness: 0.85 },
   { outName: 'prop_lorencia_tree2', folder: 'Object1', bmdFiles: ['Tree02.bmd'], metallic: 0.05, roughness: 0.85 },
   { outName: 'prop_lorencia_house', folder: 'Object1', bmdFiles: ['House01.bmd'], metallic: 0.08, roughness: 0.82 },
   { outName: 'prop_lorencia_gate', folder: 'Object1', bmdFiles: ['DoungeonGate01.bmd'], metallic: 0.12, roughness: 0.78 },
-  { outName: 'prop_lorencia_lamp', folder: 'Object1', bmdFiles: ['StreetLight01.bmd'], metallic: 0.45, roughness: 0.55 }
+  { outName: 'prop_lorencia_lamp', folder: 'Object1', bmdFiles: ['StreetLight01.bmd'], metallic: 0.45, roughness: 0.55 },
+  { outName: 'prop_noria_tree', folder: 'Object4', bmdFiles: ['Object18.bmd'], metallic: 0.05, roughness: 0.82 },
+  { outName: 'prop_noria_flower', folder: 'Object4', bmdFiles: ['Object03.bmd'], metallic: 0.05, roughness: 0.72 },
+  { outName: 'prop_devias_tree', folder: 'Object3', bmdFiles: ['Object01.bmd'], metallic: 0.05, roughness: 0.84 },
+  { outName: 'prop_devias_ice', folder: 'Object3', bmdFiles: ['Object05.bmd'], metallic: 0.18, roughness: 0.26 }
 ];
 
 for (const job of JOBS) {

@@ -20,6 +20,10 @@
     "prop_house": { "url": "assets/models/mu/prop_lorencia_house.glb", "zone": "lorencia", "height": 6.4, "isMu": true },
     "prop_gate":  { "url": "assets/models/mu/prop_lorencia_gate.glb",  "zone": "lorencia", "height": 7.8, "isMu": true },
     "prop_lamp":  { "url": "assets/models/mu/prop_lorencia_lamp.glb",  "zone": "lorencia", "height": 4.2, "isMu": true },
+    "prop_noria_tree":   { "url": "assets/models/mu/prop_noria_tree.glb",   "zone": "noria",  "height": 7.8, "isMu": true },
+    "prop_noria_flower": { "url": "assets/models/mu/prop_noria_flower.glb", "zone": "noria",  "height": 3.4, "isMu": true },
+    "prop_devias_tree":  { "url": "assets/models/mu/prop_devias_tree.glb",  "zone": "devias", "height": 8.8, "isMu": true },
+    "prop_devias_ice":   { "url": "assets/models/mu/prop_devias_ice.glb",   "zone": "devias", "height": 7.2, "isMu": true },
 
     "npc_commander":    { "url": "assets/models/mu/npc_commander.glb",    "zone": "lorencia", "height": 2.25, "yawOffset": 0, "isMu": true },
     "npc_goblin":       { "url": "assets/models/mu/npc_chaos_goblin.glb", "zone": "lorencia", "height": 2.05, "yawOffset": 0, "isMu": true },

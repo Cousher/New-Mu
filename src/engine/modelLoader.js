@@ -3,9 +3,34 @@
 import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
 
+let _contactShadowGeo = null;
+let _contactShadowMat = null;
+function getContactShadow() {
+  if (!_contactShadowGeo) {
+    _contactShadowGeo = new THREE.CircleGeometry(1.0, 24);
+    _contactShadowGeo.rotateX(-Math.PI / 2);
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(0,0,0,0.52)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.24)');
+    g.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    _contactShadowMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(c),
+      transparent: true,
+      depthWrite: false
+    });
+  }
+  return new THREE.Mesh(_contactShadowGeo, _contactShadowMat);
+}
+
 export class ModelLibrary {
-  constructor() {
+  constructor(maxAnisotropy = 8) {
     this.loader = new GLTFLoader();
+    this.maxAnisotropy = maxAnisotropy;
     this.manifest = {};
     this.manifestReady = false;
     this.urlCache = new Map();     // resolvedUrl -> { scene, animations, baseHeight, minY, centerX, centerZ, size }
@@ -68,8 +93,12 @@ export class ModelLibrary {
               if (obj.material) {
                 const fixMat = m => {
                   const name = (m.name || '').toLowerCase();
-                  // MU Online Season 6 RENDER_BRIGHT black-keyed additive textures (Archangel wings, Elf wings, Forge fire, Selupan mane, Shield aura)
-                  if (/^(ju01_r|lpwing|serufanhair_r|fire_0[23]|gra)\./i.test(name) && m.map) {
+                  if (m.map) {
+                    m.map.anisotropy = this.maxAnisotropy;
+                    m.map.needsUpdate = true;
+                  }
+                  // MU Online Season 6 RENDER_BRIGHT black-keyed additive textures (Archangel wings, Elf wings, Forge fire, Selupan mane, Shield aura, Streetlamp glow)
+                  if (/^(ju01_r|lpwing|serufanhair_r|fire_0[23]|gra|streetlight_brightness)/i.test(name) && m.map) {
                     obj.castShadow = false;
                     obj.receiveShadow = false;
                     return new THREE.MeshBasicMaterial({
@@ -279,6 +308,13 @@ export class ModelLibrary {
     cloned.position.set(-asset.centerX * s, -asset.minY * s, -asset.centerZ * s);
     cloned.rotation.y = cfg.yawOffset || 0;
     wrapper.add(cloned);
+
+    // Grounded soft Ambient Occlusion contact shadow beneath every hero, NPC, monster & boss
+    const aoShadow = getContactShadow();
+    const aoR = Math.max(0.75, Math.min(3.6, desiredH * (isBoss ? 0.52 : 0.42)));
+    aoShadow.scale.setScalar(aoR);
+    aoShadow.position.y = 0.03;
+    wrapper.add(aoShadow);
 
     // Attach Authentic MU Online Wings (.glb!) onto Players (or Procedural fallback if not loaded yet)
     // Note: Real MU Bosses (Kundun, Death Angel, Archangel) already include their own authentic MU wings!

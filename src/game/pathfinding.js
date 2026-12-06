@@ -35,7 +35,7 @@ export const ZONE_OBSTACLES = {
   kanturu: [
     ...Array.from({ length: 6 }, (_, i) => {
       const a = (i / 6) * Math.PI * 2;
-      return { x: Math.cos(a) * 26, z: -10 + Math.sin(a) * 26, r: 1.9 };
+      return { x: Math.cos(a) * 36, z: -10 + Math.sin(a) * 36, r: 2.0 };
     })
   ],
   loren_pvp: [

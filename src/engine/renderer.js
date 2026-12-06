@@ -220,6 +220,79 @@ function createFountainBasinGeo() {
   return geo;
 }
 
+function createHeraldicBannerTexture(anisotropy = 4) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const ctx = c.getContext('2d');
+  // Rich woven crimson tapestry base
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#9e1919');
+  g.addColorStop(0.55, '#7c1212');
+  g.addColorStop(1, '#4f0a0a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 256);
+
+  // Subtle fabric weave lines
+  ctx.fillStyle = 'rgba(255,255,255,0.04)';
+  for (let y = 0; y < 256; y += 4) ctx.fillRect(0, y, 128, 1);
+
+  // Ornate gilded double border trim
+  ctx.strokeStyle = '#e5b84b';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(7, 7, 114, 240);
+  ctx.strokeStyle = '#fce28b';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(14, 14, 100, 226);
+
+  // Royal Lorencia Golden Crown & Crossed Sword Crest
+  ctx.save();
+  ctx.translate(64, 108);
+  ctx.fillStyle = '#f5c74c';
+  ctx.strokeStyle = '#633c08';
+  ctx.lineWidth = 2;
+  // Crown base & 3 points
+  ctx.beginPath();
+  ctx.moveTo(-28, -22); ctx.lineTo(-22, -48); ctx.lineTo(-8, -32);
+  ctx.lineTo(0, -56); ctx.lineTo(8, -32); ctx.lineTo(22, -48);
+  ctx.lineTo(28, -22); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // Royal emblem shield + sword silhouette
+  ctx.beginPath();
+  ctx.moveTo(0, -14); ctx.lineTo(26, -6); ctx.lineTo(20, 32);
+  ctx.lineTo(0, 52); ctx.lineTo(-20, 32); ctx.lineTo(-26, -6); ctx.closePath();
+  ctx.fillStyle = '#380909'; ctx.fill();
+  ctx.strokeStyle = '#f5c74c'; ctx.lineWidth = 3; ctx.stroke();
+  // Radiant golden sword inside crest
+  ctx.fillStyle = '#ffe58a';
+  ctx.fillRect(-3, -6, 6, 46);
+  ctx.fillRect(-14, 4, 28, 5);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
+function createSwallowtailBannerGeo(w = 1.65, h = 4.9) {
+  const s = new THREE.Shape();
+  s.moveTo(-w * 0.5, 0);
+  s.lineTo(w * 0.5, 0);
+  s.lineTo(w * 0.5, -h);
+  s.lineTo(0, -h * 0.80);
+  s.lineTo(-w * 0.5, -h);
+  s.closePath();
+  const geo = new THREE.ShapeGeometry(s, 4);
+  // Normalize UVs [0..1] cleanly across banner bounds
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, (pos.getX(i) + w * 0.5) / w, 1 + pos.getY(i) / h);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export class GameRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -339,9 +412,11 @@ export class GameRenderer {
     this.slashArcMesh.visible = false;
     this.viewScene.add(this.slashArcMesh);
 
-    // PBR Textures + Real MU Season 6 GLB Model Library (upgrades entities, weapons & Lorencia props seamlessly as GLBs arrive!)
+    // PBR Textures + Real MU Season 6 GLB Model Library (upgrades entities, weapons & zone props seamlessly as GLBs arrive!)
+    const maxAniso = Math.min(8, this.threeRenderer.capabilities.getMaxAnisotropy?.() || 4);
     this.textures = buildPbrTextures(this.threeRenderer);
-    this.models = new ModelLibrary();
+    this.heraldicBannerTex = createHeraldicBannerTexture(maxAniso);
+    this.models = new ModelLibrary(maxAniso);
     this.models.onModelReady = key => {
       if (!key) return;
       if (key.startsWith('wing_') || key.startsWith('item_') || ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf'].includes(key)) {
@@ -350,8 +425,10 @@ export class GameRenderer {
       if (key.startsWith('item_')) {
         this.viewmodelDirty = true;
       }
-      if (key.startsWith('prop_') && this.currentZoneId === 'lorencia') {
-        this.populateLorenciaMuProps();
+      if (key.startsWith('prop_')) {
+        if (this.currentZoneId === 'lorencia') this.populateLorenciaMuProps();
+        else if (this.currentZoneId === 'noria') this.populateNoriaMuProps();
+        else if (this.currentZoneId === 'devias') this.populateDeviasMuProps();
       }
     };
     this.particleSprite = createSoftParticleTexture();
@@ -372,6 +449,12 @@ export class GameRenderer {
     this.lorenciaMuPropGroup = null;
     this.lorenciaMuTreesGroup = null;
     this.lorenciaMuPlaced = new Set();
+    this.fallbackNoriaGroup = null;
+    this.noriaMuPropGroup = null;
+    this.fallbackDeviasGroup = null;
+    this.deviasMuPropGroup = null;
+    this.deviasFallbackIce = null;
+    this.zoneMuPlaced = new Set();
     this.weatherPoints = null;
     this.weatherData = null;
 
@@ -599,6 +682,12 @@ export class GameRenderer {
     this.lorenciaMuPropGroup = null;
     this.lorenciaMuTreesGroup = null;
     this.lorenciaMuPlaced.clear();
+    this.fallbackNoriaGroup = null;
+    this.noriaMuPropGroup = null;
+    this.fallbackDeviasGroup = null;
+    this.deviasMuPropGroup = null;
+    this.deviasFallbackIce = null;
+    this.zoneMuPlaced.clear();
 
     // Atmospheric Fog + Sky + Sun + Hemisphere IBL (convert sRGB zone palette -> linear HDR!)
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
@@ -624,6 +713,7 @@ export class GameRenderer {
       this.buildBloodCastleWorld(zone);
     } else {
       this.buildOpenTerrain(zone);
+      this.buildHorizonRing(zone);
     }
 
     // 2. Zone-Specific Landmark Architecture & Instanced Nature
@@ -724,16 +814,28 @@ export class GameRenderer {
     terrain.receiveShadow = true;
     this.zoneGroup.add(terrain);
 
-    // Safe Plaza Royal Cobblestone / Ice Disc in Town Centers
+    // Safe Plaza Royal Cobblestone / Ice Disc in Town Centers (with weathered center-to-curb vertex color variation!)
     if (zone.id === 'lorencia' || zone.id === 'noria' || zone.id === 'devias') {
       const plazaR = zone.safeRadius + 2.5;
       const plazaGeo = new THREE.CircleGeometry(plazaR, 48);
       plazaGeo.rotateX(-Math.PI / 2);
+      const pPos = plazaGeo.attributes.position;
+      const pCols = new Float32Array(pPos.count * 3);
+      for (let i = 0; i < pPos.count; i++) {
+        const px = pPos.getX(i), pz = pPos.getZ(i);
+        const edge = Math.min(1, Math.hypot(px, pz) / plazaR);
+        const shade = 1.0 - edge * 0.20 + Math.sin(px * 0.25) * Math.cos(pz * 0.25) * 0.04;
+        pCols[i * 3] = shade * 1.02;
+        pCols[i * 3 + 1] = shade;
+        pCols[i * 3 + 2] = shade * 0.96;
+      }
+      plazaGeo.setAttribute('color', new THREE.BufferAttribute(pCols, 3));
       const plazaMat = this.makeMat(zone.roadTex, 0xffffff, {
         repeat: [12, 12],
-        roughness: zone.roadTex === 'ice' ? 0.24 : 0.76,
-        metalness: zone.roadTex === 'ice' ? 0.18 : 0.06,
-        normalScale: 1.3
+        roughness: zone.roadTex === 'ice' ? 0.26 : 0.78,
+        metalness: zone.roadTex === 'ice' ? 0.16 : 0.05,
+        normalScale: 1.15,
+        vertexColors: true
       });
       const plaza = new THREE.Mesh(plazaGeo, plazaMat);
       plaza.position.y = 0.045;
@@ -810,35 +912,124 @@ export class GameRenderer {
     this.zoneGroup.add(lavaGlow);
   }
 
+  buildHorizonRing(zone) {
+    // Single-draw-call sculpted 360° distant mountain / monolith silhouette framing the entire world!
+    const radius = zone.bounds + 36;
+    const segs = 80;
+    const hBase = zone.id === 'devias' ? 38 : zone.id === 'kalima' || zone.id === 'kanturu' ? 34 : 26;
+    const geo = new THREE.CylinderGeometry(radius, radius + 14, hBase, segs, 2, true);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const topCol = new THREE.Color().setRGB(
+      zone.skyHorizon[0] * 0.58 + zone.fogColor[0] * 0.42,
+      zone.skyHorizon[1] * 0.58 + zone.fogColor[1] * 0.42,
+      zone.skyHorizon[2] * 0.58 + zone.fogColor[2] * 0.42,
+      THREE.SRGBColorSpace
+    );
+    const botCol = new THREE.Color().setRGB(zone.fogColor[0] * 0.85, zone.fogColor[1] * 0.85, zone.fogColor[2] * 0.85, THREE.SRGBColorSpace);
+    const snowCap = zone.id === 'devias' ? new THREE.Color(0xcde4fa) : topCol;
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      if (y > 0) {
+        const ridge = Math.sin(ang * 5) * 0.35 + Math.cos(ang * 11 + 1.2) * 0.25 + Math.sin(ang * 19 + 0.4) * 0.16 + Math.cos(ang * 31) * 0.08;
+        const peakH = hBase * (0.55 + Math.max(-0.28, ridge));
+        pos.setY(i, peakH);
+        const c = (zone.id === 'devias' && ridge > 0.20) ? snowCap : topCol;
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      } else if (y < -1) {
+        pos.setY(i, -6);
+        colors[i * 3] = botCol.r; colors[i * 3 + 1] = botCol.g; colors[i * 3 + 2] = botCol.b;
+      } else {
+        const mid = botCol.clone().lerp(topCol, 0.5);
+        colors[i * 3] = mid.r; colors[i * 3 + 1] = mid.g; colors[i * 3 + 2] = mid.b;
+      }
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const ring = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: true })
+    );
+    this.zoneGroup.add(ring);
+  }
+
+  addCrenellatedTower(x, z, wallMat, roofMat = null, { height = 11.4, radius = 2.6, yBase = 0 } = {}) {
+    // Heavy chamfered stone plinth anchoring the tower into the earth
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.18, radius * 1.32, 1.3, 16), wallMat);
+    plinth.position.set(x, yBase + 0.65, z);
+    plinth.castShadow = true; plinth.receiveShadow = true;
+    this.zoneGroup.add(plinth);
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.10, height, 20), wallMat);
+    shaft.position.set(x, yBase + height * 0.5, z);
+    shaft.castShadow = true; shaft.receiveShadow = true;
+    this.zoneGroup.add(shaft);
+
+    // Protruding parapet collar & 8 medieval crenellated battlements (merlons)
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.16, radius * 1.04, 0.85, 20), wallMat);
+    collar.position.set(x, yBase + height + 0.25, z);
+    collar.castShadow = true; collar.receiveShadow = true;
+    this.zoneGroup.add(collar);
+
+    const merlonGeo = new THREE.BoxGeometry(0.85, 1.05, 0.65);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const m = new THREE.Mesh(merlonGeo, wallMat);
+      m.position.set(x + Math.cos(a) * (radius * 1.08), yBase + height + 1.05, z + Math.sin(a) * (radius * 1.08));
+      m.rotation.y = -a + Math.PI / 2;
+      m.castShadow = true;
+      this.zoneGroup.add(m);
+    }
+
+    if (roofMat) {
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(radius * 1.24, 5.6, 20), roofMat);
+      spire.position.set(x, yBase + height + 3.4, z);
+      spire.castShadow = true;
+      this.zoneGroup.add(spire);
+    }
+  }
+
   addTorch(x, y, z, colorHex = 0xff8a24, addLight = false) {
     const stand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.28, 2.5, 10),
-      this.makeMat('darkstone', 0x524b52, { roughness: 0.65, metalness: 0.55 })
+      new THREE.CylinderGeometry(0.16, 0.28, 2.5, 10),
+      this.makeMat('darkstone', 0x48424a, { roughness: 0.62, metalness: 0.60 })
     );
     stand.position.set(x, y + 1.25, z);
     stand.castShadow = true;
     this.zoneGroup.add(stand);
 
     const bowl = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.22, 0.36, 10),
-      new THREE.MeshStandardMaterial({ color: 0x3b302a, metalness: 0.85, roughness: 0.35 })
+      new THREE.CylinderGeometry(0.46, 0.22, 0.38, 10),
+      new THREE.MeshStandardMaterial({ color: 0x352c26, metalness: 0.88, roughness: 0.32 })
     );
     bowl.position.set(x, y + 2.55, z);
     this.zoneGroup.add(bowl);
 
-    const flame = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.36, 1),
-      new THREE.MeshStandardMaterial({
-        color: colorHex,
-        emissive: new THREE.Color(colorHex),
-        emissiveIntensity: 2.2,
-        roughness: 0.1
-      })
+    // Dual-layer sculpted dancing volumetric fire (orange outer tongue + white-gold core + soft ember halo!)
+    const fireGrp = new THREE.Group();
+    fireGrp.position.set(x, y + 2.75, z);
+    const outerCol = new THREE.Color(colorHex);
+    const outerFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.30, 0.96, 8),
+      new THREE.MeshBasicMaterial({ color: outerCol, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false })
     );
-    flame.position.set(x, y + 3.05, z);
-    flame.scale.set(0.85, 1.35, 0.85);
-    this.zoneGroup.add(flame);
-    this.animatedProps.push({ mesh: flame, baseY: y + 3.05, bob: 0.08, spinY: 3.4 });
+    outerFlame.position.y = 0.44;
+    const innerFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.15, 0.58, 7),
+      new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    innerFlame.position.y = 0.28;
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.particleSprite, color: outerCol, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    halo.position.y = 0.46;
+    halo.scale.set(1.55, 1.85, 1);
+    fireGrp.add(outerFlame, innerFlame, halo);
+    this.zoneGroup.add(fireGrp);
+    this.animatedProps.push({ mesh: outerFlame, baseY: 0.44, bob: 0.06, spinY: 3.8, swayZ: 0.14 });
+    this.animatedProps.push({ mesh: innerFlame, baseY: 0.28, bob: 0.04, spinY: -4.5, swayZ: 0.10 });
 
     if (addLight) {
       const pl = new THREE.PointLight(colorHex, 10, 22, 1.6);
@@ -886,34 +1077,38 @@ export class GameRenderer {
     fLight.position.set(0, 2.8, -6.5);
     this.zoneGroup.add(fLight);
 
-    // 2. Grand Lorencia Castle Gatehouse at z = -18 (Twin Crenellated Towers + Beveled Gothic Arch + Royal Banners)
+    // 2. Grand Lorencia Castle Gatehouse at z = -18 (Twin Crenellated Battlement Towers + Beveled Gothic Arch + Heraldic Swallowtail Banners!)
     const gateArch = new THREE.Mesh(createGothicArchGeo(10.5, 7.6, 1.45, 2.6), wallMat);
     gateArch.position.set(0, 0, -18);
     gateArch.castShadow = true;
     gateArch.receiveShadow = true;
     this.zoneGroup.add(gateArch);
 
+    const bannerGeo = createSwallowtailBannerGeo(1.75, 4.9);
+    const bannerMat = new THREE.MeshStandardMaterial({
+      map: this.heraldicBannerTex,
+      roughness: 0.70,
+      metalness: 0.12,
+      emissive: new THREE.Color(0x3a0c06),
+      emissiveIntensity: 0.22,
+      side: THREE.DoubleSide
+    });
+    const rodMat = new THREE.MeshStandardMaterial({ color: 0xd4a438, metalness: 0.85, roughness: 0.28 });
+
     for (const sx of [-6.8, 6.8]) {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.85, 11.4, 20), wallMat);
-      tower.position.set(sx, 5.7, -18);
-      tower.castShadow = true;
-      tower.receiveShadow = true;
-      this.zoneGroup.add(tower);
+      this.addCrenellatedTower(sx, -18, wallMat, roofMat, { height: 11.4, radius: 2.55 });
 
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(3.2, 5.6, 20), roofMat);
-      spire.position.set(sx, 14.1, -18);
-      spire.castShadow = true;
-      this.zoneGroup.add(spire);
+      // Ornate gilded hanging rod + swallowtail royal Lorencia heraldic banner
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.2, 8), rodMat);
+      rod.rotation.z = Math.PI / 2;
+      rod.position.set(sx, 9.25, -15.15);
+      this.zoneGroup.add(rod);
 
-      // Crimson Royal Banner with Golden Trim
-      const banner = new THREE.Mesh(
-        new THREE.BoxGeometry(1.55, 4.8, 0.12),
-        new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.72, emissive: 0x2a0505, emissiveIntensity: 0.35 })
-      );
-      banner.position.set(sx, 6.8, -15.25);
+      const banner = new THREE.Mesh(bannerGeo, bannerMat);
+      banner.position.set(sx, 9.22, -15.12);
       banner.castShadow = true;
       this.zoneGroup.add(banner);
-      this.animatedProps.push({ mesh: banner, swayZ: 0.05 });
+      this.animatedProps.push({ mesh: banner, swayZ: 0.045 });
     }
 
     // 3. Chaos Goblin Arcane Forge Platform at (-11, 3)
@@ -1129,47 +1324,146 @@ export class GameRenderer {
   }
 
   buildNoriaArchitecture() {
-    this.addInstancedForest('noria', 68, 0x2dd4bf, 0x115e59);
+    this.fallbackNoriaGroup = new THREE.Group();
+    this.zoneGroup.add(this.fallbackNoriaGroup);
+    this.addInstancedForest('noria', 64, 0x2dd4bf, 0x115e59, this.fallbackNoriaGroup);
+
     const cryMat = new THREE.MeshPhysicalMaterial({
       color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 1.35,
       roughness: 0.12, metalness: 0.1, clearcoat: 1.0, iridescence: 0.85
     });
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
+    const pedMat = this.makeMat('wall', 0xa8cbb9, { repeat: [2, 1], roughness: 0.72 });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
       const x = Math.cos(a) * 16, z = Math.sin(a) * 16;
       const y = terrainHeight('noria', x, z);
-      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), cryMat);
-      c.position.set(x, y + 2.4, z);
-      c.scale.set(0.7, 1.8, 0.7);
-      c.castShadow = true;
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.88, 1.15, 8), pedMat);
+      ped.position.set(x, y + 0.58, z);
+      ped.castShadow = true; ped.receiveShadow = true;
+      this.zoneGroup.add(ped);
+
+      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), cryMat);
+      c.position.set(x, y + 2.35, z);
+      c.scale.set(0.65, 1.6, 0.65);
       this.zoneGroup.add(c);
-      this.animatedProps.push({ mesh: c, baseY: y + 2.4, bob: 0.35, spinY: 0.9 });
+      this.animatedProps.push({ mesh: c, baseY: y + 2.35, bob: 0.28, spinY: 1.0 });
     }
     this.addTorch(-10, 0, -6, 0x4ade80, true);
     this.addTorch(10, 0, -6, 0x4ade80, true);
+
+    this.noriaMuPropGroup = new THREE.Group();
+    this.zoneGroup.add(this.noriaMuPropGroup);
+    this.populateNoriaMuProps();
+  }
+
+  populateNoriaMuProps() {
+    if (this.currentZoneId !== 'noria' || !this.noriaMuPropGroup) return;
+    if (this.models.has('prop_noria_tree') && !this.zoneMuPlaced.has('noria_trees')) {
+      this.zoneMuPlaced.add('noria_trees');
+      if (this.fallbackNoriaGroup) this.fallbackNoriaGroup.visible = false;
+      let placed = 0;
+      for (let i = 0; i < 120 && placed < 28; i++) {
+        const ang = (i * 2.399963) % (Math.PI * 2);
+        const rad = 25 + ((i * 33.7) % 52);
+        const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
+        if (Math.hypot(x, z) < 23) continue;
+        const h = 7.4 + ((i * 17.3) % 10) * 0.35;
+        const prop = this.models.instantiateProp('prop_noria_tree', h, { staticMesh: true, castShadow: placed < 10, receiveShadow: true });
+        if (!prop) continue;
+        prop.group.position.set(x, terrainHeight('noria', x, z) - 0.15, z);
+        prop.group.rotation.y = ang * 1.4;
+        this.noriaMuPropGroup.add(prop.group);
+        placed++;
+      }
+    }
+    if (this.models.has('prop_noria_flower') && !this.zoneMuPlaced.has('noria_flowers')) {
+      this.zoneMuPlaced.add('noria_flowers');
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + 0.18;
+        const rad = 18.5 + (i % 3) * 4.2;
+        const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+        const prop = this.models.instantiateProp('prop_noria_flower', 2.8 + (i % 3) * 0.5, { staticMesh: true, castShadow: false, receiveShadow: true });
+        if (!prop) continue;
+        prop.group.position.set(x, terrainHeight('noria', x, z) - 0.08, z);
+        prop.group.rotation.y = a * 2.1;
+        this.noriaMuPropGroup.add(prop.group);
+      }
+    }
   }
 
   buildDeviasArchitecture() {
-    this.addInstancedForest('devias', 56, 0xcbe8ff, 0x3b6e8c);
-    const iceMat = new THREE.MeshPhysicalMaterial({
-      color: 0x7dd3fc, emissive: 0x0ea5e9, emissiveIntensity: 0.45,
-      roughness: 0.10, metalness: 0.15, clearcoat: 1.0, iridescence: 0.65
-    });
-    const wallMat = this.makeMat('wall', 0xcbe0f5, { repeat: [3, 3] });
-    const arch = new THREE.Mesh(createGothicArchGeo(10, 7.5, 1.4, 2.4), wallMat);
+    this.fallbackDeviasGroup = new THREE.Group();
+    this.zoneGroup.add(this.fallbackDeviasGroup);
+    this.addInstancedForest('devias', 56, 0xcbe8ff, 0x3b6e8c, this.fallbackDeviasGroup);
+
+    const wallMat = this.makeMat('wall', 0xcbe0f5, { repeat: [3, 3], roughness: 0.70 });
+    const roofMat = this.makeMat('roof', 0x3b6e9c, { repeat: [3, 2], roughness: 0.55 });
+    const arch = new THREE.Mesh(createGothicArchGeo(10.2, 7.6, 1.45, 2.5), wallMat);
     arch.position.set(0, 0, -15);
-    arch.castShadow = true;
+    arch.castShadow = true; arch.receiveShadow = true;
     this.zoneGroup.add(arch);
 
-    for (const sx of [-7.5, 7.5]) {
-      const spire = new THREE.Mesh(new THREE.OctahedronGeometry(2.1, 0), iceMat);
-      spire.position.set(sx, 5.2, -15);
-      spire.scale.set(0.85, 2.6, 0.85);
-      spire.castShadow = true;
-      this.zoneGroup.add(spire);
+    // Snow-frosted crenellated citadel towers flanking the Devias Gatehouse!
+    for (const sx of [-7.0, 7.0]) {
+      this.addCrenellatedTower(sx, -15, wallMat, roofMat, { height: 10.6, radius: 2.35 });
     }
+
+    // Fallback glacial spires (auto-replaced by authentic MU Devias Glacial Ice GLB!)
+    this.deviasFallbackIce = new THREE.Group();
+    const iceMat = new THREE.MeshPhysicalMaterial({
+      color: 0x7dd3fc, emissive: 0x0ea5e9, emissiveIntensity: 0.40,
+      roughness: 0.10, metalness: 0.15, clearcoat: 1.0, iridescence: 0.65
+    });
+    for (const sx of [-11.5, 11.5]) {
+      const spire = new THREE.Mesh(new THREE.OctahedronGeometry(1.8, 0), iceMat);
+      spire.position.set(sx, 4.2, -14);
+      spire.scale.set(0.85, 2.3, 0.85);
+      this.deviasFallbackIce.add(spire);
+    }
+    this.zoneGroup.add(this.deviasFallbackIce);
+
     this.addTorch(-8, 0, 6, 0x38bdf8, true);
     this.addTorch(8, 0, 6, 0x38bdf8, true);
+    this.addTorch(-5.4, 0, -12.2, 0x60a5fa, false);
+    this.addTorch(5.4, 0, -12.2, 0x60a5fa, false);
+
+    this.deviasMuPropGroup = new THREE.Group();
+    this.zoneGroup.add(this.deviasMuPropGroup);
+    this.populateDeviasMuProps();
+  }
+
+  populateDeviasMuProps() {
+    if (this.currentZoneId !== 'devias' || !this.deviasMuPropGroup) return;
+    if (this.models.has('prop_devias_tree') && !this.zoneMuPlaced.has('devias_trees')) {
+      this.zoneMuPlaced.add('devias_trees');
+      if (this.fallbackDeviasGroup) this.fallbackDeviasGroup.visible = false;
+      let placed = 0;
+      for (let i = 0; i < 120 && placed < 30; i++) {
+        const ang = (i * 2.399963) % (Math.PI * 2);
+        const rad = 24 + ((i * 35.1) % 52);
+        const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
+        if (Math.hypot(x, z) < 22) continue;
+        const h = 7.8 + ((i * 13.7) % 10) * 0.38;
+        const prop = this.models.instantiateProp('prop_devias_tree', h, { staticMesh: true, castShadow: placed < 10, receiveShadow: true });
+        if (!prop) continue;
+        prop.group.position.set(x, terrainHeight('devias', x, z) - 0.16, z);
+        prop.group.rotation.y = ang * 1.9;
+        this.deviasMuPropGroup.add(prop.group);
+        placed++;
+      }
+    }
+    if (this.models.has('prop_devias_ice') && !this.zoneMuPlaced.has('devias_ice')) {
+      this.zoneMuPlaced.add('devias_ice');
+      if (this.deviasFallbackIce) this.deviasFallbackIce.visible = false;
+      const spots = [[-12.5, -14.5, 0.3, 6.8], [12.5, -14.5, -0.4, 6.8], [-19, 4, 1.2, 5.6], [19, 4, -1.1, 5.6]];
+      for (const [ix, iz, ry, ih] of spots) {
+        const prop = this.models.instantiateProp('prop_devias_ice', ih, { staticMesh: true, castShadow: true, receiveShadow: true });
+        if (!prop) continue;
+        prop.group.position.set(ix, terrainHeight('devias', ix, iz) - 0.15, iz);
+        prop.group.rotation.y = ry;
+        this.deviasMuPropGroup.add(prop.group);
+      }
+    }
   }
 
   buildKalimaArchitecture() {
@@ -1211,32 +1505,76 @@ export class GameRenderer {
   }
 
   buildKanturuArchitecture() {
-    const stoneMat = this.makeMat('darkstone', 0x5c758a, { repeat: [2, 5], metalness: 0.55, roughness: 0.35 });
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 1.9 });
+    const stoneMat = this.makeMat('darkstone', 0x567085, { repeat: [2, 5], metalness: 0.55, roughness: 0.35 });
+    const coreMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 1.85 });
+    const frostRingMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.55 });
+
+    // Expanded r=36 reactor pylon perimeter (leaves BOTH Selupan (-14,-34) & Maya Hand (20,-14) 100% clear!)
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const x = Math.cos(a) * 26, z = -10 + Math.sin(a) * 26;
-      const pil = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.5, 10, 8), stoneMat);
-      pil.position.set(x, 5, z);
-      pil.castShadow = true;
+      const x = Math.cos(a) * 36, z = -10 + Math.sin(a) * 36;
+      const py = terrainHeight('kanturu', x, z);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.6, 1.4, 8), stoneMat);
+      base.position.set(x, py + 0.7, z);
+      this.zoneGroup.add(base);
+
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.55, 11.5, 8), stoneMat);
+      pil.position.set(x, py + 5.75, z);
+      pil.castShadow = true; pil.receiveShadow = true;
       this.zoneGroup.add(pil);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.14, 10, 32), coreMat);
-      ring.position.set(x, 8.8, z);
+
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 10, 32), coreMat);
+      ring.position.set(x, py + 9.4, z);
       ring.rotation.x = 0.6;
       this.zoneGroup.add(ring);
-      this.animatedProps.push({ mesh: ring, spinY: 1.8 });
+      this.animatedProps.push({ mesh: ring, spinY: 1.6 });
+    }
+
+    // Glowing Holographic Boss Arena Sanctums under Selupan (-14, -34) & Maya Hand (20, -14)
+    for (const [bx, bz, col, r] of [[-14, -34, 0x38bdf8, 8.8], [20, -14, 0xa855f7, 7.6]]) {
+      const by = terrainHeight('kanturu', bx, bz);
+      const mat = col === 0x38bdf8 ? frostRingMat : new THREE.MeshStandardMaterial({ color: 0xc084fc, emissive: 0x9333ea, emissiveIntensity: 1.6 });
+      const arenaRing = new THREE.Mesh(new THREE.TorusGeometry(r, 0.18, 12, 56), mat);
+      arenaRing.rotation.x = Math.PI / 2;
+      arenaRing.position.set(bx, by + 0.18, bz);
+      this.zoneGroup.add(arenaRing);
+      this.animatedProps.push({ mesh: arenaRing, spinZ: 0.42 });
+
+      const bLight = new THREE.PointLight(col, 14, 34, 1.5);
+      bLight.position.set(bx, by + 6.5, bz);
+      this.zoneGroup.add(bLight);
     }
   }
 
   buildLorenPvpArchitecture() {
-    const wallMat = this.makeMat('wall', 0xbfa88e, { repeat: [4, 2] });
+    const wallMat = this.makeMat('wall', 0xbfa88e, { repeat: [4, 2], roughness: 0.78 });
+    const roofMat = this.makeMat('roof', 0x7f1d1d, { repeat: [2, 2], roughness: 0.65 });
+
+    // 4 Crenellated Siege Towers anchoring the Castle Siege Arena
     for (const [x, z] of [[-24, 16], [24, 16], [-24, -22], [24, -22]]) {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.8, 10.5, 14), wallMat);
-      tower.position.set(x, 5.25, z);
-      tower.castShadow = true;
-      this.zoneGroup.add(tower);
-      this.addTorch(x * 0.85, 0, z, 0xff5a20, true);
+      this.addCrenellatedTower(x, z, wallMat, roofMat, { height: 10.5, radius: 2.5 });
+      this.addTorch(x * 0.84, 0, z, 0xff5a20, true);
     }
+
+    // Medieval Crenellated Curtain Walls enclosing East & West flanks of the Siege Battlefield!
+    for (const sx of [-24, 24]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 6.2, 34), wallMat);
+      wall.position.set(sx, 3.1, -3);
+      wall.castShadow = true; wall.receiveShadow = true;
+      this.zoneGroup.add(wall);
+      for (let wz = -18; wz <= 12; wz += 4.2) {
+        const merlon = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.25, 1.8), wallMat);
+        merlon.position.set(sx, 6.8, wz);
+        merlon.castShadow = true;
+        this.zoneGroup.add(merlon);
+      }
+    }
+
+    // Northern Citadel Arch framing the Siege Throne
+    const siegeArch = new THREE.Mesh(createGothicArchGeo(12.5, 8.2, 1.5, 2.4), wallMat);
+    siegeArch.position.set(0, 0, -24);
+    siegeArch.castShadow = true; siegeArch.receiveShadow = true;
+    this.zoneGroup.add(siegeArch);
   }
 
   buildWeatherParticles(zone) {
@@ -1338,7 +1676,7 @@ export class GameRenderer {
         const geos = getSharedGeos();
         const runeMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.35, roughness: 0.15 });
         const orb = new THREE.Mesh(geos.crystal, runeMat);
-        orb.scale.setScalar(0.45);
+        orb.scale.setScalar(0.30);
         leftHand.add(orb);
         spinners.push(orb);
       }
@@ -1346,14 +1684,38 @@ export class GameRenderer {
       const staff = this.models.instantiateProp('item_staff', 1.24, propOpts);
       if (staff) {
         staff.group.rotation.set(-Math.PI / 2, 0, 0);
-        staff.group.position.set(0, 0.32, 0);
+        staff.group.position.set(0, 0.30, 0);
         attachEnchant(staff.materials);
         rightHand.add(staff.group);
       }
+      // Levitating Arcane Offhand Orb / Imperial Seal / Ancient Grimoire in left hand for balanced caster silhouette!
+      const geos = getSharedGeos();
+      const orbColor = wt === 'scepter' ? 0xf59e0b : wt === 'stick_book' ? 0xe879f9 : 0x38bdf8;
+      const orbMat = new THREE.MeshStandardMaterial({ color: orbColor, emissive: orbColor, emissiveIntensity: 1.45, roughness: 0.14, metalness: 0.25 });
+      const goldTrim = new THREE.MeshStandardMaterial({ color: 0xd9a734, metalness: 0.85, roughness: 0.28 });
+      if (wt === 'stick_book') {
+        const book = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.28), new THREE.MeshStandardMaterial({ color: 0x4c1d6e, roughness: 0.65, metalness: 0.2 }));
+        const seal = new THREE.Mesh(geos.crystal, orbMat);
+        seal.position.y = 0.045; seal.scale.setScalar(0.20);
+        book.add(seal);
+        book.rotation.set(0.45, 0.25, -0.18);
+        leftHand.add(book);
+        spinners.push(seal);
+      } else {
+        const orb = new THREE.Mesh(geos.crystal, orbMat);
+        orb.scale.setScalar(0.26);
+        const halo = new THREE.Mesh(geos.halo, goldTrim);
+        halo.scale.setScalar(0.20);
+        leftHand.add(orb, halo);
+        spinners.push(orb, halo);
+      }
     } else if (needBow) {
-      const bow = this.models.instantiateProp('item_bow', 0.96, propOpts);
+      const bow = this.models.instantiateProp('item_bow', 0.84, propOpts);
       if (bow) {
-        bow.group.rotation.set(0, Math.PI / 2, 0);
+        // MU Chaos Nature Bow (Bow06.bmd) spans Z=172 (limbs) and Y=92.7 (curve + built-in bowstring & arrow).
+        // RotX(-90°) stands the bow upright; RotY(-0.86π) aims the curved belly & built-in arrow forward toward the crosshair!
+        bow.group.rotation.order = 'YXZ';
+        bow.group.rotation.set(-Math.PI / 2, -Math.PI * 0.86, 0.04);
         attachEnchant(bow.materials);
         leftHand.add(bow.group);
       }
@@ -1555,19 +1917,19 @@ export class GameRenderer {
         leftHand.position.set(lx, ly, lz);
         leftHand.rotation.set(lrx, lry, lrz);
       } else {
-        leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.0) * 0.02 + (active ? strike * 0.18 : 0), -0.98 - (active ? strike * 0.18 : 0));
+        leftHand.position.set(-0.52 - bobX, -0.18 - bobY + Math.sin(timeSec * 3.0) * 0.02 + (active ? strike * 0.18 : 0), -1.06 - (active ? strike * 0.18 : 0));
       }
     } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
       const thrust = active ? strike : 0;
       const pull = active ? wind : 0;
       rightHand.position.set(0.52 + bobX + this.swayYaw * 0.28 - thrust * 0.16 + castVib, -0.40 - bobY + pull * 0.14 + castProg * 0.20, -1.04 + pull * 0.16 - thrust * 0.34);
       rightHand.rotation.set(-0.16 + pull * 0.35 - thrust * 0.78 + castProg * 0.25, -0.18 + thrust * 0.22, 0.14 + thrust * 0.20);
-      leftHand.position.set(-0.56 - bobX + thrust * 0.14, -0.34 - bobY + Math.sin(timeSec * 3.2) * 0.025 + thrust * 0.16 + castProg * 0.12, -0.98 - thrust * 0.22);
+      leftHand.position.set(-0.50 - bobX + thrust * 0.14, -0.16 - bobY + Math.sin(timeSec * 3.2) * 0.022 + thrust * 0.16 + castProg * 0.12, -1.08 - thrust * 0.22);
     } else if (wt === 'bow') {
       const draw = active ? wind : castProg;
       const snap = active ? strike : 0;
-      leftHand.position.set(-0.42 - bobX + castVib, -0.18 - bobY + draw * 0.06 - snap * 0.04, -0.96 + draw * 0.18 - snap * 0.10);
-      leftHand.rotation.set(snap * 0.14, 0.22 - draw * 0.08, -draw * 0.06);
+      leftHand.position.set(-0.46 - bobX + castVib, -0.14 - bobY + draw * 0.06 - snap * 0.04, -1.02 + draw * 0.16 - snap * 0.10);
+      leftHand.rotation.set(snap * 0.14, 0.16 - draw * 0.08, -draw * 0.06);
     } else {
       // Rage Fighter: rapid alternating left-right uppercut/hook punches!
       const isLeft = comboFlip;
@@ -1835,7 +2197,7 @@ export class GameRenderer {
   }
 
   syncDynamicVfx(state, timeSec) {
-    // Capture Point Banners (Valle de Loren)
+    // Capture Point War Altars & Swallowtail Faction Banners (Valle de Loren)
     for (const cp of (state.capturePoints || [])) {
       let cv = this.captureVisuals.get(cp.id);
       if (!cv) {
@@ -1843,21 +2205,40 @@ export class GameRenderer {
         const cy = terrainHeight(state.zoneId, cp.x, cp.z);
         grp.position.set(cp.x, cy, cp.z);
         const rMat = new THREE.MeshStandardMaterial({ color: 0xffd24d, emissive: 0xffd24d, emissiveIntensity: 1.4 });
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(6.0, 0.14, 10, 48), rMat);
+        const pedMat = this.makeMat('darkstone', 0x6f686a, { repeat: [2, 1], roughness: 0.72 });
+        const goldMat = new THREE.MeshStandardMaterial({ color: 0xe2b646, metalness: 0.88, roughness: 0.24 });
+
+        const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.45, 0.65, 8), pedMat);
+        ped.position.y = 0.32;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(6.0, 0.16, 10, 48), rMat);
         ring.rotation.x = Math.PI / 2;
         ring.position.y = 0.18;
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 8, 10), new THREE.MeshStandardMaterial({ color: 0xd8d0c0, metalness: 0.85, roughness: 0.25 }));
-        pole.position.y = 4.0;
-        const flag = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.7, 0.10), rMat);
-        flag.position.set(1.3, 6.4, 0);
-        grp.add(ring, pole, flag);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 8.2, 10), goldMat);
+        pole.position.y = 4.3;
+        const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), rMat);
+        finial.position.y = 8.55;
+
+        const flagMat = new THREE.MeshStandardMaterial({
+          color: 0xffd24d,
+          map: this.heraldicBannerTex,
+          emissive: new THREE.Color(0xffd24d),
+          emissiveIntensity: 0.38,
+          roughness: 0.55,
+          side: THREE.DoubleSide
+        });
+        const flag = new THREE.Mesh(createSwallowtailBannerGeo(1.85, 3.1), flagMat);
+        flag.rotation.z = Math.PI / 2;
+        flag.position.set(0.15, 7.25, 0);
+        grp.add(ped, ring, pole, finial, flag);
         this.vfxGroup.add(grp);
-        cv = { grp, rMat, flag };
+        cv = { grp, rMat, flagMat, flag };
         this.captureVisuals.set(cp.id, cv);
       }
       const hex = cp.owner === 'ally' ? 0x38bdf8 : cp.owner === 'enemy' ? 0xef4444 : 0xfacc15;
       cv.rMat.color.setHex(hex);
       cv.rMat.emissive.setHex(hex);
+      cv.flagMat.color.setHex(hex);
+      cv.flagMat.emissive.setHex(hex);
       cv.flag.rotation.y = Math.sin(timeSec * 3.0) * 0.22;
     }
 
