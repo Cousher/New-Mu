@@ -66,11 +66,33 @@ export class ModelLibrary {
               obj.castShadow = true;
               obj.receiveShadow = true;
               if (obj.material) {
-                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-                for (const m of mats) {
+                const fixMat = m => {
+                  const name = (m.name || '').toLowerCase();
+                  // MU Online Season 6 RENDER_BRIGHT black-keyed additive textures (Archangel wings, Elf wings, Forge fire, Selupan mane, Shield aura)
+                  if (/^(ju01_r|lpwing|serufanhair_r|fire_0[23]|gra)\./i.test(name) && m.map) {
+                    obj.castShadow = false;
+                    obj.receiveShadow = false;
+                    return new THREE.MeshBasicMaterial({
+                      name: m.name,
+                      map: m.map,
+                      color: 0xffffff,
+                      blending: THREE.AdditiveBlending,
+                      transparent: true,
+                      depthWrite: false,
+                      side: THREE.DoubleSide,
+                      toneMapped: false
+                    });
+                  }
+                  // Hide untextured MU effect helper quads (e.g. Selupan blast2_r or Shield flareRed without Effect/ texture)
+                  if (/^(blast\d*_r|flarered)\./i.test(name) && !m.map) {
+                    obj.visible = false;
+                    return m;
+                  }
                   if ('envMapIntensity' in m) m.envMapIntensity = 0.65;
                   if ('roughness' in m && m.roughness < 0.32) m.roughness = 0.42;
-                }
+                  return m;
+                };
+                obj.material = Array.isArray(obj.material) ? obj.material.map(fixMat) : fixMat(obj.material);
               }
             }
           });

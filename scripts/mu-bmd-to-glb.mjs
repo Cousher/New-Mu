@@ -697,7 +697,7 @@ const JOBS = [
 
   // --- REAL MU ONLINE SEASON 6 WEAPONS & WINGS ---
   { outName: 'item_sword_archangel', folder: 'Item', bmdFiles: ['Sword19.bmd'], metallic: 0.65, roughness: 0.28 },
-  { outName: 'item_shield_dragon', folder: 'Item', bmdFiles: ['Shield13.bmd'], metallic: 0.55, roughness: 0.34 },
+  { outName: 'item_shield_dragon', folder: 'Item', bmdFiles: ['Shield_18.bmd'], metallic: 0.55, roughness: 0.34 },
   { outName: 'item_staff_archangel', folder: 'Item', bmdFiles: ['Staff10.bmd'], metallic: 0.55, roughness: 0.32 },
   { outName: 'item_bow_elf', folder: 'Item', bmdFiles: ['Bow19.bmd'], metallic: 0.45, roughness: 0.38 },
   { outName: 'item_wing_dragon', folder: 'Item', bmdFiles: ['Wing03.bmd'], additiveGlow: true, metallic: 0.25, roughness: 0.35 },

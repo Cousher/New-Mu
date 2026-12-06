@@ -384,9 +384,9 @@ html, body {
   font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000;
 }
 
-.micro-menu { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
+.micro-menu { display: flex; gap: 4px; flex-wrap: nowrap; justify-content: center; max-width: 96vw; overflow-x: auto; }
 .mm-btn {
-  position: relative; display: inline-flex; align-items: center; gap: 4px;
+  position: relative; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
   padding: 5px 8px; font-size: 11px; font-weight: 600; cursor: pointer;
   background: linear-gradient(180deg, #242834, #141720);
   border: 1px solid #7d6433; border-radius: 4px; color: #efe5cf;
@@ -396,6 +396,17 @@ html, body {
   position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 8px; background: #ef4444; color: #fff; font-size: 10px; font-weight: 800;
   display: flex; align-items: center; justify-content: center; border: 1px solid #fef08a;
+}
+
+@media (max-height: 640px), (max-width: 1120px) {
+  .bottom-dock { bottom: 4px; gap: 3px; }
+  .action-bar { padding: 4px 7px; gap: 4px; }
+  .skill-btn, .pot-btn { width: 42px; height: 42px; }
+  .xp-bar-wrap { min-width: 340px; height: 12px; }
+  .mm-btn { padding: 3px 6px; font-size: 10px; }
+  #interactPrompt { bottom: 118px; font-size: 12px; padding: 5px 12px; white-space: nowrap; }
+  .chat-box { bottom: 6px; left: 8px; width: 220px; }
+  #chatMessages { height: 64px; font-size: 10.5px; }
 }
 
 /* ==================== MODAL WINDOWS ==================== */

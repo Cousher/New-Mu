@@ -1313,9 +1313,9 @@ export class GameRenderer {
         rightHand.add(sword.group);
       }
       if (wt === 'sword_shield' && this.models.has('item_shield')) {
-        const shield = this.models.instantiateProp('item_shield', 0.48, propOpts);
+        const shield = this.models.instantiateProp('item_shield', 0.56, propOpts);
         if (shield) {
-          // MU Dragon Shield is upright along +Y with ornate front emblem along -X -> RotY(-90°) faces ornate front toward camera/front cleanly
+          // MU Season 6 Crimson Glory Shield (Shield_18): -Math.PI/2 shows the ornate sculpted front face cleanly!
           shield.group.rotation.set(0, -Math.PI / 2, 0);
           attachEnchant(shield.materials);
           leftHand.add(shield.group);
@@ -1418,8 +1418,8 @@ export class GameRenderer {
       rightHand.rotation.set(-0.18 - swingArc * 0.88, -0.34 + swingArc * 0.52 + this.swayYaw * 0.45, 0.16 + swingArc * 0.42);
 
       if (wt === 'sword_shield') {
-        leftHand.position.set(-0.64 - bobX * 0.45 + this.swayYaw * 0.22, -0.39 - bobY + swingArc * 0.04, -1.16);
-        leftHand.rotation.set(0.08, 0.34 + this.swayYaw * 0.28, -0.05);
+        leftHand.position.set(-0.56 - bobX * 0.45 + this.swayYaw * 0.22, -0.28 - bobY + swingArc * 0.04, -1.08);
+        leftHand.rotation.set(0.06, 0.36 + this.swayYaw * 0.28, -0.04);
       } else {
         leftHand.position.set(-0.56 - bobX, -0.34 - bobY + Math.sin(timeSec * 3.0) * 0.02, -0.98);
       }
