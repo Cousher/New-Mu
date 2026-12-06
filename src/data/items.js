@@ -27,35 +27,180 @@ export const JEWEL_INFO = {
   harmony: { id: 'harmony', name: 'Jewel of Harmony', color: '#34d399', short: 'Harmony', desc: 'Protege contra destrucción en Chaos Machine y otorga bonos PvP.' }
 };
 
-const WEAPON_NAMES = {
-  dk:  ['Short Sword', 'Gladius', 'Blade of Lorencia', 'Crystal Sword', 'Lightning Sword', 'Sword of Destruction', 'Knight Blade', 'Bone Blade', 'Espada del Arcángel'],
-  dw:  ['Skull Staff', 'Angelic Staff', 'Serpent Staff', 'Thunder Staff', 'Gorgon Staff', 'Legendary Staff', 'Staff of Resurrection', 'Staff of Kundun', 'Bastón del Arcángel'],
-  fe:  ['Short Bow', 'Elven Bow', 'Battle Bow', 'Tiger Bow', 'Silver Bow', 'Celestial Bow', 'Arrow Viper Bow', 'Sylph Wind Bow', 'Ballesta del Arcángel'],
-  mg:  ['Rune Bastard', 'Dark Reign Blade', 'Thunder Blade', 'Rune Blade', 'Explosion Blade', 'Dancer Sword', 'Hoja Rúnica de Kalima'],
-  dl:  ['Battle Scepter', 'Master Scepter', 'Great Scepter', 'Lord Scepter', 'Great Lord Scepter', 'Shining Scepter', 'Absolute Scepter', 'Cetro del Arcángel'],
-  sum: ['Mystery Stick', 'Violent Wind Stick', 'Red Wing Stick', 'Ancient Stick', 'Demonic Stick', 'Storm Blitz Stick', 'Cetro de Sahamutt'],
-  rf:  ['Sacred Glove', 'Holly Storm Claws', 'Piercing Glove', 'Phoenix Soul Star', 'Garras de Kalrutan', 'Puños del Arcángel']
+const WEAPON_CATALOG = {
+  dk: [
+    { name: 'Short Sword',          modelKey: 'wpn_short_sword',       kind: 'sword' },
+    { name: 'Gladius',              modelKey: 'wpn_gladius',           kind: 'sword' },
+    { name: 'Blade of Lorencia',    modelKey: 'wpn_blade',             kind: 'sword' },
+    { name: 'Crystal Sword',        modelKey: 'wpn_crystal_sword',     kind: 'twohand' },
+    { name: 'Lightning Sword',      modelKey: 'wpn_lightning_sword',   kind: 'sword' },
+    { name: 'Sword of Destruction', modelKey: 'wpn_destruction_sword', kind: 'twohand' },
+    { name: 'Knight Blade',         modelKey: 'wpn_knight_blade',      kind: 'sword' },
+    { name: 'Bone Blade',           modelKey: 'wpn_bone_blade',        kind: 'sword' },
+    { name: 'Espada del Arcángel',  modelKey: 'wpn_archangel_sword',   kind: 'sword' }
+  ],
+  dw: [
+    { name: 'Skull Staff',           modelKey: 'wpn_skull_staff',        kind: 'wand' },
+    { name: 'Angelic Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand' },
+    { name: 'Serpent Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand' },
+    { name: 'Thunder Staff',         modelKey: 'wpn_gorgon_staff',       kind: 'wand' },
+    { name: 'Gorgon Staff',          modelKey: 'wpn_gorgon_staff',       kind: 'wand' },
+    { name: 'Legendary Staff',       modelKey: 'wpn_legendary_staff',    kind: 'wand' },
+    { name: 'Staff of Resurrection', modelKey: 'wpn_resurrection_staff', kind: 'wand' },
+    { name: 'Staff of Kundun',       modelKey: 'wpn_kundun_staff',       kind: 'wand' },
+    { name: 'Bastón del Arcángel',   modelKey: 'wpn_archangel_staff',    kind: 'wand' }
+  ],
+  fe: [
+    { name: 'Short Bow',              modelKey: 'wpn_short_bow',     kind: 'bow' },
+    { name: 'Elven Bow',              modelKey: 'wpn_elven_bow',     kind: 'bow' },
+    { name: 'Battle Bow',             modelKey: 'wpn_elven_bow',     kind: 'bow' },
+    { name: 'Tiger Bow',              modelKey: 'wpn_tiger_bow',     kind: 'bow' },
+    { name: 'Silver Bow',             modelKey: 'wpn_silver_bow',    kind: 'bow' },
+    { name: 'Celestial Bow',          modelKey: 'wpn_celestial_bow', kind: 'bow' },
+    { name: 'Arrow Viper Bow',        modelKey: 'wpn_viper_bow',     kind: 'bow' },
+    { name: 'Sylph Wind Bow',         modelKey: 'wpn_sylph_bow',     kind: 'bow' },
+    { name: 'Ballesta del Arcángel',  modelKey: 'wpn_archangel_bow', kind: 'bow' }
+  ],
+  mg: [
+    { name: 'Rune Bastard',           modelKey: 'wpn_gladius',           kind: 'twohand' },
+    { name: 'Dark Reign Blade',       modelKey: 'wpn_dark_reign',        kind: 'twohand' },
+    { name: 'Thunder Blade',          modelKey: 'wpn_lightning_sword',   kind: 'twohand' },
+    { name: 'Rune Blade',             modelKey: 'wpn_rune_blade',        kind: 'twohand' },
+    { name: 'Explosion Blade',        modelKey: 'wpn_explosion_blade',   kind: 'twohand' },
+    { name: 'Dancer Sword',           modelKey: 'wpn_destruction_sword', kind: 'twohand' },
+    { name: 'Hoja Rúnica de Kalima',  modelKey: 'wpn_archangel_sword',   kind: 'twohand' }
+  ],
+  dl: [
+    { name: 'Battle Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword' },
+    { name: 'Master Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword' },
+    { name: 'Great Scepter',       modelKey: 'wpn_great_scepter',     kind: 'sword' },
+    { name: 'Lord Scepter',        modelKey: 'wpn_lord_scepter',      kind: 'sword' },
+    { name: 'Great Lord Scepter',  modelKey: 'wpn_lord_scepter',      kind: 'sword' },
+    { name: 'Shining Scepter',     modelKey: 'wpn_shining_scepter',   kind: 'sword' },
+    { name: 'Absolute Scepter',    modelKey: 'wpn_shining_scepter',   kind: 'sword' },
+    { name: 'Cetro del Arcángel',  modelKey: 'wpn_archangel_scepter', kind: 'sword' }
+  ],
+  sum: [
+    { name: 'Mystery Stick',       modelKey: 'wpn_mystery_stick',   kind: 'wand' },
+    { name: 'Violent Wind Stick',  modelKey: 'wpn_mystery_stick',   kind: 'wand' },
+    { name: 'Red Wing Stick',      modelKey: 'wpn_redwing_stick',   kind: 'wand' },
+    { name: 'Ancient Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand' },
+    { name: 'Demonic Stick',       modelKey: 'wpn_kundun_staff',    kind: 'wand' },
+    { name: 'Storm Blitz Stick',   modelKey: 'wpn_redwing_stick',   kind: 'wand' },
+    { name: 'Cetro de Sahamutt',   modelKey: 'wpn_archangel_staff', kind: 'wand' }
+  ],
+  rf: [
+    { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove', kind: 'fist' },
+    { name: 'Holly Storm Claws',   modelKey: 'wpn_sacred_glove', kind: 'fist' },
+    { name: 'Piercing Glove',      modelKey: 'wpn_sacred_glove', kind: 'fist' },
+    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_claw', kind: 'fist' },
+    { name: 'Garras de Kalrutan',  modelKey: 'wpn_phoenix_claw', kind: 'fist' },
+    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw', kind: 'fist' }
+  ]
 };
 
-const OFFHAND_NAMES = {
-  dk:  ['Buckler', 'Horn Shield', 'Kite Shield', 'Skull Shield', 'Plate Shield', 'Dragon Shield', 'Grand Soul Shield'],
-  dw:  ['Orbe de Lorencia', 'Escudo Legendary', 'Grand Soul Shield', 'Tomo de Kundun'],
-  fe:  ['Carcaj de Noria', 'Elemental Shield', 'Carcaj Celestial', 'Égida Élfica'],
-  mg:  ['Guante Rúnico', 'Escudo de Tormenta', 'Sello de Fuego', 'Reliquia del Duelista'],
-  dl:  ['Escudo de Plata', 'Spiked Shield', 'Serpent Shield', 'Sello del Cuervo Oscuro'],
-  sum: ['Book of Sahamutt', 'Book of Neil', 'Book of Lagle', 'Grimorio Dimensional'],
-  rf:  ['Brazal de Chi', 'Guantelete Sagrado', 'Garra Secundaria', 'Sello de Fénix']
+const OFFHAND_CATALOG = {
+  dk: [
+    { name: 'Buckler',           modelKey: 'shd_buckler' },
+    { name: 'Horn Shield',       modelKey: 'shd_horn' },
+    { name: 'Kite Shield',       modelKey: 'shd_kite' },
+    { name: 'Skull Shield',      modelKey: 'shd_skull' },
+    { name: 'Plate Shield',      modelKey: 'shd_plate' },
+    { name: 'Dragon Shield',     modelKey: 'shd_dragon' },
+    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul' }
+  ],
+  dw: [
+    { name: 'Orbe de Lorencia',  modelKey: 'shd_skull' },
+    { name: 'Escudo Legendary',  modelKey: 'shd_legendary' },
+    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul' },
+    { name: 'Tomo de Kundun',    modelKey: 'shd_sahamutt_book' }
+  ],
+  fe: [
+    { name: 'Carcaj de Noria',   modelKey: 'shd_elemental' },
+    { name: 'Elemental Shield',  modelKey: 'shd_elemental' },
+    { name: 'Carcaj Celestial',  modelKey: 'shd_elemental' },
+    { name: 'Égida Élfica',      modelKey: 'shd_grandsoul' }
+  ],
+  mg: [
+    { name: 'Guante Rúnico',        modelKey: 'shd_kite' },
+    { name: 'Escudo de Tormenta',   modelKey: 'shd_plate' },
+    { name: 'Sello de Fuego',       modelKey: 'shd_dragon' },
+    { name: 'Reliquia del Duelista',modelKey: 'shd_grandsoul' }
+  ],
+  dl: [
+    { name: 'Escudo de Plata',         modelKey: 'shd_kite' },
+    { name: 'Spiked Shield',           modelKey: 'shd_plate' },
+    { name: 'Serpent Shield',          modelKey: 'shd_dragon' },
+    { name: 'Sello del Cuervo Oscuro', modelKey: 'shd_grandsoul' }
+  ],
+  sum: [
+    { name: 'Book of Sahamutt',     modelKey: 'shd_sahamutt_book' },
+    { name: 'Book of Neil',         modelKey: 'shd_sahamutt_book' },
+    { name: 'Book of Lagle',        modelKey: 'shd_sahamutt_book' },
+    { name: 'Grimorio Dimensional', modelKey: 'shd_sahamutt_book' }
+  ],
+  rf: [
+    { name: 'Brazal de Chi',      modelKey: 'wpn_sacred_glove' },
+    { name: 'Guantelete Sagrado', modelKey: 'wpn_sacred_glove' },
+    { name: 'Garra Secundaria',   modelKey: 'wpn_phoenix_claw' },
+    { name: 'Sello de Fénix',     modelKey: 'wpn_phoenix_claw' }
+  ]
 };
 
-const ARMOR_TIERS = [
-  { minLv: 1,  prefix: 'Leather',      ancient: null },
-  { minLv: 10, prefix: 'Bronze / Pad', ancient: 'Hyperion' },
-  { minLv: 20, prefix: 'Scale / Silk', ancient: 'Evis' },
-  { minLv: 30, prefix: 'Brass / Sphinx', ancient: 'Kantata' },
-  { minLv: 40, prefix: 'Plate / Guardian', ancient: 'Hyon' },
-  { minLv: 50, prefix: 'Dragon / Grand Soul', ancient: 'Anubis' },
-  { minLv: 58, prefix: 'Black Dragon / Venom', ancient: 'Vicious' }
-];
+// Authentic MU Season 6 Class-Specific Armor Set Progression!
+const CLASS_ARMOR_TIERS = {
+  dk: [
+    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      ancient: null },
+    { minLv: 8,  prefix: 'Bronze',       setId: 'set_bronze',       ancient: 'Hyperion' },
+    { minLv: 16, prefix: 'Scale',        setId: 'set_scale',        ancient: 'Evis' },
+    { minLv: 24, prefix: 'Brass',        setId: 'set_brass',        ancient: 'Garuda' },
+    { minLv: 32, prefix: 'Plate',        setId: 'set_plate',        ancient: 'Kantata' },
+    { minLv: 42, prefix: 'Dragon',       setId: 'set_dragon',       ancient: 'Hyon' },
+    { minLv: 50, prefix: 'Black Dragon', setId: 'set_black_dragon', ancient: 'Vicious' },
+    { minLv: 56, prefix: 'Great Dragon', setId: 'set_great_dragon', ancient: 'Rave' }
+  ],
+  dw: [
+    { minLv: 1,  prefix: 'Pad',        setId: 'set_pad',        ancient: null },
+    { minLv: 12, prefix: 'Bone',       setId: 'set_bone',       ancient: 'Evis' },
+    { minLv: 24, prefix: 'Sphinx',     setId: 'set_sphinx',     ancient: 'Heras' },
+    { minLv: 38, prefix: 'Legendary',  setId: 'set_legendary',  ancient: 'Anubis' },
+    { minLv: 50, prefix: 'Grand Soul', setId: 'set_grand_soul', ancient: 'Enis' }
+  ],
+  fe: [
+    { minLv: 1,  prefix: 'Vine',       setId: 'set_vine',       ancient: null },
+    { minLv: 10, prefix: 'Silk',       setId: 'set_silk',       ancient: 'Ceto' },
+    { minLv: 20, prefix: 'Wind',       setId: 'set_wind',       ancient: 'Odin' },
+    { minLv: 32, prefix: 'Spirit',     setId: 'set_spirit',     ancient: 'Argo' },
+    { minLv: 42, prefix: 'Guardian',   setId: 'set_guardian',   ancient: 'Gywen' },
+    { minLv: 52, prefix: 'Red Spirit', setId: 'set_red_spirit', ancient: 'Aruan' }
+  ],
+  mg: [
+    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      ancient: null },
+    { minLv: 14, prefix: 'Scale',        setId: 'set_scale',        ancient: 'Gaion' },
+    { minLv: 28, prefix: 'Plate',        setId: 'set_plate',        ancient: 'Muren' },
+    { minLv: 40, prefix: 'Storm Crow',   setId: 'set_storm_crow',   ancient: 'Gaion' },
+    { minLv: 52, prefix: 'Black Dragon', setId: 'set_black_dragon', ancient: 'Vicious' }
+  ],
+  dl: [
+    { minLv: 1,  prefix: 'Leather',     setId: 'set_leather',     ancient: null },
+    { minLv: 14, prefix: 'Bronze',      setId: 'set_bronze',      ancient: 'Agnis' },
+    { minLv: 28, prefix: 'Plate',       setId: 'set_plate',       ancient: 'Broy' },
+    { minLv: 40, prefix: 'Dark Steel',  setId: 'set_dark_steel',  ancient: 'Agnis' },
+    { minLv: 52, prefix: 'Dark Master', setId: 'set_dark_master', ancient: 'Broy' }
+  ],
+  sum: [
+    { minLv: 1,  prefix: 'Vine',     setId: 'set_vine',     ancient: null },
+    { minLv: 14, prefix: 'Silk',     setId: 'set_silk',     ancient: 'Semeden' },
+    { minLv: 28, prefix: 'Mystery',  setId: 'set_mystery',  ancient: 'Chrono' },
+    { minLv: 44, prefix: 'Red Wing', setId: 'set_red_wing', ancient: 'Semeden' }
+  ],
+  rf: [
+    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      ancient: null },
+    { minLv: 14, prefix: 'Scale',        setId: 'set_scale',        ancient: 'Vega' },
+    { minLv: 30, prefix: 'Sacred Fire',  setId: 'set_sacred_fire',  ancient: 'Chamer' },
+    { minLv: 46, prefix: 'Phoenix Soul', setId: 'set_phoenix_soul', ancient: 'Vega' }
+  ]
+};
 
 const EXC_OPTIONS = [
   { id: 'excDmg',  label: 'Tasa de Daño Excelente +10%', stat: 'excRate', val: 10 },
@@ -66,11 +211,168 @@ const EXC_OPTIONS = [
   { id: 'leech',   label: 'Recupera Vida al Golpear +3%', stat: 'leech',  val: 0.03 }
 ];
 
+const WINGS_BY_CLASS_TIER = {
+  1: {
+    fe:  { wingKey: 'wing_fairy',  name: 'Wings of Elf (Lv.1)',    color: '#6ee7b7' },
+    dw:  { wingKey: 'wing_heaven', name: 'Wings of Heaven (Lv.1)', color: '#60a5fa' },
+    sum: { wingKey: 'wing_heaven', name: 'Wings of Heaven (Lv.1)', color: '#e879f9' },
+    def: { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',  color: '#ff6b3b' }
+  },
+  2: {
+    fe:  { wingKey: 'wing_spirit', name: 'Wings of Spirit (Lv.2)', color: '#5eead4' },
+    dw:  { wingKey: 'wing_soul',   name: 'Wings of Soul (Lv.2)',   color: '#63b3ff' },
+    sum: { wingKey: 'wing_soul',   name: 'Wings of Soul (Lv.2)',   color: '#c084fc' },
+    def: { wingKey: 'wing_dragon', name: 'Wings of Dragon (Lv.2)', color: '#ff8a3d' }
+  },
+  3: {
+    fe:  { wingKey: 'wing_illusion', name: 'Wings of Illusion (Lv.3)', color: '#a7f3d0' },
+    dw:  { wingKey: 'wing_eternal',  name: 'Wings of Eternal (Lv.3)',  color: '#7dd3fc' },
+    sum: { wingKey: 'wing_eternal',  name: 'Wings of Eternal (Lv.3)',  color: '#f0abfc' },
+    def: { wingKey: 'wing_storm',    name: 'Wings of Storm (Lv.3)',    color: '#ffae2b' }
+  }
+};
+
 const WINGS_CATALOG = [
-  { tier: 1, name: 'Wings of Satan / Heaven (Lv.1)', rarity: 'uncommon', iLvl: 35, ap: 16, sp: 16, armor: 22, hp: 70, moveSpd: 0.10, dmgRed: 0.08, color: '#ff7b3b', desc: 'Alas de Nivel 1 forjadas en la Chaos Machine. +10% Velocidad y -8% Daño Recibido.' },
-  { tier: 2, name: 'Wings of Dragon / Soul (Lv.2)',  rarity: 'epic',     iLvl: 65, ap: 36, sp: 36, armor: 48, hp: 160, moveSpd: 0.18, dmgRed: 0.15, color: '#63b3ff', desc: 'Alas de Nivel 2 de Season 6. +18% Velocidad, -15% Daño Recibido y aura luminosa.' },
-  { tier: 3, name: 'Wings of Storm / Eternal (Lv.3)', rarity: 'legendary', iLvl: 95, ap: 68, sp: 68, armor: 85, hp: 320, moveSpd: 0.28, dmgRed: 0.24, color: '#ffae2b', desc: '¡Alas Legendarias Nivel 3! +28% Velocidad, -24% Daño Recibido, +12% Excelente.' }
+  { tier: 1, name: 'Wings of Satan / Heaven (Lv.1)', rarity: 'uncommon',  iLvl: 35, ap: 16, sp: 16, armor: 22, hp: 70,  moveSpd: 0.10, dmgRed: 0.08, color: '#ff7b3b', desc: 'Alas de Nivel 1 forjadas en la Chaos Machine. Permite VOLAR (+10% Velocidad, -8% Daño Recibido).' },
+  { tier: 2, name: 'Wings of Dragon / Soul (Lv.2)',  rarity: 'epic',      iLvl: 65, ap: 36, sp: 36, armor: 48, hp: 160, moveSpd: 0.18, dmgRed: 0.15, color: '#63b3ff', desc: 'Alas de Nivel 2 de Season 6. Vuelo elevado (+18% Velocidad, -15% Daño Recibido y aura luminosa).' },
+  { tier: 3, name: 'Wings of Storm / Eternal (Lv.3)',rarity: 'legendary', iLvl: 95, ap: 68, sp: 68, armor: 85, hp: 320, moveSpd: 0.28, dmgRed: 0.24, color: '#ffae2b', desc: '¡Alas Legendarias Nivel 3! Vuelo imperial (+28% Velocidad, -24% Daño Recibido, +12% Excelente).' }
 ];
+
+// Name-to-visual lookup tables so legacy saved items ALSO display their exact MU 3D models!
+const ARMOR_NAME_TO_SET = [
+  ['great dragon', 'set_great_dragon'],
+  ['black dragon', 'set_black_dragon'],
+  ['dragon',       'set_dragon'],
+  ['grand soul',   'set_grand_soul'],
+  ['legendary',    'set_legendary'],
+  ['sphinx',       'set_sphinx'],
+  ['bone',         'set_bone'],
+  ['pad',          'set_pad'],
+  ['red spirit',   'set_red_spirit'],
+  ['guardian',     'set_guardian'],
+  ['spirit',       'set_spirit'],
+  ['wind',         'set_wind'],
+  ['silk',         'set_silk'],
+  ['vine',         'set_vine'],
+  ['storm crow',   'set_storm_crow'],
+  ['dark master',  'set_dark_master'],
+  ['dark steel',   'set_dark_steel'],
+  ['red wing',     'set_red_wing'],
+  ['mystery',      'set_mystery'],
+  ['phoenix soul', 'set_phoenix_soul'],
+  ['sacred fire',  'set_sacred_fire'],
+  ['plate',        'set_plate'],
+  ['brass',        'set_brass'],
+  ['scale',        'set_scale'],
+  ['bronze',       'set_bronze'],
+  ['leather',      'set_leather']
+];
+
+const WEAPON_NAME_MAP = new Map();
+for (const list of Object.values(WEAPON_CATALOG)) {
+  for (const w of list) WEAPON_NAME_MAP.set(w.name.toLowerCase(), w);
+}
+const OFFHAND_NAME_MAP = new Map();
+for (const list of Object.values(OFFHAND_CATALOG)) {
+  for (const o of list) OFFHAND_NAME_MAP.set(o.name.toLowerCase(), o);
+}
+
+export function resolveItemVisual(item, classId = 'dk') {
+  if (!item) return null;
+  const slot = item.slot;
+  const lowName = String(item.name || '').toLowerCase();
+
+  if (slot === 'helm' || slot === 'armor' || slot === 'gloves' || slot === 'boots') {
+    if (item.setId) return { setId: item.setId };
+    for (const [needle, setId] of ARMOR_NAME_TO_SET) {
+      if (lowName.includes(needle)) return { setId };
+    }
+    const tiers = CLASS_ARMOR_TIERS[classId] || CLASS_ARMOR_TIERS.dk;
+    const estLv = Math.max(1, item.reqLv || Math.round((item.iLvl || 1) / 1.5));
+    let best = tiers[0];
+    for (const t of tiers) if (estLv >= t.minLv) best = t;
+    return { setId: best.setId };
+  }
+
+  if (slot === 'weapon') {
+    if (item.modelKey) return { modelKey: item.modelKey, weaponKind: item.weaponKind || 'sword' };
+    const exact = WEAPON_NAME_MAP.get(lowName);
+    if (exact) return { modelKey: exact.modelKey, weaponKind: exact.kind };
+    for (const [k, v] of WEAPON_NAME_MAP.entries()) {
+      if (lowName.includes(k)) return { modelKey: v.modelKey, weaponKind: v.kind };
+    }
+    const list = WEAPON_CATALOG[classId] || WEAPON_CATALOG.dk;
+    const estLv = Math.max(1, item.reqLv || Math.round((item.iLvl || 1) / 1.5));
+    const idx = Math.min(list.length - 1, Math.floor((estLv / 62) * list.length));
+    return { modelKey: list[idx].modelKey, weaponKind: list[idx].kind };
+  }
+
+  if (slot === 'offhand') {
+    if (item.modelKey) return { modelKey: item.modelKey };
+    const exact = OFFHAND_NAME_MAP.get(lowName);
+    if (exact) return { modelKey: exact.modelKey };
+    for (const [k, v] of OFFHAND_NAME_MAP.entries()) {
+      if (lowName.includes(k)) return { modelKey: v.modelKey };
+    }
+    const list = OFFHAND_CATALOG[classId] || OFFHAND_CATALOG.dk;
+    const estLv = Math.max(1, item.reqLv || Math.round((item.iLvl || 1) / 1.5));
+    const idx = Math.min(list.length - 1, Math.floor((estLv / 62) * list.length));
+    return { modelKey: list[idx].modelKey };
+  }
+
+  if (slot === 'wings') {
+    if (item.wingKey) return { wingKey: item.wingKey, wingsTier: item.wingsTier || 1 };
+    const tier = Math.max(1, Math.min(3, item.wingsTier || 1));
+    if (lowName.includes('storm'))    return { wingKey: 'wing_storm',    wingsTier: 3 };
+    if (lowName.includes('eternal'))  return { wingKey: 'wing_eternal',  wingsTier: 3 };
+    if (lowName.includes('illusion')) return { wingKey: 'wing_illusion', wingsTier: 3 };
+    if (lowName.includes('dragon'))   return { wingKey: 'wing_dragon',   wingsTier: 2 };
+    if (lowName.includes('soul'))     return { wingKey: 'wing_soul',     wingsTier: 2 };
+    if (lowName.includes('spirit'))   return { wingKey: 'wing_spirit',   wingsTier: 2 };
+    if (lowName.includes('fairy') || lowName.includes('elf')) return { wingKey: 'wing_fairy', wingsTier: 1 };
+    if (lowName.includes('heaven'))   return { wingKey: 'wing_heaven',   wingsTier: 1 };
+    if (lowName.includes('satan'))    return { wingKey: 'wing_satan',    wingsTier: 1 };
+    const byT = WINGS_BY_CLASS_TIER[tier] || WINGS_BY_CLASS_TIER[1];
+    const picked = byT[classId] || byT.def;
+    return { wingKey: picked.wingKey, wingsTier: tier };
+  }
+
+  return null;
+}
+
+export function getEquipmentVisuals(equipment, classId = 'dk') {
+  const eq = equipment || {};
+  const baseSet = `base_${classId}`;
+  const helmVis   = resolveItemVisual(eq.helm, classId);
+  const armorVis  = resolveItemVisual(eq.armor, classId);
+  const glovesVis = resolveItemVisual(eq.gloves, classId);
+  const bootsVis  = resolveItemVisual(eq.boots, classId);
+  const wpnVis    = resolveItemVisual(eq.weapon, classId);
+  const offVis    = resolveItemVisual(eq.offhand, classId);
+  const wingVis   = resolveItemVisual(eq.wings, classId);
+
+  return {
+    classId,
+    baseSet,
+    helmSet:     helmVis?.setId   || baseSet,
+    armorSet:    armorVis?.setId  || baseSet,
+    glovesSet:   glovesVis?.setId || baseSet,
+    bootsSet:    bootsVis?.setId  || baseSet,
+    helmPlus:    eq.helm?.plus    || 0,
+    armorPlus:   eq.armor?.plus   || 0,
+    glovesPlus:  eq.gloves?.plus  || 0,
+    bootsPlus:   eq.boots?.plus   || 0,
+    weaponKey:   wpnVis?.modelKey || null,
+    weaponKind:  wpnVis?.weaponKind || 'unarmed',
+    weaponPlus:  eq.weapon?.plus  || 0,
+    weaponColor: eq.weapon ? (RARITIES[eq.weapon.rarity]?.color || '#f8fafc') : '#f8fafc',
+    offhandKey:  offVis?.modelKey || null,
+    offhandPlus: eq.offhand?.plus || 0,
+    wingKey:     wingVis?.wingKey || null,
+    wingsTier:   wingVis?.wingsTier || 0,
+    wingColor:   eq.wings?.wingColor || null
+  };
+}
 
 let nextItemUid = 1000;
 
@@ -78,29 +380,32 @@ export function makeItemUid() {
   return 'itm_' + Date.now().toString(36) + '_' + (++nextItemUid).toString(36) + '_' + Math.random().toString(36).slice(2, 6);
 }
 
-export function createWingsItem(tier = 1) {
-  const w = WINGS_CATALOG[Math.max(0, Math.min(2, tier - 1))];
+export function createWingsItem(tier = 1, classId = 'dk') {
+  const t = Math.max(1, Math.min(3, tier));
+  const w = WINGS_CATALOG[t - 1];
+  const clsWing = (WINGS_BY_CLASS_TIER[t] && (WINGS_BY_CLASS_TIER[t][classId] || WINGS_BY_CLASS_TIER[t].def)) || { wingKey: 'wing_dragon', name: w.name, color: w.color };
   return {
     uid: makeItemUid(),
-    name: w.name,
+    name: clsWing.name,
     slot: 'wings',
     rarity: w.rarity,
-    reqLv: tier === 1 ? 15 : tier === 2 ? 35 : 55,
+    reqLv: t === 1 ? 15 : t === 2 ? 35 : 55,
     iLvl: w.iLvl,
-    plus: tier === 3 ? 9 : tier === 2 ? 6 : 0,
-    luck: tier >= 2,
-    addOpt: tier * 4,
-    bind: tier >= 2 ? 'BoP' : 'BoE',
-    wingsTier: tier,
-    wingColor: w.color,
-    stats: { ap: w.ap, sp: w.sp, armor: w.armor, hp: w.hp, crit: tier * 3, haste: tier * 3, moveSpd: w.moveSpd, dmgRed: w.dmgRed, excRate: tier === 3 ? 12 : tier * 3 },
-    excOptions: tier === 3 ? [EXC_OPTIONS[0], EXC_OPTIONS[3], EXC_OPTIONS[4]] : tier === 2 ? [EXC_OPTIONS[3], EXC_OPTIONS[4]] : [],
+    plus: t === 3 ? 9 : t === 2 ? 6 : 0,
+    luck: t >= 2,
+    addOpt: t * 4,
+    bind: t >= 2 ? 'BoP' : 'BoE',
+    wingsTier: t,
+    wingKey: clsWing.wingKey,
+    wingColor: clsWing.color,
+    stats: { ap: w.ap, sp: w.sp, armor: w.armor, hp: w.hp, crit: t * 3, haste: t * 3, moveSpd: w.moveSpd, dmgRed: w.dmgRed, excRate: t === 3 ? 12 : t * 3 },
+    excOptions: t === 3 ? [EXC_OPTIONS[0], EXC_OPTIONS[3], EXC_OPTIONS[4]] : t === 2 ? [EXC_OPTIONS[3], EXC_OPTIONS[4]] : [],
     flavor: w.desc,
-    value: tier === 1 ? 2500 : tier === 2 ? 12000 : 45000
+    value: t === 1 ? 2500 : t === 2 ? 12000 : 45000
   };
 }
 
-export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = null, forcedName = null, bind = null, plus = 0 } = {}) {
+export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = null, forcedName = null, forcedSetId = null, forcedModelKey = null, bind = null, plus = 0 } = {}) {
   const slotKeys = ['weapon', 'offhand', 'helm', 'armor', 'gloves', 'boots', 'ring'];
   const chosenSlot = slot || slotKeys[Math.floor(Math.random() * slotKeys.length)];
 
@@ -120,27 +425,42 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
 
   let name = forcedName;
   let ancientSet = null;
-  if (!name) {
-    if (chosenSlot === 'weapon') {
-      const list = WEAPON_NAMES[classId] || WEAPON_NAMES.dk;
-      const idx = Math.min(list.length - 1, Math.floor((lv / 62) * list.length) + (chosenRarity === 'legendary' ? 1 : 0));
-      name = list[Math.min(list.length - 1, idx)];
-    } else if (chosenSlot === 'offhand') {
-      const list = OFFHAND_NAMES[classId] || OFFHAND_NAMES.dk;
-      const idx = Math.min(list.length - 1, Math.floor((lv / 62) * list.length));
-      name = list[idx];
-    } else if (chosenSlot === 'ring') {
-      const rings = ['Ring of Ice', 'Ring of Poison', 'Ring of Fire', 'Ring of Wind', 'Ring of Magic', 'Pendant of Lighting', 'Anillo de Kundun'];
-      name = rings[Math.min(rings.length - 1, Math.floor((lv / 62) * rings.length))];
-    } else {
-      let tier = ARMOR_TIERS[0];
-      for (const t of ARMOR_TIERS) if (lv >= t.minLv) tier = t;
-      const pieceName = SLOTS[chosenSlot].name;
+  let setId = forcedSetId || null;
+  let modelKey = forcedModelKey || null;
+  let weaponKind = null;
+
+  if (chosenSlot === 'weapon') {
+    const list = WEAPON_CATALOG[classId] || WEAPON_CATALOG.dk;
+    const idx = Math.min(list.length - 1, Math.floor((lv / 62) * list.length) + (chosenRarity === 'legendary' ? 1 : 0));
+    const entry = list[Math.min(list.length - 1, idx)];
+    if (!name) name = entry.name;
+    if (!modelKey) modelKey = entry.modelKey;
+    weaponKind = entry.kind;
+  } else if (chosenSlot === 'offhand') {
+    const list = OFFHAND_CATALOG[classId] || OFFHAND_CATALOG.dk;
+    const idx = Math.min(list.length - 1, Math.floor((lv / 62) * list.length));
+    const entry = list[idx];
+    if (!name) name = entry.name;
+    if (!modelKey) modelKey = entry.modelKey;
+  } else if (chosenSlot === 'ring') {
+    const rings = ['Ring of Ice', 'Ring of Poison', 'Ring of Fire', 'Ring of Wind', 'Ring of Magic', 'Pendant of Lighting', 'Anillo de Kundun'];
+    if (!name) name = rings[Math.min(rings.length - 1, Math.floor((lv / 62) * rings.length))];
+  } else {
+    const tiers = CLASS_ARMOR_TIERS[classId] || CLASS_ARMOR_TIERS.dk;
+    let tier = tiers[0];
+    for (const t of tiers) if (lv >= t.minLv) tier = t;
+    if (forcedSetId) {
+      const match = tiers.find(t => t.setId === forcedSetId);
+      if (match) tier = match;
+    }
+    setId = setId || tier.setId;
+    const pieceName = SLOTS[chosenSlot].name;
+    if (!name) {
       if (chosenRarity === 'epic' || chosenRarity === 'legendary') {
         ancientSet = tier.ancient || 'Hyon';
-        name = `${ancientSet}'s ${pieceName} (${tier.prefix.split(' / ')[0]})`;
+        name = `${ancientSet}'s ${pieceName} (${tier.prefix})`;
       } else {
-        name = `${pieceName} ${tier.prefix.split(' / ')[0]}`;
+        name = `${pieceName} ${tier.prefix}`;
       }
     }
   }
@@ -190,6 +510,9 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     luck,
     addOpt: chosenRarity === 'legendary' ? 12 : chosenRarity === 'epic' ? 8 : 0,
     ancientSet,
+    setId,
+    modelKey,
+    weaponKind,
     bind: itemBind,
     stats,
     excOptions,
@@ -231,26 +554,26 @@ export const CHAOS_RECIPES = [
   {
     id: 'wings1',
     name: 'Forjar Alas Nivel 1 (Satan / Heaven / Elf)',
-    desc: 'Combina energía del Caos para crear tus primeras Alas de MU Season 6 (+10% Velocidad, -8% Daño).',
+    desc: 'Combina energía del Caos para crear tus primeras Alas de MU Season 6 (+10% Velocidad, -8% Daño, Vuelo).',
     cost: { chaos: 1, bless: 1, zen: 600 },
     chance: 90,
-    make: () => createWingsItem(1)
+    make: (classId) => createWingsItem(1, classId)
   },
   {
     id: 'wings2',
-    name: 'Forjar Alas Nivel 2 (Dragon / Soul / Cape)',
-    desc: 'Evoluciona tus alas al poder épico de Season 6 (+18% Velocidad, -15% Daño Recibido).',
+    name: 'Forjar Alas Nivel 2 (Dragon / Soul / Spirit)',
+    desc: 'Evoluciona tus alas al poder épico de Season 6 (+18% Velocidad, -15% Daño Recibido, Vuelo).',
     cost: { chaos: 2, soul: 2, bless: 2, zen: 2500 },
     chance: 82,
-    make: () => createWingsItem(2)
+    make: (classId) => createWingsItem(2, classId)
   },
   {
     id: 'wings3',
-    name: 'Forjar Alas Legendarias Nivel 3 (Storm / Eternal)',
+    name: 'Forjar Alas Legendarias Nivel 3 (Storm / Eternal / Illusion)',
     desc: 'La joya de la corona de MU Season 6. Poder Legendario para Raids de Kalima y Selupan.',
     cost: { chaos: 4, soul: 3, bless: 3, harmony: 1, zen: 8000 },
     chance: 75,
-    make: () => createWingsItem(3)
+    make: (classId) => createWingsItem(3, classId)
   },
   {
     id: 'archangel',
@@ -258,7 +581,7 @@ export const CHAOS_RECIPES = [
     desc: 'Reliquia legendaria de Blood Castle imbuida en la Chaos Machine.',
     cost: { chaos: 3, bless: 3, soul: 2, harmony: 1, zen: 6500 },
     chance: 80,
-    make: (classId, lv) => generateItem({ level: Math.max(45, lv), classId, slot: 'weapon', rarity: 'legendary', plus: 9, bind: 'BoP' })
+    make: (classId) => generateItem({ level: 60, classId, slot: 'weapon', rarity: 'legendary', plus: 9, bind: 'BoP' })
   }
 ];
 
@@ -282,7 +605,7 @@ export function generateAuctionListings(playerLevel, classId) {
     });
   }
   // Add Wings Lv1 and Jewels on Auction House
-  const w1 = createWingsItem(1);
+  const w1 = createWingsItem(1, classId);
   items.push({ id: 'ah_wings1', type: 'item', item: w1, seller: 'GoblinMaster', buyout: 3200 });
 
   for (const jKey of ['bless', 'soul', 'chaos', 'life', 'harmony']) {

@@ -1,7 +1,7 @@
 // Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
-import { generateItem, createWingsItem, makeItemUid, getItemEffectiveStats, getItemDisplayName, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
+import { generateItem, createWingsItem, makeItemUid, getItemEffectiveStats, getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
 import { hexToRgb, terrainHeight } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
@@ -65,7 +65,7 @@ export class GameState {
       x: 0, y: 2.15, z: 0, vy: 0,
       yaw: Math.PI * 0.5, pitch: -0.04,
       hp: 220, maxHp: 220, mp: 90, maxMp: 90,
-      grounded: true, isMoving: false,
+      grounded: true, isMoving: false, sprinting: false, inSafeZone: true, hitFlash: 0,
       walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
       cameraMode: 0,
       thirdPerson: false,
@@ -126,6 +126,17 @@ export class GameState {
     this.player.cameraMode = ((this.player.cameraMode || 0) + 1) % 3;
     this.player.thirdPerson = this.player.cameraMode > 0;
     return this.player.cameraMode;
+  }
+
+  getVisualSummary() {
+    const v = getEquipmentVisuals(this.equipment, this.classId);
+    return {
+      h: v.helmSet, a: v.armorSet, g: v.glovesSet, b: v.bootsSet,
+      hp: v.helmPlus, ap: v.armorPlus, gp: v.glovesPlus, bp: v.bootsPlus,
+      w: v.weaponKey, wk: v.weaponKind, wp: v.weaponPlus,
+      o: v.offhandKey, op: v.offhandPlus,
+      wg: v.wingKey, wt: v.wingsTier, wc: v.wingColor
+    };
   }
 
   get classData() { return CLASS_DATA[this.classId]; }
@@ -264,7 +275,7 @@ export class GameState {
     this.activeQuests = {};
     this.completedQuests = {};
 
-    // Starter MU Season 6 Gear
+    // Starter MU Season 6 Gear (Tier 1 equipped + visible upgrade pieces in bag to try live 3D swapping!)
     this.equipment = {
       weapon: generateItem({ level: 2, classId: this.classId, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP' }),
       offhand: generateItem({ level: 2, classId: this.classId, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
@@ -273,6 +284,8 @@ export class GameState {
       gloves: null, boots: null, ring: null, wings: null
     };
     this.inventory = [
+      generateItem({ level: 12, classId: this.classId, slot: 'weapon', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
+      generateItem({ level: 14, classId: this.classId, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
       generateItem({ level: 3, classId: this.classId, slot: 'boots', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
       generateItem({ level: 4, classId: this.classId, slot: 'ring', rarity: 'rare', bind: 'BoE' })
     ];
@@ -491,7 +504,8 @@ export class GameState {
         x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw,
         isMoving: false, attackAnim: 0, hp: Math.round(this.player.hp), maxHp: this.player.maxHp,
         level: this.level, masterLevel: this.masterLevel,
-        wingsTier: this.equipment.wings?.wingsTier || 0, wingColor: this.equipment.wings?.wingColor || null
+        wingsTier: this.equipment.wings?.wingsTier || 0, wingColor: this.equipment.wings?.wingColor || null,
+        vis: this.getVisualSummary()
       });
     } else {
       // Offline mode: spawn local mobs
@@ -677,10 +691,13 @@ export class GameState {
 
   resolveAttackStyle(skill) {
     const wt = this.classData?.weaponType || 'sword_shield';
-    if (skill.vfx === 'twisting') return 'spin';
-    if (skill.vfx === 'stab' || (skill.vfx === 'pierce' && skill.type === 'melee')) return 'stab';
-    if (skill.vfx === 'quake' || skill.icon === 'slam') return 'slam';
-    if (skill.vfx === 'shield') return 'shield';
+    if (skill.id === 'twisting' || skill.id === 'flamestrike' || skill.vfx === 'twisting') return 'spin';
+    if (skill.id === 'deathstab' || skill.id === 'fireslash' || skill.vfx === 'stab') return 'stab';
+    if (skill.id === 'rageful' || skill.id === 'earthshake' || skill.id === 'uppercut' || skill.vfx === 'quake' || skill.icon === 'slam') return 'slam';
+    if (skill.id === 'fortress' || skill.vfx === 'shield') return 'shield';
+    if (skill.id === 'multishot') return 'multishot';
+    if (skill.id === 'evilspirit' || skill.id === 'chain' || skill.id === 'gigantic') return 'flash';
+    if (skill.id === 'icestorm' || skill.id === 'meteor' || skill.id === 'redstorm' || skill.id === 'dragonroar') return 'inferno';
     if (skill.type === 'buff' || skill.type === 'heal') return 'buff';
     if (wt === 'bow') return 'bow';
     if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') return 'spell';
@@ -1429,6 +1446,7 @@ export class GameState {
 
     // Timers (calibrated so full MU skeletal attack clips & 3-phase FP swings complete smoothly!)
     if (p.attackAnim > 0) p.attackAnim = Math.max(0, p.attackAnim - dt * 1.85);
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 2.8);
     if (p.camShake > 0) p.camShake = Math.max(0, p.camShake - dt * 3.2);
     if (p.inCombat > 0) p.inCombat = Math.max(0, p.inCombat - dt);
 
@@ -1451,6 +1469,8 @@ export class GameState {
 
     const mag = Math.hypot(moveF, moveS);
     p.isMoving = mag > 0.05;
+    p.sprinting = p.isMoving && !!input.shift;
+    p.inSafeZone = isMuSafeZone(this.zoneId, p.x, p.z);
     if (p.isMoving) {
       if (mag > 1) { moveF /= mag; moveS /= mag; }
       const spd = 10.6 * c.moveSpd * (input.shift ? 1.38 : 1.0);
@@ -1463,6 +1483,7 @@ export class GameState {
       nz = Math.max(-lim, Math.min(lim, nz));
       const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.65, p.x, p.z);
       p.x = res.x; p.z = res.z;
+      p.inSafeZone = isMuSafeZone(this.zoneId, p.x, p.z);
       p.walkPhase += dt * (input.shift ? 13 : 9.5);
     }
 
@@ -1743,6 +1764,7 @@ export class GameState {
     const finalDmg = Math.max(2, Math.round(rawDmg * (1 - armorMit) * (1 - c.dmgRed) * c.dmgTakenMult));
     p.hp -= finalDmg;
     p.inCombat = 6;
+    p.hitFlash = 0.85;
     p.camShake = Math.max(p.camShake, 0.35);
     this.spawnFloatingText(p.x, p.y, p.z, `-${finalDmg}`, '#ff5252');
 

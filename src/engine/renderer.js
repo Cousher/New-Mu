@@ -9,11 +9,12 @@ import {
 } from '../../vendor/three-engine.js';
 import { ZONES } from '../data/world.js';
 import { CLASS_DATA } from '../data/classes.js';
-import { RARITIES } from '../data/items.js';
+import { RARITIES, getEquipmentVisuals } from '../data/items.js';
 import { hexToRgb, terrainHeight } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
 import { ModelLibrary } from './modelLoader.js';
 import { MuWorldRenderer } from './muWorldRenderer.js';
+import { isMuSafeZone } from './muMapData.js';
 import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
 
 // =========================================================================
@@ -418,12 +419,14 @@ export class GameRenderer {
     this.textures = buildPbrTextures(this.threeRenderer);
     this.heraldicBannerTex = createHeraldicBannerTexture(maxAniso);
     this.models = new ModelLibrary(maxAniso);
+    this._visualAssetEpoch = 0;
     this.models.onModelReady = key => {
       if (!key) return;
-      if (key.startsWith('wing_') || key.startsWith('item_') || ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf'].includes(key)) {
+      if (key === 'player_skeleton' || key.startsWith('set:') || key.startsWith('item:') || key.startsWith('wing_')) {
+        this._visualAssetEpoch++;
         this.playerRigKey = '';
       }
-      if (key.startsWith('item_')) {
+      if (key.startsWith('item:')) {
         this.viewmodelDirty = true;
       }
       if (key.startsWith('drop_')) {
@@ -462,6 +465,7 @@ export class GameRenderer {
 
     // Entity Rig Pools
     this.mobRigs = new Map();
+    this.dyingMobs = new Map();
     this.npcRigs = new Map();
     this.remoteRigs = new Map();
     this.playerRig = null;
@@ -630,6 +634,7 @@ export class GameRenderer {
       this.entityGroup.remove(this.entityGroup.children[0]);
     }
     this.mobRigs.clear();
+    this.dyingMobs.clear();
     this.npcRigs.clear();
     this.remoteRigs.clear();
     this.playerRig = null;
@@ -1896,11 +1901,16 @@ export class GameRenderer {
     return rig;
   }
 
-  createMuViewmodel(wt) {
-    const needSword = (wt === 'sword_shield' || wt === 'runeblade') && this.models.has('item_sword');
-    const needStaff = (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') && this.models.has('item_staff');
-    const needBow   = wt === 'bow' && this.models.has('item_bow');
-    if (!needSword && !needStaff && !needBow) return null;
+  createMuViewmodel(vis, wt) {
+    const wpnKey = vis?.weaponKey || null;
+    const offKey = vis?.offhandKey || null;
+    if (wpnKey) this.models.ensureItem(wpnKey);
+    if (offKey) this.models.ensureItem(offKey);
+
+    const hasWpn = wpnKey && this.models.hasItem(wpnKey);
+    const hasOff = offKey && this.models.hasItem(offKey);
+    // If an equipped weapon is still downloading, briefly use procedural fallback until onModelReady swaps it in
+    if (wpnKey && !hasWpn) return null;
 
     const root = new THREE.Group();
     const rightHand = new THREE.Group();
@@ -1911,73 +1921,78 @@ export class GameRenderer {
     const spinners = [];
     const propOpts = { fitMaxDim: true, centerOrigin: true, castShadow: false, receiveShadow: false, envMapIntensity: 0.30, roughness: 0.46, metalness: 0.24 };
     const attachEnchant = mats => {
-      for (const m of mats) injectMuEnchantShader(m, muEnchant);
+      for (const m of mats) if (!m.isMeshBasicMaterial) injectMuEnchantShader(m, muEnchant);
     };
 
-    if (needSword) {
-      const sword = this.models.instantiateProp('item_sword', 1.04, propOpts);
-      if (sword) {
-        // MU sword length runs along +Z in glTF (tip +Z, pommel -Z) -> RotX(-90°) stands blade UP, then RotY twists ornate broad face 3/4 toward camera!
-        sword.group.rotation.order = 'YXZ';
-        sword.group.rotation.set(-Math.PI / 2, Math.PI * 0.38, 0);
-        sword.group.position.set(0, 0.24, 0);
-        attachEnchant(sword.materials);
-        rightHand.add(sword.group);
+    const isBow = vis?.weaponKind === 'bow' || wt === 'bow';
+    const isStaff = vis?.weaponKind === 'wand' || wt === 'staff' || wt === 'scepter' || wt === 'stick_book';
+    const isClaws = vis?.weaponKind === 'fist' || wt === 'claws';
+
+    if (hasWpn) {
+      if (isBow) {
+        const bow = this.models.instantiateItemProp(wpnKey, 0.86, propOpts);
+        if (bow) {
+          bow.group.rotation.order = 'YXZ';
+          bow.group.rotation.set(-Math.PI / 2, -Math.PI * 0.86, 0.04);
+          attachEnchant(bow.materials);
+          leftHand.add(bow.group);
+        }
+      } else if (isClaws) {
+        const clawR = this.models.instantiateItemProp(wpnKey, 0.54, propOpts);
+        if (clawR) {
+          clawR.group.rotation.order = 'YXZ';
+          clawR.group.rotation.set(-Math.PI / 2, Math.PI * 0.28, 0);
+          clawR.group.position.set(0, 0.08, 0);
+          attachEnchant(clawR.materials);
+          rightHand.add(clawR.group);
+        }
+      } else if (isStaff) {
+        const staff = this.models.instantiateItemProp(wpnKey, 1.24, propOpts);
+        if (staff) {
+          staff.group.rotation.set(-Math.PI / 2, 0, 0);
+          staff.group.position.set(0, 0.30, 0);
+          attachEnchant(staff.materials);
+          rightHand.add(staff.group);
+        }
+      } else {
+        const swordLen = vis?.weaponKind === 'twohand' ? 1.12 : (wpnKey === 'wpn_short_sword' || wpnKey === 'wpn_gladius' ? 0.84 : 0.96);
+        const sword = this.models.instantiateItemProp(wpnKey, swordLen, propOpts);
+        if (sword) {
+          // MU sword length runs along +Z in glTF (tip +Z, pommel -Z) -> RotX(-90°) stands blade UP, then RotY twists broad face 3/4 toward camera!
+          sword.group.rotation.order = 'YXZ';
+          sword.group.rotation.set(-Math.PI / 2, Math.PI * 0.38, 0);
+          sword.group.position.set(0, 0.24, 0);
+          attachEnchant(sword.materials);
+          rightHand.add(sword.group);
+        }
       }
-      if (wt === 'sword_shield' && this.models.has('item_shield')) {
-        const shield = this.models.instantiateProp('item_shield', 0.56, propOpts);
+    }
+
+    // Offhand Shield / Book / Secondary Claw in Left Hand (only when equipped and not holding a Bow!)
+    if (!isBow && hasOff) {
+      if (offKey === 'shd_sahamutt_book') {
+        const book = this.models.instantiateItemProp(offKey, 0.42, propOpts);
+        if (book) {
+          book.group.rotation.set(0.45, 0.35, -0.18);
+          attachEnchant(book.materials);
+          leftHand.add(book.group);
+        }
+      } else if (isClaws) {
+        const clawL = this.models.instantiateItemProp(offKey, 0.54, propOpts);
+        if (clawL) {
+          clawL.group.rotation.order = 'YXZ';
+          clawL.group.rotation.set(-Math.PI / 2, -Math.PI * 0.28, 0);
+          clawL.group.position.set(0, 0.08, 0);
+          attachEnchant(clawL.materials);
+          leftHand.add(clawL.group);
+        }
+      } else {
+        const shield = this.models.instantiateItemProp(offKey, 0.56, propOpts);
         if (shield) {
-          // MU Season 6 Crimson Glory Shield (Shield_18): -Math.PI/2 shows the ornate sculpted front face cleanly!
           shield.group.rotation.set(0, -Math.PI / 2, 0);
           attachEnchant(shield.materials);
           leftHand.add(shield.group);
         }
-      } else if (wt === 'runeblade') {
-        const geos = getSharedGeos();
-        const runeMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.35, roughness: 0.15 });
-        const orb = new THREE.Mesh(geos.crystal, runeMat);
-        orb.scale.setScalar(0.30);
-        leftHand.add(orb);
-        spinners.push(orb);
-      }
-    } else if (needStaff) {
-      const staff = this.models.instantiateProp('item_staff', 1.24, propOpts);
-      if (staff) {
-        staff.group.rotation.set(-Math.PI / 2, 0, 0);
-        staff.group.position.set(0, 0.30, 0);
-        attachEnchant(staff.materials);
-        rightHand.add(staff.group);
-      }
-      // Levitating Arcane Offhand Orb / Imperial Seal / Ancient Grimoire in left hand for balanced caster silhouette!
-      const geos = getSharedGeos();
-      const orbColor = wt === 'scepter' ? 0xf59e0b : wt === 'stick_book' ? 0xe879f9 : 0x38bdf8;
-      const orbMat = new THREE.MeshStandardMaterial({ color: orbColor, emissive: orbColor, emissiveIntensity: 1.45, roughness: 0.14, metalness: 0.25 });
-      const goldTrim = new THREE.MeshStandardMaterial({ color: 0xd9a734, metalness: 0.85, roughness: 0.28 });
-      if (wt === 'stick_book') {
-        const book = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.28), new THREE.MeshStandardMaterial({ color: 0x4c1d6e, roughness: 0.65, metalness: 0.2 }));
-        const seal = new THREE.Mesh(geos.crystal, orbMat);
-        seal.position.y = 0.045; seal.scale.setScalar(0.20);
-        book.add(seal);
-        book.rotation.set(0.45, 0.25, -0.18);
-        leftHand.add(book);
-        spinners.push(seal);
-      } else {
-        const orb = new THREE.Mesh(geos.crystal, orbMat);
-        orb.scale.setScalar(0.26);
-        const halo = new THREE.Mesh(geos.halo, goldTrim);
-        halo.scale.setScalar(0.20);
-        leftHand.add(orb, halo);
-        spinners.push(orb, halo);
-      }
-    } else if (needBow) {
-      const bow = this.models.instantiateProp('item_bow', 0.84, propOpts);
-      if (bow) {
-        // MU Chaos Nature Bow (Bow06.bmd) spans Z=172 (limbs) and Y=92.7 (curve + built-in bowstring & arrow).
-        // RotX(-90°) stands the bow upright; RotY(-0.86π) aims the curved belly & built-in arrow forward toward the crosshair!
-        bow.group.rotation.order = 'YXZ';
-        bow.group.rotation.set(-Math.PI / 2, -Math.PI * 0.86, 0.04);
-        attachEnchant(bow.materials);
-        leftHand.add(bow.group);
       }
     }
 
@@ -1992,10 +2007,14 @@ export class GameRenderer {
   updateViewmodel(state, timeSec, dt) {
     const cls = state.classData;
     const wt = cls.weaponType;
-    if (!this.viewmodel || this.viewmodelType !== wt || this.viewmodelDirty) {
+    const vis = getEquipmentVisuals(state.equipment, state.classId);
+    if (vis.weaponKey) this.models.ensureItem(vis.weaponKey);
+    if (vis.offhandKey) this.models.ensureItem(vis.offhandKey);
+    const vmKey = `${wt}|${vis.weaponKey || 'unarmed'}|${vis.offhandKey || 'none'}|${this.models.hasItem(vis.weaponKey) ? 1 : 0}|${this.models.hasItem(vis.offhandKey) ? 1 : 0}`;
+    if (!this.viewmodel || this.viewmodelType !== vmKey || this.viewmodelDirty) {
       if (this.viewmodel) this.viewScene.remove(this.viewmodel.root);
-      this.viewmodel = this.createMuViewmodel(wt) || createViewmodelRig(wt, this.textures);
-      this.viewmodelType = wt;
+      this.viewmodel = this.createMuViewmodel(vis, wt) || createViewmodelRig(wt, this.textures);
+      this.viewmodelType = vmKey;
       this.viewmodelDirty = false;
       this.viewScene.add(this.viewmodel.root);
     }
@@ -2331,29 +2350,77 @@ export class GameRenderer {
       rig.update(dt, 0, 0, 0, timeSec);
     }
 
-    // 3. Sync Remote Multiplayer Players
+    // 3. Sync Remote Multiplayer Players (Modular MU Season 6 Armor, Weapons, Wings & Flight!)
     const activeRemotes = new Set();
     for (const rp of (state.remotePlayers?.values() || [])) {
       activeRemotes.add(rp.id);
       const rCls = CLASS_DATA[rp.classId] || CLASS_DATA.dk;
       const bodyRgb = rp.factionId === 'legion' ? [0.42, 0.14, 0.20] : [0.16, 0.28, 0.48];
       const accentRgb = hexToRgb(rCls.color);
-      const hasWings = (rp.wingsTier || 0) > 0;
-      const sig = `${rp.classId}_${rp.factionId}_${rp.wingsTier || 0}_${this.models.has('wing_dragon') ? 1 : 0}_${this.models.has('item_sword') ? 1 : 0}`;
-      const rig = this.getOrCreateRig(this.remoteRigs, rp.id, rp.classId, {
-        sig,
-        scale: 1.08,
-        bodyRgb,
-        accentRgb,
-        isPlayer: true,
-        weaponType: rCls.weaponType,
-        wings: hasWings,
+      const rv = rp.vis;
+      const rBase = `base_${rp.classId || 'dk'}`;
+      const rVis = rv ? {
+        classId: rp.classId || 'dk',
+        baseSet: rBase,
+        helmSet: rv.h || rBase, armorSet: rv.a || rBase, glovesSet: rv.g || rBase, bootsSet: rv.b || rBase,
+        helmPlus: rv.hp || 0, armorPlus: rv.ap || 0, glovesPlus: rv.gp || 0, bootsPlus: rv.bp || 0,
+        weaponKey: rv.w || null, weaponKind: rv.wk || 'unarmed', weaponPlus: rv.wp || 0,
+        offhandKey: rv.o || null, offhandPlus: rv.op || 0,
+        wingKey: rv.wg || ((rp.wingsTier || 0) >= 3 ? 'wing_storm' : (rp.wingsTier || 0) > 0 ? 'wing_dragon' : null),
+        wingsTier: rv.wt || rp.wingsTier || 0,
+        wingColor: rv.wc || rp.wingColor || null
+      } : {
+        classId: rp.classId || 'dk',
+        baseSet: rBase,
+        helmSet: rBase, armorSet: rBase, glovesSet: rBase, bootsSet: rBase,
+        helmPlus: 0, armorPlus: 0, glovesPlus: 0, bootsPlus: 0,
+        weaponKey: null, weaponKind: 'unarmed', weaponPlus: 0,
+        offhandKey: null, offhandPlus: 0,
+        wingKey: (rp.wingsTier || 0) >= 3 ? 'wing_storm' : (rp.wingsTier || 0) > 0 ? 'wing_dragon' : null,
         wingsTier: rp.wingsTier || 0,
-        wingColor: rp.wingColor ? hexToRgb(rp.wingColor) : accentRgb
-      });
+        wingColor: rp.wingColor || null
+      };
+      const hasWings = !!rVis.wingKey;
+      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}|${rVis.offhandKey || ''}|${rVis.wingKey || ''}|e${this._visualAssetEpoch}`;
+      let rig = this.remoteRigs.get(rp.id);
+      if (!rig || rig.sig !== sig) {
+        if (rig) this.entityGroup.remove(rig.group);
+        const rOpts = {
+          scale: 1.08,
+          bodyRgb,
+          accentRgb,
+          isPlayer: true,
+          weaponType: rCls.weaponType,
+          wings: hasWings,
+          wingsTier: rVis.wingsTier || 0,
+          wingColor: rVis.wingColor ? hexToRgb(rVis.wingColor) : accentRgb
+        };
+        rig = this.models.instantiateModularHero(rVis, 1.08, rOpts);
+        if (!rig) {
+          rig = createCharacterRig(rOpts, this.textures);
+          rig.group.scale.setScalar(1.08);
+        }
+        rig.sig = sig;
+        this.entityGroup.add(rig.group);
+        this.remoteRigs.set(rp.id, rig);
+      }
       rig.group.position.set(rp.x, rp.y, rp.z);
       rig.group.rotation.y = rp.yaw;
-      rig.update(dt, rp.walkPhase || 0, rp.attackAnim || 0, 0, timeSec);
+      if (rig.isModularHero) {
+        rig.update(dt, {
+          walkPhase: rp.walkPhase || 0,
+          isMoving: !!rp.isMoving,
+          sprinting: !!rp.sprinting,
+          inSafeZone: isMuSafeZone(state.zoneId, rp.x, rp.z),
+          hasWings,
+          weaponKind: rVis.weaponKind,
+          swingAnim: rp.attackAnim || 0,
+          attackStyle: rp.attackStyle || 'slash',
+          timeSec
+        });
+      } else {
+        rig.update(dt, rp.walkPhase || 0, rp.attackAnim || 0, 0, timeSec);
+      }
     }
     for (const [rid, rig] of this.remoteRigs.entries()) {
       if (!activeRemotes.has(rid)) {
@@ -2362,14 +2429,15 @@ export class GameRenderer {
       }
     }
 
-    // 4. Sync Monsters & Raid Bosses (with distance visibility culling & distant animation LOD for 45+ mobs!)
+    // 4. Sync Monsters & Raid Bosses (distance culling, LOD + authentic MU Die corpse animation!)
     this.mobLodFrame = (this.mobLodFrame || 0) + 1;
     let targetPos = null;
     let targetScale = 1.4;
     const activeMobs = new Set();
+    const deadMobIds = new Set();
     let mobIdx = 0;
     for (const m of state.mobs) {
-      if (m.dead) continue;
+      if (m.dead) { deadMobIds.add(m.uid); continue; }
       activeMobs.add(m.uid);
       const dx = m.x - p.x, dz = m.z - p.z;
       const d2 = dx * dx + dz * dz;
@@ -2404,8 +2472,36 @@ export class GameRenderer {
     }
     for (const [mid, rig] of this.mobRigs.entries()) {
       if (!activeMobs.has(mid)) {
-        this.entityGroup.remove(rig.group);
         this.mobRigs.delete(mid);
+        const ddx = rig.group.position.x - p.x;
+        const ddz = rig.group.position.z - p.z;
+        if (deadMobIds.has(mid) && rig.playDie && (ddx * ddx + ddz * ddz) < 68 * 68) {
+          // Keep freshly killed mob playing its authentic MU Die collapse animation!
+          rig.group.visible = true;
+          rig.playDie();
+          rig.setCastShadow?.(false);
+          this.dyingMobs.set(`${mid}_${Math.round(timeSec * 1000)}`, {
+            rig,
+            timer: 1.75,
+            baseY: rig.group.position.y
+          });
+        } else {
+          this.entityGroup.remove(rig.group);
+        }
+      }
+    }
+    // Step dying monster corpses (full MU Die clip + gentle ground sink in final 0.45s)
+    for (const [did, dm] of this.dyingMobs.entries()) {
+      dm.timer -= dt;
+      if (dm.timer <= 0) {
+        this.entityGroup.remove(dm.rig.group);
+        this.dyingMobs.delete(did);
+        continue;
+      }
+      dm.rig.update(dt, 0, 0, 0, timeSec, 'slash', 0, true);
+      if (dm.timer < 0.45) {
+        const sink = (0.45 - dm.timer) / 0.45;
+        dm.rig.group.position.y = dm.baseY - sink * 0.65;
       }
     }
 
@@ -2424,36 +2520,77 @@ export class GameRenderer {
       this.targetRing.visible = false;
     }
 
-    // 5. Local Player Hero (3rd-Person [V]) OR First-Person AAA Viewmodel
-    if (p.thirdPerson && state.started) {
-      const wings = state.equipment.wings;
-      const wTier = wings ? (wings.wingsTier || 2) : 0;
-      const itemsReady = `${this.models.has('item_sword')?1:0}${this.models.has('item_shield')?1:0}${this.models.has('item_staff')?1:0}${this.models.has('item_bow')?1:0}`;
-      const pKey = `${state.classId}_${wTier}_${wings ? wings.wingColor || '1' : '0'}_${this.models.has('wing_dragon') ? 1 : 0}_${this.models.has('wing_storm') ? 1 : 0}_${itemsReady}`;
-      if (!this.playerRig || this.playerRigKey !== pKey) {
-        if (this.playerRig) this.entityGroup.remove(this.playerRig.group);
-        const wantGlb = this.models.has(state.classId);
+    // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + 44-Action State Machine!)
+    const localVis = state.started ? getEquipmentVisuals(state.equipment, state.classId) : null;
+    if (localVis) {
+      // Pre-warm equipped modular set & weapon/wing GLBs even in 1st-person so [V] camera switch is instant!
+      this.models.ensureSet(localVis.baseSet);
+      this.models.ensureSet(localVis.helmSet);
+      this.models.ensureSet(localVis.armorSet);
+      this.models.ensureSet(localVis.glovesSet);
+      this.models.ensureSet(localVis.bootsSet);
+      if (localVis.weaponKey) this.models.ensureItem(localVis.weaponKey);
+      if (localVis.offhandKey) this.models.ensureItem(localVis.offhandKey);
+      if (localVis.wingKey) this.models.ensureItem(localVis.wingKey);
+    }
+
+    if (p.thirdPerson && state.started && localVis) {
+      const allPiecesReady = this.models.has('player_skeleton')
+        && this.models.hasSet(localVis.baseSet)
+        && this.models.hasSet(localVis.helmSet)
+        && this.models.hasSet(localVis.armorSet)
+        && this.models.hasSet(localVis.glovesSet)
+        && this.models.hasSet(localVis.bootsSet)
+        && (!localVis.weaponKey || this.models.hasItem(localVis.weaponKey))
+        && (!localVis.offhandKey || this.models.hasItem(localVis.offhandKey))
+        && (!localVis.wingKey || this.models.hasItem(localVis.wingKey));
+      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}|${localVis.armorSet}:${localVis.armorPlus}|${localVis.glovesSet}:${localVis.glovesPlus}|${localVis.bootsSet}:${localVis.bootsPlus}|${localVis.weaponKey || ''}:${localVis.weaponPlus}|${localVis.offhandKey || ''}:${localVis.offhandPlus}|${localVis.wingKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+      const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
+      if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {
           scale: 1.08,
           bodyRgb: [0.18, 0.26, 0.40],
           accentRgb: hexToRgb(state.classData.color),
           isPlayer: true,
           weaponType: state.classData.weaponType,
-          wings: !!wings,
-          wingsTier: wTier,
-          wingColor: wings ? hexToRgb(wings.wingColor || '#ffae2b') : [1, 0.82, 0.3]
+          wings: !!localVis.wingKey,
+          wingsTier: localVis.wingsTier || 0,
+          wingColor: localVis.wingColor ? hexToRgb(localVis.wingColor) : [1, 0.82, 0.3]
         };
-        this.playerRig = wantGlb
-          ? this.models.instantiate(state.classId, 1.08, pOpts)
-          : createCharacterRig(pOpts, this.textures);
-        if (!wantGlb) this.playerRig.group.scale.setScalar(1.08);
-        this.playerRigKey = pKey;
-        this.entityGroup.add(this.playerRig.group);
+        const modRig = this.models.instantiateModularHero(localVis, 1.08, pOpts);
+        if (modRig) {
+          if (this.playerRig) this.entityGroup.remove(this.playerRig.group);
+          this.playerRig = modRig;
+          this.playerRigKey = pKey;
+          this.entityGroup.add(this.playerRig.group);
+        } else if (!this.playerRig) {
+          this.playerRig = createCharacterRig(pOpts, this.textures);
+          this.playerRig.group.scale.setScalar(1.08);
+          this.playerRigKey = pKey;
+          this.entityGroup.add(this.playerRig.group);
+        }
       }
       this.playerRig.group.visible = true;
       this.playerRig.group.position.set(p.x, p.y, p.z);
       this.playerRig.group.rotation.y = p.yaw;
-      this.playerRig.update(dt, p.walkPhase || 0, p.attackAnim || 0, 0, timeSec, p.attackStyle || 'slash', p.attackSeq || 0);
+      if (this.playerRig.isModularHero) {
+        this.playerRig.update(dt, {
+          walkPhase: p.walkPhase || 0,
+          isMoving: !!p.isMoving,
+          sprinting: !!p.sprinting,
+          inSafeZone: !!p.inSafeZone,
+          hasWings: !!localVis.wingKey,
+          weaponKind: localVis.weaponKind,
+          swingAnim: p.attackAnim || 0,
+          attackStyle: p.attackStyle || 'slash',
+          attackSeq: p.attackSeq || 0,
+          hitFlash: p.hitFlash || 0,
+          dead: p.hp <= 0,
+          timeSec
+        });
+      } else {
+        this.playerRig.update(dt, p.walkPhase || 0, p.attackAnim || 0, p.hitFlash || 0, timeSec, p.attackStyle || 'slash', p.attackSeq || 0);
+      }
     } else if (this.playerRig) {
       this.playerRig.group.visible = false;
     }

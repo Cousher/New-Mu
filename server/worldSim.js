@@ -90,9 +90,12 @@ export class WorldSim {
       hp: p.hp, maxHp: p.maxHp,
       x: p.x, y: p.y, z: p.z, yaw: p.yaw,
       isMoving: p.isMoving,
+      sprinting: !!p.sprinting,
       attackAnim: p.attackAnim,
+      attackStyle: p.attackStyle || 'slash',
       wingsTier: p.wingsTier || 0,
-      wingColor: p.wingColor || null
+      wingColor: p.wingColor || null,
+      vis: p.vis || null
     }));
 
     const mobs = z.mobs.map(m => m.dead ? {

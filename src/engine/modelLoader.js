@@ -1,5 +1,10 @@
 // Production GLTF/GLB Asset Container for Authentic MU Online Season 6 Models
-// Features: URL deduplication, per-zone lazy preloading, real MU bone-attached Wings, Prop & Weapon instantiation, Skeletal AnimationMixer
+// Features:
+// - URL deduplication & per-zone lazy preloading
+// - On-demand lazy loader for 33 modular MU Armor Sets (sets/*.glb) & 46 Weapons/Shields/Wings (items/*.glb)
+// - Shared 60-bone Player.bmd Modular Hero Builder (live armor/weapon/shield/wing swapping + per-slot +7..+15 glow)
+// - Full 44-action Player.bmd Animation State Machine (Wings Hover/Fly, SafeZone Walk, Combat Run, Weapon Stances, Class Skills, Hit, Die)
+// - Full MU MonsterActionType State Machine (Idle/Idle2, Fixed Walk, Attack/Attack2/Attack3, Hit, Die)
 import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
 
@@ -27,6 +32,24 @@ function getContactShadow() {
   return new THREE.Mesh(_contactShadowGeo, _contactShadowMat);
 }
 
+const CLASS_HEIGHTS = {
+  dk: 2.16,
+  dw: 2.12,
+  fe: 2.04,
+  mg: 2.18,
+  dl: 2.22,
+  sum: 2.04,
+  rf: 2.24
+};
+
+const LOOPING_PLAYER_CLIPS = new Set([
+  'IdleMale', 'IdleFemale', 'IdleSum', 'IdleSword', 'Idle2H', 'IdleBow', 'IdleWand',
+  'IdleFly', 'IdleFlyBow',
+  'WalkMale', 'WalkFemale', 'WalkSword', 'Walk2H', 'WalkBow',
+  'Run', 'RunSword', 'Run2H', 'RunBow', 'RunWand',
+  'Fly', 'FlyBow'
+]);
+
 export class ModelLibrary {
   constructor(maxAnisotropy = 8) {
     this.loader = new GLTFLoader();
@@ -35,7 +58,11 @@ export class ModelLibrary {
     this.manifestReady = false;
     this.urlCache = new Map();     // resolvedUrl -> { scene, animations, baseHeight, minY, centerX, centerZ, size }
     this.urlInFlight = new Map();  // resolvedUrl -> Promise
-    this.cache = new Map();        // key -> { url, cfg, asset }
+    this.cache = new Map();        // manifestKey -> { url, cfg, asset }
+    this.setCache = new Map();     // setId -> asset
+    this.itemCache = new Map();    // itemKey -> asset
+    this.setInFlight = new Set();  // setId
+    this.itemInFlight = new Set(); // itemKey
     this.loadedZones = new Set();
     this.pendingZones = new Set(['core', 'lorencia']);
     this.onModelReady = null;
@@ -97,8 +124,12 @@ export class ModelLibrary {
                     m.map.anisotropy = this.maxAnisotropy;
                     m.map.needsUpdate = true;
                   }
-                  // MU Online Season 6 RENDER_BRIGHT black-keyed additive textures (Archangel wings, Elf wings, Forge fire, Selupan mane, Shield aura, Streetlamp glow)
-                  if (/^(ju01_r|lpwing|serufanhair_r|fire_0[23]|gra|streetlight_brightness)/i.test(name) && m.map) {
+                  // MU Online Season 6 RENDER_BRIGHT black-keyed additive textures (Wings glow/feathers, Forge fire, Selupan mane, Shield aura, Streetlamp glow)
+                  const isMuAdditive = m.map && (
+                    /^(ju01_r|lpwing|serufanhair_r|fire_0[23]|gra|streetlight_brightness|elfin_wing|newingel|lightningblast)/i.test(name) ||
+                    /_r\.(jpg|jpeg|ozj)$/i.test(name)
+                  );
+                  if (isMuAdditive) {
                     obj.castShadow = false;
                     obj.receiveShadow = false;
                     return new THREE.MeshBasicMaterial({
@@ -165,6 +196,60 @@ export class ModelLibrary {
     });
   }
 
+  // On-demand lazy loader for modular MU Armor Sets (sets/<setId>.glb)
+  hasSet(setId) {
+    return !!(setId && this.setCache.has(setId));
+  }
+
+  ensureSet(setId) {
+    if (!setId) return null;
+    if (this.setCache.has(setId)) return this.setCache.get(setId);
+    const rawUrl = `assets/models/mu/sets/${setId}.glb`;
+    const resolved = this.resolveUrl(rawUrl);
+    if (this.urlCache.has(resolved)) {
+      const asset = this.urlCache.get(resolved);
+      this.setCache.set(setId, asset);
+      return asset;
+    }
+    if (!this.setInFlight.has(setId)) {
+      this.setInFlight.add(setId);
+      this.loadAssetUrl(rawUrl).then(asset => {
+        this.setInFlight.delete(setId);
+        if (!asset) return;
+        this.setCache.set(setId, asset);
+        this.onModelReady?.(`set:${setId}`);
+      });
+    }
+    return null;
+  }
+
+  // On-demand lazy loader for authentic MU Weapons, Shields & Wings (items/<itemKey>.glb)
+  hasItem(itemKey) {
+    return !!(itemKey && this.itemCache.has(itemKey));
+  }
+
+  ensureItem(itemKey) {
+    if (!itemKey) return null;
+    if (this.itemCache.has(itemKey)) return this.itemCache.get(itemKey);
+    const rawUrl = `assets/models/mu/items/${itemKey}.glb`;
+    const resolved = this.resolveUrl(rawUrl);
+    if (this.urlCache.has(resolved)) {
+      const asset = this.urlCache.get(resolved);
+      this.itemCache.set(itemKey, asset);
+      return asset;
+    }
+    if (!this.itemInFlight.has(itemKey)) {
+      this.itemInFlight.add(itemKey);
+      this.loadAssetUrl(rawUrl).then(asset => {
+        this.itemInFlight.delete(itemKey);
+        if (!asset) return;
+        this.itemCache.set(itemKey, asset);
+        this.onModelReady?.(`item:${itemKey}`);
+      });
+    }
+    return null;
+  }
+
   async loadFromFile(key, file, height = 2.2, yawOffset = 0) {
     const url = URL.createObjectURL(file);
     try {
@@ -182,25 +267,19 @@ export class ModelLibrary {
     return this.cache.has(key);
   }
 
-  // Instantiate a static or animated World Prop / First-Person Weapon GLB normalized to targetHeight!
-  instantiateProp(key, targetHeight = null, opts = {}) {
-    const entry = this.cache.get(key);
-    if (!entry) return null;
-    const { cfg, asset } = entry;
+  // Internal shared prop builder (works for both manifest props and items/*.glb!)
+  _instantiateAssetProp(asset, desiredH, opts = {}) {
     const wrapper = new THREE.Group();
-
-    const desiredH = targetHeight || cfg.height || 1.0;
     const maxDim = opts.fitMaxDim
       ? Math.max(asset.size.x, asset.size.y, asset.size.z, 0.05)
       : asset.baseHeight;
     const s = desiredH / maxDim;
 
     if (opts.staticMesh) {
-      // Ultra-fast static prop path: bakes MU_Root matrix & shares GPU geometry/materials (zero SkinnedMesh/Mixer cost!)
       const cloned = new THREE.Group();
       asset.scene.updateMatrixWorld(true);
       asset.scene.traverse(obj => {
-        if (obj.isMesh) {
+        if (obj.isMesh && obj.visible) {
           const m = new THREE.Mesh(obj.geometry, obj.material);
           m.applyMatrix4(obj.matrixWorld);
           m.castShadow = opts.castShadow !== false;
@@ -220,7 +299,6 @@ export class ModelLibrary {
 
     const cloned = SkeletonUtils.clone(asset.scene);
     cloned.scale.setScalar(s);
-
     if (opts.centerOrigin) {
       cloned.position.set(-asset.centerX * s, -(asset.minY + asset.baseHeight * 0.5) * s, -asset.centerZ * s);
     } else {
@@ -229,15 +307,15 @@ export class ModelLibrary {
 
     const materials = [];
     cloned.traverse(obj => {
-      if (obj.isMesh) {
+      if (obj.isMesh && obj.visible) {
         obj.castShadow = opts.castShadow !== false;
         obj.receiveShadow = opts.receiveShadow !== false;
         if (obj.material) {
           const cloneOne = m => {
             const c = m.clone();
-            if (opts.envMapIntensity !== undefined) c.envMapIntensity = opts.envMapIntensity;
-            if (opts.roughness !== undefined) c.roughness = opts.roughness;
-            if (opts.metalness !== undefined) c.metalness = opts.metalness;
+            if (opts.envMapIntensity !== undefined && 'envMapIntensity' in c) c.envMapIntensity = opts.envMapIntensity;
+            if (opts.roughness !== undefined && 'roughness' in c) c.roughness = opts.roughness;
+            if (opts.metalness !== undefined && 'metalness' in c) c.metalness = opts.metalness;
             materials.push(c);
             return c;
           };
@@ -257,6 +335,408 @@ export class ModelLibrary {
     return { group: wrapper, inner: cloned, materials, mixer };
   }
 
+  // Instantiate a static or animated World Prop GLB from manifest
+  instantiateProp(key, targetHeight = null, opts = {}) {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    return this._instantiateAssetProp(entry.asset, targetHeight || entry.cfg.height || 1.0, opts);
+  }
+
+  // Instantiate a modular Weapon / Shield / Wing GLB from items/*.glb (used for 1st-Person Viewmodel!)
+  instantiateItemProp(itemKey, targetHeight = 1.0, opts = {}) {
+    const asset = this.ensureItem(itemKey);
+    if (!asset) return null;
+    return this._instantiateAssetProp(asset, targetHeight, opts);
+  }
+
+  // =========================================================================
+  // MODULAR SHARED-SKELETON MU ONLINE HERO BUILDER (Live Armor/Weapon/Wings!)
+  // =========================================================================
+  instantiateModularHero(visuals, targetScale = 1.08, opts = {}) {
+    const skelEntry = this.cache.get('player_skeleton');
+    if (!skelEntry) return null;
+
+    const classId = visuals.classId || 'dk';
+    const baseSetId = visuals.baseSet || `base_${classId}`;
+
+    // Trigger on-demand lazy downloads for all referenced sets & items
+    const baseAsset   = this.ensureSet(baseSetId);
+    const helmAsset   = this.ensureSet(visuals.helmSet || baseSetId);
+    const armorAsset  = this.ensureSet(visuals.armorSet || baseSetId);
+    const glovesAsset = this.ensureSet(visuals.glovesSet || baseSetId);
+    const bootsAsset  = this.ensureSet(visuals.bootsSet || baseSetId);
+    const weaponAsset = visuals.weaponKey ? this.ensureItem(visuals.weaponKey) : null;
+    const offAsset    = visuals.offhandKey ? this.ensureItem(visuals.offhandKey) : null;
+    const wingAsset   = visuals.wingKey ? this.ensureItem(visuals.wingKey) : null;
+
+    // Wait until at least one body/armor asset has loaded so we never render an invisible skeleton!
+    if (!baseAsset && !armorAsset && !helmAsset) return null;
+
+    const wrapper = new THREE.Group();
+    const skelClone = SkeletonUtils.clone(skelEntry.asset.scene);
+
+    let anchorMesh = null;
+    skelClone.traverse(o => {
+      if (o.isSkinnedMesh && o.skeleton && !anchorMesh) anchorMesh = o;
+    });
+    if (!anchorMesh) return null;
+
+    const heroSkeleton = anchorMesh.skeleton;
+    const muRoot = anchorMesh.parent || skelClone;
+    anchorMesh.visible = false;
+    anchorMesh.frustumCulled = false;
+
+    const desiredH = (CLASS_HEIGHTS[classId] || 2.16) * targetScale;
+    const s = desiredH / 1.92;
+    skelClone.scale.setScalar(s);
+    skelClone.position.set(0, 0.006 * s, 0);
+    wrapper.add(skelClone);
+
+    // Grounded soft Ambient Occlusion contact shadow (dynamically shrinks when hovering/flying with Wings!)
+    const aoShadow = getContactShadow();
+    const aoBaseR = Math.max(0.80, desiredH * 0.42);
+    aoShadow.scale.setScalar(aoBaseR);
+    aoShadow.position.y = 0.03;
+    wrapper.add(aoShadow);
+
+    const clonedMats = [];
+    const shadowMeshes = [];
+    const enchantUniforms = [];
+    const subMixers = [];
+
+    const makeEnchantForPlus = (plus, colorHex = '#ffbe40') => {
+      if (!plus || plus < 7) return null;
+      const lvl = plus >= 13 ? 0.34 : Math.min(0.28, ((plus - 5) / 10) * 0.24);
+      const col = plus >= 13 ? new THREE.Color(0xffcc38) : new THREE.Color(colorHex || '#7cc8ff');
+      const uni = { uMuTime: { value: 0 }, uMuLevel: { value: lvl }, uMuColor: { value: col } };
+      enchantUniforms.push(uni);
+      return uni;
+    };
+
+    const collectSlotSkinnedMeshes = (asset, slotName) => {
+      if (!asset || !asset.scene) return [];
+      const slotNode = asset.scene.getObjectByName(slotName);
+      if (!slotNode) return [];
+      const found = [];
+      if (slotNode.isSkinnedMesh) found.push(slotNode);
+      else slotNode.traverse(c => { if (c.isSkinnedMesh) found.push(c); });
+      return found;
+    };
+
+    // Rebind all 5 modular MU armor slots onto the single live 60-bone Player.bmd Skeleton!
+    const fallbackAsset = baseAsset || armorAsset || helmAsset;
+    const slotConfigs = [
+      ['Slot_Helm',   helmAsset,   visuals.helmPlus   || 0],
+      ['Slot_Armor',  armorAsset,  visuals.armorPlus  || 0],
+      ['Slot_Pants',  armorAsset,  visuals.armorPlus  || 0],
+      ['Slot_Gloves', glovesAsset, visuals.glovesPlus || 0],
+      ['Slot_Boots',  bootsAsset,  visuals.bootsPlus  || 0]
+    ];
+
+    for (const [slotName, primaryAsset, plus] of slotConfigs) {
+      let srcMeshes = collectSlotSkinnedMeshes(primaryAsset, slotName);
+      // Authentic MU fallback: MG Storm Crow has no Helm -> shows Class04 spiky hair; RF Sacred Fire has no Gloves -> shows base arms!
+      if (!srcMeshes.length) srcMeshes = collectSlotSkinnedMeshes(fallbackAsset, slotName);
+      if (!srcMeshes.length) continue;
+
+      const slotEnch = makeEnchantForPlus(plus, plus >= 11 ? '#ffd048' : '#7ac8ff');
+      for (const src of srcMeshes) {
+        const cloneMat = m => {
+          const c = m.clone();
+          if (slotEnch && !c.isMeshBasicMaterial) injectMuEnchantShader(c, slotEnch);
+          clonedMats.push(c);
+          return c;
+        };
+        const mat = Array.isArray(src.material) ? src.material.map(cloneMat) : cloneMat(src.material);
+        const sm = new THREE.SkinnedMesh(src.geometry, mat);
+        sm.name = `${slotName}_bound`;
+        sm.castShadow = true;
+        sm.receiveShadow = true;
+        sm.frustumCulled = false;
+        muRoot.add(sm);
+        sm.bind(heroSkeleton, anchorMesh.bindMatrix);
+        shadowMeshes.push(sm);
+      }
+    }
+
+    // Locate authentic MU hand & wing attachment bones inside the live 60-bone hierarchy
+    let rightHandBone = null; // knife_gdf (Bone 33)
+    let leftHandBone  = null; // hand_bofdgne01 (Bone 42)
+    let wingBone      = null; // Bone05 (Bone 47)
+    skelClone.traverse(o => {
+      if (o.name === 'knife_gdf') rightHandBone = o;
+      else if (o.name === 'hand_bofdgne01') leftHandBone = o;
+      else if (o.name === 'Bone05') wingBone = o;
+    });
+
+    const mountBoneItem = (targetBone, asset, { plus = 0, colorHex = '#ffbe40', isWing = false, animSpeed = 1.0 } = {}) => {
+      if (!targetBone || !asset) return;
+      const cloned = SkeletonUtils.clone(asset.scene);
+      // Bone is already inside hero's MU_Root (RotX(-90°) + scale 0.01), so reset item's MU_Root to pure MU Z-up cm space!
+      const itemMuRoot = cloned.getObjectByName('MU_Root');
+      if (itemMuRoot) {
+        itemMuRoot.position.set(0, 0, 0);
+        itemMuRoot.rotation.set(0, 0, 0);
+        itemMuRoot.scale.set(1, 1, 1);
+      }
+      const itemEnch = !isWing ? makeEnchantForPlus(plus, colorHex) : null;
+      cloned.traverse(obj => {
+        if (obj.isMesh && obj.visible) {
+          obj.castShadow = !isWing;
+          obj.receiveShadow = !isWing;
+          obj.frustumCulled = false;
+          if (!isWing) shadowMeshes.push(obj);
+          if (obj.material) {
+            const cloneOne = m => {
+              const c = m.clone();
+              if (itemEnch && !c.isMeshBasicMaterial) injectMuEnchantShader(c, itemEnch);
+              clonedMats.push(c);
+              return c;
+            };
+            obj.material = Array.isArray(obj.material) ? obj.material.map(cloneOne) : cloneOne(obj.material);
+          }
+        }
+      });
+      targetBone.add(cloned);
+      if (asset.animations && asset.animations.length > 0) {
+        const smx = new THREE.AnimationMixer(cloned);
+        const act = smx.clipAction(asset.animations[0]);
+        act.timeScale = animSpeed;
+        act.play();
+        subMixers.push(smx);
+      }
+    };
+
+    // Mount Weapon onto authentic MU hand bone (Bows go in Left Hand hand_bofdgne01; Swords/Staffs/Scepters/Claws go in Right Hand knife_gdf!)
+    const isBowEquipped = visuals.weaponKind === 'bow';
+    if (weaponAsset) {
+      mountBoneItem(isBowEquipped ? leftHandBone : rightHandBone, weaponAsset, {
+        plus: visuals.weaponPlus || 0,
+        colorHex: visuals.weaponColor || '#ffbe40'
+      });
+    }
+    // Mount Offhand Shield / Book / Offhand Claw onto Left Hand (unless Bow already occupies Left Hand!)
+    if (offAsset && !isBowEquipped) {
+      mountBoneItem(leftHandBone, offAsset, {
+        plus: visuals.offhandPlus || 0,
+        colorHex: '#7ac8ff'
+      });
+    }
+
+    // Mount Authentic Animated MU Wings directly onto Bone05 (Bone 47) so wings tilt, pitch & fly with the torso!
+    let proceduralWingSides = null;
+    if (visuals.wingKey) {
+      if (wingAsset) {
+        mountBoneItem(wingBone, wingAsset, { isWing: true, animSpeed: 1.05 });
+      } else {
+        // Brief procedural wings fallback only for the few ms while wing_*.glb downloads
+        const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
+        const wp = makeWingPair(wCol, getSharedGeos(), 0.95 * targetScale, 5);
+        wp.wingRoot.position.set(0, desiredH * 0.68, -0.22 * targetScale);
+        wrapper.add(wp.wingRoot);
+        proceduralWingSides = wp.sides;
+      }
+    }
+
+    // =========================================================================
+    // FULL 44-ACTION PLAYER.BMD ANIMATION STATE MACHINE
+    // =========================================================================
+    const mixer = new THREE.AnimationMixer(skelClone);
+    const actions = {};
+    for (const clip of skelEntry.asset.animations) {
+      const act = mixer.clipAction(clip);
+      if (LOOPING_PLAYER_CLIPS.has(clip.name)) {
+        act.setLoop(THREE.LoopRepeat, Infinity);
+      } else {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = clip.name === 'Die';
+      }
+      actions[clip.name] = act;
+    }
+
+    const isFemale = classId === 'fe' || classId === 'sum';
+    let currentAction = null;
+    let currentClipName = '';
+    let activeAttackAction = null;
+    let lastWalkPhase = 0;
+    let moveCooldown = 0;
+    let lastAttackSeq = -1;
+    let lastSwingAnim = 0;
+    let isDeadState = false;
+
+    const switchAction = (clipName, speed = 1.0, fade = 0.12, forceRestart = false) => {
+      const next = actions[clipName] || actions.IdleMale;
+      if (!next) return;
+      next.timeScale = speed;
+      if (next === currentAction && !forceRestart) return;
+      if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
+      next.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(fade).play();
+      currentAction = next;
+      currentClipName = clipName;
+    };
+
+    const pickIdleClip = (hasWings, wk) => {
+      if (hasWings) return wk === 'bow' ? 'IdleFlyBow' : 'IdleFly';
+      if (wk === 'bow') return 'IdleBow';
+      if (wk === 'twohand') return 'Idle2H';
+      if (wk === 'wand') return 'IdleWand';
+      if (wk === 'sword') return 'IdleSword';
+      if (classId === 'sum') return 'IdleSum';
+      if (classId === 'fe') return 'IdleFemale';
+      return 'IdleMale';
+    };
+
+    const pickMoveClip = (hasWings, wk, inSafeZone, sprinting) => {
+      // Wearing Wings -> SOAR / FLY (NEVER jog on foot with wings!)
+      if (hasWings) return wk === 'bow' ? 'FlyBow' : 'Fly';
+      if (inSafeZone && !sprinting) {
+        if (wk === 'bow') return 'WalkBow';
+        if (wk === 'twohand') return 'Walk2H';
+        if (wk === 'sword') return 'WalkSword';
+        return isFemale ? 'WalkFemale' : 'WalkMale';
+      }
+      if (wk === 'bow') return 'RunBow';
+      if (wk === 'twohand') return 'Run2H';
+      if (wk === 'wand') return 'RunWand';
+      if (wk === 'sword') return 'RunSword';
+      return 'Run';
+    };
+
+    const pickAttackClip = (style, seq, hasWings, wk) => {
+      if (style === 'spin') return 'SkillWheel';
+      if (style === 'slam') return classId === 'rf' ? 'SkillRfKick' : 'SkillFury';
+      if (style === 'stab') return 'SkillSpear';
+      if (style === 'shield') return 'Defense';
+      if (style === 'buff') {
+        if (classId === 'fe') return 'SkillElfBuff';
+        if (classId === 'dk' || classId === 'rf') return 'SkillVitality';
+        return 'SkillHand';
+      }
+      if (style === 'multishot') return 'SkillMultiShot';
+      if (style === 'flash') return 'SkillFlash';
+      if (style === 'inferno') return 'SkillInferno';
+      if (style === 'bow' || wk === 'bow') return hasWings ? 'AttackFlyBow' : 'AttackBow';
+      if (style === 'spell' || wk === 'wand') return (seq % 2 === 1) ? 'SkillHand' : 'SkillWeapon';
+      if (style === 'punch' || wk === 'fist') return (seq % 3 === 2) ? 'SkillRfThrust' : 'AttackFist';
+      if (wk === 'unarmed') return 'AttackFist';
+      if (wk === 'twohand') return (seq % 2 === 1) ? 'Attack2H2' : 'Attack2H1';
+      return (seq % 2 === 1) ? 'AttackSword2' : 'AttackSword1';
+    };
+
+    // Start immediately in the exact authentic stance (IdleFly if wearing wings!)
+    const startClip = pickIdleClip(!!visuals.wingKey, visuals.weaponKind || 'unarmed');
+    switchAction(startClip, 1.0, 0.01, true);
+
+    return {
+      group: wrapper,
+      isGlb: true,
+      isModularHero: true,
+      isMu: true,
+      getActiveClipName() { return currentClipName; },
+      setCastShadow(enabled) {
+        for (const m of shadowMeshes) m.castShadow = enabled;
+      },
+      update(dt, animOrWalk, swingAnimArg = 0, hitFlashArg = 0, timeSecArg = 0, attackStyleArg = 'slash', attackSeqArg = 0) {
+        let walkPhase, isMoving, sprinting, inSafeZone, hasWings, wk, swingAnim, attackStyle, attackSeq, hitFlash, dead, timeSec;
+        if (animOrWalk && typeof animOrWalk === 'object') {
+          walkPhase   = animOrWalk.walkPhase || 0;
+          isMoving    = !!animOrWalk.isMoving;
+          sprinting   = !!animOrWalk.sprinting;
+          inSafeZone  = !!animOrWalk.inSafeZone;
+          hasWings    = animOrWalk.hasWings !== undefined ? !!animOrWalk.hasWings : !!visuals.wingKey;
+          wk          = animOrWalk.weaponKind || visuals.weaponKind || 'unarmed';
+          swingAnim   = animOrWalk.swingAnim || 0;
+          attackStyle = animOrWalk.attackStyle || 'slash';
+          attackSeq   = animOrWalk.attackSeq || 0;
+          hitFlash    = animOrWalk.hitFlash || 0;
+          dead        = !!animOrWalk.dead;
+          timeSec     = animOrWalk.timeSec || 0;
+        } else {
+          walkPhase   = animOrWalk || 0;
+          isMoving    = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
+          sprinting   = false;
+          inSafeZone  = false;
+          hasWings    = !!visuals.wingKey;
+          wk          = visuals.weaponKind || 'unarmed';
+          swingAnim   = swingAnimArg || 0;
+          attackStyle = attackStyleArg || 'slash';
+          attackSeq   = attackSeqArg || 0;
+          hitFlash    = hitFlashArg || 0;
+          dead        = false;
+          timeSec     = timeSecArg || 0;
+        }
+
+        const phaseMoved = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
+        lastWalkPhase = walkPhase;
+        if (isMoving || phaseMoved) moveCooldown = 0.14;
+        else moveCooldown = Math.max(0, moveCooldown - dt);
+        const movingNow = moveCooldown > 0;
+
+        if (dead) {
+          if (!isDeadState) {
+            isDeadState = true;
+            activeAttackAction = null;
+            switchAction('Die', 1.0, 0.08, true);
+          }
+        } else {
+          isDeadState = false;
+          const seqTriggered = attackSeq > 0 && attackSeq !== lastAttackSeq;
+          const swingRose = swingAnim > lastSwingAnim + 0.25;
+          lastSwingAnim = swingAnim;
+
+          if ((seqTriggered || swingRose) && swingAnim > 0.05) {
+            lastAttackSeq = attackSeq;
+            const atkClip = pickAttackClip(attackStyle, attackSeq, hasWings, wk);
+            activeAttackAction = actions[atkClip] || actions.AttackSword1;
+            const spd = attackStyle === 'spin' ? 1.15 : attackStyle === 'slam' ? 1.05 : 1.12;
+            switchAction(atkClip, spd, 0.06, true);
+          } else if (swingAnim > 0.05 && activeAttackAction) {
+            // Let active skill/attack clip play through cleanly!
+          } else {
+            activeAttackAction = null;
+            if (hitFlash > 0.65 && !movingNow && actions.Hit) {
+              switchAction('Hit', 1.15, 0.06);
+            } else if (movingNow) {
+              const mClip = pickMoveClip(hasWings, wk, inSafeZone, sprinting);
+              const mSpd = hasWings ? (sprinting ? 1.25 : 1.02) : (sprinting ? 1.28 : inSafeZone ? 1.0 : 1.10);
+              switchAction(mClip, mSpd, 0.11);
+            } else {
+              const iClip = pickIdleClip(hasWings, wk);
+              switchAction(iClip, 1.0, 0.15);
+            }
+          }
+        }
+
+        mixer.update(dt);
+        for (const smx of subMixers) smx.update(dt);
+        if (proceduralWingSides) {
+          const flap = Math.sin(timeSec * 4.6 + walkPhase * 0.5) * 0.24;
+          for (const w of proceduralWingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
+        }
+
+        // Dynamic AO contact shadow shrinks subtly while hovering/flying above ground with Wings!
+        const targetShadowR = hasWings ? aoBaseR * 0.72 : aoBaseR;
+        aoShadow.scale.setScalar(targetShadowR);
+
+        for (const u of enchantUniforms) u.uMuTime.value = timeSec;
+        for (const m of clonedMats) {
+          if (m.emissive && !m.isMeshBasicMaterial) {
+            if (hitFlash > 0.01) {
+              m.emissive.setRGB(hitFlash * 0.95, hitFlash * 0.20, hitFlash * 0.12);
+              m.emissiveIntensity = 1.0;
+            } else {
+              m.emissive.setRGB(0, 0, 0);
+              m.emissiveIntensity = 0;
+            }
+          }
+        }
+      }
+    };
+  }
+
+  // =========================================================================
+  // MONSTER / BOSS / NPC GLB INSTANTIATOR (Full MU MonsterActionType State Machine!)
+  // =========================================================================
   instantiate(key, targetScale = 1.0, opts = {}) {
     const entry = this.cache.get(key);
     if (!entry) return null;
@@ -286,7 +766,7 @@ export class ModelLibrary {
           const cloneOne = m => {
             const c = m.clone();
             if (tintColor && c.color) c.color.multiply(tintColor);
-            if (isBoss) {
+            if (isBoss && !c.isMeshBasicMaterial) {
               muUniforms = injectMuEnchantShader(c, {
                 uMuTime: { value: 0 },
                 uMuLevel: { value: 0.34 },
@@ -309,15 +789,14 @@ export class ModelLibrary {
     cloned.rotation.y = cfg.yawOffset || 0;
     wrapper.add(cloned);
 
-    // Grounded soft Ambient Occlusion contact shadow beneath every hero, NPC, monster & boss
+    // Grounded soft Ambient Occlusion contact shadow
     const aoShadow = getContactShadow();
     const aoR = Math.max(0.75, Math.min(3.6, desiredH * (isBoss ? 0.52 : 0.42)));
     aoShadow.scale.setScalar(aoR);
     aoShadow.position.y = 0.03;
     wrapper.add(aoShadow);
 
-    // Attach Authentic MU Online Wings (.glb!) onto Players (or Procedural fallback if not loaded yet)
-    // Note: Real MU Bosses (Kundun, Death Angel, Archangel) already include their own authentic MU wings!
+    // Optional Wings for NPCs / PvP champions (non-modular)
     const geos = getSharedGeos();
     let wingSides = null;
     let wingMixer = null;
@@ -342,138 +821,128 @@ export class ModelLibrary {
       }
     }
 
-    // Attach Authentic MU Online 3D Weapons & Shield onto Player Hand Bones (3rd-Person [V] & Multiplayer!)
-    if (opts.isPlayer) {
-      const mountRawItem = (boneName, itemKey) => {
-        const entryItem = this.cache.get(itemKey);
-        if (!entryItem) return;
-        let targetBone = null;
-        cloned.traverse(o => { if (o.name === boneName) targetBone = o; });
-        if (!targetBone) return;
-        const holder = new THREE.Group();
-        // Extract meshes directly under MU_Root (bone is already in MU Z-up cm space!)
-        entryItem.asset.scene.traverse(obj => {
-          if (obj.isMesh && obj.visible) {
-            const m = new THREE.Mesh(obj.geometry, obj.material);
-            m.castShadow = true;
-            m.receiveShadow = true;
-            holder.add(m);
-          }
-        });
-        targetBone.add(holder);
-      };
-      const wt = opts.weaponType || 'sword_shield';
-      if (wt === 'sword_shield') {
-        mountRawItem('knife_gdf', 'item_sword');
-        mountRawItem('hand_bofdgne01', 'item_shield');
-      } else if (wt === 'runeblade' || wt === 'claws') {
-        mountRawItem('knife_gdf', 'item_sword');
-      } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
-        mountRawItem('knife_gdf', 'item_staff');
-      } else if (wt === 'bow') {
-        mountRawItem('hand_bofdgne01', 'item_bow');
-      }
-    }
-
-    // Skeletal AnimationMixer State Machine (Idle / Walk / Attack / Attack2 / Spin / Slam / Stab / Spell / Bow / Hit)
+    // Full MonsterActionType Skeletal AnimationMixer (Idle, Idle2, Walk, Attack, Attack2, Attack3, Hit, Die!)
     let mixer = null;
     const actions = {};
+    const attackPool = [];
     if (asset.animations.length > 0) {
       mixer = new THREE.AnimationMixer(cloned);
       const byName = name => asset.animations.find(c => c.name === name);
       const findRx = rx => asset.animations.find(c => rx.test(c.name));
 
-      const idleClip = byName('Idle') || findRx(/idle|stand/i) || asset.animations[0];
-      const walkClip = byName('Walk') || byName('Running_A') || findRx(/walk|run/i) || idleClip;
-      const atkClip  = byName('Attack') || (cfg.attackClip && byName(cfg.attackClip)) || findRx(/attack|slash/i) || walkClip;
-      const atk2Clip = byName('Attack2') || atkClip;
-      const spinClip = byName('Spin') || atkClip;
-      const slamClip = byName('Slam') || atkClip;
-      const stabClip = byName('Stab') || atkClip;
-      const spellClip = byName('Spell') || atkClip;
-      const bowClip  = byName('Bow') || atkClip;
-      const hitClip  = byName('Hit') || findRx(/hit|damage/i);
+      const idleClip  = byName('Idle')  || findRx(/idle|stand/i) || asset.animations[0];
+      const idle2Clip = byName('Idle2');
+      const walkClip  = byName('Walk')  || byName('Running_A') || findRx(/walk|run/i) || idleClip;
+      const atkClip   = byName('Attack') || (cfg.attackClip && byName(cfg.attackClip)) || findRx(/attack|slash/i) || walkClip;
+      const atk2Clip  = byName('Attack2');
+      const atk3Clip  = byName('Attack3');
+      const hitClip   = byName('Hit') || findRx(/hit|damage/i);
+      const dieClip   = byName('Die') || findRx(/die|death/i);
 
-      const bindOneShot = clip => {
+      const bindOneShot = (clip, clamp = false) => {
         if (!clip) return null;
         const a = mixer.clipAction(clip);
         a.setLoop(THREE.LoopOnce, 1);
-        a.clampWhenFinished = false;
+        a.clampWhenFinished = clamp;
         return a;
       };
 
-      if (idleClip) actions.idle = mixer.clipAction(idleClip);
-      if (walkClip) actions.walk = mixer.clipAction(walkClip);
-      actions.attack  = bindOneShot(atkClip);
-      actions.attack2 = bindOneShot(atk2Clip);
-      actions.spin    = bindOneShot(spinClip);
-      actions.slam    = bindOneShot(slamClip);
-      actions.stab    = bindOneShot(stabClip);
-      actions.spell   = bindOneShot(spellClip);
-      actions.bow     = bindOneShot(bowClip);
-      if (hitClip) actions.hit = bindOneShot(hitClip);
+      if (idleClip)  actions.idle  = mixer.clipAction(idleClip);
+      if (idle2Clip) actions.idle2 = bindOneShot(idle2Clip, false);
+      if (walkClip)  actions.walk  = mixer.clipAction(walkClip);
+      actions.attack  = bindOneShot(atkClip, false);
+      actions.attack2 = bindOneShot(atk2Clip, false);
+      actions.attack3 = bindOneShot(atk3Clip, false);
+      if (hitClip) actions.hit = bindOneShot(hitClip, false);
+      if (dieClip) actions.die = bindOneShot(dieClip, true);
+
+      if (actions.attack)  attackPool.push({ name: 'Attack',  act: actions.attack });
+      if (actions.attack2) attackPool.push({ name: 'Attack2', act: actions.attack2 });
+      if (actions.attack3) attackPool.push({ name: 'Attack3', act: actions.attack3 });
 
       actions.idle?.play();
     }
 
     let currentAction = actions.idle || null;
+    let currentClipName = actions.idle ? 'Idle' : '';
     let activeAttackAction = null;
     let lastWalkPhase = 0;
     let moveCooldown = 0;
-    let lastAttackSeq = -1;
     let lastSwingAnim = 0;
+    let atkToggle = 0;
+    let idle2Timer = 5.0 + Math.random() * 6.0;
+    let playingIdle2 = 0;
+    let isDeadPlayed = false;
 
-    const switchAction = (next, speed = 1.0, fade = 0.12, forceRestart = false) => {
+    const switchAction = (next, clipName, speed = 1.0, fade = 0.12, forceRestart = false) => {
       if (!next) return;
       next.timeScale = speed;
       if (next === currentAction && !forceRestart) return;
       if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
       next.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(fade).play();
       currentAction = next;
-    };
-
-    const pickAttackAction = (style, seq) => {
-      if (style === 'spin') return actions.spin || actions.attack;
-      if (style === 'slam') return actions.slam || actions.attack;
-      if (style === 'stab') return actions.stab || actions.attack;
-      if (style === 'spell' || style === 'buff') return actions.spell || actions.attack;
-      if (style === 'bow') return actions.bow || actions.attack;
-      return (seq % 2 === 1 && actions.attack2) ? actions.attack2 : actions.attack;
+      currentClipName = clipName;
     };
 
     return {
       group: wrapper,
       isGlb: true,
       isMu,
+      getActiveClipName() { return currentClipName; },
       setCastShadow(enabled) {
         for (const m of shadowMeshes) m.castShadow = enabled;
       },
-      update(dt, walkPhase, swingAnim, hitFlash, timeSec = 0, attackStyle = 'slash', attackSeq = 0) {
+      playDie() {
+        if (isDeadPlayed) return;
+        isDeadPlayed = true;
+        activeAttackAction = null;
+        if (actions.die) switchAction(actions.die, 'Die', 1.0, 0.08, true);
+      },
+      update(dt, walkPhase, swingAnim, hitFlash, timeSec = 0, attackStyle = 'slash', attackSeq = 0, dead = false) {
         if (mixer) {
-          const moved = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
-          lastWalkPhase = walkPhase;
-          if (moved) moveCooldown = 0.16;
-          else moveCooldown = Math.max(0, moveCooldown - dt);
-
-          const seqTriggered = attackSeq > 0 && attackSeq !== lastAttackSeq;
-          const swingRose = swingAnim > lastSwingAnim + 0.25;
-          lastSwingAnim = swingAnim;
-
-          if ((seqTriggered || swingRose) && swingAnim > 0.05) {
-            lastAttackSeq = attackSeq;
-            const atkAct = pickAttackAction(attackStyle, attackSeq);
-            if (atkAct) {
-              activeAttackAction = atkAct;
-              const spd = attackStyle === 'spin' ? 1.25 : attackStyle === 'slam' ? 1.15 : 1.18;
-              switchAction(atkAct, spd, 0.06, true);
+          if (dead || isDeadPlayed) {
+            if (!isDeadPlayed) {
+              isDeadPlayed = true;
+              activeAttackAction = null;
+              if (actions.die) switchAction(actions.die, 'Die', 1.0, 0.08, true);
             }
-          } else if (swingAnim > 0.05 && activeAttackAction) {
-            // Keep active one-shot attack animation playing smoothly to completion!
           } else {
-            activeAttackAction = null;
-            if (hitFlash > 0.65 && actions.hit) switchAction(actions.hit, 1.25, 0.08);
-            else if (moveCooldown > 0 && actions.walk) switchAction(actions.walk, 1.15, 0.10);
-            else if (actions.idle) switchAction(actions.idle, 0.85, 0.14);
+            const moved = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
+            lastWalkPhase = walkPhase;
+            if (moved) moveCooldown = 0.16;
+            else moveCooldown = Math.max(0, moveCooldown - dt);
+
+            const swingRose = swingAnim > lastSwingAnim + 0.25;
+            lastSwingAnim = swingAnim;
+
+            if (swingRose && swingAnim > 0.05 && attackPool.length) {
+              const pick = attackPool[(atkToggle++) % attackPool.length];
+              activeAttackAction = pick.act;
+              playingIdle2 = 0;
+              switchAction(pick.act, pick.name, 1.15, 0.06, true);
+            } else if (swingAnim > 0.05 && activeAttackAction) {
+              // Keep active one-shot monster Attack / Attack2 / Attack3 playing cleanly!
+            } else {
+              activeAttackAction = null;
+              if (hitFlash > 0.16 && actions.hit) {
+                playingIdle2 = 0;
+                switchAction(actions.hit, 'Hit', 1.2, 0.06);
+              } else if (moveCooldown > 0 && actions.walk) {
+                playingIdle2 = 0;
+                switchAction(actions.walk, 'Walk', 1.10, 0.10);
+              } else if (playingIdle2 > 0 && actions.idle2) {
+                playingIdle2 -= dt;
+              } else {
+                idle2Timer -= dt;
+                if (idle2Timer <= 0 && actions.idle2) {
+                  idle2Timer = 6.5 + Math.random() * 6.0;
+                  playingIdle2 = (actions.idle2.getClip()?.duration || 1.4);
+                  switchAction(actions.idle2, 'Idle2', 0.95, 0.16, true);
+                } else if (actions.idle) {
+                  switchAction(actions.idle, 'Idle', 0.90, 0.16);
+                }
+              }
+            }
           }
           mixer.update(dt);
         }
@@ -486,8 +955,8 @@ export class ModelLibrary {
         if (muUniforms) muUniforms.uMuTime.value = timeSec;
 
         for (const m of clonedMats) {
-          if (m.emissive) {
-            if (hitFlash > 0.01) {
+          if (m.emissive && !m.isMeshBasicMaterial) {
+            if (hitFlash > 0.01 && !dead) {
               m.emissive.setRGB(hitFlash * 0.95, hitFlash * 0.20, hitFlash * 0.12);
               m.emissiveIntensity = 1.0;
             } else {

@@ -299,13 +299,16 @@ wss.on('connection', ws => {
       session.z = Number(msg.z) || 0;
       session.yaw = Number(msg.yaw) || 0;
       session.isMoving = !!msg.isMoving;
+      session.sprinting = !!msg.sprinting;
       session.attackAnim = Number(msg.attackAnim) || 0;
+      if (msg.attackStyle) session.attackStyle = String(msg.attackStyle).slice(0, 16);
       session.hp = Number(msg.hp) || session.hp;
       session.maxHp = Number(msg.maxHp) || session.maxHp;
       session.level = Number(msg.level) || session.level;
       session.masterLevel = Number(msg.masterLevel) || 0;
       session.wingsTier = Number(msg.wingsTier) || 0;
       session.wingColor = msg.wingColor || null;
+      if (msg.vis && typeof msg.vis === 'object') session.vis = msg.vis;
       return;
     }
 

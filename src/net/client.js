@@ -338,9 +338,12 @@ export class NetClient {
         existing.hp = rp.hp; existing.maxHp = rp.maxHp;
         existing.level = rp.level; existing.masterLevel = rp.masterLevel;
         existing.isMoving = rp.isMoving;
+        existing.sprinting = !!rp.sprinting;
         existing.attackAnim = Math.max(existing.attackAnim, rp.attackAnim || 0);
+        if (rp.attackStyle) existing.attackStyle = rp.attackStyle;
         existing.wingsTier = rp.wingsTier;
         existing.wingColor = rp.wingColor;
+        if (rp.vis) existing.vis = rp.vis;
       } else {
         s.remotePlayers.set(rp.id, {
           ...rp,
@@ -512,13 +515,16 @@ export class NetClient {
         z: +p.z.toFixed(2),
         yaw: +p.yaw.toFixed(3),
         isMoving: p.isMoving,
+        sprinting: !!p.sprinting,
         attackAnim: +p.attackAnim.toFixed(2),
+        attackStyle: p.attackStyle || 'slash',
         hp: Math.round(p.hp),
         maxHp: p.maxHp,
         level: s.level,
         masterLevel: s.masterLevel,
         wingsTier: wings ? wings.wingsTier : 0,
-        wingColor: wings ? wings.wingColor : null
+        wingColor: wings ? wings.wingColor : null,
+        vis: s.getVisualSummary()
       });
     }
   }

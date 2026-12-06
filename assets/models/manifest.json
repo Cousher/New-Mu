@@ -1,19 +1,9 @@
 {
   "models": {
-    "dk": { "url": "assets/models/mu/dk_dragon.glb", "zone": "core", "height": 2.15, "yawOffset": 0, "attackClip": "Spin", "isMu": true },
-    "dw": { "url": "assets/models/mu/dw_legendary.glb", "zone": "core", "height": 2.12, "yawOffset": 0, "attackClip": "Spell", "isMu": true },
-    "fe": { "url": "assets/models/mu/fe_guardian.glb", "zone": "core", "height": 2.05, "yawOffset": 0, "attackClip": "Attack", "isMu": true },
-    "mg": { "url": "assets/models/mu/mg_blackdragon.glb", "zone": "core", "height": 2.18, "yawOffset": 0, "attackClip": "Spin", "isMu": true },
-    "dl": { "url": "assets/models/mu/mg_blackdragon.glb", "zone": "core", "height": 2.22, "yawOffset": 0, "attackClip": "Spell", "tint": "#fde68a", "isMu": true },
-    "sum": { "url": "assets/models/mu/fe_guardian.glb", "zone": "core", "height": 2.05, "yawOffset": 0, "attackClip": "Spell", "tint": "#f5d0fe", "isMu": true },
-    "rf": { "url": "assets/models/mu/dk_dragon.glb", "zone": "core", "height": 2.25, "yawOffset": 0, "attackClip": "Attack", "tint": "#fdba74", "isMu": true },
+    "player_skeleton": { "url": "assets/models/mu/player_skeleton.glb", "zone": "core", "height": 2.15, "yawOffset": 0, "isMu": true },
 
-    "item_sword":  { "url": "assets/models/mu/item_sword_archangel.glb", "zone": "core", "height": 1.15, "isMu": true },
-    "item_shield": { "url": "assets/models/mu/item_shield_dragon.glb",   "zone": "core", "height": 0.64, "isMu": true },
-    "item_staff":  { "url": "assets/models/mu/item_staff_archangel.glb", "zone": "core", "height": 1.25, "isMu": true },
-    "item_bow":    { "url": "assets/models/mu/item_bow_elf.glb",         "zone": "core", "height": 1.05, "isMu": true },
-    "wing_dragon": { "url": "assets/models/mu/item_wing_dragon.glb",     "zone": "core", "height": 1.45, "isMu": true },
-    "wing_storm":  { "url": "assets/models/mu/item_wing_storm.glb",      "zone": "core", "height": 1.65, "isMu": true },
+    "wing_dragon": { "url": "assets/models/mu/items/wing_dragon.glb", "zone": "core", "height": 1.45, "isMu": true },
+    "wing_storm":  { "url": "assets/models/mu/items/wing_storm.glb",  "zone": "core", "height": 1.65, "isMu": true },
 
     "drop_bless":  { "url": "assets/models/mu/drop_bless.glb",           "zone": "core", "height": 0.65, "isMu": true },
     "drop_soul":   { "url": "assets/models/mu/drop_soul.glb",            "zone": "core", "height": 0.65, "isMu": true },
