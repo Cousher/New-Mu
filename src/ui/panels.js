@@ -1,7 +1,7 @@
 // All WoW x MU Season 6 Modal Panels & Character Creation Screen
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
-import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, getItemEffectiveStats, getItemDisplayName } from '../data/items.js';
+import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, getItemEffectiveStats, getItemDisplayName, getSlotLabel } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import { svgIcon } from './icons.js';
 import { sound } from '../engine/audio.js';
@@ -14,6 +14,8 @@ export class PanelManager {
     this.selectedItemUid = null;
     this.selectedItemLoc = 'bag'; // 'bag' | 'eq'
     this.selectedSlot = null;
+    this.invFilter = 'all'; // 'all' | 'gear' | 'boxes'
+    this.lastBoxReveal = null;
     this.chaosTab = 'recipes';
     this.chaosTargetUid = null;
     this.chaosUseHarmony = true;
@@ -24,6 +26,7 @@ export class PanelManager {
     this.feedbackMsg = '';
 
     this.modalEl = document.getElementById('modalBackdrop');
+    this.modalWinEl = this.modalEl?.querySelector('.modal-window');
     this.titleEl = document.getElementById('modalTitle');
     this.bodyEl = document.getElementById('modalBody');
 
@@ -33,6 +36,18 @@ export class PanelManager {
     });
 
     this.initStartScreen();
+  }
+
+  getItemIcon(item, fallbackSlot = null) {
+    if (!item) return SLOTS[fallbackSlot]?.icon || 'orb';
+    if (item.isBox || item.slot === 'box') return 'box';
+    const wk = item.weaponKind || '';
+    const n = String(item.name || '');
+    if (wk === 'bow' || /bow|ballesta/i.test(n)) return 'bow';
+    if (wk === 'wand' || /staff|bastón|stick|cetro|scepter/i.test(n)) return 'staff';
+    if (wk === 'fist' || /glove|claw|garra|puño/i.test(n)) return 'fist';
+    if (item.slot === 'offhand' && /book|libro|tomo|grimorio/i.test(n)) return 'scroll';
+    return SLOTS[item.slot]?.icon || SLOTS[fallbackSlot]?.icon || 'orb';
   }
 
   initStartScreen() {
@@ -265,6 +280,8 @@ export class PanelManager {
 
   close() {
     this.activePanel = null;
+    this.lastBoxReveal = null;
+    this.modalWinEl?.classList.remove('wide-inv');
     this.modalEl.classList.add('hidden');
   }
 
@@ -273,14 +290,46 @@ export class PanelManager {
   }
 
   renderItemTooltipHtml(item, isEquipped = false) {
-    if (!item) return '<div class="empty-tip">Selecciona un objeto para inspeccionar sus atributos WoW & MU.</div>';
+    if (!item) return '<div class="empty-tip">Selecciona una casilla del equipo o de tu mochila para inspeccionar, equipar, forjar o abrir cajas.</div>';
     const rar = RARITIES[item.rarity] || RARITIES.common;
+    const ico = this.getItemIcon(item, item.slot);
+    const isBox = !!(item.isBox || item.slot === 'box');
+
+    if (isBox) {
+      const t = item.boxTier || 1;
+      const tierInfo = [
+        'Equipo Poco Común / Excelente (+2 a +4) + Zen + Joya (45%)',
+        'Equipo Excelente Garantizado (+3 a +6) + Zen + Joya (62%)',
+        'Equipo Excelente / Ancient (+5 a +7) + Abundante Zen + Joya (78%)',
+        'Equipo Ancient / Legendario (+6 a +9) + Joya Segura + Chance Alas Lv.1',
+        'Equipo Legendario / Ancient (+7 a +11) + 2x Joyas + Chance Alas Lv.2'
+      ][Math.max(0, Math.min(4, t - 1))];
+      return `
+        <div class="wow-tip is-box-tip" style="border-color:${rar.color}">
+          <div class="tip-head">
+            <div class="tip-icon is-box" style="border-color:${rar.color}">${svgIcon(ico, 28, '#facc15')}</div>
+            <div>
+              <div class="wt-name" style="color:${rar.color}">${item.name}</div>
+              <div class="wt-sub">${rar.name} • Caja de Botín • <b>Tier +${t}</b></div>
+              <div class="wt-bind" style="color:#fde68a">Consumible — Haz clic en "Abrir" o doble clic</div>
+            </div>
+          </div>
+          <div class="box-preview-box">
+            <div class="bp-title">${svgIcon('sparkle', 14, '#facc15')} Contenido Posible</div>
+            <div class="bp-desc">${tierInfo}</div>
+          </div>
+          ${item.flavor ? `<div class="wt-flav">"${item.flavor}"</div>` : ''}
+          <div class="wt-val">Valor de venta si no deseas abrirla: <b>${(item.value || 350).toLocaleString()} Zen</b></div>
+        </div>
+      `;
+    }
+
     const es = getItemEffectiveStats(item);
     const eq = this.state.equipment[item.slot];
     let cmpHtml = '';
     if (!isEquipped) {
       if (!eq) {
-        cmpHtml = `<div class="wt-cmp" style="color:#facc15">★ Ranura [${SLOTS[item.slot]?.name || item.slot}] vacía — ¡mejora directa!</div>`;
+        cmpHtml = `<div class="wt-cmp" style="color:#facc15">★ Ranura [${getSlotLabel(item)}] vacía — ¡equipar ahora!</div>`;
       } else {
         const diff = (item.iLvl || 0) - (eq.iLvl || 0);
         const col = diff > 0 ? '#4ade80' : diff < 0 ? '#f87171' : '#94a3b8';
@@ -288,22 +337,30 @@ export class PanelManager {
         cmpHtml = `<div class="wt-cmp" style="color:${col}">${sym} iLvl vs equipado (${getItemDisplayName(eq)}, iLvl ${eq.iLvl})</div>`;
       }
     }
+
+    const statCards = [
+      es.ap ? `<div class="ts-pill"><span>Ataque</span><b style="color:#fca5a5">+${es.ap} AP</b></div>` : '',
+      es.sp ? `<div class="ts-pill"><span>Magia</span><b style="color:#93c5fd">+${es.sp} SP</b></div>` : '',
+      es.armor ? `<div class="ts-pill"><span>Defensa</span><b style="color:#cbd5e1">+${es.armor} DEF</b></div>` : '',
+      es.hp ? `<div class="ts-pill"><span>Salud</span><b style="color:#86efac">+${es.hp} HP</b></div>` : '',
+      es.crit ? `<div class="ts-pill"><span>Crítico</span><b style="color:#fde047">+${es.crit}%</b></div>` : '',
+      es.haste ? `<div class="ts-pill"><span>Celeridad</span><b style="color:#67e8f9">+${es.haste}%</b></div>` : '',
+      es.moveSpd ? `<div class="ts-pill"><span>Velocidad</span><b style="color:#fde047">+${Math.round(es.moveSpd * 100)}%</b></div>` : '',
+      es.dmgRed ? `<div class="ts-pill"><span>Mitigación</span><b style="color:#60a5fa">-${Math.round(es.dmgRed * 100)}%</b></div>` : ''
+    ].filter(Boolean).join('');
+
     return `
       <div class="wow-tip" style="border-color:${rar.color}">
-        <div class="wt-name" style="color:${rar.color}">${getItemDisplayName(item)}</div>
-        <div class="wt-sub">${rar.name} • ${SLOTS[item.slot]?.name || item.slot} • <b>iLvl ${item.iLvl}</b></div>
-        <div class="wt-bind">${item.bind === 'BoP' ? 'Se liga al recoger (BoP)' : 'Se liga al equipar (BoE — Subastable)'}</div>
-        <div class="wt-stats">
-          ${es.ap ? `<div>+${es.ap} Poder de Ataque</div>` : ''}
-          ${es.sp ? `<div>+${es.sp} Poder con Hechizos</div>` : ''}
-          ${es.armor ? `<div>+${es.armor} Armadura</div>` : ''}
-          ${es.hp ? `<div>+${es.hp} Vida Máxima</div>` : ''}
-          ${es.crit ? `<div>+${es.crit}% Golpe Crítico</div>` : ''}
-          ${es.haste ? `<div>+${es.haste}% Celeridad</div>` : ''}
-          ${es.moveSpd ? `<div style="color:#fde047">+${Math.round(es.moveSpd * 100)}% Velocidad de Movimiento</div>` : ''}
-          ${es.dmgRed ? `<div style="color:#60a5fa">-${Math.round(es.dmgRed * 100)}% Daño Recibido</div>` : ''}
+        <div class="tip-head">
+          <div class="tip-icon" style="border-color:${rar.color};box-shadow:inset 0 0 14px ${rar.color}33">${svgIcon(ico, 28, rar.color)}</div>
+          <div>
+            <div class="wt-name" style="color:${rar.color}">${getItemDisplayName(item)}</div>
+            <div class="wt-sub">${rar.name} • ${getSlotLabel(item)} • <b>iLvl ${item.iLvl}</b></div>
+            <div class="wt-bind">${item.bind === 'BoP' ? 'Se liga al recoger (BoP)' : 'Se liga al equipar (BoE — Subastable)'}</div>
+          </div>
         </div>
-        ${item.luck ? `<div class="wt-mu">✦ Luck (Tasa de Crítico +3% & +15% éxito Soul/Chaos)</div>` : ''}
+        ${statCards ? `<div class="tip-stat-grid">${statCards}</div>` : ''}
+        ${item.luck ? `<div class="wt-mu">✦ Luck (Crítico +3% & +15% éxito Soul/Chaos)</div>` : ''}
         ${item.addOpt ? `<div class="wt-mu">✦ Opción Adicional de Life: +${item.addOpt}</div>` : ''}
         ${item.ancientSet ? `<div class="wt-anc">★ Conjunto Ancient [${item.ancientSet}] (2p: +10% Poder/Exc, 4p: +12% Doble Daño)</div>` : ''}
         ${(item.excOptions || []).map(o => `<div class="wt-exc">◆ ${o.label}</div>`).join('')}
@@ -316,9 +373,10 @@ export class PanelManager {
   render() {
     if (!this.activePanel) return;
     const prevScroll = this.bodyEl.scrollTop;
+    this.modalWinEl?.classList.toggle('wide-inv', this.activePanel === 'inventory');
     const titles = {
       character: 'Personaje y Equipo (MU Season 6 × WoW)',
-      inventory: 'Mochila, Botín y Joyas de MU',
+      inventory: 'Arsenal & Bóveda de MU (Equipo, Cajas de Kundun y Joyas)',
       talents:   'Árbol de Talentos WoW & Master Skill Tree S6',
       quests:    'Registro de Misiones y Reputaciones',
       dungeon:   'Buscador de Mazmorras, Bandas y PvP',
@@ -426,6 +484,9 @@ export class PanelManager {
 
   renderInventory() {
     const s = this.state;
+    const c = s.computed;
+    const cls = s.classData;
+
     // Resolve exact selection by explicit location ('eq' vs 'bag') so duplicate/old UIDs can never collide!
     let sel = null;
     let isEquipped = false;
@@ -466,80 +527,222 @@ export class PanelManager {
     }
     if (sel) this.selectedItemUid = sel.uid;
 
-    const commonCount = s.inventory.filter(i => i && i.rarity === 'common').length;
-    const jewelBar = Object.values(JEWEL_INFO).map(j => `
-      <div class="jewel-pill" title="${j.desc}" style="border-color:${j.color}">
-        ${svgIcon('gem', 14, j.color)} <span style="color:${j.color}">${j.short}:</span> <b>${s.jewels[j.id] || 0}</b>
-      </div>
-    `).join('');
+    const bagItems = s.inventory.filter(Boolean);
+    const boxCount = bagItems.filter(i => i.isBox || i.slot === 'box').length;
+    const gearCount = bagItems.length - boxCount;
+    const commonCount = bagItems.filter(i => !i.isBox && i.slot !== 'box' && i.rarity === 'common').length;
 
-    const canBless = sel && sel.plus < 6 && (s.jewels.bless || 0) > 0;
-    const canSoul  = sel && sel.plus >= 6 && sel.plus < 9 && (s.jewels.soul || 0) > 0;
-    const canLife  = sel && (sel.addOpt || 0) < 16 && (s.jewels.life || 0) > 0;
-    const blessLabel = !sel ? '' : sel.plus >= 6 ? `Bless (Máx +6 — usa Soul)` : `Usar Bless (+${sel.plus}→+${sel.plus + 1}) [${s.jewels.bless || 0}]`;
-    const soulLabel  = !sel ? '' : sel.plus < 6 ? `Soul (requiere +6) [${s.jewels.soul || 0}]` : sel.plus >= 9 ? `Soul (Máx +9 — usa Chaos [G])` : `Usar Soul (+${sel.plus}→+${sel.plus + 1}) [${s.jewels.soul || 0}]`;
-    const lifeLabel  = !sel ? '' : (sel.addOpt || 0) >= 16 ? `Life (Máx +16)` : `Usar Life (+${sel.addOpt || 0}→+${(sel.addOpt || 0) + 4}) [${s.jewels.life || 0}]`;
+    const shownBag = bagItems.filter(itm => {
+      const isBox = !!(itm.isBox || itm.slot === 'box');
+      if (this.invFilter === 'boxes') return isBox;
+      if (this.invFilter === 'gear') return !isBox;
+      return true;
+    });
+    const gridSlotsTotal = this.invFilter === 'all' ? 32 : Math.max(8, Math.ceil(Math.max(1, shownBag.length) / 8) * 8);
+    const emptyCellsCount = Math.max(0, gridSlotsTotal - shownBag.length);
+
+    const jewelDock = Object.values(JEWEL_INFO).map(j => {
+      const qty = s.jewels[j.id] || 0;
+      return `
+        <div class="jewel-dock-cell ${qty > 0 ? 'has-stock' : ''}" title="${j.name}: ${j.desc}" style="border-color:${qty > 0 ? j.color : '#323746'}">
+          ${svgIcon('gem', 14, qty > 0 ? j.color : '#64748b')}
+          <span class="jd-name" style="color:${qty > 0 ? j.color : '#94a3b8'}">${j.short}</span>
+          <b class="jd-qty">${qty}</b>
+        </div>
+      `;
+    }).join('');
+
+    const paperdollOrder = ['wings', 'helm', 'ring', 'weapon', 'armor', 'offhand', 'gloves', '_crest', 'boots'];
+    const paperdollHtml = paperdollOrder.map(slotKey => {
+      if (slotKey === '_crest') {
+        return `
+          <div class="pd-crest" title="Nivel de Objeto Promedio & Poder">
+            ${svgIcon('crown', 18, cls.color)}
+            <div class="pdc-ilvl">iLvl <b>${c.iLvl}</b></div>
+            <div class="pdc-sub">${cls.name} • Nv.${s.level}</div>
+          </div>
+        `;
+      }
+      const sl = SLOTS[slotKey];
+      const itm = s.equipment[slotKey];
+      if (!itm) {
+        return `
+          <div class="pd-slot empty" title="${sl.name} (Vacío)">
+            ${svgIcon(sl.icon, 16, '#475569')}
+            <span class="pd-tag">${sl.name}</span>
+          </div>
+        `;
+      }
+      const rar = RARITIES[itm.rarity] || RARITIES.common;
+      const isSel = isEquipped && selSlot === sl.id;
+      const ico = this.getItemIcon(itm, sl.id);
+      const tagClass = itm.ancientSet ? 'anc' : (itm.excOptions?.length ? 'exc' : '');
+      return `
+        <button class="pd-slot equipped ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${itm.uid}" style="border-color:${rar.color};box-shadow:inset 0 0 12px ${rar.color}22" title="${getItemDisplayName(itm)} (doble clic para desequipar)">
+          <span class="pd-top-lbl">${sl.name}</span>
+          ${tagClass ? `<span class="pd-dot ${tagClass}"></span>` : ''}
+          ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
+          ${svgIcon(ico, 20, rar.color)}
+          <span class="bc-lbl">${itm.name.slice(0, 12)}</span>
+        </button>
+      `;
+    }).join('');
+
+    const selIsBox = !!(sel && (sel.isBox || sel.slot === 'box'));
+    const canBless = sel && !selIsBox && sel.plus < 6 && (s.jewels.bless || 0) > 0;
+    const canSoul  = sel && !selIsBox && sel.plus >= 6 && sel.plus < 9 && (s.jewels.soul || 0) > 0;
+    const canLife  = sel && !selIsBox && (sel.addOpt || 0) < 16 && (s.jewels.life || 0) > 0;
+    const blessHint = !sel || selIsBox ? '' : sel.plus >= 6 ? 'Máx +6' : `+${sel.plus}→+${sel.plus + 1} [${s.jewels.bless || 0}]`;
+    const soulHint  = !sel || selIsBox ? '' : sel.plus < 6 ? 'Req. +6' : sel.plus >= 9 ? 'Máx +9' : `+${sel.plus}→+${sel.plus + 1} [${s.jewels.soul || 0}]`;
+    const lifeHint  = !sel || selIsBox ? '' : (sel.addOpt || 0) >= 16 ? 'Máx +16' : `+${sel.addOpt || 0}→+${(sel.addOpt || 0) + 4} [${s.jewels.life || 0}]`;
+
+    const r = this.lastBoxReveal;
+    const revealHtml = r ? `
+      <div class="inv-reveal-card">
+        <div class="irc-head">
+          <div class="irc-title">${svgIcon('sparkle', 16, '#facc15')} ¡${r.box.name} Abierta!</div>
+          <button class="irc-close" id="btnCloseReveal" title="Cerrar aviso">✕</button>
+        </div>
+        <div class="irc-drops">
+          ${r.item ? `<span class="irc-chip item" style="border-color:${(RARITIES[r.item.rarity] || RARITIES.common).color};color:${(RARITIES[r.item.rarity] || RARITIES.common).color}">${svgIcon(this.getItemIcon(r.item), 13, (RARITIES[r.item.rarity] || RARITIES.common).color)} ${getItemDisplayName(r.item)}</span>` : ''}
+          ${r.zen ? `<span class="irc-chip zen">${svgIcon('coins', 13, '#facc15')} +${r.zen.toLocaleString()} Zen</span>` : ''}
+          ${r.jewel ? `<span class="irc-chip jewel" style="border-color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'};color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'}">${svgIcon('gem', 13, JEWEL_INFO[r.jewel]?.color || '#c084fc')} +${r.jewelQty || 1}x ${JEWEL_INFO[r.jewel]?.name || r.jewel}</span>` : ''}
+        </div>
+      </div>
+    ` : '';
 
     this.bodyEl.innerHTML = `
-      <div class="jewel-strip">
-        <div class="zen-pill">${svgIcon('coins', 16, '#facc15')} <b>${s.zen.toLocaleString()} Zen</b></div>
-        ${jewelBar}
+      <div class="inv-hero-bar" style="border-color:${cls.color}66">
+        <div class="ihb-id">
+          <span class="ihb-crest" style="border-color:${cls.color};color:${cls.color}">${svgIcon(cls.skills?.[0]?.icon || 'sword', 16, cls.color)}</span>
+          <div>
+            <div class="ihb-name" style="color:${cls.color}">${s.playerName} <span class="ihb-class">— ${cls.name}</span></div>
+            <div class="ihb-sub">Nivel ${s.level}${s.masterLevel > 0 ? ` • Master ${s.masterLevel}` : ''} • ${c.activeSetBonus.length ? `<b style="color:#c084fc">Ancient Activo</b>` : 'Arsenal de MU'}</div>
+          </div>
+        </div>
+        <div class="ihb-stats">
+          <div class="ihs-pill"><span>iLvl</span><b>${c.iLvl}</b></div>
+          <div class="ihs-pill"><span>ATK</span><b style="color:#fca5a5">${Math.max(c.ap, c.sp)}</b></div>
+          <div class="ihs-pill"><span>DEF</span><b style="color:#cbd5e1">${c.armor}</b></div>
+          <div class="ihs-pill"><span>HP</span><b style="color:#86efac">${c.maxHp}</b></div>
+          <div class="ihs-pill"><span>CRIT</span><b style="color:#fde047">${c.crit}%</b></div>
+        </div>
       </div>
+
+      <div class="inv-vault-bar">
+        <div class="zen-pill gold-medallion">${svgIcon('coins', 16, '#facc15')} <b>${s.zen.toLocaleString()}</b> <span>Zen</span></div>
+        <div class="jewel-dock">${jewelDock}</div>
+      </div>
+
+      ${revealHtml}
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+
       <div class="inv-layout">
         <div class="inv-left">
-          <div class="sec-label">Equipo Puesto (clic para mejorar • doble clic para desequipar)</div>
-          <div class="bag-grid small-grid">
-            ${Object.values(SLOTS).map(sl => {
-              const itm = s.equipment[sl.id];
-              if (!itm) return `<div class="bag-cell empty">${sl.name}</div>`;
-              const rar = RARITIES[itm.rarity] || RARITIES.common;
-              const isSel = isEquipped && selSlot === sl.id;
-              return `<button class="bag-cell ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (doble clic para desequipar)">
-                ${svgIcon(sl.icon, 18, rar.color)}
-                <span class="bc-plus">${itm.plus > 0 ? '+' + itm.plus : ''}</span>
-                <span class="bc-lbl">${itm.name.slice(0, 11)}</span>
-              </button>`;
-            }).join('')}
-          </div>
+          <div class="sec-label">Armadura & Ranuras del Héroe (doble clic para desequipar)</div>
+          <div class="mu-paperdoll">${paperdollHtml}</div>
+
           <div class="bag-head-row">
-            <div class="sec-label">Mochila (${s.inventory.length}/32) — doble clic para equipar</div>
+            <div class="inv-filter-tabs">
+              <button class="inv-ftab ${this.invFilter === 'all' ? 'active' : ''}" data-invf="all">Todo (${bagItems.length}/32)</button>
+              <button class="inv-ftab ${this.invFilter === 'gear' ? 'active' : ''}" data-invf="gear">Equipo (${gearCount})</button>
+              <button class="inv-ftab ${this.invFilter === 'boxes' ? 'active' : ''} ${boxCount > 0 ? 'has-boxes' : ''}" data-invf="boxes">${svgIcon('box', 12, '#facc15')} Cajas (${boxCount})</button>
+            </div>
             <div class="bag-tools">
-              ${s.inventory.length > 1 ? `<button class="mini-act-btn" id="actSortBag" title="Ordenar por rareza e iLvl">Ordenar</button>` : ''}
+              ${bagItems.length > 1 ? `<button class="mini-act-btn" id="actSortBag" title="Ordenar cajas, rareza e iLvl">Ordenar</button>` : ''}
               ${commonCount > 0 ? `<button class="mini-act-btn danger" id="actSellCommons" title="Vender todos los objetos Comunes de la mochila">Vender Comunes (${commonCount})</button>` : ''}
             </div>
           </div>
-          <div class="bag-grid">
-            ${s.inventory.map((itm, idx) => {
-              if (!itm) return '';
+
+          <div class="mu-bag-grid">
+            ${shownBag.map(itm => {
+              const isBox = !!(itm.isBox || itm.slot === 'box');
               const rar = RARITIES[itm.rarity] || RARITIES.common;
               const isSel = !isEquipped && sel?.uid === itm.uid;
-              return `<button class="bag-cell ${isSel ? 'selected' : ''}" data-loc="bag" data-idx="${idx}" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (doble clic para equipar)">
-                ${svgIcon(SLOTS[itm.slot]?.icon || 'orb', 18, rar.color)}
-                <span class="bc-plus">${itm.plus > 0 ? '+' + itm.plus : ''}</span>
-                <span class="bc-lbl">${itm.name.slice(0, 11)}</span>
+              const eqMatch = !isBox && itm.slot ? s.equipment[itm.slot] : null;
+              const isUpgrade = !isBox && (!eqMatch || (itm.iLvl || 0) > (eqMatch.iLvl || 0));
+              const ico = this.getItemIcon(itm, itm.slot);
+              const plusTxt = isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
+              const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name.slice(0, 10);
+              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (${isBox ? 'doble clic para abrir' : 'doble clic para equipar'})">
+                ${isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
+                ${plusTxt ? `<span class="bc-plus">${plusTxt}</span>` : ''}
+                ${svgIcon(ico, 20, isBox ? '#fde047' : rar.color)}
+                <span class="bc-lbl">${shortLbl}</span>
               </button>`;
-            }).join('') || '<div class="muted">Tu mochila está vacía. ¡Derrota monstruos o completa misiones!</div>'}
+            }).join('')}
+            ${Array.from({ length: emptyCellsCount }, () => `<div class="bag-cell mu-slot empty-vault"></div>`).join('')}
           </div>
+          ${shownBag.length === 0 ? `<div class="empty-tip" style="margin-top:8px">${this.invFilter === 'boxes' ? 'No tienes Cajas de Kundun aún. ¡Derrota mobs o jefes en el campo!' : 'Tu mochila está vacía. ¡Recoge botín en el mapa [F] o [Z]!'}</div>` : ''}
         </div>
+
         <div class="inv-right">
           ${this.renderItemTooltipHtml(sel, isEquipped)}
           ${sel ? `
             <div class="inv-actions">
-              ${!isEquipped
-                ? `<button class="btn-gold" id="actEquip">Equipar Objeto</button>`
-                : `<div class="eq-tag">✓ Equipado en ${SLOTS[selSlot]?.name || sel.slot}</div>
-                   <button class="btn-sub" id="actUnequip">Desequipar a Mochila</button>`}
-              <button class="btn-sub" id="actBless" ${canBless ? '' : 'disabled'}>${blessLabel}</button>
-              <button class="btn-sub" id="actSoul" ${canSoul ? '' : 'disabled'}>${soulLabel}</button>
-              <button class="btn-sub" id="actLife" ${canLife ? '' : 'disabled'}>${lifeLabel}</button>
-              ${sel.plus >= 9 && sel.plus < 15 ? `<button class="btn-gold" id="actGoChaos">Subir +${sel.plus}→+${sel.plus + 1} en Chaos Machine [G]</button>` : ''}
-              ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${(sel.value || 50).toLocaleString()} Zen)</button>` : ''}
+              ${selIsBox ? `
+                <button class="btn-gold btn-open-box" id="actOpenBox">${svgIcon('sparkle', 16, '#1c1104')} ABRIR ${(sel.name || 'CAJA').toUpperCase()}</button>
+                <button class="btn-danger" id="actSell">Vender Caja (${(sel.value || 350).toLocaleString()} Zen)</button>
+              ` : `
+                ${!isEquipped
+                  ? `<button class="btn-gold" id="actEquip">Equipar en ${getSlotLabel(sel)}</button>`
+                  : `<div class="eq-tag">✓ Equipado en ${SLOTS[selSlot]?.name || getSlotLabel(sel)}</div>
+                     <button class="btn-sub" id="actUnequip">Desequipar a Mochila</button>`}
+                <div class="forge-strip">
+                  <button class="forge-btn" id="actBless" ${canBless ? '' : 'disabled'} title="Subir +0 → +6">
+                    ${svgIcon('gem', 13, '#f472b6')}
+                    <span class="fb-name">Bless</span>
+                    <span class="fb-hint">${blessHint}</span>
+                  </button>
+                  <button class="forge-btn" id="actSoul" ${canSoul ? '' : 'disabled'} title="Subir +6 → +9">
+                    ${svgIcon('gem', 13, '#c084fc')}
+                    <span class="fb-name">Soul</span>
+                    <span class="fb-hint">${soulHint}</span>
+                  </button>
+                  <button class="forge-btn" id="actLife" ${canLife ? '' : 'disabled'} title="Añadir Opción +4..+16">
+                    ${svgIcon('gem', 13, '#38bdf8')}
+                    <span class="fb-name">Life</span>
+                    <span class="fb-hint">${lifeHint}</span>
+                  </button>
+                </div>
+                ${sel.plus >= 9 && sel.plus < 15 ? `<button class="btn-gold" id="actGoChaos">Subir +${sel.plus}→+${sel.plus + 1} en Chaos Machine [G]</button>` : ''}
+                ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${(sel.value || 50).toLocaleString()} Zen)</button>` : ''}
+              `}
             </div>
           ` : ''}
         </div>
       </div>
     `;
+
+    this.bodyEl.querySelector('#btnCloseReveal')?.addEventListener('click', () => {
+      this.lastBoxReveal = null;
+      this.render();
+    });
+
+    this.bodyEl.querySelectorAll('[data-invf]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.invFilter = b.dataset.invf;
+        sound.playClick();
+        this.render();
+      });
+    });
+
+    const handleOpenBox = uid => {
+      const res = s.openBox(uid);
+      this.feedbackMsg = res.ok ? '' : res.msg;
+      if (res.ok) {
+        this.lastBoxReveal = res;
+        this.invFilter = 'all';
+        if (res.item) {
+          this.selectedItemLoc = 'bag';
+          this.selectedSlot = null;
+          this.selectedItemUid = res.item.uid;
+        } else {
+          this.selectedItemUid = null;
+        }
+      }
+      this.render();
+    };
 
     this.bodyEl.querySelectorAll('[data-loc]').forEach(b => {
       b.addEventListener('click', () => {
@@ -551,6 +754,11 @@ export class PanelManager {
 
         if (isDouble) {
           if (b.dataset.loc === 'bag') {
+            const clickedItm = s.inventory.find(i => i && i.uid === b.dataset.uid);
+            if (clickedItm && (clickedItm.isBox || clickedItm.slot === 'box')) {
+              handleOpenBox(clickedItm.uid);
+              return;
+            }
             const res = s.equipItem(b.dataset.uid);
             this.feedbackMsg = res.msg;
             if (res.ok) {
@@ -580,6 +788,9 @@ export class PanelManager {
       });
     });
 
+    this.bodyEl.querySelector('#actOpenBox')?.addEventListener('click', () => {
+      if (sel) handleOpenBox(sel.uid);
+    });
     this.bodyEl.querySelector('#actSortBag')?.addEventListener('click', () => {
       this.feedbackMsg = s.sortInventory().msg;
       this.render();
@@ -820,7 +1031,7 @@ export class PanelManager {
 
   renderChaosMachine() {
     const s = this.state;
-    const allGear = [...Object.values(s.equipment).filter(Boolean), ...s.inventory];
+    const allGear = [...Object.values(s.equipment).filter(Boolean), ...s.inventory].filter(i => i && !i.isBox && i.slot !== 'box');
     const eligible = allGear.filter(i => i.plus >= 9 && i.plus < 15);
     let target = eligible.find(i => i.uid === this.chaosTargetUid) || eligible[0] || null;
     if (target) this.chaosTargetUid = target.uid;
@@ -893,7 +1104,7 @@ export class PanelManager {
       if (this.ahFilter === 'epic') return a.type === 'item' && (a.item.rarity === 'epic' || a.item.rarity === 'legendary');
       return true;
     });
-    const boeBag = s.inventory.filter(i => i.bind !== 'BoP');
+    const boeBag = s.inventory.filter(i => i && !i.isBox && i.slot !== 'box' && i.bind !== 'BoP');
 
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
@@ -914,7 +1125,7 @@ export class PanelManager {
           ${list.map(a => {
             const name = a.type === 'item' ? getItemDisplayName(a.item) : a.name;
             const col = a.type === 'item' ? RARITIES[a.item.rarity].color : JEWEL_INFO[a.jewel].color;
-            const meta = a.type === 'item' ? `iLvl ${a.item.iLvl} • ${SLOTS[a.item.slot]?.name}` : 'Joya de Mejora';
+            const meta = a.type === 'item' ? `iLvl ${a.item.iLvl} • ${getSlotLabel(a.item)}` : 'Joya de Mejora';
             return `
               <div class="ah-row">
                 <div>

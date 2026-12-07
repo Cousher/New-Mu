@@ -2668,26 +2668,49 @@ export class GameRenderer {
     // Authentic MU Online 3D Dropped Items, Jewels & Box of Kundun!
     const activeDrops = new Set();
     for (const d of state.drops) {
-      activeDrops.add(d.id);
-      let dv = this.dropVisuals.get(d.id);
+      const dropId = d.uid || d.id;
+      if (!dropId) continue;
+      activeDrops.add(dropId);
+
+      // Desired visual key for this drop (Box -> drop_box, Jewel -> drop_bless/soul/life/chaos, Equipment -> real 3D weapon/shield GLB or rarity crystal!)
+      let dropKey = 'drop_box';
+      let useItemProp = false;
+      if (d.kind === 'zen') dropKey = 'drop_zen';
+      else if (d.kind === 'jewel') {
+        if (d.jewel === 'bless') dropKey = 'drop_bless';
+        else if (d.jewel === 'soul') dropKey = 'drop_soul';
+        else if (d.jewel === 'life') dropKey = 'drop_life';
+        else dropKey = 'drop_chaos';
+      } else if (d.kind === 'item') {
+        const mk = d.item?.modelKey;
+        if (mk) {
+          this.models.ensureItem(mk);
+          if (this.models.hasItem(mk)) { dropKey = `item:${mk}`; useItemProp = true; }
+          else dropKey = 'rarity_crystal';
+        } else {
+          dropKey = 'rarity_crystal';
+        }
+      }
+
+      let dv = this.dropVisuals.get(dropId);
+      if (dv && dv.dropKey !== dropKey && (useItemProp || this.models.has(dropKey))) {
+        this.vfxGroup.remove(dv.grp);
+        this.dropVisuals.delete(dropId);
+        dv = null;
+      }
+
       if (!dv) {
-        const col = new THREE.Color(d.color);
+        const col = new THREE.Color(d.color || '#facc15');
         const grp = new THREE.Group();
         const dy = terrainHeight(state.zoneId, d.x, d.z);
         grp.position.set(d.x, dy, d.z);
 
-        // Pick authentic MU 3D model key by drop type
-        let dropKey = 'drop_box';
-        if (d.kind === 'zen') dropKey = 'drop_zen';
-        else if (d.kind === 'jewel') {
-          if (d.jewel === 'bless') dropKey = 'drop_bless';
-          else if (d.jewel === 'soul') dropKey = 'drop_soul';
-          else if (d.jewel === 'life') dropKey = 'drop_life';
-          else dropKey = 'drop_chaos';
+        let prop = null;
+        if (useItemProp && d.item?.modelKey) {
+          prop = this.models.instantiateItemProp(d.item.modelKey, 0.72, { fitMaxDim: true, centerOrigin: true, castShadow: false });
+        } else if (dropKey !== 'rarity_crystal' && this.models.has(dropKey)) {
+          prop = this.models.instantiateProp(dropKey, d.kind === 'box' ? 0.82 : null, { staticMesh: true, centerOrigin: true, castShadow: false });
         }
-        const prop = this.models.has(dropKey)
-          ? this.models.instantiateProp(dropKey, null, { staticMesh: true, centerOrigin: true, castShadow: false })
-          : null;
 
         let gem;
         if (prop) {
@@ -2695,32 +2718,33 @@ export class GameRenderer {
         } else {
           gem = new THREE.Mesh(
             new THREE.OctahedronGeometry(0.32, 0),
-            new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.6, roughness: 0.15, metalness: 0.5 })
+            new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.5, roughness: 0.16, metalness: 0.55 })
           );
         }
 
-        // Subtle MU ground aura ring & gentle sparkle halo (no giant distracting laser pillars!)
-        const ringGeo = new THREE.RingGeometry(0.32, 0.48, 24);
+        const ringR = d.kind === 'box' ? [0.42, 0.62] : [0.32, 0.48];
+        const ringGeo = new THREE.RingGeometry(ringR[0], ringR[1], 24);
         ringGeo.rotateX(-Math.PI / 2);
         const ring = new THREE.Mesh(
           ringGeo,
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: d.kind === 'box' ? 0.88 : 0.72, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
         );
         ring.position.y = 0.06;
 
         const halo = new THREE.Sprite(
-          new THREE.SpriteMaterial({ map: this.particleSprite, color: col, transparent: true, opacity: 0.52, blending: THREE.AdditiveBlending, depthWrite: false })
+          new THREE.SpriteMaterial({ map: this.particleSprite, color: col, transparent: true, opacity: d.kind === 'box' ? 0.70 : 0.52, blending: THREE.AdditiveBlending, depthWrite: false })
         );
-        halo.position.y = 0.45;
-        halo.scale.set(1.15, 1.15, 1);
+        halo.position.y = 0.48;
+        const haloSz = d.kind === 'box' ? 1.45 : 1.15;
+        halo.scale.set(haloSz, haloSz, 1);
 
         grp.add(gem, ring, halo);
         this.vfxGroup.add(grp);
-        dv = { grp, gem, ring };
-        this.dropVisuals.set(d.id, dv);
+        dv = { grp, gem, ring, dropKey: prop ? dropKey : (dropKey === 'rarity_crystal' ? 'rarity_crystal' : 'fallback') };
+        this.dropVisuals.set(dropId, dv);
       }
-      dv.grp.position.y = terrainHeight(state.zoneId, d.x, d.z);
-      dv.gem.position.y = 0.42 + Math.sin(timeSec * 3.6 + d.x) * 0.10;
+      dv.grp.position.set(d.x, terrainHeight(state.zoneId, d.x, d.z), d.z);
+      dv.gem.position.y = 0.44 + Math.sin(timeSec * 3.6 + d.x) * 0.10;
       dv.gem.rotation.y = timeSec * 2.4;
       if (dv.ring) dv.ring.rotation.z = timeSec * 1.4;
     }

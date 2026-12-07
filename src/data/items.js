@@ -543,8 +543,96 @@ export function getItemEffectiveStats(item) {
   return out;
 }
 
+export const BOX_CATALOG = [
+  { tier: 1, name: 'Box of Kundun +1', rarity: 'uncommon',  iLvl: 15, value: 350,  color: '#facc15', desc: 'Cofre sellado de Lorencia. Ábrelo en tu Mochila para obtener equipo Poco Común/Excelente (+2..+4), Zen y posible Joya.' },
+  { tier: 2, name: 'Box of Kundun +2', rarity: 'rare',      iLvl: 30, value: 850,  color: '#fbbf24', desc: 'Cofre sellado de Noria/Devias. Contiene equipo Excelente (+3..+6), abundante Zen y alta probabilidad de Joya.' },
+  { tier: 3, name: 'Box of Kundun +3', rarity: 'rare',      iLvl: 48, value: 1800, color: '#f59e0b', desc: 'Cofre imperial de Kundun. Garantiza equipo Excelente o Ancient (+5..+7) y alta probabilidad de Joya.' },
+  { tier: 4, name: 'Box of Kundun +4', rarity: 'epic',      iLvl: 68, value: 4200, color: '#c084fc', desc: 'Reliquia oscura de Kalima. Otorga equipo Ancient/Legendario (+6..+9), Joya garantizada y chance de Alas Lv.1.' },
+  { tier: 5, name: 'Box of Kundun +5', rarity: 'legendary', iLvl: 92, value: 9500, color: '#ff8c1a', desc: '¡Tesoro Supremo de Kundun! Equipo Legendario/Ancient (+7..+11), Joyas dobles incl. Harmony y chance de Alas Lv.2.' }
+];
+
+export function createKundunBox(tier = 1) {
+  const t = Math.max(1, Math.min(5, Math.round(Number(tier) || 1)));
+  const def = BOX_CATALOG[t - 1];
+  return {
+    uid: makeItemUid(),
+    name: def.name,
+    slot: 'box',
+    isBox: true,
+    boxTier: t,
+    rarity: def.rarity,
+    reqLv: 1,
+    iLvl: def.iLvl,
+    plus: 0,
+    luck: false,
+    addOpt: 0,
+    bind: 'BoP',
+    stats: {},
+    excOptions: [],
+    flavor: def.desc,
+    value: def.value
+  };
+}
+
+export function rollKundunBoxReward(box, classId = 'dk', playerLevel = 1) {
+  const t = Math.max(1, Math.min(5, Math.round(Number(box?.boxTier) || 1)));
+  const tierBaseLv = [6, 18, 32, 45, 56][t - 1];
+  const dropLv = Math.min(60, Math.max(Math.round(playerLevel || 1), tierBaseLv));
+  const equipSlots = ['weapon', 'offhand', 'helm', 'armor', 'gloves', 'boots', 'ring'];
+  const randSlot = equipSlots[Math.floor(Math.random() * equipSlots.length)];
+
+  let item;
+  const wingRoll = (t === 5 && Math.random() < 0.20) || (t === 4 && Math.random() < 0.12);
+  if (wingRoll) {
+    item = createWingsItem(t === 5 ? 2 : 1, classId);
+  } else {
+    let rarity = 'rare';
+    let plus = 3;
+    if (t === 1) {
+      rarity = Math.random() < 0.35 ? 'rare' : 'uncommon';
+      plus = 2 + Math.floor(Math.random() * 3); // +2..+4
+    } else if (t === 2) {
+      rarity = 'rare';
+      plus = 3 + Math.floor(Math.random() * 4); // +3..+6
+    } else if (t === 3) {
+      rarity = Math.random() < 0.35 ? 'epic' : 'rare';
+      plus = 5 + Math.floor(Math.random() * 3); // +5..+7
+    } else if (t === 4) {
+      rarity = Math.random() < 0.20 ? 'legendary' : 'epic';
+      plus = 6 + Math.floor(Math.random() * 4); // +6..+9
+    } else {
+      rarity = Math.random() < 0.55 ? 'legendary' : 'epic';
+      plus = 7 + Math.floor(Math.random() * 5); // +7..+11
+    }
+    item = generateItem({ level: dropLv, classId, slot: randSlot, rarity, plus, bind: 'BoE' });
+  }
+
+  const zen = Math.round((250 + t * 260) * (0.85 + Math.random() * 0.35));
+  const jewelChance = t >= 4 ? 1.0 : t === 3 ? 0.78 : t === 2 ? 0.62 : 0.45;
+  let jewel = null;
+  let jewelQty = 0;
+  if (Math.random() < jewelChance) {
+    const pool = t === 5
+      ? ['bless', 'soul', 'chaos', 'harmony', 'life']
+      : t >= 3
+        ? ['bless', 'soul', 'chaos', 'life']
+        : ['bless', 'soul', 'chaos', 'life'];
+    jewel = pool[Math.floor(Math.random() * pool.length)];
+    jewelQty = t === 5 ? 2 : 1;
+  }
+
+  return { item, zen, jewel, jewelQty };
+}
+
+export function getSlotLabel(item) {
+  if (!item) return 'Objeto';
+  if (item.isBox || item.slot === 'box') return 'Caja de Botín';
+  return SLOTS[item.slot]?.name || item.slot || 'Objeto';
+}
+
 export function getItemDisplayName(item) {
   if (!item) return '';
+  if (item.isBox || item.slot === 'box') return item.name;
   const prefix = item.rarity === 'rare' ? 'Excellent ' : item.rarity === 'epic' && !item.ancientSet ? 'Ancient ' : '';
   const plusStr = item.plus > 0 ? ` +${item.plus}` : '';
   return `${prefix}${item.name}${plusStr}`;

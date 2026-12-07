@@ -136,6 +136,14 @@ export class HudManager {
       const d = Math.hypot(pt.x - p.x, pt.z - p.z);
       if (d < bestD) { bestD = d; best = { type: 'portal', obj: pt, label: `[F] Entrar: ${pt.label}` }; }
     }
+    let bestDrop = null, bestDropD = 10.0;
+    for (const dr of (s.drops || [])) {
+      const d = Math.hypot(dr.x - p.x, dr.z - p.z);
+      if (d < bestDropD) { bestDropD = d; bestDrop = dr; }
+    }
+    if (bestDrop && (!best || bestDropD < Math.min(8.5, bestD))) {
+      best = { type: 'drop', obj: bestDrop, label: `[F] Recoger: ${bestDrop.label}` };
+    }
     this.nearbyInteract = best;
     return best;
   }
@@ -300,18 +308,24 @@ export class HudManager {
 
     // 3D Dropped Loot Labels (MU Online Style!)
     for (const dr of s.drops) {
-      const dy = terrainHeight(s.zoneId, dr.x, dr.z) + 1.8;
+      const dy = terrainHeight(s.zoneId, dr.x, dr.z) + 1.85;
       const sc = projectToScreen(dr.x, dy, dr.z, vp, w, h);
       if (!sc || !sc.visible || sc.depth > 40) continue;
-      ctx.font = '700 11px system-ui, sans-serif';
-      const tw = ctx.measureText(dr.label).width + 12;
-      ctx.fillStyle = 'rgba(10, 12, 18, 0.84)';
-      ctx.fillRect(sc.x - tw / 2, sc.y - 12, tw, 18);
+      const isBox = dr.kind === 'box';
+      const isJewel = dr.kind === 'jewel';
+      const dist = Math.hypot(dr.x - p.x, dr.z - p.z);
+      const prefix = isBox ? '✦ ' : isJewel ? '◆ ' : '';
+      const suffix = dist < 10.0 ? ' [F]' : '';
+      const txt = `${prefix}${dr.label}${suffix}`;
+      ctx.font = (isBox || isJewel ? '800 12px' : '700 11px') + ' system-ui, sans-serif';
+      const tw = ctx.measureText(txt).width + 14;
+      ctx.fillStyle = isBox ? 'rgba(38, 26, 6, 0.90)' : 'rgba(10, 12, 18, 0.86)';
+      ctx.fillRect(sc.x - tw / 2, sc.y - 13, tw, 19);
       ctx.strokeStyle = dr.color;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(sc.x - tw / 2, sc.y - 12, tw, 18);
+      ctx.lineWidth = isBox ? 1.6 : 1;
+      ctx.strokeRect(sc.x - tw / 2, sc.y - 13, tw, 19);
       ctx.fillStyle = dr.color;
-      ctx.fillText(dr.label, sc.x, sc.y + 1);
+      ctx.fillText(txt, sc.x, sc.y + 1);
     }
 
     // Floating Combat Text (MU colors: white, gold crit, emerald Excellent, cyan Double)
@@ -570,7 +584,14 @@ export class HudManager {
     document.getElementById('miniZoneName').textContent = z.name;
     document.getElementById('miniCoords').textContent = `${Math.round(muCoord.tx)}, ${Math.round(muCoord.ty)}`;
 
-    // Micro-menu badges (Talent Points & Ready Quests)
+    // Micro-menu badges (Unopened Boxes, Talent Points & Ready Quests)
+    const boxBadge = document.getElementById('badgeBoxes');
+    if (boxBadge) {
+      const boxCount = s.inventory.filter(i => i && (i.isBox || i.slot === 'box')).length;
+      boxBadge.textContent = boxCount > 0 ? boxCount : '';
+      boxBadge.classList.toggle('hidden', boxCount <= 0);
+    }
+
     const talBadge = document.getElementById('badgeTalents');
     const totalTP = s.talentPoints + s.masterPoints;
     talBadge.textContent = totalTP > 0 ? totalTP : '';

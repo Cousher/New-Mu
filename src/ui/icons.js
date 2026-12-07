@@ -34,7 +34,11 @@ const PATHS = {
   anvil:    '<path d="M3 8h18v3c0 2-2 3-5 3h-1l2 5H7l2-5H8c-3 0-5-1-5-3V8z"/>',
   coins:    '<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v4c0 1.7 3.1 3 7 3s7-1.3 7-3V7M5 11v4c0 1.7 3.1 3 7 3s7-1.3 7-3v-4" fill="none" stroke="currentColor" stroke-width="2"/>',
   map:      '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zm6-2v14m6-12v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
-  gem:      '<path d="M12 2l7 6-7 14L5 8l7-6z"/>'
+  gem:      '<path d="M12 2l7 6-7 14L5 8l7-6z"/>',
+  box:      '<path d="M4 9l8-5 8 5v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9zm8-5v6m-8-1l8 3 8-3"/><circle cx="12" cy="13" r="1.7" fill="#0d1018"/>',
+  staff:    '<path d="M5 19L16 8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="17.5" cy="6.5" r="3"/><path d="M17.5 1.8v1.6M22.2 6.5h-1.6M17.5 11.2V9.6M12.8 6.5h1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  bow:      '<path d="M6 19C5 12 12 5 19 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M6 19L19 6M8 16l9-9m0 0h-4.5m4.5 0v4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  sparkle:  '<path d="M12 2l2.1 6.4L20.5 10l-6.4 2.1L12 18.5l-2.1-6.4L3.5 10l6.4-2.1L12 2zm6.5 13l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1 1-2.5z"/>'
 };
 
 export function svgIcon(name, size = 20, color = 'currentColor') {

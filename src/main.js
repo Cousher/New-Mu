@@ -153,7 +153,9 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 function interactNearest() {
   const near = hud.findNearbyInteractable();
   if (!near) return;
-  if (near.type === 'portal') {
+  if (near.type === 'drop') {
+    state.pickupDropByUid(near.obj.uid || near.obj.id);
+  } else if (near.type === 'portal') {
     state.enterZone(near.obj.target);
   } else if (near.type === 'npc') {
     const npc = near.obj;
@@ -162,6 +164,32 @@ function interactNearest() {
     else if (npc.role === 'dungeon' || npc.role === 'pvp') panels.open('dungeon');
     else panels.open('quests');
   }
+}
+
+function tryClickDrop3D(clientX, clientY) {
+  const vp = renderer.viewProj;
+  const p = state.player;
+  let best = null, bestD = 64, bestWorldD = 999;
+  for (const dr of (state.drops || [])) {
+    const dy = renderer.currentZoneId ? (renderer.dropVisuals.get(dr.uid || dr.id)?.grp?.position?.y ?? p.y) : p.y;
+    const scMesh = projectToScreen(dr.x, dy + 0.55, dr.z, vp, renderer.width, renderer.height);
+    const scLbl  = projectToScreen(dr.x, dy + 1.85, dr.z, vp, renderer.width, renderer.height);
+    let dPx = Infinity;
+    if (scMesh && scMesh.visible) dPx = Math.min(dPx, Math.hypot(scMesh.x - clientX, scMesh.y - clientY));
+    if (scLbl && scLbl.visible) dPx = Math.min(dPx, Math.hypot(scLbl.x - clientX, scLbl.y - clientY));
+    if (dPx < bestD) {
+      bestD = dPx;
+      best = dr;
+      bestWorldD = Math.hypot(dr.x - p.x, dr.z - p.z);
+    }
+  }
+  if (!best) return false;
+  if (bestWorldD <= 16.0) {
+    state.pickupDropByUid(best.uid || best.id);
+  } else {
+    state.spawnFloatingText(best.x, p.y, best.z, 'Acércate para recoger', '#fbbf24');
+  }
+  return true;
 }
 
 function tryClickTarget3D(clientX, clientY) {
@@ -204,7 +232,7 @@ canvas.addEventListener('dblclick', () => {
 
 window.addEventListener('mouseup', e => {
   if (isDraggingLook && dragMoved < 6 && e.button === 0 && state.started && !panels.isOpen()) {
-    if (!tryClickTarget3D(e.clientX, e.clientY)) {
+    if (!tryClickDrop3D(e.clientX, e.clientY) && !tryClickTarget3D(e.clientX, e.clientY)) {
       state.useSkill(0);
     }
   }
@@ -267,6 +295,7 @@ window.addEventListener('keydown', e => {
 
   if (k === 'tab') { e.preventDefault(); state.tabTarget(); }
   if (k === 'f') interactNearest();
+  if (k === 'z') state.pickupNearestDrop(12.0);
   if (k === 'v') { state.cycleCameraMode(); sound.playClick(); }
   if (k === 'q') state.usePotion('hp');
   if (k === 'e') state.usePotion('mp');

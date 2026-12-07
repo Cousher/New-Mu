@@ -447,52 +447,20 @@ export class NetClient {
     const pTag = msg.partyBonus > 0 ? ` (+${Math.round(msg.partyBonus * 100)}% Co-op!)` : '';
     s.addChat('combat', `Derrotaste a ${msg.mobName} (+${xpGain} XP${pTag}, +${zenGain} Zen).`);
 
-    // Personal Loot Drops (WoW Personal Loot in 3D!)
-    const dropChance = msg.rank === 'boss' ? 1.0 : msg.rank === 'elite' || msg.pvp ? 0.78 : 0.44;
-    if (Math.random() < dropChance) {
-      const forcedRar = msg.rank === 'boss'
-        ? (Math.random() < 0.45 ? 'legendary' : 'epic')
-        : (msg.rank === 'elite' || msg.pvp)
-          ? (Math.random() < 0.35 ? 'epic' : 'rare')
-          : null;
-      const itm = generateItem({
-        level: msg.level,
-        classId: s.classId,
-        rarity: forcedRar,
-        plus: msg.rank === 'boss' ? 7 : msg.rank === 'elite' ? 4 : 0
-      });
-      s.drops.push({
-        uid: 'drp_' + (++s.uidCounter),
-        kind: 'item', item: itm,
-        label: getItemDisplayName(itm),
-        color: RARITIES[itm.rarity].color,
-        x: msg.x + (Math.random() - 0.5) * 1.4,
-        z: msg.z + (Math.random() - 0.5) * 1.4,
-        life: 60
-      });
-    }
-
-    const jewelChance = (msg.rank === 'boss' ? 1.0 : msg.rank === 'elite' ? 0.65 : 0.28) + (s.masterTalents.m_zen || 0) * 0.04;
-    if (Math.random() < jewelChance) {
-      const pool = msg.rank === 'boss' ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
-      const jKey = pool[Math.floor(Math.random() * pool.length)];
-      const j = JEWEL_INFO[jKey];
-      sound.playJewelDrop();
-      s.drops.push({
-        uid: 'drp_' + (++s.uidCounter),
-        kind: 'jewel', jewel: jKey,
-        label: j.name, color: j.color,
-        x: msg.x + (Math.random() - 0.5) * 1.8,
-        z: msg.z + (Math.random() - 0.5) * 1.8,
-        life: 60
-      });
-      s.addChat('loot', `✦ ¡Sonido cristalino! Cayó [${j.name}] (Botín Personal).`);
-    }
+    // Personal Loot Drops (Box of Kundun + Equipment + Jewels/Orbs in 3D!)
+    s.spawnLootDrops({
+      x: msg.x,
+      z: msg.z,
+      level: msg.level,
+      rank: msg.rank,
+      pvp: !!msg.pvp,
+      mobName: msg.mobName
+    });
 
     if (Math.random() < 0.45) { s.hpPots++; s.mpPots++; }
     s.notifyQuestKill(msg.tplId);
     if (msg.rank === 'boss') {
-      s.pushBanner(`¡JEFE DERROTADO: ${msg.mobName}!`, 'Recoge tu Botín Personal Épico/Legendario y Joyas', '#ff9f1a');
+      s.pushBanner(`¡JEFE DERROTADO: ${msg.mobName}!`, 'Recoge tu Botín Personal (Box of Kundun, Épicos y Joyas)', '#ff9f1a');
       sound.playLevelUp();
     }
     s.save();

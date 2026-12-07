@@ -1,7 +1,7 @@
 // Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
-import { generateItem, createWingsItem, makeItemUid, getItemEffectiveStats, getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
+import { generateItem, createWingsItem, createKundunBox, rollKundunBoxReward, makeItemUid, getItemEffectiveStats, getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
 import { hexToRgb, terrainHeight } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
@@ -170,11 +170,29 @@ export class GameState {
     const seen = new Set();
     const fixItem = (itm, fallbackSlot = null) => {
       if (!itm || typeof itm !== 'object') return null;
-      const slot = SLOTS[itm.slot] ? itm.slot : (SLOTS[fallbackSlot] ? fallbackSlot : 'ring');
       const rarity = RARITIES[itm.rarity] ? itm.rarity : 'common';
       let uid = typeof itm.uid === 'string' && itm.uid.trim() ? itm.uid : makeItemUid();
       if (seen.has(uid)) uid = makeItemUid();
       seen.add(uid);
+      if (itm.isBox || itm.slot === 'box') {
+        const boxTier = Math.max(1, Math.min(5, Number(itm.boxTier) || 1));
+        return {
+          ...itm,
+          uid,
+          slot: 'box',
+          isBox: true,
+          boxTier,
+          rarity,
+          name: itm.name || `Box of Kundun +${boxTier}`,
+          iLvl: Number.isFinite(Number(itm.iLvl)) ? Number(itm.iLvl) : boxTier * 15,
+          plus: 0,
+          addOpt: 0,
+          value: Math.max(50, Math.round(Number(itm.value) || boxTier * 350)),
+          stats: {},
+          excOptions: []
+        };
+      }
+      const slot = SLOTS[itm.slot] ? itm.slot : (SLOTS[fallbackSlot] ? fallbackSlot : 'ring');
       return {
         ...itm,
         uid,
@@ -193,7 +211,8 @@ export class GameState {
     const nextEq = {};
     const rawEq = this.equipment && typeof this.equipment === 'object' ? this.equipment : {};
     for (const sl of Object.keys(SLOTS)) {
-      nextEq[sl] = fixItem(rawEq[sl], sl);
+      const fixed = fixItem(rawEq[sl], sl);
+      nextEq[sl] = fixed && !fixed.isBox ? fixed : null;
     }
     this.equipment = nextEq;
 
@@ -275,7 +294,7 @@ export class GameState {
     this.activeQuests = {};
     this.completedQuests = {};
 
-    // Starter MU Season 6 Gear (Tier 1 equipped + visible upgrade pieces in bag to try live 3D swapping!)
+    // Starter MU Season 6 Gear (Tier 1 equipped + visible upgrade pieces & Box of Kundun +1 in bag!)
     this.equipment = {
       weapon: generateItem({ level: 2, classId: this.classId, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP' }),
       offhand: generateItem({ level: 2, classId: this.classId, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
@@ -284,6 +303,7 @@ export class GameState {
       gloves: null, boots: null, ring: null, wings: null
     };
     this.inventory = [
+      createKundunBox(1),
       generateItem({ level: 12, classId: this.classId, slot: 'weapon', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
       generateItem({ level: 14, classId: this.classId, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
       generateItem({ level: 3, classId: this.classId, slot: 'boots', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
@@ -952,51 +972,15 @@ export class GameState {
       this.addChat('combat', `Derrotaste a ${mob.name} (+${mob.xp} XP, +${zenGain} Zen).`);
     }
 
-    // Spawn 3D Drops (Items + Jewels!)
-    const dropChance = mob.rank === 'boss' ? 1.0 : mob.rank === 'elite' || mob.pvp ? 0.78 : 0.42;
-    if (Math.random() < dropChance) {
-      const forcedRar = mob.rank === 'boss'
-        ? (Math.random() < 0.45 ? 'legendary' : 'epic')
-        : (mob.rank === 'elite' || mob.pvp)
-          ? (Math.random() < 0.35 ? 'epic' : 'rare')
-          : null;
-      const itm = generateItem({
-        level: mob.level,
-        classId: this.classId,
-        rarity: forcedRar,
-        plus: mob.rank === 'boss' ? 7 : mob.rank === 'elite' ? 4 : 0
-      });
-      this.drops.push({
-        uid: 'drp_' + (++this.uidCounter),
-        kind: 'item',
-        item: itm,
-        label: getItemDisplayName(itm),
-        color: RARITIES[itm.rarity].color,
-        x: mob.x + (Math.random() - 0.5) * 1.4,
-        z: mob.z + (Math.random() - 0.5) * 1.4,
-        life: 60
-      });
-    }
-
-    // MU Online Jewel Drop with iconic DING!
-    const jewelChance = (mob.rank === 'boss' ? 1.0 : mob.rank === 'elite' ? 0.65 : 0.26) + (this.masterTalents.m_zen || 0) * 0.04;
-    if (Math.random() < jewelChance) {
-      const pool = mob.rank === 'boss' ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
-      const jKey = pool[Math.floor(Math.random() * pool.length)];
-      const j = JEWEL_INFO[jKey];
-      sound.playJewelDrop();
-      this.drops.push({
-        uid: 'drp_' + (++this.uidCounter),
-        kind: 'jewel',
-        jewel: jKey,
-        label: j.name,
-        color: j.color,
-        x: mob.x + (Math.random() - 0.5) * 1.8,
-        z: mob.z + (Math.random() - 0.5) * 1.8,
-        life: 60
-      });
-      this.addChat('loot', `✦ ¡Sonido cristalino! Cayó [${j.name}] de ${mob.name}.`);
-    }
+    // Spawn 3D Drops (Box of Kundun + Equipment + Jewels/Orbs!)
+    this.spawnLootDrops({
+      x: mob.x,
+      z: mob.z,
+      level: mob.level,
+      rank: mob.rank,
+      pvp: !!mob.pvp,
+      mobName: mob.name
+    });
 
     // Occasional potions
     if (Math.random() < 0.45) { this.hpPots++; this.mpPots++; }
@@ -1005,30 +989,208 @@ export class GameState {
     this.notifyQuestKill(mob.tplId);
 
     if (mob.rank === 'boss') {
-      this.pushBanner(`¡JEFE DERROTADO: ${mob.name}!`, 'Botín Épico/Legendario y Joyas en el suelo', '#ff9f1a');
+      this.pushBanner(`¡JEFE DERROTADO: ${mob.name}!`, 'Botín Épico/Legendario, Box of Kundun y Joyas en el suelo', '#ff9f1a');
       sound.playLevelUp();
     }
     this.save(mob.rank === 'boss');
   }
 
+  spawnLootDrops({ x, z, level = 1, rank = 'normal', pvp = false, mobName = 'Monstruo' } = {}) {
+    const zDef = ZONES[this.zoneId] || { bounds: 90 };
+    const lim = (zDef.bounds || 90) - 2;
+    const clampCoord = (cx, cz) => {
+      let rx = Math.max(-lim, Math.min(lim, cx));
+      let rz = Math.max(-lim, Math.min(lim, cz));
+      if (this.zoneId === 'bloodcastle') rx = Math.max(-7.5, Math.min(7.5, rx));
+      return [rx, rz];
+    };
+    const nextDropUid = () => 'drp_' + (++this.uidCounter);
+    let slotOffsetIdx = 0;
+    const scatterPos = () => {
+      const ang = (slotOffsetIdx * 2.1) + Math.random() * 0.6;
+      const rad = 0.8 + slotOffsetIdx * 0.75 + Math.random() * 0.4;
+      slotOffsetIdx++;
+      return clampCoord(x + Math.cos(ang) * rad, z + Math.sin(ang) * rad);
+    };
+
+    // 1. Box of Kundun Drop (+1..+5 sealed loot chest!)
+    const boxChance = rank === 'boss' ? 1.0 : (rank === 'elite' || pvp) ? 0.65 : 0.34;
+    if (Math.random() < boxChance) {
+      const tier = rank === 'boss'
+        ? (level >= 48 ? 5 : 4)
+        : level >= 50 ? 5
+        : level >= 40 ? 4
+        : level >= 28 ? 3
+        : level >= 15 ? 2
+        : 1;
+      const box = createKundunBox(tier);
+      const id = nextDropUid();
+      const [dx, dz] = scatterPos();
+      this.drops.push({
+        uid: id, id,
+        kind: 'box',
+        item: box,
+        label: box.name,
+        color: '#facc15',
+        x: dx, z: dz,
+        age: 0, life: 60
+      });
+      sound.playJewelDrop();
+      this.addChat('loot', `✦ ¡Cayó [${box.name}] de ${mobName}! Recógela y ábrela en tu Mochila [B].`);
+    }
+
+    // 2. Direct Equipment Drop (glowing weapon/shield model or rarity crystal in 3D!)
+    const itemChance = rank === 'boss' ? 0.85 : (rank === 'elite' || pvp) ? 0.55 : 0.32;
+    if (Math.random() < itemChance) {
+      const forcedRar = rank === 'boss'
+        ? (Math.random() < 0.45 ? 'legendary' : 'epic')
+        : (rank === 'elite' || pvp)
+          ? (Math.random() < 0.35 ? 'epic' : 'rare')
+          : null;
+      const itm = generateItem({
+        level,
+        classId: this.classId,
+        rarity: forcedRar,
+        plus: rank === 'boss' ? 7 : rank === 'elite' ? 4 : 0
+      });
+      const id = nextDropUid();
+      const [dx, dz] = scatterPos();
+      this.drops.push({
+        uid: id, id,
+        kind: 'item',
+        item: itm,
+        label: getItemDisplayName(itm),
+        color: RARITIES[itm.rarity].color,
+        x: dx, z: dz,
+        age: 0, life: 60
+      });
+    }
+
+    // 3. MU Online Jewel / Orb Drop with iconic DING!
+    const jewelChance = (rank === 'boss' ? 1.0 : rank === 'elite' ? 0.65 : 0.28) + (this.masterTalents.m_zen || 0) * 0.04;
+    if (Math.random() < jewelChance) {
+      const pool = rank === 'boss' ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
+      const jKey = pool[Math.floor(Math.random() * pool.length)];
+      const j = JEWEL_INFO[jKey];
+      const id = nextDropUid();
+      const [dx, dz] = scatterPos();
+      sound.playJewelDrop();
+      this.drops.push({
+        uid: id, id,
+        kind: 'jewel',
+        jewel: jKey,
+        label: j.name,
+        color: j.color,
+        x: dx, z: dz,
+        age: 0, life: 60
+      });
+      this.addChat('loot', `✦ ¡Sonido cristalino! Cayó [${j.name}] de ${mobName}.`);
+    }
+  }
+
   pickupDrop(drop) {
+    if (!drop) return false;
+    const dy = terrainHeight(this.zoneId, drop.x, drop.z);
     if (drop.kind === 'jewel') {
-      this.jewels[drop.jewel] = (this.jewels[drop.jewel] || 0) + 1;
+      const jKey = drop.jewel || 'bless';
+      this.jewels[jKey] = (this.jewels[jKey] || 0) + (drop.qty || 1);
       this.addChat('loot', `Recogiste [${drop.label}].`);
-      this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, `+1 ${drop.label}`, drop.color, true);
+      this.spawnFloatingText(drop.x, dy, drop.z, `+${drop.qty || 1} ${drop.label}`, drop.color, true);
+      sound.playJewelDrop();
+    } else if (drop.kind === 'zen') {
+      const amt = Math.max(1, Math.round(drop.amount || 100));
+      this.zen += amt;
+      this.addChat('loot', `Recogiste ${amt.toLocaleString()} Zen.`);
+      this.spawnFloatingText(drop.x, dy, drop.z, `+${amt} Zen`, '#facc15', false);
+      sound.playClick();
+    } else if (drop.kind === 'box') {
+      if (!this.addItemToInventory(drop.item)) {
+        const now = performance.now();
+        if (!drop.lastWarn || now - drop.lastWarn > 4000) {
+          drop.lastWarn = now;
+          this.addChat('system', 'Tu mochila está llena (32/32). Abre una caja o vende objetos en [B].');
+          this.spawnFloatingText(drop.x, dy, drop.z, '¡Mochila llena!', '#f87171', false);
+        }
+        return false;
+      }
+      this.addChat('loot', `Recogiste [${drop.label}] — ábrela en tu Mochila [B].`);
+      this.spawnFloatingText(drop.x, dy, drop.z, `+1 ${drop.label}`, '#fde047', true);
       sound.playJewelDrop();
     } else if (drop.kind === 'item') {
       if (!this.addItemToInventory(drop.item)) {
-        this.addChat('system', 'Tu mochila está llena (32/32). Vende o equipa objetos [B].');
+        const now = performance.now();
+        if (!drop.lastWarn || now - drop.lastWarn > 4000) {
+          drop.lastWarn = now;
+          this.addChat('system', 'Tu mochila está llena (32/32). Vende o equipa objetos [B].');
+          this.spawnFloatingText(drop.x, dy, drop.z, '¡Mochila llena!', '#f87171', false);
+        }
         return false;
       }
       this.addChat('loot', `Recogiste [${drop.label}] (iLvl ${drop.item.iLvl}).`);
-      this.spawnFloatingText(drop.x, terrainHeight(this.zoneId, drop.x, drop.z), drop.z, drop.label, drop.color, drop.item.rarity === 'epic' || drop.item.rarity === 'legendary');
+      this.spawnFloatingText(drop.x, dy, drop.z, drop.label, drop.color, drop.item.rarity === 'epic' || drop.item.rarity === 'legendary');
       sound.playClick();
     }
     this.save(true);
     if (this.onUiNotify) this.onUiNotify('inventory');
     return true;
+  }
+
+  pickupDropByUid(uid) {
+    const idx = this.drops.findIndex(d => d && (d.uid === uid || d.id === uid));
+    if (idx < 0) return false;
+    const dr = this.drops[idx];
+    if (this.pickupDrop(dr)) {
+      this.drops.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  pickupNearestDrop(maxDist = 12.0) {
+    const p = this.player;
+    let best = null, bestD = maxDist;
+    for (const dr of this.drops) {
+      const d = Math.hypot(dr.x - p.x, dr.z - p.z);
+      if (d < bestD) { bestD = d; best = dr; }
+    }
+    if (!best) return false;
+    return this.pickupDropByUid(best.uid || best.id);
+  }
+
+  openBox(uid) {
+    const idx = this.inventory.findIndex(i => i && i.uid === uid);
+    if (idx < 0) return { ok: false, msg: 'Caja no encontrada en tu mochila.' };
+    const box = this.inventory[idx];
+    if (!box.isBox && box.slot !== 'box') return { ok: false, msg: 'Este objeto no es una caja de botín.' };
+
+    const reward = rollKundunBoxReward(box, this.classId, this.level);
+    this.inventory.splice(idx, 1, reward.item);
+    this.zen += reward.zen;
+
+    let jewelLabel = '';
+    if (reward.jewel && reward.jewelQty > 0) {
+      this.jewels[reward.jewel] = (this.jewels[reward.jewel] || 0) + reward.jewelQty;
+      const jName = JEWEL_INFO[reward.jewel]?.name || reward.jewel;
+      jewelLabel = reward.jewelQty > 1 ? ` y ${reward.jewelQty}x ${jName}` : ` y ${jName}`;
+    }
+
+    const itemName = getItemDisplayName(reward.item);
+    const isGrand = reward.item.slot === 'wings' || reward.item.rarity === 'epic' || reward.item.rarity === 'legendary';
+    const py = terrainHeight(this.zoneId, this.player.x, this.player.z);
+    this.broadcastVfx('pillar', this.player.x, py, this.player.z, '#facc15', { radius: 2.2, life: 0.7 });
+    this.broadcastVfx('ring', this.player.x, py, this.player.z, RARITIES[reward.item.rarity]?.color || '#facc15', { radius: 4.0, life: 0.6 });
+    if (isGrand) {
+      sound.playLevelUp();
+      this.pushBanner(`¡${box.name.toUpperCase()}!`, itemName, RARITIES[reward.item.rarity]?.color || '#facc15');
+    } else {
+      sound.playForge(true);
+      sound.playJewelDrop();
+    }
+
+    const summary = `¡Abriste ${box.name}: obtuviste [${itemName}] + ${reward.zen.toLocaleString()} Zen${jewelLabel}!`;
+    this.addChat('loot', `★ ${summary}`);
+    this.save(true);
+    return { ok: true, box, item: reward.item, zen: reward.zen, jewel: reward.jewel, jewelQty: reward.jewelQty, msg: summary };
   }
 
   gainXp(amount) {
@@ -1141,7 +1303,7 @@ export class GameState {
     }
     if (r.item) {
       const rewardItem = r.item.slot === 'wings'
-        ? createWingsItem(r.item.tier || 1)
+        ? createWingsItem(r.item.tier || 1, this.classId)
         : generateItem({ level: Math.max(this.level, q.reqLv + 2), classId: this.classId, slot: r.item.slot, rarity: r.item.rarity, plus: r.item.plus || 0, bind: 'BoP' });
       this.addItemToInventory(rewardItem);
       this.addChat('loot', `Recompensa de misión: [${getItemDisplayName(rewardItem)}]`);
@@ -1164,6 +1326,7 @@ export class GameState {
     const idx = this.inventory.findIndex(i => i && i.uid === uid);
     if (idx < 0) return { ok: false, msg: 'Objeto no encontrado en tu mochila.' };
     const itm = this.inventory[idx];
+    if (itm.isBox || itm.slot === 'box') return this.openBox(uid);
     const slot = SLOTS[itm.slot] ? itm.slot : null;
     if (!slot) return { ok: false, msg: 'Este objeto no se puede equipar.' };
     const prev = this.equipment[slot] || null;
@@ -1203,6 +1366,7 @@ export class GameState {
   sortInventory() {
     const rarRank = { legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
     this.inventory.sort((a, b) =>
+      ((b.isBox || b.slot === 'box' ? 1 : 0) - (a.isBox || a.slot === 'box' ? 1 : 0)) ||
       (rarRank[b.rarity] || 0) - (rarRank[a.rarity] || 0) ||
       (b.iLvl || 0) - (a.iLvl || 0) ||
       (b.plus || 0) - (a.plus || 0) ||
@@ -1210,14 +1374,14 @@ export class GameState {
     );
     sound.playClick();
     this.save(true);
-    return { ok: true, msg: 'Mochila ordenada por rareza y nivel de objeto (iLvl).' };
+    return { ok: true, msg: 'Mochila ordenada por Cajas, rareza e iLvl.' };
   }
 
   sellCommonItems() {
     let count = 0, totalZen = 0;
     const kept = [];
     for (const itm of this.inventory) {
-      if (itm && itm.rarity === 'common') {
+      if (itm && itm.rarity === 'common' && !itm.isBox && itm.slot !== 'box') {
         count++;
         totalZen += Math.max(10, Math.round(Number(itm.value) || 50));
       } else if (itm) {
@@ -1235,6 +1399,7 @@ export class GameState {
 
   applyJewel(item, jewelKey) {
     if (!item || (this.jewels[jewelKey] || 0) <= 0) return { ok: false, msg: 'No tienes esa Joya.' };
+    if (item.isBox || item.slot === 'box') return { ok: false, msg: 'Las Box of Kundun se abren directamente; no usan Joyas.' };
     if (jewelKey === 'bless') {
       if (item.plus >= 6) return { ok: false, msg: 'Bless funciona hasta +6. Usa Jewel of Soul para +7 a +9.' };
       this.jewels.bless--;
@@ -1525,12 +1690,13 @@ export class GameState {
       p.mp = Math.min(p.maxMp, p.mp + Math.round(mpReg));
     }
 
-    // Auto-pickup nearby 3D Drops
+    // Auto-pickup nearby 3D Drops (brief 0.45s pop on ground so players see drops, plus manual [F]/[Z]/Click anytime!)
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const dr = this.drops[i];
+      dr.age = (dr.age || 0) + dt;
       dr.life -= dt;
       if (dr.life <= 0) { this.drops.splice(i, 1); continue; }
-      if (Math.hypot(dr.x - p.x, dr.z - p.z) < 3.4) {
+      if (dr.age >= 0.45 && Math.hypot(dr.x - p.x, dr.z - p.z) < 4.2) {
         if (this.pickupDrop(dr)) this.drops.splice(i, 1);
       }
     }
