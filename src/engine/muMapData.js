@@ -13,8 +13,14 @@ export const MU_TW_WATER    = 0x10;
 // Authentic MU Season 6 map spawn tile origins (from OpenMU VersionSeasonSix/Gates.cs)
 export const MU_MAP_ORIGINS = {
   lorencia:    [135, 131],
-  devias:      [219, 24],
+  elbeland:    [61, 201],
+  dungeon:     [232, 126],
   noria:       [174, 123],
+  devias:      [219, 24],
+  losttower:   [208, 81],
+  atlans:      [20, 20],
+  tarkan:      [200, 58],
+  icarus:      [14, 12],
   bloodcastle: [14, 12],
   kalima:      [13, 19],
   loren_pvp:   [95, 38],

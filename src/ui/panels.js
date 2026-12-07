@@ -1,6 +1,7 @@
 // All WoW x MU Season 6 Modal Panels & Character Creation Screen
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
+import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
 import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, getItemEffectiveStats, getItemDisplayName, getSlotLabel } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import { svgIcon } from './icons.js';
@@ -24,8 +25,14 @@ export class PanelManager {
     this.ahTab = 'browse';
     this.ahFilter = 'all';
     this.questTab = 'quests';
+    this.questFilter = 'all'; // 'all' | 'campaign' | 'zone'
     this.talentTab = 'class';
     this.onlineTab = 'roster';
+    this.mapFilter = 'all';
+    this.loreCat = 'all';
+    this.selectedLoreId = 'lore_empire_mu';
+    this.activeNpc = null;
+    this.activeNpcReply = null;
     this.leaderboardData = null;
     this.leaderboardLoading = false;
     this.feedbackMsg = '';
@@ -288,8 +295,37 @@ export class PanelManager {
     this.render();
   }
 
+  openNpcDialogue(npc) {
+    if (!this.state.started || !npc) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.state.notifyNpcTalked(npc.id);
+    this.activeNpc = npc;
+    this.activeNpcReply = null;
+    this.activePanel = 'npc_dialog';
+    this.feedbackMsg = '';
+    this.modalEl.classList.remove('hidden');
+    sound.playClick();
+    this.render();
+  }
+
+  openLoreEntry(loreId) {
+    if (!this.state.started) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    if (loreId && LORE_ENTRIES[loreId]) {
+      this.selectedLoreId = loreId;
+      this.loreCat = 'all';
+    }
+    this.activePanel = 'lore';
+    this.feedbackMsg = '';
+    this.modalEl.classList.remove('hidden');
+    sound.playClick();
+    this.render();
+  }
+
   close() {
     this.activePanel = null;
+    this.activeNpc = null;
+    this.activeNpcReply = null;
     this.lastBoxReveal = null;
     this.modalWinEl?.classList.remove('wide-inv');
     this.modalEl.classList.add('hidden');
@@ -385,32 +421,36 @@ export class PanelManager {
   render() {
     if (!this.activePanel) return;
     const prevScroll = this.bodyEl.scrollTop;
-    this.modalWinEl?.classList.toggle('wide-inv', this.activePanel === 'inventory' || this.activePanel === 'character');
+    this.modalWinEl?.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map'].includes(this.activePanel));
     const titles = {
-      character: 'Personaje, Atributos MU & Bonos de Set (S6 × WoW)',
-      inventory: 'Arsenal & Bóveda de MU (Equipo, Cajas de Kundun y Joyas)',
-      talents:   'Árbol de Talentos WoW & Master Skill Tree S6',
-      quests:    'Misiones, Reputaciones, Intendente y Logros',
-      dungeon:   'Buscador de Mazmorras, Bandas y PvP',
-      chaos:     'Chaos Machine — Forja, Harmony y Fusión',
-      auction:   'Casa de Subastas del Reino',
-      shop:      'Tienda de Lorencia — Pociones HP/MP/SD y Frascos WoW',
-      map:       'Mapa del Continente de MU (Viaje Rápido)',
-      online:    'Reino Multijugador — Grupo (Party) y Ranking'
+      character:  'Personaje, Atributos MU & Bonos de Set (S6 × WoW)',
+      inventory:  'Arsenal & Bóveda de MU (Equipo, Cajas de Kundun y Joyas)',
+      talents:    'Árbol de Talentos WoW & Master Skill Tree S6',
+      quests:     'Campaña, Misiones, Reputaciones (8 Facciones) y Logros',
+      dungeon:    'Buscador de Mazmorras, Bandas y PvP',
+      chaos:      'Chaos Machine — Forja, Harmony y Fusión',
+      auction:    'Casa de Subastas del Reino',
+      shop:       'Tienda del Reino — Pociones HP/MP/SD y Frascos WoW',
+      map:        'Atlas del Continente de MU — 13 Reinos (Viaje Rápido)',
+      lore:       'Códice de Lore — Crónicas del Continente de MU',
+      npc_dialog: this.activeNpc ? `${this.activeNpc.name} — ${this.activeNpc.title}` : 'Diálogo',
+      online:     'Reino Multijugador — Grupo (Party) y Ranking'
     };
     this.titleEl.textContent = titles[this.activePanel] || 'Panel';
 
     switch (this.activePanel) {
-      case 'character': this.renderCharacter(); break;
-      case 'inventory': this.renderInventory(); break;
-      case 'talents':   this.renderTalents(); break;
-      case 'quests':    this.renderQuests(); break;
-      case 'dungeon':   this.renderDungeonFinder(); break;
-      case 'chaos':     this.renderChaosMachine(); break;
-      case 'auction':   this.renderAuctionHouse(); break;
-      case 'shop':      this.renderShop(); break;
-      case 'map':       this.renderWorldMap(); break;
-      case 'online':    this.renderOnlineRoster(); break;
+      case 'character':  this.renderCharacter(); break;
+      case 'inventory':  this.renderInventory(); break;
+      case 'talents':    this.renderTalents(); break;
+      case 'quests':     this.renderQuests(); break;
+      case 'dungeon':    this.renderDungeonFinder(); break;
+      case 'chaos':      this.renderChaosMachine(); break;
+      case 'auction':    this.renderAuctionHouse(); break;
+      case 'shop':       this.renderShop(); break;
+      case 'map':        this.renderWorldMap(); break;
+      case 'lore':       this.renderLoreCodex(); break;
+      case 'npc_dialog': this.renderNpcDialogue(); break;
+      case 'online':     this.renderOnlineRoster(); break;
     }
     this.bodyEl.scrollTop = prevScroll;
   }
@@ -1048,25 +1088,46 @@ export class PanelManager {
 
   renderQuests() {
     const s = this.state;
-    const active = Object.keys(s.activeQuests);
-    const available = Object.keys(QUESTS).filter(id => s.isQuestAvailable(id));
-    const completed = Object.keys(s.completedQuests);
+    const allActive = Object.keys(s.activeQuests).filter(id => QUESTS[id]);
+    const allAvail = Object.keys(QUESTS).filter(id => s.isQuestAvailable(id));
+    const completed = Object.keys(s.completedQuests).filter(id => QUESTS[id]);
     const unlockedCount = ACHIEVEMENTS.filter(a => s.achievements?.[a.id]).length;
+    const loreCount = Object.keys(s.discoveredLore || {}).length;
+    const totalLore = Object.keys(LORE_ENTRIES).length;
+
+    const filterFn = id => {
+      const q = QUESTS[id];
+      if (!q) return false;
+      if (this.questFilter === 'campaign') return !!q.campaign;
+      if (this.questFilter === 'zone') return q.zone === s.zoneId;
+      return true;
+    };
+    const active = allActive.filter(filterFn);
+    const available = allAvail.filter(filterFn).sort((a, b) => (QUESTS[b].campaign ? 1 : 0) - (QUESTS[a].campaign ? 1 : 0) || (QUESTS[a].reqLv - QUESTS[b].reqLv));
+
+    const findNpcName = giverId => {
+      for (const z of Object.values(ZONES)) {
+        const hit = (z.npcs || []).find(n => n.id === giverId);
+        if (hit) return hit.name;
+      }
+      return 'Guía del Reino';
+    };
 
     const questCard = (qId, status) => {
       const q = QUESTS[qId];
       const aq = s.activeQuests[qId];
       const ready = status === 'active' && s.isQuestReady(qId);
       const r = q.rewards;
+      const actTag = q.campaign ? `<span class="q-act-pill">${q.act || 'CAMPAÑA'}</span>` : '';
       return `
-        <div class="q-card ${ready ? 'ready' : ''}">
+        <div class="q-card ${ready ? 'ready' : ''} ${q.campaign ? 'campaign' : ''}">
           <div class="qc-top">
-            <b>${ready ? '✓ ' : status === 'available' ? '! ' : ''}${q.title}</b>
-            <span class="qc-zone">${ZONES[q.zone]?.name || q.zone} (Niv.${q.reqLv}+)</span>
+            <b>${actTag}${ready ? '✓ ' : status === 'available' ? '! ' : ''}${q.title}</b>
+            <span class="qc-zone">${ZONES[q.zone]?.name || q.zone} (Niv.${q.reqLv}+) • ${findNpcName(q.giver)}</span>
           </div>
           <p class="qc-desc">${q.desc}</p>
           <div class="qc-obj">${q.objective.label} ${aq ? `— <b>${aq.progress}/${q.objective.count}</b>` : ''}</div>
-          <div class="qc-rew">Recompensa: <b>${r.xp} XP</b> • <b>${r.zen} Zen</b> ${r.rep ? `• +${r.rep} Rep` : ''} ${r.item ? `• Objeto ${r.item.slot === 'wings' ? 'ALAS S6' : r.item.rarity.toUpperCase()}` : ''}</div>
+          <div class="qc-rew">Recompensa: <b>${r.xp.toLocaleString()} XP</b> • <b>${r.zen.toLocaleString()} Zen</b> ${r.rep ? `• +${r.rep} Rep` : ''} ${r.item ? `• Objeto ${r.item.slot === 'wings' ? 'ALAS S6' : r.item.rarity.toUpperCase()}` : ''}</div>
           <div class="qc-act">
             ${status === 'available' ? `<button class="btn-gold" data-accept="${qId}">Aceptar Misión</button>` : ''}
             ${ready ? `<button class="btn-gold" data-complete="${qId}">¡Entregar y Reclamar Recompensa!</button>` : ''}
@@ -1078,16 +1139,23 @@ export class PanelManager {
 
     this.bodyEl.innerHTML = `
       <div class="tab-strip">
-        <button class="tab-btn ${this.questTab === 'quests' ? 'active' : ''}" data-qt="quests">Misiones (${active.length}/${available.length})</button>
-        <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones & Intendente</button>
+        <button class="tab-btn ${this.questTab === 'quests' ? 'active' : ''}" data-qt="quests">Misiones (${allActive.length} activas / ${allAvail.length} disp.)</button>
+        <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones & Intendente (8)</button>
         <button class="tab-btn ${this.questTab === 'achievements' ? 'active' : ''}" data-qt="achievements">🏆 Logros & Títulos (${unlockedCount}/${ACHIEVEMENTS.length})</button>
+        <button class="tab-btn" id="btnJumpLoreTab">📜 Códice de Lore (${loreCount}/${totalLore}) [J]</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${this.questTab === 'quests' ? `
+        <div class="ah-filters" style="margin-bottom:10px">
+          <button class="pill-btn ${this.questFilter === 'all' ? 'active' : ''}" data-qf="all">Todas (${allActive.length + allAvail.length})</button>
+          <button class="pill-btn ${this.questFilter === 'campaign' ? 'active' : ''}" data-qf="campaign">★ Campaña Principal (Actos I–VII)</button>
+          <button class="pill-btn ${this.questFilter === 'zone' ? 'active' : ''}" data-qf="zone">Zona Actual (${ZONES[s.zoneId]?.name || ''})</button>
+        </div>
         <div class="q-list">
           ${active.map(id => questCard(id, 'active')).join('')}
           ${available.map(id => questCard(id, 'available')).join('')}
-          ${completed.length ? `<div class="sec-label">Completadas (${completed.length})</div><div class="muted">${completed.map(id => QUESTS[id]?.title).join(' • ')}</div>` : ''}
+          ${(!active.length && !available.length) ? '<div class="empty-tip">No hay misiones en este filtro. Cambia a "Todas" o viaja a otro reino en el Atlas [M].</div>' : ''}
+          ${completed.length ? `<div class="sec-label" style="margin-top:8px">Completadas (${completed.length}/${Object.keys(QUESTS).length})</div><div class="muted">${completed.map(id => QUESTS[id]?.title).join(' • ')}</div>` : ''}
         </div>
       ` : this.questTab === 'rep' ? `
         <div class="rep-list">
@@ -1161,6 +1229,8 @@ export class PanelManager {
     `;
 
     this.bodyEl.querySelectorAll('[data-qt]').forEach(b => b.addEventListener('click', () => { this.questTab = b.dataset.qt; this.feedbackMsg = ''; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-qf]').forEach(b => b.addEventListener('click', () => { this.questFilter = b.dataset.qf; this.render(); }));
+    this.bodyEl.querySelector('#btnJumpLoreTab')?.addEventListener('click', () => { this.activePanel = 'lore'; this.render(); });
     this.bodyEl.querySelectorAll('[data-accept]').forEach(b => b.addEventListener('click', () => { s.acceptQuest(b.dataset.accept); this.render(); }));
     this.bodyEl.querySelectorAll('[data-complete]').forEach(b => b.addEventListener('click', () => { s.completeQuest(b.dataset.complete); this.render(); }));
     this.bodyEl.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => { s.enterZone(b.dataset.goto); this.close(); }));
@@ -1481,26 +1551,286 @@ export class PanelManager {
 
   renderWorldMap() {
     const s = this.state;
-    const zones = Object.values(ZONES);
+    const allZones = Object.values(ZONES);
+    const visitedCount = allZones.filter(z => s.visitedZones?.[z.id]).length;
+    const zones = this.mapFilter === 'all' ? allZones
+                : this.mapFilter === 'open' ? allZones.filter(z => z.type === 'open')
+                : this.mapFilter === 'inst' ? allZones.filter(z => z.type === 'dungeon' || z.type === 'raid')
+                : allZones.filter(z => z.type === 'pvp');
+
     this.bodyEl.innerHTML = `
-      <div class="df-intro">Mapa del Continente de MU — Viaje rápido tipo Grifo / Portal entre zonas abiertas, mazmorras, bandas y PvP.</div>
+      <div class="lore-progress-bar">
+        <div><b>Atlas del Continente de MU</b> — Viaje rápido tipo Grifo / Portal entre los <b>13 Reinos 3D</b></div>
+        <div style="color:#fde68a;font-family:var(--font-mono)">Reinos explorados: <b>${visitedCount}/${allZones.length}</b></div>
+      </div>
+      <div class="ah-filters" style="margin-bottom:10px">
+        <button class="pill-btn ${this.mapFilter === 'all' ? 'active' : ''}" data-mf="all">Todos (${allZones.length})</button>
+        <button class="pill-btn ${this.mapFilter === 'open' ? 'active' : ''}" data-mf="open">Continente Abierto (${allZones.filter(z => z.type === 'open').length})</button>
+        <button class="pill-btn ${this.mapFilter === 'inst' ? 'active' : ''}" data-mf="inst">Mazmorras & Bandas (${allZones.filter(z => z.type === 'dungeon' || z.type === 'raid').length})</button>
+        <button class="pill-btn ${this.mapFilter === 'pvp' ? 'active' : ''}" data-mf="pvp">PvP & Asedio (1)</button>
+      </div>
       <div class="map-grid">
-        ${zones.map(z => `
-          <div class="map-card ${s.zoneId === z.id ? 'current' : ''}">
-            <div class="mc-type">${z.type === 'open' ? 'ZONA ABIERTA' : z.type === 'dungeon' ? 'MAZMORRA' : z.type === 'raid' ? 'BANDA / RAID' : 'CAMPO PvP'}</div>
-            <h4>${z.name}</h4>
-            <div class="muted">${z.subtitle}</div>
-            <div class="mc-rep">Reputación: ${REPUTATIONS[z.repId]?.name || '—'}</div>
-            <button class="${s.zoneId === z.id ? 'btn-sub' : 'btn-gold'}" data-travel="${z.id}" style="margin-top:8px">
-              ${s.zoneId === z.id ? 'Ubicación Actual (Reiniciar)' : 'Viajar Aquí'}
-            </button>
-          </div>
-        `).join('')}
+        ${zones.map(z => {
+          const isCur = s.zoneId === z.id;
+          const visited = !!s.visitedZones?.[z.id];
+          const stones = LORE_STONES.filter(st => st.zoneId === z.id);
+          const stonesRead = stones.filter(st => s.discoveredStones?.[st.id]).length;
+          const npcCount = (z.npcs || []).length;
+          return `
+            <div class="map-card ${isCur ? 'current' : ''}">
+              <div class="mc-head-row">
+                <span class="mc-type">${z.type === 'open' ? 'REINO ABIERTO' : z.type === 'dungeon' ? 'MAZMORRA' : z.type === 'raid' ? 'BANDA / RAID' : 'CAMPO PvP'}</span>
+                <span class="mc-badge ${visited ? 'visited' : 'unvisited'}">${visited ? '✓ Explorado' : '★ Nuevo'}</span>
+              </div>
+              <h4>${z.name}</h4>
+              <div class="muted">${z.subtitle}</div>
+              ${z.loreBlurb ? `<div class="mc-blurb">${z.loreBlurb}</div>` : ''}
+              <div class="mc-meta-strip">
+                <span>👤 ${npcCount} NPC${npcCount === 1 ? '' : 's'}</span>
+                ${stones.length ? `<span>📜 Lore ${stonesRead}/${stones.length}</span>` : ''}
+                ${z.bossName ? `<span style="color:#fca5a5">☠ ${z.bossName}</span>` : ''}
+              </div>
+              <div class="mc-rep">Facción: ${REPUTATIONS[z.repId]?.name || '—'}</div>
+              <button class="${isCur ? 'btn-sub' : 'btn-gold'}" data-travel="${z.id}" style="margin-top:8px;width:100%">
+                ${isCur ? 'Ubicación Actual (Reiniciar)' : `Viajar a ${z.name}`}
+              </button>
+            </div>
+          `;
+        }).join('')}
       </div>
     `;
+    this.bodyEl.querySelectorAll('[data-mf]').forEach(b => b.addEventListener('click', () => {
+      this.mapFilter = b.dataset.mf;
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-travel]').forEach(b => b.addEventListener('click', () => {
       s.enterZone(b.dataset.travel);
       this.close();
+    }));
+  }
+
+  renderLoreCodex() {
+    const s = this.state;
+    const allEntries = Object.values(LORE_ENTRIES);
+    const unlockedCount = allEntries.filter(e => s.discoveredLore?.[e.id]).length;
+    const stonesFound = LORE_STONES.filter(st => s.discoveredStones?.[st.id]).length;
+    const filtered = this.loreCat === 'all' ? allEntries : allEntries.filter(e => e.cat === this.loreCat);
+    let sel = LORE_ENTRIES[this.selectedLoreId];
+    if (!sel || (this.loreCat !== 'all' && sel.cat !== this.loreCat)) {
+      sel = filtered.find(e => s.discoveredLore?.[e.id]) || filtered[0] || allEntries[0];
+      this.selectedLoreId = sel.id;
+    }
+    const selUnlocked = !!s.discoveredLore?.[sel.id];
+    const selCat = LORE_CATEGORIES.find(c => c.id === sel.cat);
+
+    this.bodyEl.innerHTML = `
+      <div class="lore-progress-bar">
+        <div><b>Crónicas del Continente de MU</b> — Descubre historia hablando con NPCs, explorando los 13 Reinos y leyendo Piedras de Lore [F].</div>
+        <div style="color:#fde68a;font-family:var(--font-mono)">
+          Códice: <b>${unlockedCount}/${allEntries.length}</b> • Piedras 3D: <b>${stonesFound}/${LORE_STONES.length}</b>
+        </div>
+      </div>
+      <div class="tab-strip">
+        <button class="tab-btn ${this.loreCat === 'all' ? 'active' : ''}" data-lc="all">Todo (${unlockedCount}/${allEntries.length})</button>
+        ${LORE_CATEGORIES.map(c => {
+          const catEntries = allEntries.filter(e => e.cat === c.id);
+          const catDone = catEntries.filter(e => s.discoveredLore?.[e.id]).length;
+          return `<button class="tab-btn ${this.loreCat === c.id ? 'active' : ''}" data-lc="${c.id}">${c.name} (${catDone}/${catEntries.length})</button>`;
+        }).join('')}
+      </div>
+      <div class="lore-layout">
+        <div class="lore-index">
+          ${filtered.map(e => {
+            const ok = !!s.discoveredLore?.[e.id];
+            return `
+              <button class="lore-item ${sel.id === e.id ? 'active' : ''} ${ok ? '' : 'locked'}" data-le="${e.id}">
+                <div class="li-title">${ok ? '📜 ' : '🔒 '}${ok ? e.title : 'Crónica sin descubrir'}</div>
+                <div class="li-sub">${ok ? e.subtitle : `Pista: ${e.source}`}</div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+        <div class="lore-reader">
+          ${selUnlocked ? `
+            <div class="lr-cat" style="color:${selCat?.color || '#f6d784'}">${selCat?.name || 'Crónica de MU'}</div>
+            <div class="lr-title">${sel.title}</div>
+            <div class="lr-sub">${sel.subtitle}</div>
+            <div class="lr-body">
+              ${sel.body.map(p => `<p>${p}</p>`).join('')}
+            </div>
+            <div class="lr-source">✦ Fuente registrada: <b>${sel.source}</b></div>
+          ` : `
+            <div class="lr-cat" style="color:#94a3b8">${selCat?.name || 'Crónica Sellada'}</div>
+            <div class="lr-title" style="color:#94a3b8">🔒 Capítulo Aún No Descubierto</div>
+            <div class="lr-sub">Las páginas de esta crónica siguen perdidas en el Continente de MU.</div>
+            <div class="lr-body">
+              <p>Explora los 13 reinos, conversa con sus habitantes o busca las <b>Piedras de Lore luminosas</b> marcadas con un rombo dorado en tu minimapa para descifrar este capítulo.</p>
+            </div>
+            <div class="lr-source">✦ Pista de hallazgo: <b>${sel.source}</b></div>
+          `}
+        </div>
+      </div>
+    `;
+
+    this.bodyEl.querySelectorAll('[data-lc]').forEach(b => b.addEventListener('click', () => {
+      this.loreCat = b.dataset.lc;
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-le]').forEach(b => b.addEventListener('click', () => {
+      this.selectedLoreId = b.dataset.le;
+      this.render();
+    }));
+  }
+
+  renderNpcDialogue() {
+    const s = this.state;
+    const npc = this.activeNpc;
+    if (!npc) { this.close(); return; }
+    const dlg = NPC_DIALOGUES[npc.id] || {
+      faction: npc.title || 'Habitante de MU',
+      greeting: `¡Saludos, {name}! Que la luz te guíe en ${ZONES[s.zoneId]?.name || 'el continente'}.`,
+      topics: []
+    };
+    const greeting = dlg.greeting.replaceAll('{name}', s.playerName || 'Héroe');
+    const roleIcon = npc.role === 'shop' ? 'orb' : npc.role === 'chaos' ? 'sparkle' : npc.role === 'auction' ? 'crown' : npc.role === 'lore' ? 'scroll' : npc.role === 'dungeon' ? 'skull' : npc.role === 'pvp' ? 'sword' : 'shield';
+
+    // Gather quests given by this NPC OR active talk_npc quests targeting this NPC!
+    const npcQuestIds = new Set(npc.quests || []);
+    for (const [qId] of Object.entries(s.activeQuests)) {
+      const q = QUESTS[qId];
+      if (q && q.objective.type === 'talk_npc' && q.objective.targetNpc === npc.id) npcQuestIds.add(qId);
+    }
+    const readyQuests = [...npcQuestIds].filter(id => s.isQuestReady(id));
+    const availQuests = [...npcQuestIds].filter(id => s.isQuestAvailable(id));
+    const activeQuests = [...npcQuestIds].filter(id => s.activeQuests[id] && !s.isQuestReady(id));
+
+    // Determine optional direct service CTA
+    let svc = dlg.service || null;
+    if (!svc) {
+      if (npc.role === 'shop') svc = { panel: 'shop', label: 'Abrir Tienda de Pociones [K]' };
+      else if (npc.role === 'chaos') svc = { panel: 'chaos', label: 'Abrir Chaos Machine [G]' };
+      else if (npc.role === 'auction') svc = { panel: 'auction', label: 'Abrir Casa de Subastas [H]' };
+      else if (npc.role === 'dungeon' || npc.role === 'pvp') svc = { panel: 'dungeon', label: 'Buscador de Mazmorras y PvP [I]' };
+      else if (npc.role === 'lore') svc = { panel: 'lore', label: 'Abrir Códice de Lore [J]' };
+      else if (npc.role === 'map') svc = { panel: 'map', label: 'Abrir Atlas de los 13 Reinos [M]' };
+      else if (npc.role === 'inventory') svc = { panel: 'inventory', label: 'Abrir Arsenal & Bóveda [B]' };
+    }
+
+    const renderMiniQuest = (qId, mode) => {
+      const q = QUESTS[qId];
+      if (!q) return '';
+      const aq = s.activeQuests[qId];
+      const r = q.rewards;
+      const actTag = q.campaign ? `<span class="q-act-pill">${q.act || 'CAMPAÑA'}</span>` : '';
+      return `
+        <div class="q-card ${mode === 'ready' ? 'ready' : ''} ${q.campaign ? 'campaign' : ''}">
+          <div class="qc-top">
+            <b>${actTag}${mode === 'ready' ? '? ' : mode === 'avail' ? '! ' : '… '}${q.title}</b>
+            <span class="qc-zone">${ZONES[q.zone]?.name || q.zone} (Niv.${q.reqLv}+)</span>
+          </div>
+          <p class="qc-desc">${q.desc}</p>
+          <div class="qc-obj">${q.objective.label} ${aq ? `— <b>${aq.progress}/${q.objective.count}</b>` : ''}</div>
+          <div class="qc-rew">Recompensa: <b>${r.xp.toLocaleString()} XP</b> • <b>${r.zen.toLocaleString()} Zen</b> ${r.rep ? `• +${r.rep} Rep` : ''} ${r.item ? `• ${r.item.slot === 'wings' ? 'ALAS S6' : r.item.rarity.toUpperCase()}` : ''}</div>
+          <div class="qc-act">
+            ${mode === 'avail' ? `<button class="btn-gold" data-npca="${qId}">Aceptar Misión</button>` : ''}
+            ${mode === 'ready' ? `<button class="btn-gold" data-npcc="${qId}">¡Entregar y Reclamar Recompensa!</button>` : ''}
+            ${mode === 'active' && q.zone !== s.zoneId ? `<button class="btn-sub" data-npcgoto="${q.zone}">Viajar a ${ZONES[q.zone]?.name}</button>` : ''}
+          </div>
+        </div>
+      `;
+    };
+
+    this.bodyEl.innerHTML = `
+      <div class="npc-dialog-head">
+        <div class="npc-crest" style="border-color:${npc.color || '#d4af37'}">${svgIcon(roleIcon, 26, npc.color || '#f6d784')}</div>
+        <div>
+          <div class="npc-d-name">${npc.name}</div>
+          <div class="npc-d-sub">${npc.title} • <b style="color:${npc.color || '#f6d784'}">${dlg.faction}</b> • ${ZONES[s.zoneId]?.name || ''}</div>
+        </div>
+      </div>
+
+      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+
+      <div class="npc-quote-box">“${greeting}”</div>
+
+      ${this.activeNpcReply ? `
+        <div class="npc-quote-box reply">
+          <div class="npc-reply-q">Pregunta: ${this.activeNpcReply.q}</div>
+          <div>“${this.activeNpcReply.a}”</div>
+          ${this.activeNpcReply.loreTitle ? `<div style="margin-top:8px;font-size:11.5px;color:#fde047">📜 Capítulo disponible en Códice [J]: <b>${this.activeNpcReply.loreTitle}</b> <button class="btn-mini-link" data-openlore="${this.activeNpcReply.loreId}" style="margin-left:6px">Leer en Códice</button></div>` : ''}
+        </div>
+      ` : ''}
+
+      ${svc ? `
+        <div class="npc-service-bar">
+          <button class="btn-gold" data-npcsvc="${svc.panel}">${svc.label}</button>
+          <button class="btn-sub" data-npcsvc="quests">Ver Diario de Campaña [L]</button>
+          <button class="btn-sub" data-npcsvc="lore">Códice de Lore [J]</button>
+        </div>
+      ` : ''}
+
+      ${(readyQuests.length || availQuests.length || activeQuests.length) ? `
+        <div class="sec-label">Misiones de ${npc.name}</div>
+        <div class="q-list" style="margin-bottom:12px">
+          ${readyQuests.map(id => renderMiniQuest(id, 'ready')).join('')}
+          ${availQuests.map(id => renderMiniQuest(id, 'avail')).join('')}
+          ${activeQuests.map(id => renderMiniQuest(id, 'active')).join('')}
+        </div>
+      ` : ''}
+
+      ${(dlg.topics || []).length ? `
+        <div class="sec-label">Conversación y Lore del Continente</div>
+        <div class="npc-topics">
+          ${dlg.topics.map((t, idx) => {
+            const known = t.unlockLoreId ? !!s.discoveredLore?.[t.unlockLoreId] : false;
+            return `
+              <button class="npc-topic-btn" data-npctopic="${idx}">
+                <span>💬 ${t.q}</span>
+                ${t.unlockLoreId ? `<span class="npc-lore-tag ${known ? 'known' : ''}">${known ? '✓ En Códice' : '✦ Nuevo Lore'}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
+    `;
+
+    this.bodyEl.querySelectorAll('[data-npcsvc]').forEach(b => b.addEventListener('click', () => {
+      const target = b.dataset.npcsvc;
+      this.activePanel = target;
+      this.feedbackMsg = '';
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-npca]').forEach(b => b.addEventListener('click', () => {
+      if (s.acceptQuest(b.dataset.npca)) {
+        this.feedbackMsg = `¡Aceptaste la misión [${QUESTS[b.dataset.npca]?.title}]!`;
+        this.render();
+      }
+    }));
+    this.bodyEl.querySelectorAll('[data-npcc]').forEach(b => b.addEventListener('click', () => {
+      const title = QUESTS[b.dataset.npcc]?.title || '';
+      if (s.completeQuest(b.dataset.npcc)) {
+        this.feedbackMsg = `¡Completaste [${title}] y reclamaste tus recompensas!`;
+        this.render();
+      }
+    }));
+    this.bodyEl.querySelectorAll('[data-npcgoto]').forEach(b => b.addEventListener('click', () => {
+      s.enterZone(b.dataset.npcgoto);
+      this.close();
+    }));
+    this.bodyEl.querySelectorAll('[data-npctopic]').forEach(b => b.addEventListener('click', () => {
+      const t = (dlg.topics || [])[Number(b.dataset.npctopic)];
+      if (!t) return;
+      let loreTitle = '';
+      if (t.unlockLoreId) {
+        s.unlockLore(t.unlockLoreId, false);
+        loreTitle = LORE_ENTRIES[t.unlockLoreId]?.title || '';
+      }
+      this.activeNpcReply = { q: t.q, a: t.a, loreId: t.unlockLoreId || null, loreTitle };
+      sound.playClick();
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-openlore]').forEach(b => b.addEventListener('click', () => {
+      this.openLoreEntry(b.dataset.openlore);
     }));
   }
 

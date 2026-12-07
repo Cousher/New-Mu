@@ -598,6 +598,103 @@ const MAP_CONFIGS = [
     },
     windTypes: () => false,
     bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  // --- EXPANSION: 6 NEW AUTHENTIC 1:1 MU ONLINE SEASON 6 WORLDS ---
+  {
+    zoneId: 'dungeon',
+    worldNum: 2,
+    origin: [232, 126],
+    tiles: ROCK02_TILES,
+    effectOnly: new Set([39, 40, 51, 52]),
+    blendMeshes: {},
+    lightTypes: {
+      14: { hex: 0xff7a2a, range: 16, dy: 1.8 },
+      39: { hex: 0xff5a1f, range: 18, dy: 1.4 },
+      40: { hex: 0xff8833, range: 16, dy: 1.6 }
+    },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'elbeland',
+    worldNum: 52,
+    origin: [61, 201],
+    tiles: [
+      'TileGrass01','TileGrass02','TileGround02','TileGround02','TileGround03',
+      'TileWater01','TileWood01','TileRock01','TileRock02','TileRock03',
+      'TileRock04','TileRock05','TileRock06','TileRock07'
+    ],
+    effectOnly: new Set([0, 54, 58, 59, 60, 61, 62, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 149, 150, 151, 152, 153, 154, 155, 165]),
+    blendMeshes: { 56: 0 },
+    lightTypes: {
+      0:  { hex: 0xff9d47, range: 18, dy: 1.6 },
+      61: { hex: 0x67e8f9, range: 16, dy: 2.2 }
+    },
+    windTypes: id => (id >= 1 && id <= 12),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'losttower',
+    worldNum: 5,
+    origin: [208, 81],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([24, 25]),
+    blendMeshes: { 18: 1, 19: 4, 20: 4, 23: 1 },
+    lightTypes: {
+      18: { hex: 0xff9438, range: 16, dy: 2.0 },
+      23: { hex: 0xff6224, range: 18, dy: 1.5 },
+      24: { hex: 0xff5218, range: 16, dy: 1.2 }
+    },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'atlans',
+    worldNum: 8,
+    origin: [20, 20],
+    tiles: [
+      'TileGrass01','TileGrass02','TileGround01','TileGround01','TileGround03',
+      'TileGrass01','TileWood01','TileRock01','TileRock02','TileRock03','TileRock04'
+    ],
+    effectOnly: new Set([22]),
+    blendMeshes: { 23: 0, 32: 1, 34: 1, 38: 0, 40: 0 },
+    lightTypes: {
+      32: { hex: 0x38bdf8, range: 18, dy: 2.2 },
+      34: { hex: 0x22d3ee, range: 18, dy: 2.2 },
+      38: { hex: 0x7dd3fc, range: 20, dy: 4.0 }
+    },
+    windTypes: id => (id === 5 || id === 6 || (id >= 24 && id <= 28) || id === 31 || id === 33),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'tarkan',
+    worldNum: 9,
+    origin: [200, 58],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([60, 70, 76, 83]),
+    blendMeshes: { 2: 0, 7: 0, 61: 1, 65: 1, 82: 0 },
+    lightTypes: {
+      7:  { hex: 0xff5a2a, range: 16, dy: 1.8 },
+      61: { hex: 0xff8a2b, range: 18, dy: 1.6 },
+      65: { hex: 0xff8a2b, range: 18, dy: 1.6 }
+    },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'icarus',
+    worldNum: 11,
+    origin: [14, 12],
+    tiles: ['TileGrass01'],
+    terrainHidden: true,
+    effectOnly: new Set([0, 1, 2, 3, 4, 5]),
+    blendMeshes: {},
+    lightTypes: {
+      8:  { hex: 0x93c5fd, range: 20, dy: 2.5 },
+      10: { hex: 0xfde047, range: 20, dy: 2.5 }
+    },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
   }
 ];
 
@@ -901,6 +998,7 @@ async function importMap(cfg) {
     tileCount: cfg.tiles.length,
     tileScales,
     waterLayer: 5,
+    terrainHidden: !!cfg.terrainHidden,
     types: typesMeta,
     instances: instancesOut,
     lights

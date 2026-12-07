@@ -158,15 +158,13 @@ function interactNearest() {
   if (!near) return;
   if (near.type === 'drop') {
     state.pickupDropByUid(near.obj.uid || near.obj.id);
+  } else if (near.type === 'lore_stone') {
+    const res = state.discoverLoreStone(near.obj.id);
+    if (res?.entry) panels.openLoreEntry(res.entry.id);
   } else if (near.type === 'portal') {
     state.enterZone(near.obj.target);
   } else if (near.type === 'npc') {
-    const npc = near.obj;
-    if (npc.role === 'chaos') panels.open('chaos');
-    else if (npc.role === 'auction') panels.open('auction');
-    else if (npc.role === 'shop') panels.open('shop');
-    else if (npc.role === 'dungeon' || npc.role === 'pvp') panels.open('dungeon');
-    else panels.open('quests');
+    panels.openNpcDialogue(near.obj);
   }
 }
 
@@ -284,6 +282,7 @@ window.addEventListener('keydown', e => {
   if (k === 'g') { panels.open('chaos'); return; }
   if (k === 'h') { panels.open('auction'); return; }
   if (k === 'k') { panels.open('shop'); return; }
+  if (k === 'j') { panels.open('lore'); return; }
   if (k === 'm') { panels.open('map'); return; }
   if (k === 'o') { panels.open('online'); return; }
   if (e.key === 'Home') { e.preventDefault(); state.toggleHelper(); return; }

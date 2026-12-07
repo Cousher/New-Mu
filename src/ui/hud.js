@@ -2,6 +2,7 @@
 import { projectToScreen, terrainHeight } from '../engine/math.js';
 import { worldToMuTile, MU_TILE_SCALE } from '../engine/muMapData.js';
 import { ZONES, QUESTS } from '../data/world.js';
+import { LORE_STONES } from '../data/lore.js';
 import { svgIcon } from './icons.js';
 import { sound } from '../engine/audio.js';
 
@@ -172,6 +173,15 @@ export class HudManager {
       const d = Math.hypot(pt.x - p.x, pt.z - p.z);
       if (d < bestD) { bestD = d; best = { type: 'portal', obj: pt, label: `[F] Entrar: ${pt.label}` }; }
     }
+    for (const st of LORE_STONES) {
+      if (st.zoneId !== s.zoneId) continue;
+      const d = Math.hypot(st.x - p.x, st.z - p.z);
+      if (d < bestD) {
+        bestD = d;
+        const read = !!s.discoveredStones?.[st.id];
+        best = { type: 'lore_stone', obj: st, label: `[F] ${read ? 'Releer' : 'Leer Crónica'}: ${st.label}` };
+      }
+    }
     let bestDrop = null, bestDropD = 10.0;
     for (const dr of (s.drops || [])) {
       const d = Math.hypot(dr.x - p.x, dr.z - p.z);
@@ -233,11 +243,30 @@ export class HudManager {
       ctx.font = '700 12px Georgia, serif';
       ctx.fillStyle = '#000';
       ctx.fillText(npc.name, sc.x + 1, sc.y + 1);
-      ctx.fillStyle = npc.role === 'shop' ? '#fde047' : '#7dffb3';
+      ctx.fillStyle = npc.role === 'shop' ? '#fde047' : npc.role === 'lore' ? '#f6d784' : '#7dffb3';
       ctx.fillText(npc.name, sc.x, sc.y);
       ctx.font = '600 11px system-ui, sans-serif';
       ctx.fillStyle = '#d6c7a1';
       ctx.fillText(`<${npc.title}>`, sc.x, sc.y + 13);
+    }
+
+    // Ancient 3D Lore Obelisks Floating Chronicle Labels
+    for (const st of LORE_STONES) {
+      if (st.zoneId !== s.zoneId) continue;
+      const sy = terrainHeight(s.zoneId, st.x, st.z) + 2.95;
+      const sc = projectToScreen(st.x, sy, st.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 36) continue;
+      const isRead = !!s.discoveredStones?.[st.id];
+      const lbl = `${isRead ? '✓' : '✦'} ${st.label}`;
+      ctx.font = '700 11.5px Georgia, serif';
+      const tw = ctx.measureText(lbl).width + 14;
+      ctx.fillStyle = 'rgba(10, 12, 18, 0.80)';
+      ctx.fillRect(sc.x - tw / 2, sc.y - 13, tw, 19);
+      ctx.strokeStyle = isRead ? '#38bdf8' : '#facc15';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sc.x - tw / 2, sc.y - 13, tw, 19);
+      ctx.fillStyle = isRead ? '#93c5fd' : '#fde047';
+      ctx.fillText(lbl, sc.x, sc.y);
     }
 
     // Portals 3D Labels (elevated & hidden when occluded behind a closer NPC nameplate)
@@ -441,9 +470,11 @@ export class HudManager {
     ctx.arc(r, r, r - 2, 0, Math.PI * 2);
     ctx.clip();
 
-    // Zone backdrop tint
+    // Zone backdrop tint (all 13 authentic MU maps)
     const bgMap = {
-      lorencia: '#1a2216', noria: '#12261d', devias: '#1c2b3a',
+      lorencia: '#1a2216', elbeland: '#1c1628', dungeon: '#161214',
+      noria: '#12261d', devias: '#1c2b3a', losttower: '#1d1216',
+      atlans: '#0c2330', tarkan: '#2a1a10', icarus: '#0b162a',
       bloodcastle: '#2c0e0e', kalima: '#101b22', kanturu: '#111e28', loren_pvp: '#261b15'
     };
     ctx.fillStyle = bgMap[s.zoneId] || '#1e242b';
@@ -476,6 +507,21 @@ export class HudManager {
       ctx.strokeStyle = pt.color;
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(mx, my, 4.5, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Ancient Lore Stones (gold diamond if unread, sky blue if already discovered!)
+    for (const st of LORE_STONES) {
+      if (st.zoneId !== s.zoneId) continue;
+      const [mx, my] = toMini(st.x, st.z);
+      const isRead = !!s.discoveredStones?.[st.id];
+      ctx.fillStyle = isRead ? '#38bdf8' : '#fde047';
+      ctx.strokeStyle = '#090b10';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 4.2); ctx.lineTo(mx + 3.6, my); ctx.lineTo(mx, my + 4.2); ctx.lineTo(mx - 3.6, my);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
     }
 
     // PvP Capture Points

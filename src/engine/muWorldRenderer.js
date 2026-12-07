@@ -716,25 +716,28 @@ export class MuWorldRenderer {
     return tex;
   }
 
-  // Single-draw-call GPU-instanced wind-swaying painterly 3D grass clumps / frost crystals on open terrain!
+  // Single-draw-call GPU-instanced wind-swaying painterly 3D grass clumps / frost crystals / kelp on open terrain!
   buildGroundFoliage(zone, bundle) {
     const zId = zone.id;
-    if (zId === 'bloodcastle') return null;
+    if (zId === 'bloodcastle' || zId === 'dungeon' || zId === 'losttower' || zId === 'icarus') return null;
     const { terrain, objectsJson, lightPixels } = bundle;
+    if (objectsJson?.terrainHidden) return null;
     const { height, layer1, att } = terrain;
     const [ox, oy] = objectsJson.origin;
     const S = objectsJson.tileScale || MU_TILE_SCALE;
     const lp = lightPixels?.data;
 
     const isSnow = zId === 'devias' || zId === 'kanturu';
-    const isNoria = zId === 'noria';
+    const isNoria = zId === 'noria' || zId === 'elbeland';
     const isKalima = zId === 'kalima';
-    const kind = (isSnow || isKalima) ? 'crystal' : isNoria ? 'noria' : 'grass';
+    const isAtlans = zId === 'atlans';
+    const isTarkan = zId === 'tarkan';
+    const kind = (isSnow || isKalima || isAtlans) ? 'crystal' : isNoria ? 'noria' : 'grass';
 
     // Crossed X-billboard UV-mapped quads (only 4 triangles per lush 13-blade painted clump!)
     const posArr = [], normArr = [], uvArr = [], idxArr = [];
-    const w = isSnow || isKalima ? 0.52 : 0.88;
-    const h = isSnow ? 0.44 : isKalima ? 0.52 : isNoria ? 0.72 : 0.58;
+    const w = (isSnow || isKalima || isAtlans) ? 0.56 : 0.88;
+    const h = isSnow ? 0.44 : (isKalima || isAtlans) ? 0.56 : isNoria ? 0.72 : isTarkan ? 0.46 : 0.58;
     const planes = 2;
     for (let p = 0; p < planes; p++) {
       const a = (p / planes) * Math.PI + 0.35;
@@ -757,19 +760,25 @@ export class MuWorldRenderer {
     geo.setIndex(idxArr);
 
     const map = this.createFoliageTexture(kind);
+    const tintHex = isKalima ? 0x5eead4
+                  : isAtlans ? 0x38bdf8
+                  : isTarkan ? 0xd99b52
+                  : zId === 'elbeland' ? 0xd8b4fe
+                  : 0xffffff;
+    const emissiveHex = isKalima ? 0x0ea5e9 : isAtlans ? 0x06b6d4 : isSnow ? 0x1e3a8a : 0x000000;
     const mat = new THREE.MeshStandardMaterial({
       map,
-      color: isKalima ? 0x5eead4 : 0xffffff,
-      emissive: isKalima ? 0x0ea5e9 : isSnow ? 0x1e3a8a : 0x000000,
-      emissiveIntensity: isKalima ? 0.38 : isSnow ? 0.14 : 0.0,
+      color: tintHex,
+      emissive: emissiveHex,
+      emissiveIntensity: (isKalima || isAtlans) ? 0.42 : isSnow ? 0.14 : 0.0,
       alphaTest: 0.38,
-      roughness: isSnow || isKalima ? 0.30 : 0.88,
-      metalness: isSnow || isKalima ? 0.32 : 0.0,
+      roughness: (isSnow || isKalima || isAtlans) ? 0.30 : 0.88,
+      metalness: (isSnow || isKalima || isAtlans) ? 0.32 : 0.0,
       side: THREE.DoubleSide
     });
     const windMat = this.injectWindSway(mat);
 
-    const maxCount = isKalima || isSnow ? 460 : 920;
+    const maxCount = (isKalima || isSnow || isAtlans || isTarkan) ? 460 : 920;
     const placements = [];
     let seed = 1337 + zId.charCodeAt(0) * 97;
     const rand = () => {
@@ -787,7 +796,7 @@ export class MuWorldRenderer {
       const fl = att[idx];
       if ((fl & (MU_TW_NOGROUND | MU_TW_NOMOVE | MU_TW_WATER | MU_TW_SAFEZONE)) !== 0) continue;
       const l1 = layer1[idx];
-      if (!isSnow && !isKalima && l1 > 1) continue;
+      if (!isSnow && !isKalima && !isAtlans && !isTarkan && l1 > 1) continue;
       const fx = tx + rand();
       const fy = ty + rand();
       const wx = (fx - ox) * S;
@@ -822,6 +831,95 @@ export class MuWorldRenderer {
     return im;
   }
 
+  // Luminous translucent celestial sky-bridge walkway for Icarus (renders ONLY walkable tiles, leaving the sky void open!)
+  buildSkyBridgeMesh(zone, bundle) {
+    const { terrain, objectsJson } = bundle;
+    if (!terrain || !objectsJson?.origin) return null;
+    const { height, att } = terrain;
+    const [ox, oy] = objectsJson.origin;
+    const S = objectsJson.tileScale || MU_TILE_SCALE;
+    const isWalk = (x, y) => {
+      if (x < 0 || x >= 255 || y < 0 || y >= 255) return false;
+      return (att[y * 256 + x] & (MU_TW_NOMOVE | MU_TW_NOGROUND)) === 0;
+    };
+
+    let tileCount = 0;
+    for (let y = 0; y < 255; y++) {
+      for (let x = 0; x < 255; x++) {
+        if (isWalk(x, y)) tileCount++;
+      }
+    }
+    if (!tileCount) return null;
+
+    const positions = new Float32Array(tileCount * 12);
+    const normals = new Float32Array(tileCount * 12);
+    const colors = new Float32Array(tileCount * 12);
+    const indices = new Uint32Array(tileCount * 6);
+
+    let v = 0, ind = 0;
+    for (let y = 0; y < 255; y++) {
+      const r0 = y * 256;
+      const r1 = (y + 1) * 256;
+      for (let x = 0; x < 255; x++) {
+        if (!isWalk(x, y)) continue;
+        const i1 = r0 + x, i2 = r0 + x + 1, i3 = r1 + x + 1, i4 = r1 + x;
+        const wx0 = (x - ox) * S, wx1 = (x + 1 - ox) * S;
+        const wz0 = -(y - oy) * S, wz1 = -(y + 1 - oy) * S;
+        const h1 = height[i1] * MU_HEIGHT_SCALE - 0.02;
+        const h2 = height[i2] * MU_HEIGHT_SCALE - 0.02;
+        const h3 = height[i3] * MU_HEIGHT_SCALE - 0.02;
+        const h4 = height[i4] * MU_HEIGHT_SCALE - 0.02;
+
+        const isEdge = !isWalk(x - 1, y) || !isWalk(x + 1, y) || !isWalk(x, y - 1) || !isWalk(x, y + 1);
+        const checker = ((x + y) & 1) ? 1.0 : 0.88;
+        const cr = (isEdge ? 0.88 : 0.42) * checker;
+        const cg = (isEdge ? 0.94 : 0.64) * checker;
+        const cb = (isEdge ? 1.00 : 0.92) * checker;
+
+        const p = v * 3;
+        positions[p]     = wx0; positions[p + 1]  = h1; positions[p + 2]  = wz0;
+        positions[p + 3] = wx1; positions[p + 4]  = h2; positions[p + 5]  = wz0;
+        positions[p + 6] = wx1; positions[p + 7]  = h3; positions[p + 8]  = wz1;
+        positions[p + 9] = wx0; positions[p + 10] = h4; positions[p + 11] = wz1;
+
+        for (let k = 0; k < 4; k++) {
+          normals[p + k * 3] = 0;
+          normals[p + k * 3 + 1] = 1;
+          normals[p + k * 3 + 2] = 0;
+          colors[p + k * 3] = cr;
+          colors[p + k * 3 + 1] = cg;
+          colors[p + k * 3 + 2] = cb;
+        }
+        indices[ind++] = v; indices[ind++] = v + 1; indices[ind++] = v + 2;
+        indices[ind++] = v; indices[ind++] = v + 2; indices[ind++] = v + 3;
+        v += 4;
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeBoundingSphere();
+
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      color: 0xbce6ff,
+      emissive: 0x1e568f,
+      emissiveIntensity: 0.36,
+      roughness: 0.35,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   // Mount real 1:1 MU Terrain + GPU-Instanced World Objects into targetGroup!
   async mountZone(zone, targetGroup, { fogColor, fogDensity, onReady } = {}) {
     const serial = ++this.activeSerial;
@@ -832,11 +930,16 @@ export class MuWorldRenderer {
     const bundle = await this.loadZoneBundle(zone.id);
     if (!bundle || serial !== this.activeSerial) return false;
 
-    // 1. Add 1-draw-call WebGL2 MU Terrain Mesh + Living Ground Foliage immediately!
-    const terrainMesh = this.buildTerrainMesh(zone, bundle, fogColor, fogDensity);
-    targetGroup.add(terrainMesh);
-    const foliageMesh = this.buildGroundFoliage(zone, bundle);
-    if (foliageMesh) targetGroup.add(foliageMesh);
+    // 1. Add 1-draw-call WebGL2 MU Terrain Mesh + Living Ground Foliage (or luminous celestial sky-bridges on Icarus!)
+    if (!bundle.objectsJson?.terrainHidden) {
+      const terrainMesh = this.buildTerrainMesh(zone, bundle, fogColor, fogDensity);
+      targetGroup.add(terrainMesh);
+      const foliageMesh = this.buildGroundFoliage(zone, bundle);
+      if (foliageMesh) targetGroup.add(foliageMesh);
+    } else {
+      const skyBridge = this.buildSkyBridgeMesh(zone, bundle);
+      if (skyBridge) targetGroup.add(skyBridge);
+    }
     onReady?.('terrain', bundle);
 
     // 2. Add layered volumetric MU lamp/bonfire light halos + nearest dynamic PointLights

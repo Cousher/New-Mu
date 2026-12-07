@@ -1286,6 +1286,107 @@ html, body {
 .party-box-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .lb-rank { font-family: var(--font-mono); font-size: 15px; font-weight: 900; min-width: 30px; text-align: center; color: #facc15; }
 
+.mini-btns-3 { grid-template-columns: repeat(3, 1fr); gap: 3px; }
+.mini-btns-3 .mini-ctrl { padding: 4px 3px; font-size: 9.5px; }
+
+/* ==================== RPG NPC DIALOGUE WINDOW ==================== */
+.npc-dialog-head {
+  display: flex; align-items: center; gap: 14px; padding: 13px 15px; margin-bottom: 12px;
+  border-radius: 7px;
+  background: linear-gradient(120deg, rgba(46, 35, 17, 0.88), rgba(14, 17, 26, 0.94));
+  border: 1px solid rgba(199, 154, 63, 0.62);
+  box-shadow: inset 0 1px 0 rgba(255, 236, 178, 0.22);
+}
+.npc-crest {
+  width: 54px; height: 54px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #342916, #0b0d13 82%);
+  border: 2px solid var(--gold-mid);
+  box-shadow: 0 0 14px rgba(246, 215, 132, 0.25);
+}
+.npc-d-name { font-family: var(--font-display); font-size: 18px; font-weight: 800; color: var(--gold-bright); letter-spacing: 0.4px; }
+.npc-d-sub { font-size: 12px; color: var(--ink-sub); margin-top: 2px; }
+.npc-quote-box {
+  position: relative; padding: 14px 16px; margin-bottom: 12px; border-radius: 6px;
+  background: linear-gradient(180deg, rgba(24, 21, 16, 0.92), rgba(12, 13, 19, 0.96));
+  border-left: 3px solid var(--gold-bright);
+  border-top: 1px solid rgba(199, 154, 63, 0.28);
+  border-right: 1px solid rgba(199, 154, 63, 0.22);
+  border-bottom: 1px solid rgba(199, 154, 63, 0.22);
+  color: #f3ead6; font-size: 13.5px; line-height: 1.58;
+}
+.npc-quote-box.reply {
+  border-left-color: #38bdf8;
+  background: linear-gradient(180deg, rgba(16, 28, 42, 0.92), rgba(10, 14, 22, 0.96));
+}
+.npc-reply-q { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: #7dd3fc; font-weight: 800; margin-bottom: 5px; }
+.npc-topics { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.npc-topic-btn {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  text-align: left; padding: 9px 12px; cursor: pointer;
+  background: linear-gradient(180deg, rgba(24, 28, 39, 0.92), rgba(13, 16, 24, 0.95));
+  border: 1px solid rgba(138, 108, 52, 0.50); border-radius: 5px;
+  color: var(--ink-cream); font-size: 12.5px; font-weight: 600; transition: 0.14s;
+}
+.npc-topic-btn:hover { border-color: var(--gold-bright); background: rgba(38, 33, 21, 0.94); transform: translateX(2px); }
+.npc-lore-tag {
+  font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 99px; flex-shrink: 0;
+  background: rgba(250, 204, 21, 0.16); border: 1px solid #d97706; color: #fde047;
+}
+.npc-lore-tag.known { background: rgba(56, 189, 248, 0.12); border-color: #0284c7; color: #7dd3fc; }
+.npc-service-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+
+/* ==================== CODICE DE LORE DEL CONTINENTE DE MU ==================== */
+.lore-progress-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 9px 13px; margin-bottom: 11px; border-radius: 6px;
+  background: linear-gradient(90deg, rgba(40, 30, 14, 0.88), rgba(14, 17, 26, 0.94));
+  border: 1px solid rgba(173, 134, 58, 0.55); font-size: 12px;
+}
+.lore-layout { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
+.lore-index {
+  display: flex; flex-direction: column; gap: 5px; max-height: 54vh; overflow-y: auto; padding-right: 4px;
+}
+.lore-item {
+  text-align: left; padding: 8px 10px; border-radius: 5px; cursor: pointer;
+  background: rgba(15, 18, 27, 0.92); border: 1px solid rgba(90, 96, 114, 0.42);
+  color: var(--ink-cream); transition: 0.13s;
+}
+.lore-item:hover { border-color: var(--gold-mid); background: rgba(26, 28, 38, 0.96); }
+.lore-item.active {
+  border-color: var(--gold-bright);
+  background: linear-gradient(135deg, rgba(54, 41, 18, 0.92), rgba(18, 21, 31, 0.96));
+  box-shadow: inset 0 0 0 1px rgba(246, 215, 132, 0.35);
+}
+.lore-item.locked { opacity: 0.52; }
+.li-title { font-size: 12px; font-weight: 700; line-height: 1.25; }
+.li-sub { font-size: 10.5px; color: var(--ink-muted); margin-top: 2px; }
+.lore-reader {
+  padding: 18px 20px; border-radius: 7px; min-height: 320px;
+  background: var(--grain-uri), linear-gradient(180deg, rgba(26, 22, 16, 0.96), rgba(12, 13, 19, 0.98));
+  border: 1px solid rgba(199, 154, 63, 0.55);
+  box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
+}
+.lr-cat { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1.1px; font-weight: 800; color: var(--gold-mid); margin-bottom: 4px; }
+.lr-title { font-family: var(--font-display); font-size: 20px; font-weight: 800; color: var(--gold-bright); line-height: 1.2; margin-bottom: 3px; }
+.lr-sub { font-size: 12.5px; color: #c9b99b; font-style: italic; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(199, 154, 63, 0.28); }
+.lr-body p { font-size: 13.5px; color: #ece2cc; line-height: 1.66; margin-bottom: 11px; }
+.lr-source { font-size: 11px; color: #93c5fd; margin-top: 12px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.26); }
+
+/* Campaign Act Badges & Rich 13-Realm Atlas Cards */
+.q-act-pill {
+  display: inline-block; padding: 1px 6px; margin-right: 6px; border-radius: 3px;
+  font-family: var(--font-display); font-size: 9.5px; font-weight: 800; letter-spacing: 0.5px;
+  background: linear-gradient(135deg, #b45309, #eab308); color: #1a1004; vertical-align: middle;
+}
+.q-card.campaign { border-left: 3px solid #facc15; }
+.mc-head-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
+.mc-badge { font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 99px; }
+.mc-badge.visited { background: rgba(34, 197, 94, 0.16); border: 1px solid #22c55e; color: #86efac; }
+.mc-badge.unvisited { background: rgba(250, 204, 21, 0.14); border: 1px solid #ca8a04; color: #fde047; }
+.mc-blurb { font-size: 11.5px; color: #d8ceb9; line-height: 1.4; margin: 5px 0 6px; }
+.mc-meta-strip { display: flex; flex-wrap: wrap; gap: 6px; font-size: 10.5px; color: #93c5fd; margin-bottom: 5px; }
+
 /* Touch Joystick */
 .touch-joy {
   display: none; position: fixed; left: 22px; bottom: 118px; width: 108px; height: 108px;

@@ -1,4 +1,4 @@
-// Authoritative Shared World Simulation for MU: Crónicas de Lorencia (7 Zones, Raid Bosses, Threat, Golden Invasions, Party Co-op Loot & PvP)
+// Authoritative Shared World Simulation for MU: Crónicas de Lorencia (13 Zones, Raid Bosses, Threat, Golden Invasions, Party Co-op Loot & PvP)
 import { ZONES, MOB_TEMPLATES, GOLDEN_INVASION_SPOTS } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';

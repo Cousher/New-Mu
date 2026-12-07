@@ -845,15 +845,67 @@ const MONSTERS = [
   { outName: 'boss_selupan',        file: 'Monster151.bmd',metallic: 0.35, roughness: 0.45 }
 ];
 
-async function exportMonster(mDef) {
-  const raw = await fetchDataFile('Monster', mDef.file);
-  if (!raw) return 0;
+const EXPANSION_MONSTERS = [
+  // Dungeon (World2)
+  { outName: 'mob_hound',          file: 'Monster02.bmd' },
+  { outName: 'mob_dark_knight',    file: 'Monster04.bmd', metallic: 0.42, roughness: 0.48 },
+  { outName: 'boss_gorgon',        file: 'Monster12.bmd', metallic: 0.38, roughness: 0.48 },
+  // Elbeland (World52)
+  { outName: 'mob_rabbit',         file: 'Monster129.bmd' },
+  { outName: 'mob_butterfly',      file: 'Monster130.bmd' },
+  { outName: 'mob_cursed_lich',    file: 'Monster133.bmd', metallic: 0.32, roughness: 0.52 },
+  { outName: 'boss_totem_golem',   file: 'Monster134.bmd', metallic: 0.28, roughness: 0.62 },
+  // Lost Tower (World5)
+  { outName: 'mob_devil',          file: 'Monster27.bmd', metallic: 0.30, roughness: 0.52 },
+  { outName: 'boss_balrog',        file: 'Monster28.bmd', metallic: 0.42, roughness: 0.44 },
+  { outName: 'mob_shadow',         file: 'Monster29.bmd' },
+  { outName: 'mob_death_knight',   file: 'Monster30.bmd', metallic: 0.48, roughness: 0.42 },
+  // Atlans (World8)
+  { outName: 'mob_bahamut',        file: 'Monster34.bmd', metallic: 0.32, roughness: 0.42 },
+  { outName: 'mob_vepar',          file: 'Monster35.bmd', metallic: 0.25, roughness: 0.48 },
+  { outName: 'mob_valkyrie',       file: 'Monster36.bmd', metallic: 0.46, roughness: 0.38 },
+  { outName: 'mob_lizard_king',    file: 'Monster37.bmd', metallic: 0.34, roughness: 0.46 },
+  { outName: 'boss_hydra',         file: 'Monster38.bmd', metallic: 0.30, roughness: 0.40 },
+  // Tarkan (World9)
+  { outName: 'mob_tantallos',      file: 'Monster43.bmd', metallic: 0.48, roughness: 0.42 },
+  { outName: 'mob_bloody_wolf',    file: 'Monster44.bmd' },
+  { outName: 'mob_beam_knight',    file: 'Monster45.bmd', metallic: 0.52, roughness: 0.38 },
+  { outName: 'mob_mutant',         file: 'Monster46.bmd' },
+  // Icarus (World11)
+  { outName: 'mob_alquamos',       file: 'Monster51.bmd', metallic: 0.35, roughness: 0.40 },
+  { outName: 'mob_queen_rainier',  file: 'Monster52.bmd', metallic: 0.38, roughness: 0.42 },
+  { outName: 'mob_phantom_knight', file: 'Monster54.bmd', metallic: 0.50, roughness: 0.38 },
+  { outName: 'mob_drakan',         file: 'Monster55.bmd', metallic: 0.44, roughness: 0.40 },
+  { outName: 'boss_phoenix',       file: 'Monster57.bmd', metallic: 0.38, roughness: 0.36 }
+];
+
+const EXPANSION_NPCS = [
+  { outName: 'npc_wizard',       file: 'Wizard01.bmd' },
+  { outName: 'npc_barmaid',      file: 'Girl01.bmd' },
+  { outName: 'npc_man',          file: 'Man01.bmd' },
+  { outName: 'npc_vault',        file: 'Storage01.bmd' },
+  { outName: 'npc_sevina',       file: 'Sevina01.bmd' },
+  { outName: 'npc_snow_wizard',  file: 'SnowWizard01.bmd' },
+  { outName: 'npc_snow_merchant',file: 'SnowMerchant01.bmd' },
+  { outName: 'npc_elf_merchant', file: 'ElfMerchant01.bmd' },
+  { outName: 'npc_charon',       file: 'DevilNpc01.bmd' },
+  { outName: 'npc_lugard',       file: 'Lugard.bmd' },
+  { outName: 'npc_elpis',        file: 'Elpis.bmd' },
+  { outName: 'npc_marlon',       file: 'Master01.bmd' },
+  { outName: 'npc_julia',        file: 'UnitedMarkedPlace_julia.bmd' },
+  { outName: 'npc_raul',         file: 'UnitedMarkedPlace_raul.bmd' },
+  { outName: 'npc_christine',    file: 'UnitedMarketPlace_christine.bmd' }
+];
+
+async function exportMonster(mDef, folder = 'Monster') {
+  const raw = await fetchDataFile(folder, mDef.file);
+  if (!raw) { console.log(`SKIP ${mDef.outName} (${folder}/${mDef.file} missing)`); return 0; }
   const bmd = parseBmd(raw);
   const doc = new Document();
   const buffer = doc.createBuffer();
   const { rootNode, boneNodes, worldBindMats, skin } = buildSkeletonInDoc(doc, buffer, bmd, 0);
   const texCache = new Map();
-  const node = await addBmdMeshesToNode(doc, buffer, 'Monster', bmd, worldBindMats, skin, mDef.outName, texCache, {
+  const node = await addBmdMeshesToNode(doc, buffer, folder, bmd, worldBindMats, skin, mDef.outName, texCache, {
     metallic: mDef.metallic ?? 0.25,
     roughness: mDef.roughness ?? 0.62,
     maxTex: 256
@@ -865,13 +917,15 @@ async function exportMonster(mDef) {
   const specs = [];
   if (bmd.actions[0]?.numKeys > 0) specs.push({ name: 'Idle',    idx: 0, fps: 7.5,  loop: true });
   if (bmd.actions[1]?.numKeys > 0) specs.push({ name: 'Idle2',   idx: 1, fps: 7.5,  loop: true });
-  if (bmd.actions[2]?.numKeys > 0) specs.push({ name: 'Walk',    idx: 2, fps: 11.5, loop: true, lockXY: true });
-  if (bmd.actions[3]?.numKeys > 0) specs.push({ name: 'Attack',  idx: 3, fps: 12.5, loop: false });
-  if (bmd.actions[4]?.numKeys > 0) specs.push({ name: 'Attack2', idx: 4, fps: 12.5, loop: false });
-  if (bmd.actions[5]?.numKeys > 0) specs.push({ name: 'Hit',     idx: 5, fps: 12.0, loop: false });
-  if (bmd.actions[6]?.numKeys > 0) specs.push({ name: 'Die',     idx: 6, fps: 10.5, loop: false });
-  if (bmd.actions[7]?.numKeys > 0) specs.push({ name: 'Appear',  idx: 7, fps: 11.0, loop: false });
-  if (bmd.actions[8]?.numKeys > 0) specs.push({ name: 'Attack3', idx: 8, fps: 12.5, loop: false });
+  if (folder === 'Monster') {
+    if (bmd.actions[2]?.numKeys > 0) specs.push({ name: 'Walk',    idx: 2, fps: 11.5, loop: true, lockXY: true });
+    if (bmd.actions[3]?.numKeys > 0) specs.push({ name: 'Attack',  idx: 3, fps: 12.5, loop: false });
+    if (bmd.actions[4]?.numKeys > 0) specs.push({ name: 'Attack2', idx: 4, fps: 12.5, loop: false });
+    if (bmd.actions[5]?.numKeys > 0) specs.push({ name: 'Hit',     idx: 5, fps: 12.0, loop: false });
+    if (bmd.actions[6]?.numKeys > 0) specs.push({ name: 'Die',     idx: 6, fps: 10.5, loop: false });
+    if (bmd.actions[7]?.numKeys > 0) specs.push({ name: 'Appear',  idx: 7, fps: 11.0, loop: false });
+    if (bmd.actions[8]?.numKeys > 0) specs.push({ name: 'Attack3', idx: 8, fps: 12.5, loop: false });
+  }
 
   exportAnimations(doc, buffer, bmd, boneNodes, specs);
   await doc.transform(dedup(), prune());
@@ -883,6 +937,21 @@ async function exportMonster(mDef) {
 }
 
 async function main() {
+  if (process.argv.includes('--expansion')) {
+    console.log('=== EXPANSION: Exporting 25 Authentic MU Monsters & Bosses ===');
+    let mobBytes = 0;
+    for (const m of EXPANSION_MONSTERS) {
+      try { mobBytes += await exportMonster(m, 'Monster'); } catch (e) { console.error(`FAIL ${m.outName}:`, e.message); }
+    }
+    console.log('\n=== EXPANSION: Exporting 15 Authentic MU NPCs ===');
+    let npcBytes = 0;
+    for (const n of EXPANSION_NPCS) {
+      try { npcBytes += await exportMonster(n, 'NPC'); } catch (e) { console.error(`FAIL ${n.outName}:`, e.message); }
+    }
+    console.log(`\nEXPANSION DONE! Monsters=${(mobBytes/1024/1024).toFixed(2)}MB, NPCs=${(npcBytes/1024/1024).toFixed(2)}MB`);
+    return;
+  }
+
   const playerRaw = await fetchDataFile('Player', 'player.bmd');
   if (!playerRaw) throw new Error('Missing Player/player.bmd');
   const playerBmd = parseBmd(playerRaw);

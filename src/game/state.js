@@ -1,6 +1,7 @@
 // Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, getRepTier } from '../data/world.js';
+import { LORE_ENTRIES, LORE_STONES } from '../data/lore.js';
 import {
   generateItem, createWingsItem, createKundunBox, rollKundunBoxReward,
   makeItemUid, getItemEffectiveStats, getArmorSetBonuses, rollHarmonyOption,
@@ -28,6 +29,14 @@ export function getPvpRank(honor) {
 }
 
 const SAVE_KEY = 'mu_s6_wow_fp_save_v1';
+const DEFAULT_REPS = () => ({ lorencia: 0, elbeland: 0, noria: 0, devias: 0, atlans: 0, tarkan: 0, archangel: 0, pvp: 0 });
+const STARTER_LORE = () => {
+  const out = {};
+  for (const entry of Object.values(LORE_ENTRIES)) {
+    if (entry.starter) out[entry.id] = 1;
+  }
+  return out;
+};
 
 export class GameState {
   constructor() {
@@ -60,9 +69,13 @@ export class GameState {
     this.equipment = { weapon: null, offhand: null, helm: null, armor: null, gloves: null, boots: null, ring: null, wings: null };
     this.inventory = [];
 
-    this.reputations = { lorencia: 0, noria: 0, devias: 0, archangel: 0, pvp: 0 };
+    this.reputations = DEFAULT_REPS();
     this.activeQuests = {}; // id -> { progress }
     this.completedQuests = {};
+    this.discoveredLore = STARTER_LORE();
+    this.discoveredStones = {};
+    this.visitedZones = { lorencia: true };
+    this.talkedNpcs = {};
     this.achievements = {}; // achId -> timestamp
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
 
@@ -187,6 +200,10 @@ export class GameState {
       talents: this.talents, masterTalents: this.masterTalents,
       jewels: this.jewels, equipment: this.equipment, inventory: this.inventory,
       reputations: this.reputations, activeQuests: this.activeQuests, completedQuests: this.completedQuests,
+      discoveredLore: this.discoveredLore || STARTER_LORE(),
+      discoveredStones: this.discoveredStones || {},
+      visitedZones: this.visitedZones || { lorencia: true },
+      talkedNpcs: this.talkedNpcs || {},
       achievements: this.achievements || {},
       records: this.records || { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} },
       px: +this.player.x.toFixed(2), pz: +this.player.z.toFixed(2), pyaw: +this.player.yaw.toFixed(3),
@@ -296,9 +313,13 @@ export class GameState {
       jewels: d.jewels || { bless: 2, soul: 1, chaos: 1, life: 1, harmony: 0 },
       equipment: d.equipment || this.equipment,
       inventory: d.inventory || [],
-      reputations: d.reputations || this.reputations,
+      reputations: { ...DEFAULT_REPS(), ...(d.reputations && typeof d.reputations === 'object' ? d.reputations : {}) },
       activeQuests: d.activeQuests || {},
       completedQuests: d.completedQuests || {},
+      discoveredLore: { ...STARTER_LORE(), ...(d.discoveredLore && typeof d.discoveredLore === 'object' ? d.discoveredLore : {}) },
+      discoveredStones: d.discoveredStones && typeof d.discoveredStones === 'object' ? d.discoveredStones : {},
+      visitedZones: { lorencia: true, ...(d.visitedZones && typeof d.visitedZones === 'object' ? d.visitedZones : {}) },
+      talkedNpcs: d.talkedNpcs && typeof d.talkedNpcs === 'object' ? d.talkedNpcs : {},
       achievements: d.achievements && typeof d.achievements === 'object' ? d.achievements : {},
       records: {
         kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {},
@@ -345,9 +366,13 @@ export class GameState {
     this.talents = {};
     this.masterTalents = {};
     this.jewels = { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 };
-    this.reputations = { lorencia: 0, noria: 0, devias: 0, archangel: 0, pvp: 0 };
+    this.reputations = DEFAULT_REPS();
     this.activeQuests = {};
     this.completedQuests = {};
+    this.discoveredLore = STARTER_LORE();
+    this.discoveredStones = {};
+    this.visitedZones = { lorencia: true };
+    this.talkedNpcs = {};
     this.achievements = {};
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
     this.player.combo = { step: 0, timer: 0 };
@@ -376,12 +401,13 @@ export class GameState {
 
     this.recalcStats(true);
     this.acceptQuest('q_lor_1', true);
+    this.acceptQuest('q_lore_1', true);
     this.enterZone('lorencia');
     this.started = true;
 
-    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia (${this.onlineMode ? 'Multijugador Online' : 'Modo Local'} • MU S6 × WoW)!`);
-    this.addChat('system', `Tips: Encadena 3 habilidades para ¡COMBO MU!, usa [R] Poción SD, [Home] MU Helper, [T] Portal a Lorencia, [C] Atributos STR/AGI/VIT/ENE.`);
-    this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Consulta tu rastreador de misiones.`);
+    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — Expansión 13 Reinos (MU S6 × WoW)!`);
+    this.addChat('system', `Tips: Pulsa [F] frente a cualquier NPC o Piedra de Lore, [J] Códice de Lore, [M] Atlas de 13 Reinos, [L] Campaña y Misiones.`);
+    this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Habla conmigo [F] o consulta tu rastreador.`);
     this.save(true);
   }
 
@@ -712,7 +738,32 @@ export class GameState {
 
     this.pushBanner(z.name, z.subtitle, z.type === 'raid' ? '#c084fc' : z.type === 'pvp' ? '#f87171' : '#f5b041');
     this.addChat('system', `Entraste a ${z.name} — ${z.subtitle}.`);
-    if (zoneId === 'bloodcastle') {
+
+    // Track Continental Exploration, Regional Lore & visit_zone quests!
+    const firstVisit = !this.visitedZones?.[zoneId];
+    if (!this.visitedZones) this.visitedZones = {};
+    this.visitedZones[zoneId] = true;
+    if (z.loreEntryId && this.started) {
+      this.unlockLore(z.loreEntryId, !firstVisit);
+    }
+    this.notifyQuestZone(zoneId);
+    if (firstVisit && this.started) {
+      this.checkAchievements();
+    }
+
+    if (zoneId === 'elbeland') {
+      this.addChat('world', `[Elbeland] Sacerdotisa Rhea: Las brumas del crepúsculo te reciben. Busca el Grimorio de Piedra y ayúdanos contra el Golem Tótem.`);
+    } else if (zoneId === 'dungeon') {
+      this.addChat('world', `[Catacumbas] Explorador Derik: ¡Mantén tu antorcha en alto! En el fondo de estos pasillos acecha Gorgon, Señor de las Catacumbas.`);
+    } else if (zoneId === 'losttower') {
+      this.addChat('world', `[Torre Perdida] Caballero Vael: Siete pisos de ceniza y fuego te separan de Balrog. ¡No bajes la guardia!`);
+    } else if (zoneId === 'atlans') {
+      this.addChat('world', `[Atlans] Navegante Thalassa: El hechizo ancestral te permite respirar bajo el océano. Vigila las corrientes donde acecha la Hidra.`);
+    } else if (zoneId === 'tarkan') {
+      this.addChat('world', `[Tarkan] Vigía Kaelen: Las arenas rojas no perdonan. Solo derrotando a Zaikan podrás ascender hacia los Cielos de Ícaro.`);
+    } else if (zoneId === 'icarus') {
+      this.addChat('world', `[Ícaro] Serafín Aethel: Bienvenido a los puentes entre las estrellas. ¡El Fénix de la Oscuridad sobrevuela la pasarela más alta!`);
+    } else if (zoneId === 'bloodcastle') {
       this.addChat('world', `[Mazmorra] Arcángel: ¡Cruza el Puente de Sangre, derriba la Puerta de Cristal y vence al Guardián!`);
     } else if (zoneId === 'kalima') {
       this.addChat('world', `[Banda] Lord of Kundun: ¡Insensatos! ¡Nadie sale con vida del Santuario de Kalima!`);
@@ -1584,6 +1635,7 @@ export class GameState {
 
     const summary = `¡Abriste ${box.name}: obtuviste [${itemName}] + ${reward.zen.toLocaleString()} Zen${jewelLabel}!`;
     this.addChat('loot', `★ ${summary}`);
+    this.notifyQuestBoxOpen();
     this.checkAchievements();
     this.save(true);
     return { ok: true, box, item: reward.item, zen: reward.zen, jewel: reward.jewel, jewelQty: reward.jewelQty, msg: summary };
@@ -1632,7 +1684,49 @@ export class GameState {
     }
   }
 
-  // Quests
+  // Lore Codex & Discoverable 3D Ancient Lore Stones
+  unlockLore(loreId, silent = false) {
+    const entry = LORE_ENTRIES[loreId];
+    if (!entry) return false;
+    if (!this.discoveredLore) this.discoveredLore = STARTER_LORE();
+    if (this.discoveredLore[loreId]) return false;
+    this.discoveredLore[loreId] = Date.now();
+    if (!silent) {
+      this.addChat('system', `📜 Nueva Crónica en el Códice [J]: ${entry.title}`);
+      this.pushBanner('¡Crónica Desbloqueada!', `${entry.title} — Pulsa [J] para leer`, '#f6d784');
+    }
+    this.checkAchievements();
+    this.save(false);
+    return true;
+  }
+
+  discoverLoreStone(stoneId) {
+    const st = LORE_STONES.find(x => x.id === stoneId);
+    if (!st) return null;
+    if (!this.discoveredStones) this.discoveredStones = {};
+    const firstTime = !this.discoveredStones[stoneId];
+    if (firstTime) {
+      this.discoveredStones[stoneId] = Date.now();
+      this.unlockLore(st.loreId, true);
+      if (st.xp) this.gainXp(st.xp);
+      if (st.zen) this.zen += st.zen;
+      if (st.repId && st.rep && REPUTATIONS[st.repId]) this.gainReputation(st.repId, st.rep);
+      const sy = terrainHeight(this.zoneId, st.x, st.z);
+      this.spawnVfx('pillar', st.x, sy, st.z, '#f6d784', { radius: 2.0, life: 1.0 });
+      this.spawnVfx('ring', st.x, sy, st.z, '#38bdf8', { radius: 3.6, life: 0.9 });
+      sound.playQuestComplete();
+      this.addChat('system', `📜 Descubriste [${st.label}]: +${st.xp} XP, +${st.zen} Zen y capítulo desbloqueado en el Códice [J].`);
+      this.pushBanner('¡Piedra de Lore Descubierta!', `${st.label} (+${st.xp} XP, +${st.zen} Zen)`, '#f6d784');
+      this.notifyQuestLore();
+      this.checkAchievements();
+      this.save(true);
+    } else {
+      sound.playClick();
+    }
+    return { stone: st, entry: LORE_ENTRIES[st.loreId] || null, firstTime };
+  }
+
+  // Quests (supports kill_any, visit_zone, talk_npc, discover_lore, chaos_craft, open_box)
   isQuestAvailable(qId) {
     const q = QUESTS[qId];
     if (!q || this.activeQuests[qId] || this.completedQuests[qId]) return false;
@@ -1648,16 +1742,44 @@ export class GameState {
 
   acceptQuest(qId, silent = false) {
     if (!this.isQuestAvailable(qId)) return false;
-    this.activeQuests[qId] = { progress: 0 };
+    const q = QUESTS[qId];
+    let initProg = 0;
+    if (q.objective.type === 'discover_lore') {
+      initProg = Math.min(q.objective.count, Object.keys(this.discoveredStones || {}).length);
+    } else if (q.objective.type === 'visit_zone' && this.visitedZones?.[q.objective.targetZone]) {
+      initProg = 1;
+    } else if (q.objective.type === 'open_box' && (this.records?.boxesOpened || 0) > 0) {
+      initProg = Math.min(q.objective.count, this.records.boxesOpened);
+    }
+    this.activeQuests[qId] = { progress: initProg };
     if (!silent) {
-      this.addChat('system', `Misión aceptada: [${QUESTS[qId].title}]`);
-      sound.playClick();
+      this.addChat('system', `Misión aceptada: [${q.title}]`);
+      if (initProg >= q.objective.count) {
+        sound.playQuestComplete();
+        this.pushBanner('¡Misión Lista para Entregar!', q.title, '#fde047');
+      } else {
+        sound.playClick();
+      }
       this.save(true);
     }
     return true;
   }
 
   notifyQuestKill(tplId) {
+    // Auto-unlock Bestiary Lore when slaying iconic regional Bosses!
+    const bossLoreMap = {
+      gorgon_boss: 'lore_boss_gorgon',
+      ice_queen: 'lore_boss_icequeen',
+      balrog_boss: 'lore_boss_balrog',
+      hydra_boss: 'lore_boss_hydra',
+      zaikan_boss: 'lore_boss_zaikan_phoenix',
+      phoenix_boss: 'lore_boss_zaikan_phoenix',
+      kundun_boss: 'lore_boss_kundun_selupan',
+      maya_nightmare: 'lore_boss_kundun_selupan',
+      selupan_boss: 'lore_boss_kundun_selupan'
+    };
+    if (bossLoreMap[tplId]) this.unlockLore(bossLoreMap[tplId], false);
+
     let updated = false;
     for (const [qId, aq] of Object.entries(this.activeQuests)) {
       const q = QUESTS[qId];
@@ -1675,14 +1797,87 @@ export class GameState {
     if (updated) this.save(false);
   }
 
-  notifyQuestChaos() {
-    const aq = this.activeQuests.q_chaos_1;
-    if (aq && aq.progress < 1) {
-      aq.progress = 1;
-      sound.playQuestComplete();
-      this.pushBanner('¡Misión Lista para Entregar!', 'El Arte de la Chaos Machine', '#fde047');
-      this.save(true);
+  notifyQuestZone(zoneId) {
+    let updated = false;
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (!q || q.objective.type !== 'visit_zone') continue;
+      if (q.objective.targetZone === zoneId && aq.progress < q.objective.count) {
+        aq.progress = q.objective.count;
+        updated = true;
+        sound.playQuestComplete();
+        this.pushBanner('¡Exploración Completada!', `${q.title} — Lista para entregar`, '#fde047');
+      }
     }
+    if (updated) this.save(true);
+  }
+
+  notifyNpcTalked(npcId) {
+    if (!this.talkedNpcs) this.talkedNpcs = {};
+    this.talkedNpcs[npcId] = true;
+    let updated = false;
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (!q || q.objective.type !== 'talk_npc') continue;
+      if (q.objective.targetNpc === npcId && aq.progress < q.objective.count) {
+        aq.progress = q.objective.count;
+        updated = true;
+        sound.playQuestComplete();
+        this.pushBanner('¡Misión Lista para Entregar!', q.title, '#fde047');
+      }
+    }
+    if (updated) this.save(true);
+  }
+
+  notifyQuestLore() {
+    const stoneCount = Object.keys(this.discoveredStones || {}).length;
+    let updated = false;
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (!q || q.objective.type !== 'discover_lore') continue;
+      const next = Math.min(q.objective.count, stoneCount);
+      if (next > aq.progress) {
+        aq.progress = next;
+        updated = true;
+        if (aq.progress >= q.objective.count) {
+          sound.playQuestComplete();
+          this.pushBanner('¡Crónica Lista para Entregar!', q.title, '#fde047');
+        }
+      }
+    }
+    if (updated) this.save(true);
+  }
+
+  notifyQuestBoxOpen() {
+    let updated = false;
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (!q || q.objective.type !== 'open_box') continue;
+      if (aq.progress < q.objective.count) {
+        aq.progress = Math.min(q.objective.count, aq.progress + 1);
+        updated = true;
+        if (aq.progress >= q.objective.count) {
+          sound.playQuestComplete();
+          this.pushBanner('¡Misión Lista para Entregar!', q.title, '#fde047');
+        }
+      }
+    }
+    if (updated) this.save(true);
+  }
+
+  notifyQuestChaos() {
+    let updated = false;
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (!q || q.objective.type !== 'chaos_craft') continue;
+      if (aq.progress < q.objective.count) {
+        aq.progress = q.objective.count;
+        updated = true;
+        sound.playQuestComplete();
+        this.pushBanner('¡Misión Lista para Entregar!', q.title, '#fde047');
+      }
+    }
+    if (updated) this.save(true);
   }
 
   completeQuest(qId) {
@@ -1695,7 +1890,7 @@ export class GameState {
     if (r.xp) this.gainXp(r.xp);
     if (r.zen) this.zen += r.zen;
     if (r.honor) this.honor += r.honor;
-    if (r.repId && r.rep) this.gainReputation(r.repId, r.rep);
+    if (r.repId && r.rep && REPUTATIONS[r.repId]) this.gainReputation(r.repId, r.rep);
     if (r.jewels) {
       for (const [jk, qty] of Object.entries(r.jewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
     }
@@ -1714,6 +1909,11 @@ export class GameState {
 
   getNpcMarker(npc) {
     for (const qId of (npc.quests || [])) if (this.isQuestReady(qId)) return '?';
+    // Also show golden '?' if this NPC is the target of an active talk_npc quest!
+    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+      const q = QUESTS[qId];
+      if (q && q.objective.type === 'talk_npc' && q.objective.targetNpc === npc.id) return '?';
+    }
     for (const qId of (npc.quests || [])) if (this.isQuestAvailable(qId)) return '!';
     for (const qId of (npc.quests || [])) if (this.activeQuests[qId]) return '?_grey';
     return null;

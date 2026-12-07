@@ -1,4 +1,4 @@
-// MU Online Season 6 x World of Warcraft — 7 Authentic 1:1 MU Zones, NPCs, Quests, Reputations, Boss Mechanics & PvP
+// MU Online Season 6 x World of Warcraft — 13 Authentic 1:1 MU Zones, 35 Iconic NPCs, 40 Campaign & Side Quests, 8 Factions & Multi-Phase Bosses
 import { muTileToWorld } from '../engine/muMapData.js';
 
 const P = (z, tx, ty) => {
@@ -11,11 +11,14 @@ const S = (z, tx, ty, r, tpl, count) => {
 };
 
 export const REPUTATIONS = {
-  lorencia: { id: 'lorencia', name: 'Guardia de Lorencia', color: '#f5b041', desc: 'Defensores del reino humano y guardianes del puente sur.' },
-  noria:    { id: 'noria',    name: 'Cónclave de Noria',   color: '#4ade80', desc: 'Elfas ancestrales y forjadores de la Chaos Machine.' },
-  devias:   { id: 'devias',   name: 'Centinelas de Devias',color: '#60a5fa', desc: 'Caballeros del hielo que vigilan la fortaleza del norte.' },
-  archangel:{ id: 'archangel',name: 'Orden del Arcángel',  color: '#facc15', desc: 'Cruzados que purgan Blood Castle, Kalima y Kanturu.' },
-  pvp:      { id: 'pvp',      name: 'Vanguardia de Loren', color: '#f87171', desc: 'Campeones de facción del Campo de Batalla y la Arena.' }
+  lorencia:  { id: 'lorencia',  name: 'Guardia de Lorencia',     color: '#f5b041', desc: 'Defensores del reino humano, el puente sur y las catacumbas.' },
+  elbeland:  { id: 'elbeland',  name: 'Hermandad de Elbeland',   color: '#c084fc', desc: 'Invocadoras y eruditos de los sellos crepusculares del oeste.' },
+  noria:     { id: 'noria',     name: 'Cónclave de Noria',       color: '#4ade80', desc: 'Elfas ancestrales y forjadores de la Chaos Machine.' },
+  devias:    { id: 'devias',    name: 'Centinelas de Devias',    color: '#60a5fa', desc: 'Caballeros del hielo que vigilan la fortaleza y la Torre Perdida.' },
+  atlans:    { id: 'atlans',    name: 'Expedición de Atlans',    color: '#22d3ee', desc: 'Navegantes arcanos que custodian el reino sumergido bajo las olas.' },
+  tarkan:    { id: 'tarkan',    name: 'Nómadas de Tarkan',       color: '#fb923c', desc: 'Guerreros del desierto rojo que contienen a los ejércitos mutantes.' },
+  archangel: { id: 'archangel', name: 'Orden del Arcángel',      color: '#facc15', desc: 'Cruzados celestes de Ícaro, Blood Castle, Kalima y Kanturu.' },
+  pvp:       { id: 'pvp',       name: 'Vanguardia de Loren',     color: '#f87171', desc: 'Campeones de facción del Campo de Batalla y Asedio de Loren.' }
 };
 
 export const REP_TIERS = [
@@ -43,6 +46,9 @@ export const ZONES = {
     id: 'lorencia',
     name: 'Lorencia',
     subtitle: 'Capital del Reino (Niv. 1–15)',
+    loreBlurb: 'Bastión amurallado de la humanidad y cuna de los Dark Knights y Dark Wizards. Su plaza resiste el avance de las bestias de Kundun.',
+    bossName: 'Lich de Lorencia',
+    loreEntryId: 'lore_reg_lorencia',
     type: 'open',
     reqLv: 1,
     repId: 'lorencia',
@@ -58,46 +64,140 @@ export const ZONES = {
     skyStyle: 'twilight',
     weather: 'embers',
     bounds: 340,
-    spawn: { ...P('lorencia', 135, 131), yaw: Math.PI * 0.5 }, // Facing East toward Lorencia Fountain & Plaza!
+    spawn: { ...P('lorencia', 135, 131), yaw: Math.PI * 0.5 },
     safeRadius: 24,
     architecture: 'lorencia',
     portals: [
-      { id: 'to_noria', target: 'noria', label: 'Portal a Noria (Niv. 15+)', ...P('lorencia', 150, 129), color: '#4ade80' },
-      { id: 'to_devias', target: 'devias', label: 'Portal a Devias (Niv. 28+)', ...P('lorencia', 134, 146), color: '#60a5fa' },
-      { id: 'to_bc', target: 'bloodcastle', label: 'Mazmorra: Blood Castle', ...P('lorencia', 146, 118), color: '#ff4d4d' }
+      { id: 'to_elb', target: 'elbeland',    label: 'Portal a Elbeland (Niv. 8+)',        ...P('lorencia', 124, 133), color: '#c084fc' },
+      { id: 'to_dun', target: 'dungeon',     label: 'Catacumbas de Dungeon (Niv. 12+)',   ...P('lorencia', 128, 145), color: '#fb7185' },
+      { id: 'to_noria', target: 'noria',     label: 'Portal a Noria (Niv. 14+)',          ...P('lorencia', 150, 129), color: '#4ade80' },
+      { id: 'to_devias', target: 'devias',   label: 'Portal a Devias (Niv. 24+)',         ...P('lorencia', 134, 146), color: '#60a5fa' },
+      { id: 'to_bc', target: 'bloodcastle',  label: 'Mazmorra: Blood Castle (Niv. 18+)',  ...P('lorencia', 146, 118), color: '#ff4d4d' }
     ],
     npcs: [
-      { id: 'npc_commander', name: 'Comandante Liam', title: 'Guardia de Lorencia', ...P('lorencia', 138, 131), role: 'quest', color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_bc_1'] },
-      { id: 'npc_lumen',     name: 'Lumen la Mercader', title: 'Pociones, Frascos y Tienda', ...P('lorencia', 136, 127), role: 'shop', modelKey: 'npc_smith', color: '#38bdf8', quests: [] },
-      { id: 'npc_goblin',    name: 'Chaos Goblin', title: 'Maestro de la Chaos Machine', ...P('lorencia', 132, 134), role: 'chaos', color: '#fbbf24', quests: ['q_chaos_1'] },
-      { id: 'npc_auction',   name: 'Subastador Hans', title: 'Casa de Subastas', ...P('lorencia', 142, 135), role: 'auction', color: '#60a5fa', quests: [] },
-      { id: 'npc_archangel', name: 'Mensajero del Arcángel', title: 'Buscador de Bandas & Mazmorras', ...P('lorencia', 145, 123), role: 'dungeon', color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
-      { id: 'npc_battlemaster', name: 'Mariscal de Loren', title: 'Campo de Batalla PvP', ...P('lorencia', 130, 121), role: 'pvp', color: '#f87171', quests: ['q_pvp_1'] }
+      { id: 'npc_commander',   name: 'Comandante Liam',       title: 'Guardia de Lorencia',         ...P('lorencia', 138, 131), role: 'quest',   modelKey: 'npc_commander',    color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_main_2', 'q_bc_1'] },
+      { id: 'npc_lumen',       name: 'Lumen la Tabernera',    title: 'Pociones, Frascos y Taberna', ...P('lorencia', 136, 127), role: 'shop',    modelKey: 'npc_christine',    color: '#38bdf8', quests: ['q_side_box'] },
+      { id: 'npc_pasi',        name: 'Pasi el Mago',          title: 'Maestro Arcano de Lorencia',  ...P('lorencia', 130, 129), role: 'quest',   modelKey: 'npc_wizard',       color: '#818cf8', quests: ['q_main_3', 'q_side_pasi'] },
+      { id: 'npc_hanzo',       name: 'Hanzo el Herrero',      title: 'Forja Real de Lorencia',      ...P('lorencia', 141, 131), role: 'quest',   modelKey: 'npc_smith',        color: '#f97316', quests: ['q_side_hanzo'] },
+      { id: 'npc_goblin',      name: 'Chaos Goblin',          title: 'Maestro de la Chaos Machine', ...P('lorencia', 132, 134), role: 'chaos',   modelKey: 'npc_goblin',       color: '#fbbf24', quests: ['q_chaos_1'] },
+      { id: 'npc_auction',     name: 'Subastador Hans',       title: 'Casa de Subastas',            ...P('lorencia', 142, 135), role: 'auction', modelKey: 'npc_auction',      color: '#60a5fa', quests: [] },
+      { id: 'npc_lugard',      name: 'Archivista Lugard',     title: 'Cronista del Continente MU',  ...P('lorencia', 137, 137), role: 'lore',    modelKey: 'npc_lugard',       color: '#fde047', quests: ['q_lore_1', 'q_lore_2', 'q_lore_3'] },
+      { id: 'npc_archangel',   name: 'Mensajero del Arcángel',title: 'Buscador de Bandas & Raids',  ...P('lorencia', 145, 123), role: 'dungeon', modelKey: 'npc_archangel',    color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
+      { id: 'npc_battlemaster',name: 'Mariscal de Loren',     title: 'Campo de Batalla PvP',        ...P('lorencia', 130, 121), role: 'pvp',     modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1'] }
     ],
     spawns: [
-      // Puerta Este & Pradera Sureste (Spots clásicos de Lorencia)
       S('lorencia', 181, 131, 11, 'budge_dragon', 7),
       S('lorencia', 176, 103, 12, 'budge_dragon', 7),
-      // Puente Sur & Puerta Oeste
       S('lorencia', 135, 86,  12, 'bull_fighter', 6),
       S('lorencia', 150, 78,  12, 'bull_fighter', 6),
       S('lorencia', 92,  128, 11, 'bull_fighter', 7),
       S('lorencia', 86,  148, 12, 'bull_fighter', 6),
-      // Cementerio Norte & Ruinas Noreste
       S('lorencia', 135, 175, 12, 'skeleton_war', 6),
       S('lorencia', 158, 172, 12, 'skeleton_war', 5),
-      // Altar del Lich (Noroeste — Escolta + Élites)
       S('lorencia', 112, 168, 11, 'skeleton_war', 4),
       S('lorencia', 98,  168, 10, 'lich_elite',   2)
+    ]
+  },
+
+  elbeland: {
+    id: 'elbeland',
+    name: 'Elbeland',
+    subtitle: 'Valle de las Invocadoras (Niv. 8–18)',
+    loreBlurb: 'Aldea crepuscular de puentes tallados y brumas violetas donde las Invocadoras custodian los antiguos sellos de sangre.',
+    bossName: 'Golem Tótem Ancestral',
+    loreEntryId: 'lore_reg_elbeland',
+    type: 'open',
+    reqLv: 6,
+    repId: 'elbeland',
+    groundTex: 'grass',
+    roadTex: 'cobble',
+    skyTop: [0.09, 0.08, 0.24],
+    skyHorizon: [0.44, 0.30, 0.50],
+    fogColor: [0.18, 0.16, 0.28],
+    fogDensity: 0.0070,
+    sunDir: [0.46, 0.48, 0.52],
+    sunColor: [0.96, 0.86, 1.0],
+    ambient: [0.34, 0.31, 0.42],
+    skyStyle: 'arcane_nebula',
+    weather: 'pollen',
+    bounds: 340,
+    spawn: { ...P('elbeland', 61, 201), yaw: Math.PI },
+    safeRadius: 22,
+    architecture: 'elbeland',
+    portals: [
+      { id: 'elb_to_lor', target: 'lorencia', label: 'Regresar a Lorencia',         ...P('elbeland', 58, 208), color: '#f5b041' },
+      { id: 'elb_to_dun', target: 'dungeon',  label: 'Catacumbas de Dungeon',       ...P('elbeland', 64, 205), color: '#fb7185' }
+    ],
+    npcs: [
+      { id: 'npc_rhea',      name: 'Sacerdotisa Rhea',    title: 'Hermandad de Elbeland',   ...P('elbeland', 58, 199), role: 'quest',     modelKey: 'npc_christine', color: '#c084fc', quests: ['q_elb_1', 'q_elb_2', 'q_main_elb'] },
+      { id: 'npc_marce',     name: 'Erudito Marce',       title: 'Sellos Antiguos',         ...P('elbeland', 61, 205), role: 'quest',     modelKey: 'npc_wizard',    color: '#818cf8', quests: ['q_elb_3'] },
+      { id: 'npc_silvia',    name: 'Silvia la Mercader',  title: 'Pociones de Elbeland',    ...P('elbeland', 58, 205), role: 'shop',      modelKey: 'npc_elf_merchant', color: '#38bdf8', quests: [] },
+      { id: 'npc_vault_elb', name: 'Guardián del Baúl',   title: 'Bóveda de Elbeland',      ...P('elbeland', 56, 199), role: 'inventory', modelKey: 'npc_vault',     color: '#facc15', quests: [] }
+    ],
+    spawns: [
+      S('elbeland', 52,  160, 11, 'strange_rabbit',     7),
+      S('elbeland', 52,  151, 11, 'strange_rabbit',     6),
+      S('elbeland', 106, 217, 12, 'polluted_butterfly', 7),
+      S('elbeland', 106, 202, 12, 'polluted_butterfly', 6),
+      S('elbeland', 100, 187, 11, 'cursed_lich',        6),
+      S('elbeland', 91,  136, 11, 'cursed_lich',        5),
+      S('elbeland', 136, 142, 8,  'totem_golem',        1)
+    ]
+  },
+
+  dungeon: {
+    id: 'dungeon',
+    name: 'Catacumbas de Dungeon',
+    subtitle: 'Necrópolis Subterránea (Niv. 12–24)',
+    loreBlurb: 'Laberinto de piedra bajo Lorencia iluminado por antorchas perpetuas. Aquí acecha Gorgon junto a sus legiones no-muertas.',
+    bossName: 'Gorgon, Señor de las Catacumbas',
+    loreEntryId: 'lore_reg_dungeon',
+    type: 'open',
+    reqLv: 10,
+    repId: 'lorencia',
+    groundTex: 'darkstone',
+    roadTex: 'cobble',
+    skyTop: [0.06, 0.04, 0.07],
+    skyHorizon: [0.22, 0.11, 0.09],
+    fogColor: [0.10, 0.07, 0.08],
+    fogDensity: 0.0110,
+    sunDir: [0.28, 0.72, 0.34],
+    sunColor: [0.95, 0.72, 0.52],
+    ambient: [0.34, 0.28, 0.26],
+    skyStyle: 'infernal',
+    weather: 'embers',
+    bounds: 340,
+    spawn: { ...P('dungeon', 232, 126), yaw: -Math.PI * 0.5 },
+    safeRadius: 12,
+    architecture: 'dungeon',
+    portals: [
+      { id: 'dun_to_lor', target: 'lorencia', label: 'Subir a Lorencia',         ...P('dungeon', 238, 124), color: '#f5b041' },
+      { id: 'dun_to_nor', target: 'noria',    label: 'Sendero hacia Noria',      ...P('dungeon', 226, 127), color: '#4ade80' }
+    ],
+    npcs: [
+      { id: 'npc_derik',  name: 'Explorador Derik',  title: 'Superviviente de Lorencia', ...P('dungeon', 229, 124), role: 'quest',   modelKey: 'npc_commander', color: '#f59e0b', quests: ['q_dun_1', 'q_dun_2', 'q_main_4'] },
+      { id: 'npc_charon', name: 'Caronte el Barquero',title: 'Vigilante del Abismo',     ...P('dungeon', 229, 121), role: 'dungeon', modelKey: 'npc_charon',    color: '#c084fc', quests: ['q_dun_3'] }
+    ],
+    spawns: [
+      S('dungeon', 212, 115, 8,  'hell_hound',      6),
+      S('dungeon', 217, 115, 9,  'hell_hound',      6),
+      S('dungeon', 214, 121, 9,  'skeleton_war',    6),
+      S('dungeon', 205, 124, 9,  'dark_knight_mob', 6),
+      S('dungeon', 187, 127, 9,  'dark_knight_mob', 5),
+      S('dungeon', 166, 118, 9,  'dark_knight_mob', 4),
+      S('dungeon', 157, 121, 6,  'gorgon_boss',     1)
     ]
   },
 
   noria: {
     id: 'noria',
     name: 'Bosque de Noria',
-    subtitle: 'Santuario Élfico (Niv. 15–28)',
+    subtitle: 'Santuario Élfico (Niv. 15–26)',
+    loreBlurb: 'Santuario inmortal de las Fairy Elves bajo un velo de auroras esmeralda, donde late la Chaos Machine ancestral.',
+    bossName: 'Agon, Guardián del Bosque',
+    loreEntryId: 'lore_reg_noria',
     type: 'open',
-    reqLv: 10,
+    reqLv: 12,
     repId: 'noria',
     groundTex: 'moss',
     roadTex: 'cobble',
@@ -111,17 +211,18 @@ export const ZONES = {
     skyStyle: 'fairy_aurora',
     weather: 'pollen',
     bounds: 340,
-    spawn: { ...P('noria', 174, 123), yaw: 0.25 }, // Facing South-East toward Noria Plaza & Real MU Chaos Machine!
+    spawn: { ...P('noria', 174, 123), yaw: 0.25 },
     safeRadius: 20,
     architecture: 'noria',
     portals: [
-      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', ...P('noria', 167, 122), color: '#f5b041' },
-      { id: 'to_dev', target: 'devias', label: 'Portal a Devias', ...P('noria', 186, 118), color: '#60a5fa' }
+      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', ...P('noria', 169, 118), color: '#f5b041' },
+      { id: 'to_dev', target: 'devias',   label: 'Portal a Devias (Niv. 24+)', ...P('noria', 186, 118), color: '#60a5fa' }
     ],
     npcs: [
-      { id: 'npc_eo', name: 'Centinela Eo', title: 'Cónclave de Noria', ...P('noria', 176, 119), role: 'quest', color: '#4ade80', quests: ['q_nor_1', 'q_nor_2'] },
-      { id: 'npc_lumen_nor', name: 'Mercader Élfica', title: 'Pociones y Frascos', ...P('noria', 172, 117), role: 'shop', modelKey: 'npc_elf', color: '#38bdf8', quests: [] },
-      { id: 'npc_goblin_noria', name: 'Chaos Goblin Ancestral', title: 'Forja de Alas S6', ...P('noria', 180, 102), role: 'chaos', color: '#fbbf24', quests: [] }
+      { id: 'npc_eo',          name: 'Centinela Eo',          title: 'Cónclave de Noria',       ...P('noria', 176, 119), role: 'quest', modelKey: 'npc_eo',           color: '#4ade80', quests: ['q_nor_1', 'q_nor_2', 'q_main_5'] },
+      { id: 'npc_lumen_nor',   name: 'Mercader Élfica Lala',  title: 'Pociones y Botánica',     ...P('noria', 172, 117), role: 'shop',  modelKey: 'npc_elf_merchant', color: '#38bdf8', quests: [] },
+      { id: 'npc_lyra',        name: 'Anciana Lyra',          title: 'Guardiana del Árbol',     ...P('noria', 178, 123), role: 'lore',  modelKey: 'npc_elf',          color: '#86efac', quests: ['q_nor_3'] },
+      { id: 'npc_goblin_noria',name: 'Chaos Goblin Ancestral',title: 'Forja de Alas S6',        ...P('noria', 180, 102), role: 'chaos', modelKey: 'npc_goblin_noria', color: '#fbbf24', quests: [] }
     ],
     spawns: [
       S('noria', 150, 121, 11, 'noria_goblin', 7),
@@ -138,9 +239,12 @@ export const ZONES = {
   devias: {
     id: 'devias',
     name: 'Ciudadela de Devias',
-    subtitle: 'Tierras Heladas (Niv. 28–42)',
+    subtitle: 'Tierras Heladas (Niv. 22–34)',
+    loreBlurb: 'Fortaleza glacial bajo auroras boreales, sede de la Capilla de Sevina y punto de partida hacia la temida Torre Perdida.',
+    bossName: 'Ice Queen',
+    loreEntryId: 'lore_reg_devias',
     type: 'open',
-    reqLv: 22,
+    reqLv: 20,
     repId: 'devias',
     groundTex: 'snow',
     roadTex: 'ice',
@@ -154,16 +258,20 @@ export const ZONES = {
     skyStyle: 'arctic_aurora',
     weather: 'snow',
     bounds: 340,
-    spawn: { ...P('devias', 219, 24), yaw: Math.PI }, // Facing North into Devias Castle Plaza!
+    spawn: { ...P('devias', 219, 24), yaw: Math.PI },
     safeRadius: 22,
     architecture: 'devias',
     portals: [
-      { id: 'to_lor', target: 'lorencia', label: 'Regresar a Lorencia', ...P('devias', 221, 31), color: '#f5b041' },
-      { id: 'to_kal', target: 'kalima', label: 'Banda: Santuario de Kalima', ...P('devias', 213, 31), color: '#a855f7' }
+      { id: 'to_lor', target: 'lorencia',  label: 'Regresar a Lorencia',             ...P('devias', 221, 31), color: '#f5b041' },
+      { id: 'to_lt',  target: 'losttower', label: 'Portal a Torre Perdida (Niv. 26+)',...P('devias', 208, 29), color: '#f97316' },
+      { id: 'to_kal', target: 'kalima',    label: 'Banda: Santuario de Kalima',      ...P('devias', 213, 31), color: '#a855f7' }
     ],
     npcs: [
-      { id: 'npc_zienna', name: 'Capitana Zienna', title: 'Centinelas de Devias', ...P('devias', 217, 27), role: 'quest', color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2'] },
-      { id: 'npc_lumen_dev', name: 'Intendente de Devias', title: 'Pociones y Frascos', ...P('devias', 222, 27), role: 'shop', modelKey: 'npc_smith', color: '#38bdf8', quests: [] }
+      { id: 'npc_zienna',    name: 'Capitana Zienna',     title: 'Centinelas de Devias',      ...P('devias', 217, 27), role: 'quest', modelKey: 'npc_zienna',        color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2', 'q_main_6'] },
+      { id: 'npc_sevina',    name: 'Sacerdotisa Sevina',  title: 'Evolución y Honor MU',      ...P('devias', 210, 25), role: 'quest', modelKey: 'npc_sevina',        color: '#fde047', quests: ['q_dev_sevina'] },
+      { id: 'npc_isabel',    name: 'Maga Isabel',         title: 'Círculo de Hielo',          ...P('devias', 215, 34), role: 'quest', modelKey: 'npc_snow_wizard',   color: '#93c5fd', quests: ['q_dev_isabel'] },
+      { id: 'npc_marlon',    name: 'Maestro Marlon',      title: 'Maestro del Combo MU',      ...P('devias', 225, 31), role: 'quest', modelKey: 'npc_marlon',        color: '#f59e0b', quests: ['q_dev_marlon'] },
+      { id: 'npc_lumen_dev', name: 'Intendente Caren',    title: 'Pociones y Frascos',        ...P('devias', 222, 27), role: 'shop',  modelKey: 'npc_snow_merchant', color: '#38bdf8', quests: [] }
     ],
     spawns: [
       S('devias', 221, 78,  12, 'ice_monster',  7),
@@ -177,10 +285,191 @@ export const ZONES = {
     ]
   },
 
+  losttower: {
+    id: 'losttower',
+    name: 'Torre Perdida',
+    subtitle: 'Bastión de Ceniza (Niv. 26–38)',
+    loreBlurb: 'Observatorio arcano desgarrado por una fisura infernal. Entre sus braseros y sombras reina el colosal Balrog.',
+    bossName: 'Balrog, Señor de la Torre',
+    loreEntryId: 'lore_reg_losttower',
+    type: 'open',
+    reqLv: 25,
+    repId: 'devias',
+    groundTex: 'darkstone',
+    roadTex: 'darkstone',
+    skyTop: [0.09, 0.04, 0.11],
+    skyHorizon: [0.36, 0.14, 0.12],
+    fogColor: [0.16, 0.09, 0.10],
+    fogDensity: 0.0088,
+    sunDir: [0.32, 0.56, -0.45],
+    sunColor: [1.0, 0.68, 0.46],
+    ambient: [0.34, 0.25, 0.26],
+    skyStyle: 'infernal',
+    weather: 'embers',
+    bounds: 340,
+    spawn: { ...P('losttower', 208, 81), yaw: Math.PI },
+    safeRadius: 15,
+    architecture: 'losttower',
+    portals: [
+      { id: 'lt_to_dev', target: 'devias', label: 'Descender a Devias',           ...P('losttower', 205, 73), color: '#60a5fa' },
+      { id: 'lt_to_atl', target: 'atlans', label: 'Portal a Atlans (Niv. 32+)',   ...P('losttower', 211, 73), color: '#22d3ee' }
+    ],
+    npcs: [
+      { id: 'npc_vael',  name: 'Caballero Vael', title: 'Centinela de la Torre',  ...P('losttower', 208, 76), role: 'quest', modelKey: 'npc_commander', color: '#f97316', quests: ['q_lt_1', 'q_lt_2', 'q_main_7'] },
+      { id: 'npc_julia', name: 'Mística Julia',  title: 'Cartógrafa de Portales', ...P('losttower', 211, 79), role: 'map',   modelKey: 'npc_julia',     color: '#38bdf8', quests: ['q_lt_3'] }
+    ],
+    spawns: [
+      S('losttower', 217, 76,  8,  'lt_shadow',    6),
+      S('losttower', 208, 100, 9,  'lt_shadow',    6),
+      S('losttower', 220, 94,  9,  'lt_devil',     6),
+      S('losttower', 199, 52,  9,  'lt_devil',     5),
+      S('losttower', 196, 124, 9,  'death_knight', 6),
+      S('losttower', 226, 91,  9,  'death_knight', 5),
+      S('losttower', 229, 43,  6,  'balrog_boss',  1)
+    ]
+  },
+
+  atlans: {
+    id: 'atlans',
+    name: 'Reino de Atlans',
+    subtitle: 'Ciudad Sumergida (Niv. 32–44)',
+    loreBlurb: 'Antigua urbe costera preservada bajo el océano por magia protectora, iluminada por corales vivos y custodiada por la Hidra.',
+    bossName: 'Hidra de las Profundidades',
+    loreEntryId: 'lore_reg_atlans',
+    type: 'open',
+    reqLv: 30,
+    repId: 'atlans',
+    groundTex: 'moss',
+    roadTex: 'ice',
+    skyTop: [0.02, 0.14, 0.28],
+    skyHorizon: [0.10, 0.44, 0.56],
+    fogColor: [0.07, 0.24, 0.34],
+    fogDensity: 0.0085,
+    sunDir: [0.22, 0.85, 0.32],
+    sunColor: [0.68, 0.96, 1.0],
+    ambient: [0.24, 0.40, 0.48],
+    skyStyle: 'underwater',
+    weather: 'bubbles',
+    bounds: 340,
+    spawn: { ...P('atlans', 20, 20), yaw: Math.PI * 0.25 },
+    safeRadius: 16,
+    architecture: 'atlans',
+    portals: [
+      { id: 'atl_to_lt',  target: 'losttower', label: 'Regresar a Torre Perdida',   ...P('atlans', 16, 13), color: '#f97316' },
+      { id: 'atl_to_tar', target: 'tarkan',    label: 'Portal a Tarkan (Niv. 40+)', ...P('atlans', 28, 19), color: '#fb923c' }
+    ],
+    npcs: [
+      { id: 'npc_thalassa', name: 'Navegante Thalassa', title: 'Expedición de Atlans', ...P('atlans', 22, 16), role: 'quest', modelKey: 'npc_julia',         color: '#22d3ee', quests: ['q_atl_1', 'q_atl_2', 'q_main_8'] },
+      { id: 'npc_coral',    name: 'Comerciante Coral',  title: 'Suministros Abisales', ...P('atlans', 16, 19), role: 'shop',  modelKey: 'npc_snow_merchant', color: '#38bdf8', quests: [] }
+    ],
+    spawns: [
+      S('atlans', 40, 25, 10, 'atlans_bahamut',  7),
+      S('atlans', 34, 34, 10, 'atlans_bahamut',  6),
+      S('atlans', 19, 46, 10, 'atlans_vepar',    6),
+      S('atlans', 49, 13, 10, 'atlans_vepar',    6),
+      S('atlans', 70, 37, 11, 'silver_valkyrie', 6),
+      S('atlans', 37, 55, 11, 'silver_valkyrie', 5),
+      S('atlans', 28, 73, 10, 'lizard_king',     5),
+      S('atlans', 76, 49, 7,  'hydra_boss',      1)
+    ]
+  },
+
+  tarkan: {
+    id: 'tarkan',
+    name: 'Desierto de Tarkan',
+    subtitle: 'Cañones Malditos (Niv. 40–52)',
+    loreBlurb: 'Valle abrasado por el fuego antiguo de la guerra contra Kundun. Sus arenas rojas pertenecen a Mutantes, Tantallos y al tirano Zaikan.',
+    bossName: 'Zaikan, Tirano del Desierto',
+    loreEntryId: 'lore_reg_tarkan_icarus',
+    type: 'open',
+    reqLv: 38,
+    repId: 'tarkan',
+    groundTex: 'grass',
+    roadTex: 'cobble',
+    skyTop: [0.22, 0.10, 0.08],
+    skyHorizon: [0.76, 0.42, 0.18],
+    fogColor: [0.38, 0.22, 0.13],
+    fogDensity: 0.0072,
+    sunDir: [0.64, 0.56, 0.36],
+    sunColor: [1.0, 0.84, 0.54],
+    ambient: [0.42, 0.30, 0.22],
+    skyStyle: 'twilight',
+    weather: 'sand',
+    bounds: 340,
+    spawn: { ...P('tarkan', 200, 58), yaw: -Math.PI * 0.5 },
+    safeRadius: 18,
+    architecture: 'tarkan',
+    portals: [
+      { id: 'tar_to_atl', target: 'atlans', label: 'Regresar a Atlans',           ...P('tarkan', 205, 55), color: '#22d3ee' },
+      { id: 'tar_to_ica', target: 'icarus', label: 'Ascender a Ícaro (Niv. 48+)', ...P('tarkan', 199, 52), color: '#93c5fd' }
+    ],
+    npcs: [
+      { id: 'npc_kaelen', name: 'Vigía Kaelen',       title: 'Nómadas de Tarkan',   ...P('tarkan', 196, 55), role: 'quest', modelKey: 'npc_battlemaster', color: '#fb923c', quests: ['q_tar_1', 'q_tar_2', 'q_main_9'] },
+      { id: 'npc_oasis',  name: 'Mercader del Oasis', title: 'Caravana de Tarkan',  ...P('tarkan', 202, 61), role: 'shop',  modelKey: 'npc_raul',         color: '#facc15', quests: [] }
+    ],
+    spawns: [
+      S('tarkan', 151, 55,  11, 'tarkan_mutant',    7),
+      S('tarkan', 145, 43,  11, 'tarkan_mutant',    6),
+      S('tarkan', 142, 70,  11, 'bloody_wolf',      6),
+      S('tarkan', 190, 109, 11, 'bloody_wolf',      6),
+      S('tarkan', 112, 37,  11, 'tarkan_tantallos', 6),
+      S('tarkan', 106, 67,  11, 'beam_knight',      5),
+      S('tarkan', 88,  94,  7,  'zaikan_boss',      1)
+    ]
+  },
+
+  icarus: {
+    id: 'icarus',
+    name: 'Cielos de Ícaro',
+    subtitle: 'Fortaleza Celestial (Niv. 48–60)',
+    loreBlurb: 'Pasarelas etéreas suspendidas sobre el mar de nubes bajo constelaciones vivas. Hogar del legendario Fénix de la Oscuridad.',
+    bossName: 'Fénix de la Oscuridad',
+    loreEntryId: 'lore_boss_zaikan_phoenix',
+    type: 'open',
+    reqLv: 46,
+    repId: 'archangel',
+    groundTex: 'rune',
+    roadTex: 'ice',
+    skyTop: [0.02, 0.06, 0.18],
+    skyHorizon: [0.14, 0.34, 0.56],
+    fogColor: [0.06, 0.14, 0.28],
+    fogDensity: 0.0056,
+    sunDir: [0.34, 0.68, 0.44],
+    sunColor: [0.84, 0.94, 1.0],
+    ambient: [0.34, 0.40, 0.52],
+    skyStyle: 'arctic_aurora',
+    weather: 'arcane',
+    bounds: 340,
+    spawn: { ...P('icarus', 14, 12), yaw: Math.PI * 0.92 },
+    safeRadius: 12,
+    architecture: 'icarus',
+    portals: [
+      { id: 'ica_to_tar', target: 'tarkan',  label: 'Descender a Tarkan',          ...P('icarus', 13, 19), color: '#fb923c' },
+      { id: 'ica_to_kan', target: 'kanturu', label: 'Banda Master: Kanturu',       ...P('icarus', 19, 16), color: '#22d3ee' }
+    ],
+    npcs: [
+      { id: 'npc_aethel', name: 'Serafín Aethel',     title: 'Custodio Celestial',    ...P('icarus', 19, 13), role: 'quest', modelKey: 'npc_archangel', color: '#fde047', quests: ['q_ica_1', 'q_ica_2', 'q_lor_10'] },
+      { id: 'npc_orin',   name: 'Sabio Orin',         title: 'Alquimista de Alas Lv3',...P('icarus', 13, 16), role: 'chaos', modelKey: 'npc_marlon',    color: '#93c5fd', quests: [] }
+    ],
+    spawns: [
+      S('icarus', 28, 25, 7,  'icarus_alquamos', 5),
+      S('icarus', 19, 34, 7,  'icarus_alquamos', 5),
+      S('icarus', 34, 28, 7,  'queen_rainier',   5),
+      S('icarus', 40, 28, 7,  'queen_rainier',   5),
+      S('icarus', 61, 31, 8,  'great_drakan',    5),
+      S('icarus', 82, 34, 8,  'phantom_knight',  5),
+      S('icarus', 82, 46, 8,  'phantom_knight',  4),
+      S('icarus', 70, 76, 6,  'phoenix_boss',    1)
+    ]
+  },
+
   bloodcastle: {
     id: 'bloodcastle',
     name: 'Blood Castle',
-    subtitle: 'Mazmorra Instanciada (Puente de Sangre)',
+    subtitle: 'Mazmorra Instanciada (Niv. 18+)',
+    loreBlurb: 'El legendario Puente de Sangre donde los Arcángeles sellaron su Espada Divina tras la Puerta de Cristal.',
+    bossName: 'Guardián del Puente',
+    loreEntryId: 'lore_archangel_oath',
     type: 'dungeon',
     reqLv: 15,
     repId: 'archangel',
@@ -196,14 +485,14 @@ export const ZONES = {
     skyStyle: 'infernal',
     weather: 'embers',
     bounds: 340,
-    spawn: { ...P('bloodcastle', 14, 12), yaw: Math.PI }, // Facing North straight down the iconic Blood Castle Bridge!
+    spawn: { ...P('bloodcastle', 14, 12), yaw: Math.PI },
     safeRadius: 8,
     architecture: 'bloodcastle',
     portals: [
       { id: 'exit_bc', target: 'lorencia', label: 'Salir a Lorencia', ...P('bloodcastle', 11, 8), color: '#f5b041' }
     ],
     npcs: [
-      { id: 'npc_bc_angel', name: 'Arcángel Herido', title: 'Misión de Mazmorra', ...P('bloodcastle', 14, 8), role: 'quest', color: '#fde047', quests: ['q_bc_1'] }
+      { id: 'npc_bc_angel', name: 'Arcángel Herido', title: 'Misión de Blood Castle', ...P('bloodcastle', 14, 8), role: 'quest', modelKey: 'npc_bc_angel', color: '#fde047', quests: ['q_bc_1'] }
     ],
     spawns: [
       S('bloodcastle', 14, 30, 2.2, 'bc_skeleton',  6),
@@ -219,7 +508,10 @@ export const ZONES = {
   kalima: {
     id: 'kalima',
     name: 'Santuario de Kalima',
-    subtitle: 'Banda / Raid — Trono de Kundun',
+    subtitle: 'Banda / Raid — Trono de Kundun (Niv. 38+)',
+    loreBlurb: 'El octavo abismo dimensional donde Lord of Kundun concentra las sombras robadas del Imperio de MU.',
+    bossName: 'Lord of Kundun',
+    loreEntryId: 'lore_boss_kundun_selupan',
     type: 'raid',
     reqLv: 35,
     repId: 'archangel',
@@ -235,13 +527,15 @@ export const ZONES = {
     skyStyle: 'arcane_nebula',
     weather: 'arcane',
     bounds: 340,
-    spawn: { ...P('kalima', 13, 19), yaw: Math.PI * 0.5 }, // Facing East down the Kalima cavern!
+    spawn: { ...P('kalima', 13, 19), yaw: Math.PI * 0.5 },
     safeRadius: 8,
     architecture: 'kalima',
     portals: [
       { id: 'exit_kal', target: 'lorencia', label: 'Portal a Lorencia', ...P('kalima', 13, 14), color: '#f5b041' }
     ],
-    npcs: [],
+    npcs: [
+      { id: 'npc_lemuria_echo', name: 'Eco de Lemuria', title: 'Testigo del Octavo Sello', ...P('kalima', 17, 19), role: 'quest', modelKey: 'npc_sevina', color: '#c084fc', quests: ['q_kalima_1', 'q_lor_11'] }
+    ],
     spawns: [
       S('kalima', 34,  16, 6.5, 'kalima_guard', 5),
       S('kalima', 66,  14, 6.5, 'kalima_guard', 4),
@@ -254,7 +548,10 @@ export const ZONES = {
   kanturu: {
     id: 'kanturu',
     name: 'Ruinas de Kanturu',
-    subtitle: 'Banda Endgame — Maya y Selupan (Master)',
+    subtitle: 'Banda Endgame — Maya y Selupan (Niv. 50+)',
+    loreBlurb: 'Antigua torre de refinación donde nacen las Joyas de Armonía, ahora defendida por Nightmare de Maya y el colosal Selupan.',
+    bossName: 'Nightmare & Selupan',
+    loreEntryId: 'lore_boss_kundun_selupan',
     type: 'raid',
     reqLv: 48,
     repId: 'archangel',
@@ -270,13 +567,15 @@ export const ZONES = {
     skyStyle: 'arctic_aurora',
     weather: 'snow',
     bounds: 340,
-    spawn: { ...P('kanturu', 28, 218), yaw: Math.PI * 0.5 }, // Open safe clearing facing East into Kanturu Ruins!
+    spawn: { ...P('kanturu', 28, 218), yaw: Math.PI * 0.5 },
     safeRadius: 12,
     architecture: 'kanturu',
     portals: [
       { id: 'exit_kan', target: 'lorencia', label: 'Portal a Lorencia', ...P('kanturu', 19, 214), color: '#f5b041' }
     ],
-    npcs: [],
+    npcs: [
+      { id: 'npc_elpis', name: 'Elpis de la Refinería', title: 'Guardiana de la Armonía', ...P('kanturu', 27, 220), role: 'chaos', modelKey: 'npc_elpis', color: '#22d3ee', quests: ['q_kanturu_1', 'q_lor_12'] }
+    ],
     spawns: [
       S('kanturu', 44,  222, 7.5, 'kanturu_twin',   5),
       S('kanturu', 66,  228, 8.0, 'kanturu_twin',   5),
@@ -291,6 +590,9 @@ export const ZONES = {
     id: 'loren_pvp',
     name: 'Valle de Loren (PvP)',
     subtitle: 'Campo de Batalla de Facciones & Asedio',
+    loreBlurb: 'Fortaleza real disputada cada día entre la Alianza de la Luz y la Legión de Kundun por la corona del continente.',
+    bossName: 'Campeones Rivales PvP',
+    loreEntryId: 'lore_loren_war',
     type: 'pvp',
     reqLv: 1,
     repId: 'pvp',
@@ -306,18 +608,20 @@ export const ZONES = {
     skyStyle: 'twilight',
     weather: 'embers',
     bounds: 340,
-    spawn: { ...P('loren_pvp', 95, 38), yaw: Math.PI }, // Facing North toward Castle Siege Bridge & Fortress!
+    spawn: { ...P('loren_pvp', 95, 38), yaw: Math.PI },
     safeRadius: 10,
     architecture: 'loren_pvp',
     portals: [
       { id: 'exit_pvp', target: 'lorencia', label: 'Abandonar Campo de Batalla', ...P('loren_pvp', 95, 26), color: '#f5b041' }
     ],
     capturePoints: [
-      { id: 'cp_south',  name: 'Puente de Loren',        ...P('loren_pvp', 95, 62),  owner: 'ally',    progress: 100 },
-      { id: 'cp_center', name: 'Patio Real de Loren',    ...P('loren_pvp', 95, 98),  owner: 'neutral', progress: 0 },
-      { id: 'cp_north',  name: 'Puerta del Dragón',      ...P('loren_pvp', 95, 146), owner: 'enemy',   progress: 0 }
+      { id: 'cp_south',  name: 'Puente de Loren',     ...P('loren_pvp', 95, 62),  owner: 'ally',    progress: 100 },
+      { id: 'cp_center', name: 'Patio Real de Loren', ...P('loren_pvp', 95, 98),  owner: 'neutral', progress: 0 },
+      { id: 'cp_north',  name: 'Puerta del Dragón',   ...P('loren_pvp', 95, 146), owner: 'enemy',   progress: 0 }
     ],
-    npcs: [],
+    npcs: [
+      { id: 'npc_loren_herald', name: 'Heraldo del Asedio', title: 'Cronista de Loren', ...P('loren_pvp', 91, 35), role: 'shop', modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1', 'q_pvp_2'] }
+    ],
     spawns: [
       S('loren_pvp', 88,  56,  7.0, 'pvp_dk',  3),
       S('loren_pvp', 104, 84,  7.5, 'pvp_dw',  3),
@@ -328,51 +632,140 @@ export const ZONES = {
 };
 
 export const GOLDEN_INVASION_SPOTS = [
-  { zoneId: 'lorencia', tplId: 'golden_budge',    ...P('lorencia', 175, 128), label: 'Pradera Este de Lorencia' },
-  { zoneId: 'lorencia', tplId: 'golden_dragon',   ...P('lorencia', 135, 92),  label: 'Puente Sur de Lorencia' },
-  { zoneId: 'noria',    tplId: 'golden_tantallos',...P('noria', 162, 134),    label: 'Claro Sagrado de Noria' },
-  { zoneId: 'devias',   tplId: 'golden_titan',    ...P('devias', 214, 72),    label: 'Llanura Helada de Devias' }
+  { zoneId: 'lorencia', tplId: 'golden_budge',     ...P('lorencia', 175, 128), label: 'Pradera Este de Lorencia' },
+  { zoneId: 'lorencia', tplId: 'golden_dragon',    ...P('lorencia', 135, 92),  label: 'Puente Sur de Lorencia' },
+  { zoneId: 'elbeland', tplId: 'golden_budge',     ...P('elbeland', 106, 202), label: 'Puente Crepuscular de Elbeland' },
+  { zoneId: 'noria',    tplId: 'golden_tantallos', ...P('noria', 162, 134),    label: 'Claro Sagrado de Noria' },
+  { zoneId: 'devias',   tplId: 'golden_titan',     ...P('devias', 214, 72),    label: 'Llanura Helada de Devias' },
+  { zoneId: 'atlans',   tplId: 'golden_lizard',    ...P('atlans', 40, 25),     label: 'Arrecife Luminoso de Atlans' },
+  { zoneId: 'tarkan',   tplId: 'golden_tantallos', ...P('tarkan', 151, 55),    label: 'Dunas Ardientes de Tarkan' }
 ];
 
 export const MOB_TEMPLATES = {
-  // Lorencia
+  // === LORENCIA ===
   budge_dragon: { id: 'budge_dragon', name: 'Budge Dragon', level: 3,  rank: 'normal', hp: 165,  dmg: 14, xp: 68,  zen: 55,  speed: 4.2, range: 3.6, scale: 0.95, bodyColor: '#b53b2a', accentColor: '#ffaa33', shape: 'dragon' },
   bull_fighter: { id: 'bull_fighter', name: 'Bull Fighter', level: 6,  rank: 'normal', hp: 255,  dmg: 20, xp: 105, zen: 85,  speed: 4.5, range: 4.0, scale: 1.15, bodyColor: '#7c3f2c', accentColor: '#d9c6a5', shape: 'brute' },
   skeleton_war: { id: 'skeleton_war', name: 'Skeleton Warrior', level: 10, rank: 'normal', hp: 380, dmg: 28, xp: 160, zen: 130, speed: 4.8, range: 4.0, scale: 1.05, bodyColor: '#d8d4c5', accentColor: '#8899aa', shape: 'humanoid' },
   lich_elite:   { id: 'lich_elite',   name: 'Lich de Lorencia', level: 14, rank: 'elite', hp: 920, dmg: 44, xp: 420, zen: 340, speed: 4.0, range: 14, scale: 1.35, bodyColor: '#4a2c6b', accentColor: '#58e1ff', shape: 'caster',
     mechanics: [{ name: 'Rayo Necrótico', type: 'cast_interrupt', cd: 9, cast: 2.5, dmgMult: 2.1, color: '#a855f7' }] },
 
-  // Golden Invasion Monsters (MU Online Signature Event!)
-  golden_budge:     { id: 'golden_budge',     modelTpl: 'budge_dragon', name: 'Golden Budge Dragon', level: 10, rank: 'golden', golden: true, boxTier: 1, hp: 780,  dmg: 32, xp: 520,  zen: 850,  speed: 4.8, range: 4.2, scale: 1.35, bodyColor: '#facc15', accentColor: '#fef08a', shape: 'dragon',
+  // === ELBELAND ===
+  strange_rabbit:     { id: 'strange_rabbit',     name: 'Conejo Corrompido', level: 9,  rank: 'normal', hp: 310,  dmg: 23, xp: 135, zen: 115, speed: 5.0, range: 3.8, scale: 0.96, bodyColor: '#a855f7', accentColor: '#e9d5ff', shape: 'brute' },
+  polluted_butterfly: { id: 'polluted_butterfly', name: 'Mariposa Maldita',  level: 12, rank: 'normal', hp: 410,  dmg: 30, xp: 185, zen: 155, speed: 5.2, range: 5.5, scale: 1.05, bodyColor: '#c084fc', accentColor: '#86efac', shape: 'caster', wings: true },
+  cursed_lich:        { id: 'cursed_lich',        name: 'Lich de Elbeland',  level: 15, rank: 'normal', hp: 540,  dmg: 38, xp: 245, zen: 205, speed: 4.3, range: 13,  scale: 1.18, bodyColor: '#581c87', accentColor: '#38bdf8', shape: 'caster',
+    mechanics: [{ name: 'Sello Maldito', type: 'cast_interrupt', cd: 10, cast: 2.4, dmgMult: 2.0, color: '#c084fc' }] },
+  totem_golem:        { id: 'totem_golem',        name: 'Golem Tótem Ancestral (Jefe)', level: 18, rank: 'boss', hp: 2800, dmg: 64, xp: 1350, zen: 1200, speed: 3.9, range: 5.2, scale: 1.85, bodyColor: '#6b21a8', accentColor: '#fde047', shape: 'brute',
+    phases: [{ hpPct: 0.50, yell: '¡FASE 2: Las runas de Elbeland resuenan con furia!', dmgMult: 1.22, color: '#c084fc' }],
+    mechanics: [{ name: 'Temblor del Tótem', type: 'aoe_ground', cd: 7.5, cast: 2.0, radius: 8.0, dmgMult: 2.2, color: '#c084fc' }] },
+
+  // === DUNGEON ===
+  hell_hound:      { id: 'hell_hound',      name: 'Sabueso Infernal',       level: 13, rank: 'normal', hp: 450,  dmg: 34, xp: 200, zen: 165, speed: 5.4, range: 3.8, scale: 1.02, bodyColor: '#7f1d1d', accentColor: '#fb923c', shape: 'brute' },
+  dark_knight_mob: { id: 'dark_knight_mob', name: 'Caballero de la Cripta', level: 18, rank: 'normal', hp: 690,  dmg: 46, xp: 295, zen: 245, speed: 4.7, range: 4.4, scale: 1.18, bodyColor: '#334155', accentColor: '#f87171', shape: 'humanoid' },
+  gorgon_boss:     { id: 'gorgon_boss',     name: 'Gorgon, Señor de las Catacumbas (Jefe)', level: 24, rank: 'boss', hp: 4400, dmg: 88, xp: 2200, zen: 1950, speed: 4.4, range: 5.8, scale: 2.05, bodyColor: '#991b1b', accentColor: '#fbbf24', shape: 'boss',
+    phases: [
+      { hpPct: 0.60, yell: '¡FASE 2: Las antorchas de Dungeon arderán con vuestros huesos!', dmgMult: 1.18, color: '#ef4444' },
+      { hpPct: 0.25, yell: '¡FASE 3 (IRA DE GORGON): Nadie abandona mi cripta con vida!', dmgMult: 1.32, color: '#f97316' }
+    ],
+    mechanics: [
+      { name: 'Onda Infernal de Gorgon', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.3, color: '#ef4444' },
+      { name: 'Maldición de Huesos',     type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.5, color: '#f59e0b' }
+    ] },
+
+  // === GOLDEN INVASION MONSTERS ===
+  golden_budge:     { id: 'golden_budge',     modelTpl: 'budge_dragon',    name: 'Golden Budge Dragon', level: 10, rank: 'golden', golden: true, boxTier: 1, hp: 780,  dmg: 32, xp: 520,  zen: 850,  speed: 4.8, range: 4.2, scale: 1.35, bodyColor: '#facc15', accentColor: '#fef08a', shape: 'dragon',
     mechanics: [{ name: 'Aliento Dorado', type: 'aoe_ground', cd: 8, cast: 1.9, radius: 6.5, dmgMult: 1.9, color: '#facc15' }] },
-  golden_dragon:    { id: 'golden_dragon',    modelTpl: 'budge_dragon', name: 'Golden Dragon (Invasión)', level: 22, rank: 'golden', golden: true, boxTier: 3, hp: 2200, dmg: 68, xp: 1450, zen: 2200, speed: 5.0, range: 5.5, scale: 1.95, bodyColor: '#eab308', accentColor: '#fef08a', shape: 'dragon', wings: true,
+  golden_dragon:    { id: 'golden_dragon',    modelTpl: 'budge_dragon',    name: 'Golden Dragon (Invasión)', level: 22, rank: 'golden', golden: true, boxTier: 3, hp: 2200, dmg: 68, xp: 1450, zen: 2200, speed: 5.0, range: 5.5, scale: 1.95, bodyColor: '#eab308', accentColor: '#fef08a', shape: 'dragon', wings: true,
     mechanics: [{ name: 'Llamarada Imperial Dorada', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.2, color: '#f59e0b' }] },
-  golden_tantallos: { id: 'golden_tantallos', modelTpl: 'stone_golem',  name: 'Golden Tantallos (Invasión)', level: 26, rank: 'golden', golden: true, boxTier: 3, hp: 2600, dmg: 76, xp: 1700, zen: 2500, speed: 4.2, range: 5.0, scale: 1.75, bodyColor: '#facc15', accentColor: '#fde047', shape: 'brute',
+  golden_tantallos: { id: 'golden_tantallos', modelTpl: 'tarkan_tantallos',name: 'Golden Tantallos (Invasión)', level: 28, rank: 'golden', golden: true, boxTier: 3, hp: 2900, dmg: 82, xp: 1850, zen: 2700, speed: 4.3, range: 5.0, scale: 1.75, bodyColor: '#facc15', accentColor: '#fde047', shape: 'brute',
     mechanics: [{ name: 'Terremoto Áureo', type: 'aoe_ground', cd: 8, cast: 2.0, radius: 8.0, dmgMult: 2.3, color: '#facc15' }] },
-  golden_titan:     { id: 'golden_titan',     modelTpl: 'yeti_dev',     name: 'Golden Titan de Devias', level: 36, rank: 'golden', golden: true, boxTier: 4, hp: 4200, dmg: 105, xp: 2800, zen: 3800, speed: 4.6, range: 5.2, scale: 1.85, bodyColor: '#facc15', accentColor: '#fef9c3', shape: 'brute',
+  golden_lizard:    { id: 'golden_lizard',    modelTpl: 'lizard_king',     name: 'Golden Lizard King (Invasión)', level: 36, rank: 'golden', golden: true, boxTier: 4, hp: 4100, dmg: 102, xp: 2750, zen: 3600, speed: 4.8, range: 5.4, scale: 1.80, bodyColor: '#facc15', accentColor: '#7dd3fc', shape: 'brute',
+    mechanics: [{ name: 'Marejada Dorada', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.4, color: '#facc15' }] },
+  golden_titan:     { id: 'golden_titan',     modelTpl: 'yeti_dev',        name: 'Golden Titan de Devias', level: 36, rank: 'golden', golden: true, boxTier: 4, hp: 4200, dmg: 105, xp: 2800, zen: 3800, speed: 4.6, range: 5.2, scale: 1.85, bodyColor: '#facc15', accentColor: '#fef9c3', shape: 'brute',
     mechanics: [{ name: 'Martillo Dorado', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.4, color: '#eab308' }] },
 
-  // Noria
+  // === NORIA ===
   noria_goblin: { id: 'noria_goblin', name: 'Goblin de Noria', level: 17, rank: 'normal', hp: 560, dmg: 38, xp: 240, zen: 200, speed: 5.0, range: 4.0, scale: 0.92, bodyColor: '#3f7d3a', accentColor: '#d9a441', shape: 'humanoid' },
-  beetle_mon:   { id: 'beetle_mon',   name: 'Beetle Monster', level: 21, rank: 'normal', hp: 720, dmg: 46, xp: 310, zen: 250, speed: 4.6, range: 4.2, scale: 1.15, bodyColor: '#256c58', accentColor: '#86efac', shape: 'brute' },
-  stone_golem:  { id: 'stone_golem',  name: 'Stone Golem', level: 25, rank: 'normal', hp: 1020, dmg: 58, xp: 420, zen: 340, speed: 3.6, range: 4.6, scale: 1.45, bodyColor: '#69727c', accentColor: '#4ade80', shape: 'brute' },
+  beetle_mon:   { id: 'beetle_mon',   name: 'Beetle Monster',  level: 21, rank: 'normal', hp: 720, dmg: 46, xp: 310, zen: 250, speed: 4.6, range: 4.2, scale: 1.15, bodyColor: '#256c58', accentColor: '#86efac', shape: 'brute' },
+  stone_golem:  { id: 'stone_golem',  name: 'Stone Golem',     level: 25, rank: 'normal', hp: 1020, dmg: 58, xp: 420, zen: 340, speed: 3.6, range: 4.6, scale: 1.45, bodyColor: '#69727c', accentColor: '#4ade80', shape: 'brute' },
   agon_elite:   { id: 'agon_elite',   name: 'Agon, Guardián del Bosque', level: 28, rank: 'elite', hp: 2100, dmg: 76, xp: 880, zen: 680, speed: 4.4, range: 5.0, scale: 1.55, bodyColor: '#1f5e42', accentColor: '#facc15', shape: 'brute',
     mechanics: [{ name: 'Pisotón Esmeralda', type: 'aoe_ground', cd: 8, cast: 2.0, radius: 7.5, dmgMult: 2.2, color: '#22c55e' }] },
 
-  // Devias
-  ice_monster:  { id: 'ice_monster',  name: 'Ice Monster', level: 30, rank: 'normal', hp: 1220, dmg: 68, xp: 520, zen: 420, speed: 4.2, range: 4.5, scale: 1.25, bodyColor: '#7dd3fc', accentColor: '#e0f2fe', shape: 'brute' },
-  assassin_dev: { id: 'assassin_dev', name: 'Assassin de Devias', level: 34, rank: 'normal', hp: 1380, dmg: 82, xp: 640, zen: 500, speed: 5.6, range: 4.2, scale: 1.05, bodyColor: '#334155', accentColor: '#38bdf8', shape: 'humanoid' },
-  yeti_dev:     { id: 'yeti_dev',     name: 'Elite Yeti', level: 38, rank: 'normal', hp: 1850, dmg: 96, xp: 790, zen: 620, speed: 4.4, range: 4.8, scale: 1.5, bodyColor: '#cbd5e1', accentColor: '#60a5fa', shape: 'brute' },
-  ice_queen:    { id: 'ice_queen',    name: 'Ice Queen', level: 42, rank: 'elite', hp: 3600, dmg: 120, xp: 1550, zen: 1100, speed: 4.5, range: 16, scale: 1.45, bodyColor: '#38bdf8', accentColor: '#ffffff', shape: 'caster',
+  // === DEVIAS ===
+  ice_monster:  { id: 'ice_monster',  name: 'Ice Monster',       level: 26, rank: 'normal', hp: 1120, dmg: 64, xp: 490, zen: 390, speed: 4.2, range: 4.5, scale: 1.25, bodyColor: '#7dd3fc', accentColor: '#e0f2fe', shape: 'brute' },
+  assassin_dev: { id: 'assassin_dev', name: 'Assassin de Devias',level: 30, rank: 'normal', hp: 1320, dmg: 78, xp: 610, zen: 480, speed: 5.6, range: 4.2, scale: 1.05, bodyColor: '#334155', accentColor: '#38bdf8', shape: 'humanoid' },
+  yeti_dev:     { id: 'yeti_dev',     name: 'Elite Yeti',        level: 33, rank: 'normal', hp: 1680, dmg: 90, xp: 740, zen: 590, speed: 4.4, range: 4.8, scale: 1.5,  bodyColor: '#cbd5e1', accentColor: '#60a5fa', shape: 'brute' },
+  ice_queen:    { id: 'ice_queen',    name: 'Ice Queen',         level: 36, rank: 'elite',  hp: 3400, dmg: 114, xp: 1520, zen: 1080, speed: 4.5, range: 16, scale: 1.45, bodyColor: '#38bdf8', accentColor: '#ffffff', shape: 'caster',
     mechanics: [
       { name: 'Ventisca de Devias', type: 'aoe_ground', cd: 8, cast: 2.1, radius: 8.5, dmgMult: 2.3, color: '#38bdf8' },
       { name: 'Helada Mortal', type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.5, color: '#93c5fd' }
     ] },
 
-  // Blood Castle Dungeon
+  // === LOST TOWER ===
+  lt_shadow:    { id: 'lt_shadow',    name: 'Sombra de la Torre',     level: 29, rank: 'normal', hp: 1420, dmg: 76,  xp: 630,  zen: 500,  speed: 5.0, range: 4.4, scale: 1.15, bodyColor: '#312e81', accentColor: '#a855f7', shape: 'caster' },
+  lt_devil:     { id: 'lt_devil',     name: 'Demonio de Lost Tower',  level: 32, rank: 'normal', hp: 1680, dmg: 88,  xp: 740,  zen: 590,  speed: 4.9, range: 5.2, scale: 1.25, bodyColor: '#7f1d1d', accentColor: '#fb923c', shape: 'humanoid', wings: true },
+  death_knight: { id: 'death_knight', name: 'Caballero de la Muerte', level: 35, rank: 'normal', hp: 2050, dmg: 102, xp: 880,  zen: 710,  speed: 4.8, range: 4.8, scale: 1.32, bodyColor: '#1e293b', accentColor: '#ef4444', shape: 'humanoid' },
+  balrog_boss:  { id: 'balrog_boss',  name: 'Balrog, Señor de la Torre (Jefe)', level: 38, rank: 'boss', hp: 7200, dmg: 132, xp: 3600, zen: 3100, speed: 4.7, range: 6.0, scale: 2.15, bodyColor: '#991b1b', accentColor: '#f97316', shape: 'boss', wings: true,
+    phases: [
+      { hpPct: 0.60, yell: '¡FASE 2: La Torre Perdida arde con mi guadaña infernal!', dmgMult: 1.18, color: '#f97316' },
+      { hpPct: 0.28, yell: '¡FASE 3 (FURIA DE BALROG): Cenizas seréis bajo mis pies!', dmgMult: 1.34, color: '#ef4444' }
+    ],
+    mechanics: [
+      { name: 'Guadaña de Fuego', type: 'aoe_ground', cd: 7.0, cast: 1.9, radius: 9.0, dmgMult: 2.4, color: '#f97316' },
+      { name: 'Pacto Infernal',   type: 'heal_interrupt', cd: 14, cast: 3.0, healPct: 0.14, color: '#ef4444' }
+    ] },
+
+  // === ATLANS ===
+  atlans_bahamut:  { id: 'atlans_bahamut',  name: 'Bahamut de Atlans',  level: 34, rank: 'normal', hp: 1850, dmg: 94,  xp: 810,  zen: 650,  speed: 5.0, range: 4.5, scale: 1.18, bodyColor: '#0e7490', accentColor: '#67e8f9', shape: 'brute' },
+  atlans_vepar:    { id: 'atlans_vepar',    name: 'Vepar Abisal',       level: 37, rank: 'normal', hp: 2050, dmg: 106, xp: 920,  zen: 740,  speed: 4.8, range: 14,  scale: 1.15, bodyColor: '#155e75', accentColor: '#a5f3fc', shape: 'caster' },
+  silver_valkyrie: { id: 'silver_valkyrie', name: 'Valquiria de Plata', level: 40, rank: 'normal', hp: 2380, dmg: 118, xp: 1060, zen: 850,  speed: 5.2, range: 15,  scale: 1.24, bodyColor: '#64748b', accentColor: '#38bdf8', shape: 'humanoid', wings: true },
+  lizard_king:     { id: 'lizard_king',     name: 'Rey Lagarto',        level: 42, rank: 'elite',  hp: 3900, dmg: 132, xp: 1720, zen: 1300, speed: 4.6, range: 5.2, scale: 1.52, bodyColor: '#0f766e', accentColor: '#22d3ee', shape: 'brute',
+    mechanics: [{ name: 'Chorro Abisal', type: 'aoe_ground', cd: 8.0, cast: 1.9, radius: 7.5, dmgMult: 2.2, color: '#22d3ee' }] },
+  hydra_boss:      { id: 'hydra_boss',      name: 'Hidra de las Profundidades (Jefe)', level: 44, rank: 'boss', hp: 9200, dmg: 148, xp: 4500, zen: 4000, speed: 4.4, range: 12, scale: 2.25, bodyColor: '#0e7490', accentColor: '#38bdf8', shape: 'dragon',
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: Las corrientes abisales de Atlans os arrastrarán!', dmgMult: 1.18, color: '#22d3ee' },
+      { hpPct: 0.30, yell: '¡FASE 3: Las tres cabezas de la Hidra despiertan!', dmgMult: 1.35, color: '#38bdf8' }
+    ],
+    mechanics: [
+      { name: 'Tsunami de Atlans',    type: 'aoe_ground',     cd: 7.0, cast: 1.9, radius: 9.5, dmgMult: 2.5, color: '#22d3ee' },
+      { name: 'Regeneración Abisal',  type: 'heal_interrupt', cd: 13,  cast: 2.9, healPct: 0.15, color: '#38bdf8' }
+    ] },
+
+  // === TARKAN ===
+  tarkan_mutant:    { id: 'tarkan_mutant',    name: 'Mutante de Tarkan',   level: 42, rank: 'normal', hp: 2650, dmg: 126, xp: 1180, zen: 940,  speed: 4.8, range: 4.6, scale: 1.25, bodyColor: '#7c2d12', accentColor: '#fb923c', shape: 'brute' },
+  bloody_wolf:      { id: 'bloody_wolf',      name: 'Lobo Sangriento',     level: 45, rank: 'normal', hp: 2950, dmg: 138, xp: 1320, zen: 1060, speed: 5.6, range: 4.5, scale: 1.24, bodyColor: '#991b1b', accentColor: '#fca5a5', shape: 'brute' },
+  tarkan_tantallos: { id: 'tarkan_tantallos', name: 'Tantallos de Hierro', level: 48, rank: 'normal', hp: 3450, dmg: 150, xp: 1520, zen: 1220, speed: 4.5, range: 5.2, scale: 1.48, bodyColor: '#78350f', accentColor: '#f59e0b', shape: 'brute' },
+  beam_knight:      { id: 'beam_knight',      name: 'Caballero del Rayo',  level: 50, rank: 'elite',  hp: 4600, dmg: 162, xp: 2050, zen: 1650, speed: 5.0, range: 6.0, scale: 1.42, bodyColor: '#92400e', accentColor: '#fde047', shape: 'humanoid',
+    mechanics: [{ name: 'Lanza Solar', type: 'cast_interrupt', cd: 10, cast: 2.4, dmgMult: 2.4, color: '#fbbf24' }] },
+  zaikan_boss:      { id: 'zaikan_boss',      name: 'Zaikan, Tirano del Desierto (Jefe)', level: 52, rank: 'boss', hp: 11800, dmg: 172, xp: 5600, zen: 5100, speed: 4.7, range: 11, scale: 2.35, bodyColor: '#b45309', accentColor: '#fde047', shape: 'boss',
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: Las arenas de Tarkan se funden en magma!', dmgMult: 1.18, color: '#f97316' },
+      { hpPct: 0.30, yell: '¡FASE 3 (LLAMA DE ZAIKAN): ¡Nadie cruza mi desierto!', dmgMult: 1.36, color: '#ef4444' }
+    ],
+    mechanics: [
+      { name: 'Tormenta de Arena Ardiente', type: 'aoe_ground',     cd: 6.8, cast: 1.9, radius: 9.5, dmgMult: 2.5, color: '#f97316' },
+      { name: 'Lanza de Magma',             type: 'cast_interrupt', cd: 11,  cast: 2.5, dmgMult: 2.6, color: '#facc15' }
+    ] },
+
+  // === ICARUS ===
+  icarus_alquamos: { id: 'icarus_alquamos', name: 'Alquamos Celestial',  level: 50, rank: 'normal', hp: 3550, dmg: 158, xp: 1620, zen: 1320, speed: 5.1, range: 6.0, scale: 1.28, bodyColor: '#1d4ed8', accentColor: '#93c5fd', shape: 'caster', wings: true },
+  queen_rainier:   { id: 'queen_rainier',   name: 'Reina Rainier',       level: 53, rank: 'normal', hp: 3950, dmg: 170, xp: 1820, zen: 1480, speed: 5.0, range: 14,  scale: 1.32, bodyColor: '#4338ca', accentColor: '#c4b5fd', shape: 'caster', wings: true },
+  great_drakan:    { id: 'great_drakan',    name: 'Gran Drakan',         level: 55, rank: 'normal', hp: 4450, dmg: 182, xp: 2050, zen: 1680, speed: 4.9, range: 6.5, scale: 1.48, bodyColor: '#1e3a8a', accentColor: '#38bdf8', shape: 'dragon', wings: true },
+  phantom_knight:  { id: 'phantom_knight',  name: 'Caballero Fantasma',  level: 57, rank: 'elite',  hp: 5800, dmg: 194, xp: 2650, zen: 2150, speed: 5.3, range: 5.5, scale: 1.45, bodyColor: '#312e81', accentColor: '#e0e7ff', shape: 'humanoid', wings: true,
+    mechanics: [{ name: 'Tajo Astral', type: 'aoe_ground', cd: 8, cast: 1.8, radius: 7.5, dmgMult: 2.3, color: '#818cf8' }] },
+  phoenix_boss:    { id: 'phoenix_boss',    name: 'Fénix de la Oscuridad (Jefe)', level: 59, rank: 'boss', hp: 15200, dmg: 202, xp: 7600, zen: 7000, speed: 5.1, range: 14, scale: 2.45, bodyColor: '#3b0764', accentColor: '#f59e0b', shape: 'dragon', wings: true,
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: Los cielos de Ícaro arden en fuego astral!', dmgMult: 1.18, color: '#818cf8' },
+      { hpPct: 0.30, yell: '¡FASE 3 (RENACER DEL FÉNIX): ¡Caed al vacío eterno!', dmgMult: 1.38, color: '#f59e0b' }
+    ],
+    mechanics: [
+      { name: 'Lluvia de Plumas Ardientes', type: 'aoe_ground',     cd: 6.5, cast: 1.9, radius: 10.0, dmgMult: 2.6, color: '#f59e0b' },
+      { name: 'Renacer Astral',             type: 'heal_interrupt', cd: 13,  cast: 2.9, healPct: 0.14, color: '#c084fc' }
+    ] },
+
+  // === BLOOD CASTLE DUNGEON ===
   bc_skeleton:  { id: 'bc_skeleton',  name: 'Caballero de Sangre', level: 24, rank: 'elite', hp: 1350, dmg: 64, xp: 550, zen: 480, speed: 4.9, range: 4.5, scale: 1.2, bodyColor: '#7f1d1d', accentColor: '#fca5a5', shape: 'humanoid' },
-  bc_sorcerer:  { id: 'bc_sorcerer',  name: 'Mago de Espíritus', level: 26, rank: 'elite', hp: 1250, dmg: 76, xp: 620, zen: 520, speed: 4.2, range: 16, scale: 1.2, bodyColor: '#581c87', accentColor: '#f87171', shape: 'caster' },
-  crystal_gate: { id: 'crystal_gate', name: 'Puerta de Cristal', level: 28, rank: 'elite', hp: 2600, dmg: 22, xp: 900, zen: 750, speed: 0, range: 8, scale: 2.4, bodyColor: '#67e8f9', accentColor: '#ffffff', shape: 'crystal' },
+  bc_sorcerer:  { id: 'bc_sorcerer',  name: 'Mago de Espíritus',   level: 26, rank: 'elite', hp: 1250, dmg: 76, xp: 620, zen: 520, speed: 4.2, range: 16,  scale: 1.2, bodyColor: '#581c87', accentColor: '#f87171', shape: 'caster' },
+  crystal_gate: { id: 'crystal_gate', name: 'Puerta de Cristal',   level: 28, rank: 'elite', hp: 2600, dmg: 22, xp: 900, zen: 750, speed: 0,   range: 8,   scale: 2.4, bodyColor: '#67e8f9', accentColor: '#ffffff', shape: 'crystal' },
   bc_boss:      { id: 'bc_boss',      name: 'Guardián del Puente (Jefe)', level: 30, rank: 'boss', hp: 5800, dmg: 112, xp: 2800, zen: 2400, speed: 4.6, range: 5.5, scale: 2.0, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss', wings: true,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: La sangre del puente arde bajo vuestros pies!', dmgMult: 1.15, color: '#ef4444' },
@@ -383,7 +776,7 @@ export const MOB_TEMPLATES = {
       { name: 'Ritual del Arcángel Caído', type: 'heal_interrupt', cd: 14, cast: 3.0, healPct: 0.16, color: '#facc15' }
     ] },
 
-  // Kalima Raid
+  // === KALIMA RAID ===
   kalima_guard: { id: 'kalima_guard', name: 'Centinela de Kalima', level: 48, rank: 'elite', hp: 3200, dmg: 130, xp: 1400, zen: 1050, speed: 4.8, range: 5.0, scale: 1.4, bodyColor: '#3b0764', accentColor: '#c084fc', shape: 'humanoid' },
   kundun_boss:  { id: 'kundun_boss',  name: 'Lord of Kundun (Jefe de Banda)', level: 58, rank: 'boss', hp: 14500, dmg: 185, xp: 6800, zen: 6500, speed: 4.5, range: 15, scale: 2.45, bodyColor: '#2e1065', accentColor: '#f59e0b', shape: 'boss', wings: true,
     phases: [
@@ -396,8 +789,8 @@ export const MOB_TEMPLATES = {
       { name: 'Nova de Sombras', type: 'aoe_ground', cd: 11, cast: 2.2, radius: 11.5, dmgMult: 2.3, color: '#a855f7' }
     ] },
 
-  // Kanturu / Selupan Endgame Raid
-  kanturu_twin:   { id: 'kanturu_twin', name: 'Twin Tale de Kanturu', level: 54, rank: 'elite', hp: 4100, dmg: 155, xp: 1800, zen: 1400, speed: 5.0, range: 5.2, scale: 1.45, bodyColor: '#1e3a5f', accentColor: '#38bdf8', shape: 'brute' },
+  // === KANTURU / SELUPAN ENDGAME RAID ===
+  kanturu_twin:   { id: 'kanturu_twin',   name: 'Twin Tale de Kanturu', level: 54, rank: 'elite', hp: 4100, dmg: 155, xp: 1800, zen: 1400, speed: 5.0, range: 5.2, scale: 1.45, bodyColor: '#1e3a5f', accentColor: '#38bdf8', shape: 'brute' },
   maya_nightmare: { id: 'maya_nightmare', name: 'Nightmare (Mano de Maya)', level: 58, rank: 'boss', hp: 13800, dmg: 195, xp: 6500, zen: 6200, speed: 4.8, range: 10, scale: 2.25, bodyColor: '#1e293b', accentColor: '#22d3ee', shape: 'boss', wings: true,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: Refinería de Kanturu en sobrecarga!', dmgMult: 1.18, color: '#22d3ee' },
@@ -407,7 +800,7 @@ export const MOB_TEMPLATES = {
       { name: 'Láser de Refinería', type: 'aoe_ground', cd: 7.0, cast: 1.9, radius: 9.0, dmgMult: 2.5, color: '#22d3ee' },
       { name: 'Pulso de Maya', type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.8, color: '#818cf8' }
     ] },
-  selupan_boss:   { id: 'selupan_boss', name: 'Selupan de LaCleon (Jefe Master)', level: 60, rank: 'boss', hp: 18500, dmg: 220, xp: 9200, zen: 8800, speed: 5.1, range: 12, scale: 2.55, bodyColor: '#0f172a', accentColor: '#34d399', shape: 'dragon', wings: true,
+  selupan_boss:   { id: 'selupan_boss',   name: 'Selupan de LaCleon (Jefe Master)', level: 60, rank: 'boss', hp: 18500, dmg: 220, xp: 9200, zen: 8800, speed: 5.1, range: 12, scale: 2.55, bodyColor: '#0f172a', accentColor: '#34d399', shape: 'dragon', wings: true,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: El hielo tóxico de LaCleon os consumirá!', dmgMult: 1.20, color: '#10b981' },
       { hpPct: 0.30, yell: '¡FASE 3 (FURIA MASTER): Selupan desata el invierno eterno!', dmgMult: 1.40, color: '#38bdf8' }
@@ -417,7 +810,7 @@ export const MOB_TEMPLATES = {
       { name: 'Regeneración Glacial', type: 'heal_interrupt', cd: 13, cast: 3.0, healPct: 0.14, color: '#38bdf8' }
     ] },
 
-  // Valle de Loren PvP Rival Champions (scale dynamically to player level!)
+  // === VALLE DE LOREN PvP ===
   pvp_dk:  { id: 'pvp_dk',  name: 'Campeón Rival [Blade Master]', level: 10, pvp: true, rank: 'pvp', hp: 1200, dmg: 55, xp: 450, zen: 500, speed: 5.6, range: 4.8, scale: 1.15, bodyColor: '#b91c1c', accentColor: '#fbbf24', shape: 'humanoid', wings: true,
     mechanics: [{ name: 'Twisting Slash PvP', type: 'aoe_ground', cd: 8, cast: 1.6, radius: 6.5, dmgMult: 1.8, color: '#ef4444' }] },
   pvp_dw:  { id: 'pvp_dw',  name: 'Archimago Rival [Grand Master]', level: 10, pvp: true, rank: 'pvp', hp: 960, dmg: 64, xp: 450, zen: 500, speed: 5.2, range: 17, scale: 1.12, bodyColor: '#1d4ed8', accentColor: '#93c5fd', shape: 'caster', wings: true,
@@ -428,77 +821,323 @@ export const MOB_TEMPLATES = {
     mechanics: [{ name: 'Dragon Roar PvP', type: 'aoe_ground', cd: 8.5, cast: 1.5, radius: 7.0, dmgMult: 2.0, color: '#f97316' }] }
 };
 
+// =========================================================================
+// 40 MISIONES: CAMPAÑA PRINCIPAL (ACTOS I–VII) + SECUNDARIAS + LORE + JEFES
+// =========================================================================
 export const QUESTS = {
+  // === ACTO I: SOMBRAS SOBRE LORENCIA ===
   q_lor_1: {
-    id: 'q_lor_1', title: 'Bautismo en Lorencia', giver: 'npc_commander', zone: 'lorencia', reqLv: 1,
-    desc: 'Los Budge Dragons y Bull Fighters están invadiendo las puertas de Lorencia. Demuestra tu valía al estilo de los viejos héroes.',
+    id: 'q_lor_1', campaign: true, act: 'Acto I', title: 'Bautismo en Lorencia', giver: 'npc_commander', zone: 'lorencia', reqLv: 1,
+    desc: 'Los Budge Dragons y Bull Fighters asedian las puertas de Lorencia desde el despertar de Kundun. Demuestra tu valía defendiendo la capital.',
     objective: { type: 'kill_any', targets: ['budge_dragon', 'bull_fighter'], count: 4, label: 'Derrota Budge Dragons o Bull Fighters' },
     rewards: { xp: 420, zen: 450, repId: 'lorencia', rep: 180, jewels: { bless: 2, chaos: 1 }, item: { slot: 'weapon', rarity: 'uncommon', plus: 3 } }
   },
   q_lor_2: {
-    id: 'q_lor_2', title: 'Los Huesos del Puente Este', giver: 'npc_commander', zone: 'lorencia', reqLv: 3, pre: 'q_lor_1',
-    desc: 'Guerreros Esqueleto se alzan al noreste de Lorencia bajo el mando de un Lich. Purga la zona.',
+    id: 'q_lor_2', title: 'Los Huesos del Puente Norte', giver: 'npc_commander', zone: 'lorencia', reqLv: 3, pre: 'q_lor_1',
+    desc: 'Guerreros Esqueleto se alzan al norte de Lorencia bajo la influencia oscura de un Lich. Purga el viejo cementerio.',
     objective: { type: 'kill_any', targets: ['skeleton_war'], count: 4, label: 'Derrota Skeleton Warriors' },
     rewards: { xp: 780, zen: 750, repId: 'lorencia', rep: 260, jewels: { bless: 2, soul: 1 }, item: { slot: 'armor', rarity: 'rare', plus: 4 } }
   },
   q_lor_3: {
     id: 'q_lor_3', title: '¡Se Busca: Lich de Lorencia!', giver: 'npc_commander', zone: 'lorencia', reqLv: 6, pre: 'q_lor_2',
-    desc: 'Un Lich Élite canaliza magia oscura al noroeste. ¡Recuerda usar tu habilidad #4 para INTERRUMPIR su Rayo Necrótico!',
+    desc: 'Un Lich Élite canaliza magia oscura al noroeste. ¡Usa tu habilidad [4] para INTERRUMPIR su Rayo Necrótico y acaba con él!',
     objective: { type: 'kill_any', targets: ['lich_elite'], count: 1, label: 'Derrota al Lich de Lorencia (Élite)' },
     rewards: { xp: 1450, zen: 1300, repId: 'lorencia', rep: 420, jewels: { bless: 2, soul: 2, chaos: 1 }, item: { slot: 'offhand', rarity: 'rare', plus: 6 } }
   },
+  q_side_hanzo: {
+    id: 'q_side_hanzo', title: 'Acero Templado de Hanzo', giver: 'npc_hanzo', zone: 'lorencia', reqLv: 2,
+    desc: 'Hanzo necesita recuperar hierro robado por los Bull Fighters al oeste de Lorencia para reforzar a la Guardia.',
+    objective: { type: 'kill_any', targets: ['bull_fighter'], count: 5, label: 'Derrota Bull Fighters en Lorencia' },
+    rewards: { xp: 520, zen: 580, repId: 'lorencia', rep: 200, jewels: { bless: 2, life: 1 }, item: { slot: 'gloves', rarity: 'uncommon', plus: 4 } }
+  },
+  q_side_pasi: {
+    id: 'q_side_pasi', title: 'Runas de Pasi el Mago', giver: 'npc_pasi', zone: 'lorencia', reqLv: 4,
+    desc: 'Pasi ha detectado ecos arcanos en el Monolito de la Plaza. Investiga la historia de Lorencia leyendo 1 Piedra de Lore.',
+    objective: { type: 'discover_lore', count: 1, label: 'Descubre y lee 1 Piedra de Lore luminosa [F]' },
+    rewards: { xp: 620, zen: 650, repId: 'lorencia', rep: 220, jewels: { soul: 1, bless: 1 } }
+  },
+  q_side_box: {
+    id: 'q_side_box', title: 'El Secreto de Kundun', giver: 'npc_lumen', zone: 'lorencia', reqLv: 2,
+    desc: 'Lumen te anima a abrir una Box of Kundun en tu Mochila [B] (¡ya llevas una de bienvenida o consigue más venciendo Jefes e Invasores!).',
+    objective: { type: 'open_box', count: 1, label: 'Abre 1 Box of Kundun en tu Mochila [B]' },
+    rewards: { xp: 480, zen: 500, repId: 'lorencia', rep: 180, jewels: { bless: 1, chaos: 1 } }
+  },
   q_chaos_1: {
     id: 'q_chaos_1', title: 'El Arte de la Chaos Machine', giver: 'npc_goblin', zone: 'lorencia', reqLv: 2,
-    desc: '¡Jejeje! Ningún héroe de MU sobrevive sin brillo +7 o Alas. Abre la Chaos Machine [G] y realiza 1 mejora con Joya o combinación.',
+    desc: '¡Jejeje! Ningún héroe de MU sobrevive sin brillo +7 o Alas. Abre la Chaos Machine [G] y realiza 1 mejora o combinación.',
     objective: { type: 'chaos_craft', count: 1, label: 'Realiza una mejora o forja en la Chaos Machine' },
-    rewards: { xp: 520, zen: 600, repId: 'noria', rep: 200, jewels: { chaos: 2, bless: 2, soul: 1, life: 1 } }
+    rewards: { xp: 560, zen: 650, repId: 'noria', rep: 220, jewels: { chaos: 2, bless: 2, soul: 1, life: 1 } }
+  },
+
+  // === CRÓNICAS DEL ARCHIVISTA LUGARD (EXPLORACIÓN Y LORE) ===
+  q_lore_1: {
+    id: 'q_lore_1', title: 'Crónica I: Guardián de la Memoria', giver: 'npc_lugard', zone: 'lorencia', reqLv: 1,
+    desc: 'Archivista Lugard busca recuperar las crónicas perdidas del Imperio de MU. Lee 3 Piedras de Lore o desbloquea 6 capítulos en tu Códice [J].',
+    objective: { type: 'discover_lore', count: 3, label: 'Descubre 3 Piedras de Lore en el mundo' },
+    rewards: { xp: 1200, zen: 1100, repId: 'lorencia', rep: 320, jewels: { bless: 2, soul: 2 }, item: { slot: 'ring', rarity: 'rare', plus: 5 } }
+  },
+  q_lore_2: {
+    id: 'q_lore_2', title: 'Crónica II: El Sabio Errante', giver: 'npc_lugard', zone: 'elbeland', reqLv: 12, pre: 'q_lore_1',
+    desc: 'Continúa tu investigación por Elbeland, Dungeon, Noria y Devias leyendo un total de 7 Piedras de Lore antiguas.',
+    objective: { type: 'discover_lore', count: 7, label: 'Descubre 7 Piedras de Lore en los reinos' },
+    rewards: { xp: 3400, zen: 2800, repId: 'elbeland', rep: 500, jewels: { chaos: 2, soul: 2, harmony: 1 } }
+  },
+  q_lore_3: {
+    id: 'q_lore_3', title: 'Crónica III: Leyenda de los 13 Reinos', giver: 'npc_lugard', zone: 'icarus', reqLv: 30, pre: 'q_lore_2',
+    desc: 'Alcanza los confines más remotos del continente —desde Atlans y Tarkan hasta Ícaro y Kalima— leyendo 12 Piedras de Lore.',
+    objective: { type: 'discover_lore', count: 12, label: 'Descubre 12 Piedras de Lore en el continente' },
+    rewards: { xp: 9500, zen: 7500, repId: 'archangel', rep: 900, jewels: { chaos: 3, harmony: 3, bless: 3 }, item: { slot: 'ring', rarity: 'legendary', plus: 9 } }
+  },
+
+  // === ACTO II: BRUMAS DE ELBELAND & CATACUMBAS DE DUNGEON ===
+  q_main_2: {
+    id: 'q_main_2', campaign: true, act: 'Acto II', title: 'Llamado de Elbeland', giver: 'npc_commander', zone: 'elbeland', reqLv: 6, pre: 'q_lor_1',
+    desc: 'La Hermandad de Invocadoras en Elbeland ha enviado un mensaje urgente. Cruza el portal violeta al oeste de Lorencia y habla con la Sacerdotisa Rhea.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_rhea', count: 1, label: 'Viaja a Elbeland y habla con Sacerdotisa Rhea' },
+    rewards: { xp: 900, zen: 850, repId: 'elbeland', rep: 260, jewels: { bless: 2 } }
+  },
+  q_elb_1: {
+    id: 'q_elb_1', title: 'Plaga en el Valle Crepuscular', giver: 'npc_rhea', zone: 'elbeland', reqLv: 8,
+    desc: 'La sombra de Kundun ha enloquecido a los Conejos Corrompidos y Mariposas Malditas que rodean Elbeland. Protege el valle.',
+    objective: { type: 'kill_any', targets: ['strange_rabbit', 'polluted_butterfly'], count: 6, label: 'Derrota Conejos o Mariposas en Elbeland' },
+    rewards: { xp: 1550, zen: 1350, repId: 'elbeland', rep: 320, jewels: { bless: 2, soul: 1 }, item: { slot: 'boots', rarity: 'rare', plus: 5 } }
+  },
+  q_elb_2: {
+    id: 'q_elb_2', title: 'Los Liches del Crepúsculo', giver: 'npc_rhea', zone: 'elbeland', reqLv: 11, pre: 'q_elb_1',
+    desc: 'Hechiceros no-muertos canalizan sellos prohibidos al sur de Elbeland. Interrumpe sus hechizos y destrúyelos.',
+    objective: { type: 'kill_any', targets: ['cursed_lich'], count: 4, label: 'Derrota Liches de Elbeland' },
+    rewards: { xp: 2100, zen: 1750, repId: 'elbeland', rep: 380, jewels: { soul: 2, chaos: 1 } }
+  },
+  q_elb_3: {
+    id: 'q_elb_3', title: 'El Despertar del Golem Tótem', giver: 'npc_marce', zone: 'elbeland', reqLv: 14,
+    desc: 'Marce te ruega detener al Golem Tótem Ancestral antes de que derrumbe los puentes sagrados de Elbeland.',
+    objective: { type: 'kill_any', targets: ['totem_golem'], count: 1, label: 'Derrota al Golem Tótem Ancestral (Jefe)' },
+    rewards: { xp: 3400, zen: 2600, repId: 'elbeland', rep: 560, jewels: { bless: 2, soul: 2, chaos: 1 }, item: { slot: 'helm', rarity: 'rare', plus: 6 } }
+  },
+  q_main_elb: {
+    id: 'q_main_elb', campaign: true, act: 'Acto II', title: 'Rastro hacia las Catacumbas', giver: 'npc_rhea', zone: 'dungeon', reqLv: 10, pre: 'q_main_2',
+    desc: 'Los sellos de Rhea revelan que el foco de corrupción viene de las Catacumbas de Dungeon bajo Lorencia. Desciende y busca al Explorador Derik.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_derik', count: 1, label: 'Entra a Catacumbas de Dungeon y habla con Derik' },
+    rewards: { xp: 1400, zen: 1200, repId: 'lorencia', rep: 280, jewels: { soul: 2 } }
+  },
+  q_main_3: {
+    id: 'q_main_3', title: 'Ecos bajo la Plaza', giver: 'npc_pasi', zone: 'dungeon', reqLv: 10,
+    desc: 'Pasi te pide explorar las profundidades de las Catacumbas de Dungeon para medir el poder oscuro que emana desde abajo.',
+    objective: { type: 'visit_zone', targetZone: 'dungeon', count: 1, label: 'Explora las Catacumbas de Dungeon' },
+    rewards: { xp: 1100, zen: 950, repId: 'lorencia', rep: 240, jewels: { bless: 2 } }
+  },
+  q_dun_1: {
+    id: 'q_dun_1', title: 'Perros de la Cripta', giver: 'npc_derik', zone: 'dungeon', reqLv: 12,
+    desc: 'Sabuesos Infernales y Caballeros de la Cripta bloquean la retirada del escuadrón de Derik. Abre paso con tu arma.',
+    objective: { type: 'kill_any', targets: ['hell_hound', 'dark_knight_mob'], count: 6, label: 'Derrota Sabuesos o Caballeros en Dungeon' },
+    rewards: { xp: 2450, zen: 1950, repId: 'lorencia', rep: 380, jewels: { bless: 2, soul: 2 } }
+  },
+  q_dun_2: {
+    id: 'q_dun_2', title: 'La Corona de Gorgon', giver: 'npc_derik', zone: 'dungeon', reqLv: 18, pre: 'q_dun_1',
+    desc: 'En el corazón de Dungeon aguarda Gorgon, Señor de las Catacumbas. Esquiva su Onda Infernal e interrumpe su Maldición de Huesos.',
+    objective: { type: 'kill_any', targets: ['gorgon_boss'], count: 1, label: 'Derrota a Gorgon en Catacumbas de Dungeon' },
+    rewards: { xp: 5200, zen: 3800, repId: 'lorencia', rep: 680, jewels: { bless: 3, soul: 2, chaos: 2 }, item: { slot: 'weapon', rarity: 'epic', plus: 7 } }
+  },
+  q_dun_3: {
+    id: 'q_dun_3', title: 'Tributo a Caronte', giver: 'npc_charon', zone: 'dungeon', reqLv: 15,
+    desc: 'Caronte vigila a los Caballeros de la Cripta que rompieron su descanso eterno. Devuelve 5 de ellos al silencio.',
+    objective: { type: 'kill_any', targets: ['dark_knight_mob'], count: 5, label: 'Derrota Caballeros de la Cripta' },
+    rewards: { xp: 2800, zen: 2200, repId: 'archangel', rep: 340, jewels: { chaos: 2, life: 1 } }
+  },
+
+  // === ACTO III: EL SANTUARIO DE NORIA ===
+  q_main_4: {
+    id: 'q_main_4', campaign: true, act: 'Acto III', title: 'Alianza con el Cónclave', giver: 'npc_derik', zone: 'noria', reqLv: 14, pre: 'q_main_elb',
+    desc: 'Tras investigar las catacumbas, viaja al Bosque de Noria y advierte a la Centinela Eo sobre el avance demoníaco.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_eo', count: 1, label: 'Viaja al Bosque de Noria y habla con Centinela Eo' },
+    rewards: { xp: 1800, zen: 1500, repId: 'noria', rep: 320, jewels: { bless: 2, chaos: 1 } }
   },
   q_nor_1: {
-    id: 'q_nor_1', title: 'Sombras en el Bosque de Noria', giver: 'npc_eo', zone: 'noria', reqLv: 10,
-    desc: 'Goblins y escarabajos corrompidos amenazan los árboles sagrados de Noria. Ayuda al Cónclave.',
+    id: 'q_nor_1', title: 'Sombras en el Bosque de Noria', giver: 'npc_eo', zone: 'noria', reqLv: 14,
+    desc: 'Goblins y escarabajos corrompidos amenazan los árboles sagrados de Noria. Ayuda al Cónclave a purgar los claros.',
     objective: { type: 'kill_any', targets: ['noria_goblin', 'beetle_mon'], count: 5, label: 'Derrota Goblins o Beetles en Noria' },
-    rewards: { xp: 2400, zen: 1800, repId: 'noria', rep: 380, jewels: { soul: 2, chaos: 1 }, item: { slot: 'helm', rarity: 'rare', plus: 6 } }
+    rewards: { xp: 2600, zen: 1950, repId: 'noria', rep: 380, jewels: { soul: 2, chaos: 1 }, item: { slot: 'helm', rarity: 'rare', plus: 6 } }
   },
   q_nor_2: {
-    id: 'q_nor_2', title: 'La Caída de Agon', giver: 'npc_eo', zone: 'noria', reqLv: 15, pre: 'q_nor_1',
-    desc: 'Agon, Guardián corrupto, sacude la tierra con pisotones esmeralda. Esquiva el círculo verde en el suelo y derrótalo.',
+    id: 'q_nor_2', campaign: true, act: 'Acto III', title: 'La Caída de Agon', giver: 'npc_eo', zone: 'noria', reqLv: 18, pre: 'q_nor_1',
+    desc: 'Agon, Guardián corrupto, sacude la tierra con pisotones esmeralda. Esquiva el círculo verde en el suelo y libéralo de su locura.',
     objective: { type: 'kill_any', targets: ['agon_elite'], count: 1, label: 'Derrota a Agon (Élite de Noria)' },
-    rewards: { xp: 4200, zen: 2900, repId: 'noria', rep: 550, jewels: { bless: 3, soul: 2, harmony: 1 }, item: { slot: 'wings', tier: 1 } }
+    rewards: { xp: 4500, zen: 3100, repId: 'noria', rep: 580, jewels: { bless: 3, soul: 2, harmony: 1 }, item: { slot: 'wings', tier: 1 } }
+  },
+  q_nor_3: {
+    id: 'q_nor_3', title: 'Roca Viva de Noria', giver: 'npc_lyra', zone: 'noria', reqLv: 20,
+    desc: 'La Anciana Lyra teme que los Stone Golems destruyan los cristales cantores del este. Destruye 5 Golems de Piedra.',
+    objective: { type: 'kill_any', targets: ['stone_golem'], count: 5, label: 'Derrota Stone Golems en Noria' },
+    rewards: { xp: 3800, zen: 2700, repId: 'noria', rep: 420, jewels: { life: 2, soul: 2 } }
+  },
+
+  // === ACTO IV: HIELOS DE DEVIAS Y LA TORRE PERDIDA ===
+  q_main_5: {
+    id: 'q_main_5', campaign: true, act: 'Acto IV', title: 'Marcha hacia el Norte Helado', giver: 'npc_eo', zone: 'devias', reqLv: 20, pre: 'q_nor_2',
+    desc: 'Con tus primeras Alas forjadas, parte hacia la Ciudadela de Devias y preséntate ante la Capitana Zienna.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_zienna', count: 1, label: 'Viaja a Ciudadela de Devias y habla con Zienna' },
+    rewards: { xp: 2800, zen: 2200, repId: 'devias', rep: 360, jewels: { soul: 2, life: 1 } }
   },
   q_dev_1: {
     id: 'q_dev_1', title: 'Patrulla Helada de Devias', giver: 'npc_zienna', zone: 'devias', reqLv: 22,
-    desc: 'Los monstruos del hielo y asesinos rodean la Ciudadela de Devias. Limpia los caminos congelados.',
-    objective: { type: 'kill_any', targets: ['ice_monster', 'assassin_dev', 'yeti_dev'], count: 5, label: 'Derrota criaturas en Devias' },
+    desc: 'Los monstruos del hielo, asesinos y yetis rodean la Ciudadela de Devias. Limpia los caminos congelados.',
+    objective: { type: 'kill_any', targets: ['ice_monster', 'assassin_dev', 'yeti_dev'], count: 6, label: 'Derrota criaturas en Devias' },
     rewards: { xp: 5600, zen: 3400, repId: 'devias', rep: 420, jewels: { soul: 2, life: 2 }, item: { slot: 'gloves', rarity: 'epic', plus: 7 } }
   },
   q_dev_2: {
-    id: 'q_dev_2', title: 'Corona de la Reina de Hielo', giver: 'npc_zienna', zone: 'devias', reqLv: 28, pre: 'q_dev_1',
-    desc: 'La Ice Queen comanda las ventiscas del norte. Evade su Ventisca azul e interrumpe su Helada Mortal.',
+    id: 'q_dev_2', campaign: true, act: 'Acto IV', title: 'Corona de la Reina de Hielo', giver: 'npc_zienna', zone: 'devias', reqLv: 28, pre: 'q_dev_1',
+    desc: 'La Ice Queen comanda las ventiscas del norte. Evade su Ventisca azul e interrumpe su Helada Mortal con [4].',
     objective: { type: 'kill_any', targets: ['ice_queen'], count: 1, label: 'Derrota a la Ice Queen' },
     rewards: { xp: 9200, zen: 5500, repId: 'devias', rep: 680, jewels: { chaos: 2, soul: 3, harmony: 1 }, item: { slot: 'boots', rarity: 'epic', plus: 8 } }
   },
+  q_dev_sevina: {
+    id: 'q_dev_sevina', title: 'Prueba de la Sacerdotisa Sevina', giver: 'npc_sevina', zone: 'devias', reqLv: 24,
+    desc: 'La legendaria prueba de evolución de MU: demuestra tu disciplina venciendo 5 Asesinos de Devias en el páramo glacial.',
+    objective: { type: 'kill_any', targets: ['assassin_dev'], count: 5, label: 'Derrota 5 Assassins de Devias' },
+    rewards: { xp: 6800, zen: 4200, repId: 'devias', rep: 520, jewels: { bless: 3, soul: 2, chaos: 1 }, item: { slot: 'armor', rarity: 'epic', plus: 8 } }
+  },
+  q_dev_marlon: {
+    id: 'q_dev_marlon', title: 'El Anillo de Honor de Marlon', giver: 'npc_marlon', zone: 'devias', reqLv: 26,
+    desc: 'El Maestro Marlon te reta a poner a prueba el Combo MU de 3 habilidades contra 5 Elite Yetis de las tierras nevadas.',
+    objective: { type: 'kill_any', targets: ['yeti_dev'], count: 5, label: 'Derrota 5 Elite Yetis en Devias' },
+    rewards: { xp: 7400, zen: 4500, repId: 'devias', rep: 540, jewels: { harmony: 1, soul: 3 }, item: { slot: 'ring', rarity: 'epic', plus: 7 } }
+  },
+  q_dev_isabel: {
+    id: 'q_dev_isabel', title: 'Cenizas sobre la Nieve', giver: 'npc_isabel', zone: 'losttower', reqLv: 25,
+    desc: 'La Maga Isabel siente fuego infernal emanando desde la Torre Perdida. Cruza el portal y explora sus pasillos.',
+    objective: { type: 'visit_zone', targetZone: 'losttower', count: 1, label: 'Explora la Torre Perdida (Lost Tower)' },
+    rewards: { xp: 4200, zen: 3000, repId: 'devias', rep: 380, jewels: { bless: 2, chaos: 1 } }
+  },
+  q_main_6: {
+    id: 'q_main_6', campaign: true, act: 'Acto IV', title: 'Ascenso a la Torre Perdida', giver: 'npc_zienna', zone: 'losttower', reqLv: 26, pre: 'q_dev_2',
+    desc: 'La fisura de Lost Tower alimenta el frío antinatural del norte. Asciende a la Torre Perdida y coordina el asalto con el Caballero Vael.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_vael', count: 1, label: 'Viaja a Torre Perdida y habla con Caballero Vael' },
+    rewards: { xp: 4500, zen: 3200, repId: 'devias', rep: 420, jewels: { soul: 2, chaos: 2 } }
+  },
+  q_lt_1: {
+    id: 'q_lt_1', title: 'Legiones de Obsidiana', giver: 'npc_vael', zone: 'losttower', reqLv: 28,
+    desc: 'Sombras, Demonios y Caballeros de la Muerte patrullan los corredores de Lost Tower. Quiebra sus líneas.',
+    objective: { type: 'kill_any', targets: ['lt_shadow', 'lt_devil', 'death_knight'], count: 7, label: 'Derrota monstruos en Torre Perdida' },
+    rewards: { xp: 8800, zen: 5600, repId: 'devias', rep: 520, jewels: { soul: 3, bless: 2 } }
+  },
+  q_lt_2: {
+    id: 'q_lt_2', campaign: true, act: 'Acto V', title: 'El Trono de Balrog', giver: 'npc_vael', zone: 'losttower', reqLv: 33, pre: 'q_lt_1',
+    desc: 'El señor demoníaco Balrog empuña su guadaña ardiente en el corazón de la torre. Derrótalo e interrumpe su Pacto Infernal.',
+    objective: { type: 'kill_any', targets: ['balrog_boss'], count: 1, label: 'Derrota a Balrog en Torre Perdida (Jefe)' },
+    rewards: { xp: 14500, zen: 9200, repId: 'devias', rep: 820, jewels: { chaos: 3, soul: 3, harmony: 2 }, item: { slot: 'weapon', rarity: 'epic', plus: 9 } }
+  },
+  q_lt_3: {
+    id: 'q_lt_3', title: 'Ruta hacia las Olas', giver: 'npc_julia', zone: 'atlans', reqLv: 30,
+    desc: 'Mística Julia ha reabierto el portal abisal. Viaja al Reino Sumergido de Atlans y verifica el estado de la expedición.',
+    objective: { type: 'visit_zone', targetZone: 'atlans', count: 1, label: 'Explora el Reino de Atlans' },
+    rewards: { xp: 5200, zen: 3800, repId: 'atlans', rep: 400, jewels: { bless: 2, life: 2 } }
+  },
+
+  // === ACTO V: REINO SUMERGIDO DE ATLANS ===
+  q_main_7: {
+    id: 'q_main_7', campaign: true, act: 'Acto V', title: 'Misterios bajo el Mar', giver: 'npc_vael', zone: 'atlans', reqLv: 32, pre: 'q_lt_2',
+    desc: 'Con Balrog vencido, los ecos del sello apuntan al Reino Sumergido de Atlans. Reúnete allí con la Navegante Thalassa.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_thalassa', count: 1, label: 'Viaja a Atlans y habla con Navegante Thalassa' },
+    rewards: { xp: 6200, zen: 4400, repId: 'atlans', rep: 450, jewels: { soul: 2, harmony: 1 } }
+  },
+  q_atl_1: {
+    id: 'q_atl_1', title: 'Cacería en el Arrecife', giver: 'npc_thalassa', zone: 'atlans', reqLv: 34,
+    desc: 'Bahamuts, Vepars y Valquirias de Plata bloquean los canales de coral de Atlans. Asegura las rutas submarinas.',
+    objective: { type: 'kill_any', targets: ['atlans_bahamut', 'atlans_vepar', 'silver_valkyrie', 'lizard_king'], count: 7, label: 'Derrota criaturas abisales en Atlans' },
+    rewards: { xp: 11200, zen: 7200, repId: 'atlans', rep: 560, jewels: { bless: 3, soul: 2 }, item: { slot: 'offhand', rarity: 'epic', plus: 8 } }
+  },
+  q_atl_2: {
+    id: 'q_atl_2', campaign: true, act: 'Acto V', title: 'El Leviatán de Atlans', giver: 'npc_thalassa', zone: 'atlans', reqLv: 40, pre: 'q_atl_1',
+    desc: 'La Hidra de las Profundidades regenera sus escamas con agua abisal. ¡Interrumpe [4] su Regeneración Abisal y acaba con ella!',
+    objective: { type: 'kill_any', targets: ['hydra_boss'], count: 1, label: 'Derrota a la Hidra de las Profundidades (Jefe)' },
+    rewards: { xp: 18500, zen: 11800, repId: 'atlans', rep: 920, jewels: { chaos: 3, harmony: 2, soul: 3 }, item: { slot: 'wings', tier: 2 } }
+  },
+
+  // === ACTO VI: DESIERTO DE TARKAN Y CIELOS DE ÍCARO ===
+  q_main_8: {
+    id: 'q_main_8', campaign: true, act: 'Acto VI', title: 'Del Abismo a las Dunas Rojas', giver: 'npc_thalassa', zone: 'tarkan', reqLv: 40, pre: 'q_atl_2',
+    desc: 'La energía oscura huye hacia las arenas abrasadoras de Tarkan. Cruza el portal del arrecife y preséntate ante el Vigía Kaelen.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_kaelen', count: 1, label: 'Viaja a Tarkan y habla con Vigía Kaelen' },
+    rewards: { xp: 8500, zen: 6200, repId: 'tarkan', rep: 480, jewels: { bless: 2, harmony: 1 } }
+  },
+  q_tar_1: {
+    id: 'q_tar_1', title: 'Furia en las Dunas', giver: 'npc_kaelen', zone: 'tarkan', reqLv: 42,
+    desc: 'Mutantes, Lobos Sangrientos, Tantallos y Caballeros del Rayo asolan los cañones de Tarkan. Demuestra tu temple.',
+    objective: { type: 'kill_any', targets: ['tarkan_mutant', 'bloody_wolf', 'tarkan_tantallos', 'beam_knight'], count: 8, label: 'Derrota monstruos en el Desierto de Tarkan' },
+    rewards: { xp: 15200, zen: 9800, repId: 'tarkan', rep: 620, jewels: { soul: 3, chaos: 2 }, item: { slot: 'armor', rarity: 'epic', plus: 9 } }
+  },
+  q_tar_2: {
+    id: 'q_tar_2', campaign: true, act: 'Acto VI', title: 'Caída del Tirano Zaikan', giver: 'npc_kaelen', zone: 'tarkan', reqLv: 47, pre: 'q_tar_1',
+    desc: 'Zaikan comanda las huestes del fuego en lo profundo de Tarkan. Esquiva su Tormenta de Arena y derrótalo para abrir la ruta a Ícaro.',
+    objective: { type: 'kill_any', targets: ['zaikan_boss'], count: 1, label: 'Derrota a Zaikan en Tarkan (Jefe)' },
+    rewards: { xp: 24000, zen: 15500, repId: 'tarkan', rep: 1050, jewels: { chaos: 3, harmony: 2, bless: 3 }, item: { slot: 'helm', rarity: 'legendary', plus: 9 } }
+  },
+  q_main_9: {
+    id: 'q_main_9', campaign: true, act: 'Acto VII', title: 'Ascensión a los Cielos de Ícaro', giver: 'npc_kaelen', zone: 'icarus', reqLv: 48, pre: 'q_tar_2',
+    desc: 'Solo los portadores de Alas caminan las pasarelas estelares de Ícaro. Asciende desde Tarkan y busca al Serafín Aethel.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_aethel', count: 1, label: 'Asciende a Ícaro y habla con Serafín Aethel' },
+    rewards: { xp: 12000, zen: 8500, repId: 'archangel', rep: 600, jewels: { harmony: 2, chaos: 2 } }
+  },
+  q_ica_1: {
+    id: 'q_ica_1', title: 'Centinelas de las Nubes', giver: 'npc_aethel', zone: 'icarus', reqLv: 50,
+    desc: 'Alquamos, Reinas Rainier, Grandes Drakans y Caballeros Fantasma infestan los puentes celestiales de Ícaro.',
+    objective: { type: 'kill_any', targets: ['icarus_alquamos', 'queen_rainier', 'great_drakan', 'phantom_knight'], count: 8, label: 'Derrota criaturas astrales en Ícaro' },
+    rewards: { xp: 21000, zen: 13500, repId: 'archangel', rep: 720, jewels: { soul: 4, bless: 3 } }
+  },
+  q_ica_2: {
+    id: 'q_ica_2', campaign: true, act: 'Acto VII', title: 'Plumas del Fénix de la Oscuridad', giver: 'npc_aethel', zone: 'icarus', reqLv: 54, pre: 'q_ica_1',
+    desc: 'El Fénix de la Oscuridad desgarra los cielos de Ícaro. ¡Interrumpe su Renacer Astral [4] y reclama la pluma sagrada!',
+    objective: { type: 'kill_any', targets: ['phoenix_boss'], count: 1, label: 'Derrota al Fénix de la Oscuridad en Ícaro' },
+    rewards: { xp: 32000, zen: 21000, repId: 'archangel', rep: 1200, jewels: { chaos: 4, harmony: 3, soul: 4 }, item: { slot: 'weapon', rarity: 'legendary', plus: 10 } }
+  },
+
+  // === MAZMORRAS, BANDAS ENDGAME Y PvP ===
   q_bc_1: {
     id: 'q_bc_1', title: 'Mazmorra: Asalto a Blood Castle', giver: 'npc_commander', zone: 'bloodcastle', reqLv: 15,
-    desc: 'Entra a Blood Castle desde el portal norte o el Buscador [I], rompe la Puerta de Cristal y vence al Guardián del Puente.',
+    desc: 'Entra a Blood Castle desde el portal o el Buscador [I], destruye la Puerta de Cristal y vence al Guardián del Puente.',
     objective: { type: 'kill_any', targets: ['bc_boss'], count: 1, label: 'Derrota al Guardián del Puente en Blood Castle' },
     rewards: { xp: 7500, zen: 4800, repId: 'archangel', rep: 650, jewels: { bless: 3, soul: 3, chaos: 2 }, item: { slot: 'weapon', rarity: 'epic', plus: 9 } }
+  },
+  q_lor_10: {
+    id: 'q_lor_10', campaign: true, act: 'Acto VII', title: 'El Eco del Octavo Sello', giver: 'npc_aethel', zone: 'kalima', reqLv: 50, pre: 'q_ica_2',
+    desc: 'Ha llegado la hora de enfrentar el origen de la oscuridad. Cruza al Santuario de Kalima y escucha la confesión del Eco de Lemuria.',
+    objective: { type: 'talk_npc', targetNpc: 'npc_lemuria_echo', count: 1, label: 'Entra a Kalima y habla con el Eco de Lemuria' },
+    rewards: { xp: 14000, zen: 10000, repId: 'archangel', rep: 680, jewels: { harmony: 2, bless: 3 } }
   },
   q_kalima_1: {
     id: 'q_kalima_1', title: 'Banda: El Fin de Kundun', giver: 'npc_archangel', zone: 'kalima', reqLv: 35,
     desc: 'Cruza a Kalima y enfrenta al Lord of Kundun. ¡Esquiva los meteoros e interrumpe su Regeneración!',
     objective: { type: 'kill_any', targets: ['kundun_boss'], count: 1, label: 'Derrota a Lord of Kundun en Kalima' },
-    rewards: { xp: 18000, zen: 12000, repId: 'archangel', rep: 1100, jewels: { chaos: 3, soul: 4, harmony: 2 }, item: { slot: 'ring', rarity: 'legendary', plus: 9 } }
+    rewards: { xp: 22000, zen: 14000, repId: 'archangel', rep: 1100, jewels: { chaos: 3, soul: 4, harmony: 2 }, item: { slot: 'ring', rarity: 'legendary', plus: 9 } }
+  },
+  q_lor_11: {
+    id: 'q_lor_11', campaign: true, act: 'Acto VII', title: 'Redención de Lemuria', giver: 'npc_lemuria_echo', zone: 'kalima', reqLv: 52, pre: 'q_lor_10',
+    desc: 'Cumple la última súplica de Lemuria: derrota al Señor de las Tinieblas Lord of Kundun y luego acude a Elpis en Kanturu.',
+    objective: { type: 'kill_any', targets: ['kundun_boss'], count: 1, label: 'Derrota a Lord of Kundun en Kalima' },
+    rewards: { xp: 34000, zen: 22000, repId: 'archangel', rep: 1300, jewels: { chaos: 4, harmony: 3, soul: 4 } }
   },
   q_kanturu_1: {
     id: 'q_kanturu_1', title: 'Banda Master: Maya y Selupan', giver: 'npc_archangel', zone: 'kanturu', reqLv: 48,
-    desc: 'Adéntrate en Kanturu & LaCleon y acaba con Nightmare o el colosal Selupan para forjar tu leyenda Master.',
+    desc: 'Adéntrate en las Ruinas de Kanturu y acaba con Nightmare de Maya o el colosal Selupan para forjar tu leyenda Master.',
     objective: { type: 'kill_any', targets: ['maya_nightmare', 'selupan_boss'], count: 1, label: 'Derrota a Nightmare o Selupan' },
-    rewards: { xp: 28000, zen: 18000, repId: 'archangel', rep: 1400, jewels: { chaos: 4, bless: 4, harmony: 3 }, item: { slot: 'wings', tier: 3 } }
+    rewards: { xp: 30000, zen: 19000, repId: 'archangel', rep: 1400, jewels: { chaos: 4, bless: 4, harmony: 3 }, item: { slot: 'wings', tier: 3 } }
+  },
+  q_lor_12: {
+    id: 'q_lor_12', campaign: true, act: 'Epílogo', title: 'Corazón de la Refinería', giver: 'npc_elpis', zone: 'kanturu', reqLv: 55, pre: 'q_lor_11',
+    desc: 'Elpis te confía la prueba definitiva del Continente de MU: vencer al colosal Selupan en las profundidades de Kanturu.',
+    objective: { type: 'kill_any', targets: ['selupan_boss'], count: 1, label: 'Derrota a Selupan de LaCleon (Jefe Master)' },
+    rewards: { xp: 45000, zen: 30000, repId: 'archangel', rep: 1800, jewels: { chaos: 5, bless: 5, soul: 5, harmony: 4 }, item: { slot: 'wings', tier: 3 } }
   },
   q_pvp_1: {
     id: 'q_pvp_1', title: 'Honor en el Valle de Loren', giver: 'npc_battlemaster', zone: 'loren_pvp', reqLv: 1,
-    desc: 'Entra al Valle de Loren [I], derrota campeones enemigos o captura altares para tu facción.',
+    desc: 'Entra al Valle de Loren [I], derrota campeones enemigos o captura altares para gloria de tu facción.',
     objective: { type: 'kill_any', targets: ['pvp_dk', 'pvp_dw', 'pvp_elf', 'pvp_rf'], count: 2, label: 'Derrota 2 Campeones Rivales en PvP' },
     rewards: { xp: 1600, zen: 1500, repId: 'pvp', rep: 450, honor: 350, jewels: { soul: 2, chaos: 1 }, item: { slot: 'armor', rarity: 'epic', plus: 7 } }
+  },
+  q_pvp_2: {
+    id: 'q_pvp_2', title: 'Conquistador del Puente de Loren', giver: 'npc_loren_herald', zone: 'loren_pvp', reqLv: 10, pre: 'q_pvp_1',
+    desc: 'El Heraldo del Asedio busca campeones imparables. Derrota 5 rivales en el Valle de Loren para ascender en el rango PvP.',
+    objective: { type: 'kill_any', targets: ['pvp_dk', 'pvp_dw', 'pvp_elf', 'pvp_rf'], count: 5, label: 'Derrota 5 Campeones Rivales en Loren' },
+    rewards: { xp: 5200, zen: 4200, repId: 'pvp', rep: 750, honor: 800, jewels: { harmony: 2, soul: 3 } }
   }
 };

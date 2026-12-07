@@ -9,6 +9,7 @@ import {
   RoomEnvironment
 } from '../../vendor/three-engine.js';
 import { ZONES } from '../data/world.js';
+import { LORE_STONES } from '../data/lore.js';
 import { CLASS_DATA } from '../data/classes.js';
 import { RARITIES, getEquipmentVisuals } from '../data/items.js';
 import { hexToRgb, terrainHeight } from './math.js';
@@ -36,7 +37,7 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uTime;
-uniform float uAuroraMode; // 0=twilight, 1=fairy_aurora, 2=arctic_aurora, 3=arcane_nebula, 4=infernal
+uniform float uAuroraMode; // 0=twilight, 1=fairy_aurora, 2=arctic_aurora, 3=arcane_nebula, 4=infernal, 5=underwater
 varying vec3 vWorldDir;
 
 float hash21(vec2 p) {
@@ -68,7 +69,7 @@ void main() {
   vec3 dir = normalize(vWorldDir);
   float h = clamp(dir.y, 0.0, 1.0);
 
-  // Rich atmospheric twilight / golden-hour / arctic gradient
+  // Rich atmospheric twilight / golden-hour / arctic / underwater gradient
   vec3 topLin = pow(uSkyTop, vec3(2.0));
   vec3 horLin = pow(uSkyHorizon, vec3(2.0));
   vec3 sunLin = pow(uSunColor, vec3(1.9));
@@ -84,7 +85,7 @@ void main() {
   col += sunLin * pow(sunAmt, 14.0) * 0.48;
   col += sunLin * pow(sunAmt, 220.0) * 1.95;
 
-  // Zone-specific Celestial Aurora Curtains / Arcane Nebula / Infernal Rift
+  // Zone-specific Celestial Aurora Curtains / Arcane Nebula / Infernal Rift / Atlans Underwater Caustics
   if (dir.y > 0.04 && uAuroraMode > 0.5) {
     vec2 aUv = dir.xz / (dir.y + 0.34);
     float wave = sin(aUv.x * 2.8 + uTime * 0.28 + fbm(aUv * 1.4 + uTime * 0.05) * 3.6);
@@ -95,8 +96,13 @@ void main() {
       aurCol = mix(vec3(0.12, 0.88, 0.72), vec3(0.32, 0.62, 1.0), smoothstep(0.15, 0.55, dir.y));
     } else if (uAuroraMode >= 2.5 && uAuroraMode < 3.5) {
       aurCol = mix(vec3(0.10, 0.68, 0.96), vec3(0.58, 0.32, 0.95), shimmer);
-    } else if (uAuroraMode >= 3.5) {
+    } else if (uAuroraMode >= 3.5 && uAuroraMode < 4.5) {
       aurCol = mix(vec3(0.96, 0.24, 0.06), vec3(1.0, 0.58, 0.16), shimmer);
+    } else if (uAuroraMode >= 4.5) {
+      // Atlans underwater caustic rays filtering down from ocean surface!
+      float caust = pow(fbm(aUv * 3.2 + vec2(uTime * 0.16, -uTime * 0.11)), 2.2);
+      aurCol = vec3(0.18, 0.86, 0.98) * (0.65 + caust * 1.4);
+      ribbon = smoothstep(0.08, 0.65, dir.y) * (0.45 + 0.55 * caust);
     }
     col += aurCol * ribbon * shimmer * 0.42;
   }
@@ -968,9 +974,10 @@ export class GameRenderer {
     this.flickerLights = [];
     this.portalMaterials = [];
     this.portalGroups = [];
+    this.loreStoneVisuals = [];
     this.muPropMixers = [];
 
-    // Atmospheric Fog + Aurora/Twilight Sky + 3-Point Sun/Rim/Hemisphere IBL
+    // Atmospheric Fog + Aurora/Twilight/Underwater Sky + 3-Point Sun/Rim/Hemisphere IBL
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
     const fogDens = zone.fogDensity * 0.54;
     this.scene.fog = new THREE.FogExp2(fogCol, fogDens);
@@ -978,16 +985,21 @@ export class GameRenderer {
     this.skyUniforms.uSkyHorizon.value.setRGB(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]);
     this.skyUniforms.uSunDir.value.set(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize();
     this.skyUniforms.uSunColor.value.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]);
-    const auroraMap = { twilight: 0, fairy_aurora: 1, arctic_aurora: 2, arcane_nebula: 3, infernal: 4 };
+    const auroraMap = { twilight: 0, fairy_aurora: 1, arctic_aurora: 2, arcane_nebula: 3, infernal: 4, underwater: 5 };
     this.skyUniforms.uAuroraMode.value = auroraMap[zone.skyStyle] ?? 0;
 
     this.sunLight.color.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2], THREE.SRGBColorSpace);
-    this.sunLight.intensity = zoneId === 'bloodcastle' ? 1.62 : zoneId === 'kalima' ? 1.52 : 1.82;
+    this.sunLight.intensity = (zoneId === 'bloodcastle' || zoneId === 'dungeon' || zoneId === 'losttower') ? 1.58 : zoneId === 'kalima' ? 1.52 : 1.82;
     this.rimLight.position.set(-zone.sunDir[0] * 50, 26, -zone.sunDir[2] * 50);
     this.rimLight.color.setHex(
-      zoneId === 'bloodcastle' ? 0xff7844 : zoneId === 'noria' ? 0x6ee7b7 : zoneId === 'kalima' ? 0x67e8f9 : 0x8bb8ff
+      (zoneId === 'bloodcastle' || zoneId === 'losttower' || zoneId === 'dungeon') ? 0xff7844
+      : zoneId === 'noria' ? 0x6ee7b7
+      : (zoneId === 'kalima' || zoneId === 'atlans') ? 0x38bdf8
+      : zoneId === 'elbeland' ? 0xc084fc
+      : zoneId === 'tarkan' ? 0xfb923c
+      : 0x8bb8ff
     );
-    this.rimLight.intensity = zoneId === 'bloodcastle' ? 0.72 : 0.58;
+    this.rimLight.intensity = (zoneId === 'bloodcastle' || zoneId === 'losttower') ? 0.72 : 0.58;
     this.hemiLight.color.setRGB(
       Math.min(1, zone.skyHorizon[0] + 0.22),
       Math.min(1, zone.skyHorizon[1] + 0.22),
@@ -1006,12 +1018,15 @@ export class GameRenderer {
       fogDensity: fogDens,
       onReady: phase => {
         if (phase === 'terrain' && this.currentZoneId === zoneId) {
-          // Re-seat portals & capture altars cleanly onto exact MU TerrainHeight.OZB elevation!
+          // Re-seat portals, capture altars & 3D Lore Obelisks cleanly onto exact MU TerrainHeight.OZB elevation!
           for (const pg of this.portalGroups) {
             pg.group.position.y = terrainHeight(zoneId, pg.x, pg.z);
           }
           for (const cv of this.captureVisuals.values()) {
             cv.grp.position.y = terrainHeight(zoneId, cv.grp.position.x, cv.grp.position.z);
+          }
+          for (const ls of this.loreStoneVisuals) {
+            ls.group.position.y = terrainHeight(zoneId, ls.x, ls.z);
           }
         }
       }
@@ -1071,6 +1086,61 @@ export class GameRenderer {
       pGrp.add(pl);
       this.zoneGroup.add(pGrp);
       this.portalGroups.push({ group: pGrp, x: pt.x, z: pt.z });
+    }
+
+    // 2B. Discoverable Ancient 3D Lore Obelisks / Chronicles in this Zone!
+    for (const st of LORE_STONES.filter(x => x.zoneId === zoneId)) {
+      const sy = terrainHeight(zoneId, st.x, st.z);
+      const sGrp = new THREE.Group();
+      sGrp.position.set(st.x, sy, st.z);
+
+      const plinth = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.46, 0.64, 1.15, 6),
+        new THREE.MeshStandardMaterial({ color: 0x262936, roughness: 0.62, metalness: 0.42 })
+      );
+      plinth.position.y = 0.58;
+      sGrp.add(plinth);
+
+      const trimRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56, 0.045, 8, 24),
+        new THREE.MeshStandardMaterial({ color: 0xf6d784, emissive: 0xd97706, emissiveIntensity: 0.65, metalness: 0.8, roughness: 0.25 })
+      );
+      trimRing.rotation.x = Math.PI / 2;
+      trimRing.position.y = 1.14;
+      sGrp.add(trimRing);
+
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.5,
+        roughness: 0.14,
+        metalness: 0.45
+      });
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), crystalMat);
+      crystal.scale.set(0.82, 1.38, 0.82);
+      crystal.position.y = 1.92;
+      sGrp.add(crystal);
+      this.animatedProps.push({ mesh: crystal, baseY: 1.92, bob: 0.16, spinY: 1.35 });
+
+      const haloMat = new THREE.SpriteMaterial({
+        map: this.particleSprite,
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Sprite(haloMat);
+      halo.position.y = 1.95;
+      halo.scale.set(2.2, 2.2, 1);
+      sGrp.add(halo);
+
+      const sLight = new THREE.PointLight(0xfacc15, 4.2, 11, 1.6);
+      sLight.position.y = 2.0;
+      sGrp.add(sLight);
+
+      this.zoneGroup.add(sGrp);
+      this.loreStoneVisuals.push({ id: st.id, loreId: st.loreId, group: sGrp, x: st.x, z: st.z, crystalMat, haloMat, light: sLight });
     }
 
     // 3. GPU Weather Particle System (360 particles)
@@ -2150,14 +2220,16 @@ export class GameRenderer {
     const colorHex = zone.weather === 'snow' ? 0xeef6ff
                    : zone.weather === 'pollen' ? 0x6ee7b7
                    : zone.weather === 'arcane' ? 0xd8b4fe
+                   : zone.weather === 'bubbles' ? 0x67e8f9
+                   : zone.weather === 'sand' ? 0xfbbf24
                    : 0xffb347;
 
     const mat = new THREE.PointsMaterial({
       color: colorHex,
       map: this.particleSprite,
-      size: zone.weather === 'snow' ? 0.42 : 0.36,
+      size: zone.weather === 'snow' ? 0.42 : zone.weather === 'bubbles' ? 0.48 : 0.36,
       transparent: true,
-      opacity: 0.78,
+      opacity: zone.weather === 'bubbles' ? 0.65 : 0.78,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     });
@@ -2171,6 +2243,7 @@ export class GameRenderer {
   // =========================================================================
   getOrCreateRig(map, id, modelKey, opts) {
     const existing = map.get(id);
+    if (modelKey && !this.models.has(modelKey)) this.models.ensureModel(modelKey);
     const wantGlb = modelKey && this.models.has(modelKey);
     if (existing && existing.isGlb === !!wantGlb && existing.sig === opts.sig) {
       return existing;
@@ -2670,13 +2743,14 @@ export class GameRenderer {
       const posAttr = this.weatherPoints.geometry.attributes.position;
       const arr = posAttr.array;
       const { count, speeds, phases, weather } = this.weatherData;
-      const fallDir = weather === 'snow' ? -2.2 : 0.72;
+      const fallDir = weather === 'snow' ? -2.2 : weather === 'bubbles' ? 1.45 : weather === 'sand' ? 0.12 : 0.72;
+      const windX = weather === 'sand' ? 4.2 : 0.0;
       for (let i = 0; i < count; i++) {
         let y = arr[i * 3 + 1] + dt * speeds[i] * fallDir;
         if (y < 0.3) y += 20;
         if (y > 20.3) y -= 20;
         arr[i * 3 + 1] = y;
-        let dx = arr[i * 3] - p.x + Math.sin(timeSec + phases[i]) * dt * 0.4;
+        let dx = arr[i * 3] - p.x + (Math.sin(timeSec + phases[i]) * 0.4 + windX) * dt;
         let dz = arr[i * 3 + 2] - p.z;
         if (dx > 45) dx -= 90; if (dx < -45) dx += 90;
         if (dz > 45) dz -= 90; if (dz < -45) dz += 90;
@@ -2684,6 +2758,20 @@ export class GameRenderer {
         arr[i * 3 + 2] = p.z + dz;
       }
       posAttr.needsUpdate = true;
+    }
+
+    // 1B. Sync Ancient 3D Lore Obelisks (hide on start screen; bright gold when unread, calm sapphire once discovered!)
+    for (const ls of (this.loreStoneVisuals || [])) {
+      ls.group.visible = !!state.started;
+      if (!state.started) continue;
+      const isRead = !!state.discoveredStones?.[ls.id];
+      ls.crystalMat.color.setHex(isRead ? 0x38bdf8 : 0xfde047);
+      ls.crystalMat.emissive.setHex(isRead ? 0x0284c7 : 0xf59e0b);
+      ls.crystalMat.emissiveIntensity = isRead ? 0.95 : (1.35 + Math.sin(timeSec * 3.5) * 0.35);
+      ls.haloMat.color.setHex(isRead ? 0x38bdf8 : 0xfde047);
+      ls.haloMat.opacity = isRead ? 0.34 : 0.62;
+      ls.light.color.setHex(isRead ? 0x38bdf8 : 0xfacc15);
+      ls.light.intensity = isRead ? 2.2 : 4.2;
     }
 
     // 2. Sync NPCs

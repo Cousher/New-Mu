@@ -63,6 +63,8 @@ export class ModelLibrary {
     this.itemCache = new Map();    // itemKey -> asset
     this.setInFlight = new Set();  // setId
     this.itemInFlight = new Set(); // itemKey
+    this.keyInFlight = new Set();  // manifestKey
+    this.pendingKeys = new Set();  // manifestKey requested before manifest loaded
     this.loadedZones = new Set();
     this.pendingZones = new Set(['core', 'lorencia']);
     this.onModelReady = null;
@@ -86,9 +88,24 @@ export class ModelLibrary {
         this.manifest = data.models;
         this.manifestReady = true;
         for (const z of this.pendingZones) this.ensureZone(z);
+        for (const k of this.pendingKeys) this.ensureModel(k);
+        this.pendingKeys.clear();
       }
     } catch {
       // Optional manifest — procedural rigs cover offline fallback seamlessly
+    }
+  }
+
+  ensureModel(key) {
+    if (!key || this.cache.has(key) || this.keyInFlight.has(key)) return;
+    if (!this.manifestReady) {
+      this.pendingKeys.add(key);
+      return;
+    }
+    const cfg = this.manifest[key];
+    if (cfg && cfg.url) {
+      this.keyInFlight.add(key);
+      this.preload(key, cfg);
     }
   }
 
@@ -98,6 +115,7 @@ export class ModelLibrary {
     this.loadedZones.add(zoneId);
     for (const [key, cfg] of Object.entries(this.manifest)) {
       if (cfg && cfg.url && (!cfg.zone || cfg.zone === zoneId)) {
+        this.keyInFlight.add(key);
         this.preload(key, cfg);
       }
     }
