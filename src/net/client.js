@@ -1,7 +1,7 @@
-// Real-Time Multiplayer WebSocket Client (Auto ws/wss for VPS + Graceful Offline Fallback)
+// Real-Time Multiplayer WebSocket Client (Authoritative Delta/AOI Sync + Guilds + Direct Trade + Admin + Graceful Offline Fallback)
 import { ZONES, MOB_TEMPLATES } from '../data/world.js';
-import { RARITIES, JEWEL_INFO, generateItem, getItemDisplayName } from '../data/items.js';
-import { hexToRgb, terrainHeight } from '../engine/math.js';
+import { getItemDisplayName } from '../data/items.js';
+import { hexToRgb } from '../engine/math.js';
 import { sound } from '../engine/audio.js';
 
 const SESSION_KEY = 'mu_s6_session_v1';
@@ -14,6 +14,10 @@ export class NetClient {
     this.onlineCount = 0;
     this.myId = null;
     this.moveAccum = 0;
+    this.idleAccum = 0;
+    this.lastMovePos = { x: NaN, y: NaN, z: NaN, yaw: NaN, moving: false, zone: '' };
+    this.lastStaticSig = '';
+    this.pendingTeleportReason = '';
     this.onStatusChange = null;
     this.onAuthResult = null;
     this.onAhResponse = null;
@@ -22,6 +26,10 @@ export class NetClient {
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       this.connect();
     }
+  }
+
+  markTeleport(reason) {
+    this.pendingTeleportReason = reason || 'portal';
   }
 
   getSavedSession() {
@@ -51,7 +59,6 @@ export class NetClient {
 
   getWsUrl() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    // Works both on root domain (mu.domain.com/ws) and subpath (domain.com/mu/ws)
     return `${proto}//${location.host}${this.getApiBase()}ws`;
   }
 
@@ -80,8 +87,8 @@ export class NetClient {
 
       ws.onopen = () => {
         this.connected = true;
+        this.lastStaticSig = '';
         this.onStatusChange?.(true, this.onlineCount);
-        // Seamless auto-reauth if the player is already in-world (e.g. after server deploy or brief disconnect!)
         if (this.state.started) {
           const snap = this.state.serializeCharacter();
           const sess = this.getSavedSession();
@@ -112,7 +119,7 @@ export class NetClient {
         this.state.onlineMode = false;
         this.onStatusChange?.(false, 0);
         if (wasAuth && this.state.started) {
-          this.state.save(false); // Always preserve latest snapshot locally on drop
+          this.state.save(false);
           this.state.addChat('system', 'Desconectado del servidor. Reconectando automáticamente...');
         }
         setTimeout(() => this.connect(), 3000);
@@ -161,10 +168,13 @@ export class NetClient {
       s.onlineMode = true;
       s.myNetId = msg.id;
       s.accountKey = msg.accountKey || null;
+      s.isAdmin = !!msg.isAdmin;
+      if (msg.assignedName && !msg.accountKey) s.playerName = msg.assignedName;
       this.authenticatedAsAccount = !!msg.accountKey;
       if (msg.sessionToken && msg.accountKey) {
         this.setSavedSession(msg.accountKey, msg.sessionToken);
       }
+      s.guild = msg.guild || null;
       s.roster = msg.roster || [];
       if (msg.goldenEvent) s.goldenEvent = { ...s.goldenEvent, ...msg.goldenEvent };
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
@@ -174,7 +184,6 @@ export class NetClient {
       }
       for (const line of (msg.salesLog || [])) s.addChat('loot', line);
 
-      // Live mid-session reconnect: preserve in-memory progress and sync immediately without resetting the player!
       if (msg.resumeLive && s.started) {
         s.save(true);
         s.addChat('system', s.accountKey
@@ -191,6 +200,29 @@ export class NetClient {
     if (msg.t === 'save_ack') {
       s.lastCloudSaveAt = msg.ts || Date.now();
       s.onSaveNotify?.(true);
+      return;
+    }
+
+    if (msg.t === 'pos_correct') {
+      s.player.x = Number(msg.x) || s.player.x;
+      s.player.y = Number(msg.y) || s.player.y;
+      s.player.z = Number(msg.z) || s.player.z;
+      return;
+    }
+
+    if (msg.t === 'zen_sync') {
+      if (Number.isFinite(Number(msg.zen))) {
+        s.zen = Math.max(0, Math.floor(Number(msg.zen)));
+        if (s.onUiNotify) s.onUiNotify('inventory');
+      }
+      return;
+    }
+
+    if (msg.t === 'inv_sync') {
+      if (Array.isArray(msg.inventory)) {
+        s.inventory = msg.inventory;
+        if (s.onUiNotify) s.onUiNotify('inventory');
+      }
       return;
     }
 
@@ -215,6 +247,7 @@ export class NetClient {
       return;
     }
 
+    // Party
     if (msg.t === 'party_invite') {
       s.pendingPartyInvite = {
         partyId: msg.partyId,
@@ -233,6 +266,73 @@ export class NetClient {
       s.party = msg.party || null;
       if (s.party) s.pendingPartyInvite = null;
       if (s.onUiNotify) s.onUiNotify('online');
+      return;
+    }
+
+    // Guilds
+    if (msg.t === 'guild_sync') {
+      s.guild = msg.guild || null;
+      if (s.guild) s.pendingGuildInvite = null;
+      if (s.onUiNotify) s.onUiNotify('online');
+      return;
+    }
+
+    if (msg.t === 'guild_invite') {
+      s.pendingGuildInvite = {
+        guildId: msg.guildId,
+        guildName: msg.guildName,
+        guildTag: msg.guildTag,
+        fromName: msg.fromName
+      };
+      sound.playQuestComplete();
+      s.addChat('system', `🏰 [Gremio] ${msg.fromName} te invitó al Gremio [${msg.guildTag}] ${msg.guildName}. Abre [O] -> Gremio para aceptar.`);
+      if (s.onUiNotify) s.onUiNotify('online');
+      return;
+    }
+
+    if (msg.t === 'guild_err') {
+      s.addChat('system', `🏰 [Gremio] ${msg.error}`);
+      if (s.onUiNotify) s.onUiNotify('online', msg.error);
+      return;
+    }
+
+    // Direct Player-to-Player Trade
+    if (msg.t === 'trade_invite') {
+      s.pendingTradeInvite = {
+        tradeId: msg.tradeId,
+        fromId: msg.fromId,
+        fromName: msg.fromName,
+        fromLevel: msg.fromLevel || 1
+      };
+      sound.playQuestComplete();
+      s.addChat('system', `🤝 [Comercio] ${msg.fromName} (Niv.${msg.fromLevel || 1}) quiere comerciar contigo. Abre [O] para aceptar.`);
+      if (s.onUiNotify) s.onUiNotify('online');
+      return;
+    }
+
+    if (msg.t === 'trade_state') {
+      s.pendingTradeInvite = null;
+      s.activeTrade = msg;
+      if (s.onUiNotify) s.onUiNotify('trade');
+      return;
+    }
+
+    if (msg.t === 'trade_complete') {
+      s.activeTrade = null;
+      if (Number.isFinite(Number(msg.zen))) s.zen = Math.max(0, Math.floor(Number(msg.zen)));
+      if (Array.isArray(msg.inventory)) s.inventory = msg.inventory;
+      sound.playQuestComplete();
+      s.addChat('loot', `🤝 [Comercio] ¡Intercambio completado con ${msg.partner}!`);
+      s.pushBanner('¡INTERCAMBIO COMPLETADO!', `Comercio confirmado con ${msg.partner}`, '#4ade80');
+      if (s.onUiNotify) s.onUiNotify('trade_close');
+      return;
+    }
+
+    if (msg.t === 'trade_cancel') {
+      s.activeTrade = null;
+      s.pendingTradeInvite = null;
+      s.addChat('system', `🤝 [Comercio] ${msg.reason || 'Intercambio cancelado.'}`);
+      if (s.onUiNotify) s.onUiNotify('trade_close');
       return;
     }
 
@@ -273,15 +373,16 @@ export class NetClient {
       return;
     }
 
+    if (msg.t === 'zone_delta' && msg.zoneId === s.zoneId) {
+      this.applyZoneDelta(msg);
+      return;
+    }
+
     if (msg.t === 'mob_hit') {
       s.damagePlayer(msg.dmg, msg.source || 'Monstruo', { pvp: false });
       if (msg.shake) s.player.camShake = Math.max(s.player.camShake, msg.shake);
-      // Summoner / Talent Damage Reflect online!
       if (s.computed.reflect > 0 && msg.mobUid) {
-        const ref = Math.max(2, Math.round((Number(msg.dmg) || 0) * s.computed.reflect));
-        const mobObj = s.mobs.find(m => m.uid === msg.mobUid);
-        if (mobObj) s.spawnFloatingText(mobObj.x, mobObj.y, mobObj.z, `${ref} Reflejo`, '#e879f9');
-        this.send({ t: 'mob_hit', mobUid: msg.mobUid, dmg: ref, tag: ' Reflejo', color: '#e879f9', big: false, threatMult: 0.7 });
+        this.send({ t: 'mob_hit', mobUid: msg.mobUid, skillIdx: 0, isReflect: true, threatMult: 0.7 });
       }
       return;
     }
@@ -293,7 +394,15 @@ export class NetClient {
 
     if (msg.t === 'pvp_incoming') {
       s.lastPvpAttackerId = msg.fromId;
-      s.damagePlayer(msg.dmg, `${msg.fromName} (${msg.skillName})`, { pvp: true, bypassSd: !!msg.bypassSd });
+      if (msg.died) {
+        s.player.hp = 0;
+        s.damagePlayer(1, `${msg.fromName} (${msg.skillName})`, { pvp: true, bypassSd: true, serverAuthoritativeDeath: true });
+      } else {
+        if (Number.isFinite(Number(msg.newHp))) s.player.hp = Math.max(1, Number(msg.newHp));
+        if (Number.isFinite(Number(msg.newSd))) s.player.sd = Math.max(0, Number(msg.newSd));
+        s.player.camShake = Math.max(s.player.camShake, 0.35);
+        s.spawnFloatingText(s.player.x, s.player.y + 0.4, s.player.z, `-${msg.dmg} PvP`, '#ff6b6b', true);
+      }
       if (msg.stun > 0) {
         s.player.stunTimer = Math.max(s.player.stunTimer || 0, Number(msg.stun) || 0);
         s.spawnFloatingText(s.player.x, s.player.y + 0.9, s.player.z, `¡ATURDIDO (${Number(msg.stun).toFixed(1)}s)!`, '#f87171', true);
@@ -316,13 +425,10 @@ export class NetClient {
       s.honor += 300;
       s.zen += 2000;
       s.gainReputation('pvp', 320);
-      const reward = generateItem({ level: Math.max(10, s.level), classId: s.classId, rarity: 'epic', plus: 7, bind: 'BoP' });
-      s.addItemToInventory(reward);
-      s.pushBanner(`¡VICTORIA DE FACCIÓN EN LOREN!`, '+300 Honor, +2000 Zen y Botín PvP Épico', '#4ea8ff');
+      s.pushBanner(`¡VICTORIA DE FACCIÓN EN LOREN!`, '+300 Honor, +2000 Zen y Reputación de Loren', '#4ea8ff');
       sound.playLevelUp();
       s.checkAchievements();
       s.save(true);
-      if (s.onUiNotify) s.onUiNotify('inventory');
       return;
     }
 
@@ -351,7 +457,8 @@ export class NetClient {
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
       if (msg.ok && msg.listing) {
         const l = msg.listing;
-        s.zen = Math.max(0, s.zen - l.buyout);
+        if (Number.isFinite(Number(msg.buyerZen))) s.zen = Math.max(0, Math.floor(Number(msg.buyerZen)));
+        else s.zen = Math.max(0, s.zen - l.buyout);
         if (l.type === 'item') {
           s.addItemToInventory(l.item);
           s.addChat('loot', `[Subasta] Compraste [${getItemDisplayName(l.item)}] por ${l.buyout} Zen.`);
@@ -376,36 +483,89 @@ export class NetClient {
     }
   }
 
+  upsertRemotePlayer(rp) {
+    const s = this.state;
+    if (rp.id === s.myNetId) return;
+    const existing = s.remotePlayers.get(rp.id);
+    if (existing) {
+      existing.tx = rp.x; existing.ty = rp.y; existing.tz = rp.z; existing.tyaw = rp.yaw;
+      existing.hp = rp.hp; existing.maxHp = rp.maxHp;
+      existing.sd = rp.sd ?? existing.sd; existing.maxSd = rp.maxSd ?? existing.maxSd;
+      existing.guildTag = rp.guildTag || '';
+      existing.heroTitle = rp.heroTitle || '';
+      existing.partyId = rp.partyId || null;
+      existing.level = rp.level; existing.masterLevel = rp.masterLevel;
+      existing.isMoving = rp.isMoving;
+      existing.sprinting = !!rp.sprinting;
+      existing.attackAnim = Math.max(existing.attackAnim, rp.attackAnim || 0);
+      if (rp.attackStyle) existing.attackStyle = rp.attackStyle;
+      existing.wingsTier = rp.wingsTier;
+      existing.wingColor = rp.wingColor;
+      if (rp.vis) existing.vis = rp.vis;
+    } else {
+      s.remotePlayers.set(rp.id, {
+        ...rp,
+        tx: rp.x, ty: rp.y, tz: rp.z, tyaw: rp.yaw,
+        walkPhase: 0
+      });
+    }
+  }
+
+  upsertMobIntoMap(mobMap, sm) {
+    const s = this.state;
+    const tpl = MOB_TEMPLATES[sm.tplId];
+    if (!tpl) return;
+    let m = mobMap.get(sm.uid);
+    if (sm.dead) {
+      if (s.targetId === sm.uid) s.targetId = null;
+      if (m) { m.dead = true; m.hp = 0; m.casting = null; }
+      return;
+    }
+    if (!m) {
+      m = {
+        uid: sm.uid, tplId: sm.tplId,
+        modelTpl: sm.modelTpl || tpl.modelTpl || sm.tplId,
+        name: tpl.name, level: tpl.level, rank: tpl.rank, pvp: !!tpl.pvp,
+        golden: !!(sm.golden || tpl.golden),
+        boxTier: sm.boxTier || tpl.boxTier || 1,
+        phases: tpl.phases || [],
+        phaseIdx: sm.phaseIdx || 0,
+        aggroName: sm.aggroName || '',
+        shape: tpl.shape, wings: !!tpl.wings, scale: tpl.scale,
+        bodyRgb: hexToRgb(tpl.bodyColor), accentRgb: hexToRgb(tpl.accentColor),
+        x: sm.x, y: sm.y, z: sm.z, yaw: sm.yaw,
+        tx: sm.x, ty: sm.y, tz: sm.z, tyaw: sm.yaw,
+        hp: sm.hp, maxHp: sm.maxHp,
+        dead: false, walkPhase: Math.random() * 6,
+        swingAnim: 0, hitFlash: 0, casting: null,
+        sunderTimer: 0, weakTimer: 0, stunTimer: 0, slowTimer: 0
+      };
+      mobMap.set(sm.uid, m);
+    } else {
+      const wasDead = m.dead;
+      m.tx = sm.x; m.ty = sm.y; m.tz = sm.z; m.tyaw = sm.yaw;
+      if (wasDead) { m.x = sm.x; m.y = sm.y; m.z = sm.z; m.yaw = sm.yaw; }
+      m.hp = sm.hp; m.maxHp = sm.maxHp;
+      m.dead = false;
+      m.phaseIdx = sm.phaseIdx || 0;
+      m.aggroName = sm.aggroName || '';
+      m.hitFlash = Math.max(m.hitFlash, sm.hitFlash || 0);
+      m.swingAnim = Math.max(m.swingAnim, sm.swingAnim || 0);
+      m.sunderTimer = sm.sunder ? 2 : 0;
+      m.weakTimer = sm.weak ? 2 : 0;
+      m.stunTimer = sm.stun ? 1 : 0;
+      m.slowTimer = sm.slow ? 1 : 0;
+    }
+    m.casting = sm.casting;
+  }
+
   applyZoneSnapshot(snap) {
     const s = this.state;
-
-    // 1. Update Remote Players with smooth interpolation targets
     const seenIds = new Set();
     for (const rp of (snap.players || [])) {
       if (rp.id === s.myNetId) continue;
       seenIds.add(rp.id);
-      const existing = s.remotePlayers.get(rp.id);
-      if (existing) {
-        existing.tx = rp.x; existing.ty = rp.y; existing.tz = rp.z; existing.tyaw = rp.yaw;
-        existing.hp = rp.hp; existing.maxHp = rp.maxHp;
-        existing.sd = rp.sd ?? existing.sd; existing.maxSd = rp.maxSd ?? existing.maxSd;
-        existing.heroTitle = rp.heroTitle || '';
-        existing.partyId = rp.partyId || null;
-        existing.level = rp.level; existing.masterLevel = rp.masterLevel;
-        existing.isMoving = rp.isMoving;
-        existing.sprinting = !!rp.sprinting;
-        existing.attackAnim = Math.max(existing.attackAnim, rp.attackAnim || 0);
-        if (rp.attackStyle) existing.attackStyle = rp.attackStyle;
-        existing.wingsTier = rp.wingsTier;
-        existing.wingColor = rp.wingColor;
-        if (rp.vis) existing.vis = rp.vis;
-      } else {
-        s.remotePlayers.set(rp.id, {
-          ...rp,
-          tx: rp.x, ty: rp.y, tz: rp.z, tyaw: rp.yaw,
-          walkPhase: 0
-        });
-      }
+      this.upsertRemotePlayer(rp);
     }
     for (const id of s.remotePlayers.keys()) {
       if (!seenIds.has(id)) {
@@ -414,81 +574,54 @@ export class NetClient {
       }
     }
 
-    // 2. Sync Authoritative Shared Mobs & Raid Bosses
-    const mobMap = new Map(s.mobs.map(m => [m.uid, m]));
-    const nextMobs = [];
+    const oldMap = new Map(s.mobs.map(m => [m.uid, m]));
+    const nextMap = new Map();
     for (const sm of (snap.mobs || [])) {
-      const tpl = MOB_TEMPLATES[sm.tplId];
-      if (!tpl) continue;
-      let m = mobMap.get(sm.uid);
-      if (sm.dead) {
-        if (s.targetId === sm.uid) s.targetId = null;
-        if (m) {
-          m.dead = true;
-          m.hp = 0;
-          m.casting = null;
-          nextMobs.push(m);
-        }
-        continue;
-      }
-      if (!m) {
-        m = {
-          uid: sm.uid, tplId: sm.tplId,
-          modelTpl: sm.modelTpl || tpl.modelTpl || sm.tplId,
-          name: tpl.name, level: tpl.level, rank: tpl.rank, pvp: !!tpl.pvp,
-          golden: !!(sm.golden || tpl.golden),
-          boxTier: sm.boxTier || tpl.boxTier || 1,
-          phases: tpl.phases || [],
-          phaseIdx: sm.phaseIdx || 0,
-          aggroName: sm.aggroName || '',
-          shape: tpl.shape, wings: !!tpl.wings, scale: tpl.scale,
-          bodyRgb: hexToRgb(tpl.bodyColor), accentRgb: hexToRgb(tpl.accentColor),
-          x: sm.x, y: sm.y, z: sm.z, yaw: sm.yaw,
-          tx: sm.x, ty: sm.y, tz: sm.z, tyaw: sm.yaw,
-          hp: sm.hp, maxHp: sm.maxHp,
-          dead: false, walkPhase: Math.random() * 6,
-          swingAnim: 0, hitFlash: 0, casting: null,
-          sunderTimer: 0, weakTimer: 0, stunTimer: 0, slowTimer: 0
-        };
-      } else {
-        const wasDead = m.dead;
-        m.tx = sm.x; m.ty = sm.y; m.tz = sm.z; m.tyaw = sm.yaw;
-        if (wasDead) {
-          m.x = sm.x; m.y = sm.y; m.z = sm.z; m.yaw = sm.yaw;
-        }
-        m.hp = sm.hp; m.maxHp = sm.maxHp;
-        m.dead = false;
-        m.phaseIdx = sm.phaseIdx || 0;
-        m.aggroName = sm.aggroName || '';
-        m.hitFlash = Math.max(m.hitFlash, sm.hitFlash || 0);
-        m.swingAnim = Math.max(m.swingAnim, sm.swingAnim || 0);
-        m.sunderTimer = sm.sunder ? 2 : 0;
-        m.weakTimer = sm.weak ? 2 : 0;
-        m.stunTimer = sm.stun ? 1 : 0;
-        m.slowTimer = sm.slow ? 1 : 0;
-      }
-      m.casting = sm.casting;
-      nextMobs.push(m);
+      if (oldMap.has(sm.uid)) nextMap.set(sm.uid, oldMap.get(sm.uid));
+      this.upsertMobIntoMap(nextMap, sm);
     }
-    s.mobs = nextMobs;
+    s.mobs = [...nextMap.values()];
 
-    // 3. Sync Shared Boss Telegraphs
-    s.telegraphs = (snap.telegraphs || []).map(tg => ({
-      ...tg,
-      rgb: hexToRgb(tg.color || '#ef4444')
-    }));
+    s.telegraphs = (snap.telegraphs || []).map(tg => ({ ...tg, rgb: hexToRgb(tg.color || '#ef4444') }));
+    this.applyPvpState(snap);
+  }
 
-    // 4. Sync Valle de Loren PvP Altars & Faction Score
-    if (snap.capturePoints?.length) {
-      s.capturePoints = snap.capturePoints.map(cp => ({
+  applyZoneDelta(delta) {
+    const s = this.state;
+    for (const rp of (delta.playersUpsert || [])) this.upsertRemotePlayer(rp);
+    for (const pid of (delta.playersRemove || [])) {
+      s.remotePlayers.delete(pid);
+      if (s.targetId === 'player:' + pid) s.targetId = null;
+    }
+
+    if (delta.mobsUpsert?.length || delta.mobsRemove?.length) {
+      const mobMap = new Map(s.mobs.map(m => [m.uid, m]));
+      for (const uid of (delta.mobsRemove || [])) {
+        mobMap.delete(uid);
+        if (s.targetId === uid) s.targetId = null;
+      }
+      for (const sm of (delta.mobsUpsert || [])) this.upsertMobIntoMap(mobMap, sm);
+      s.mobs = [...mobMap.values()];
+    }
+
+    if (delta.telegraphs) {
+      s.telegraphs = delta.telegraphs.map(tg => ({ ...tg, rgb: hexToRgb(tg.color || '#ef4444') }));
+    }
+    this.applyPvpState(delta);
+  }
+
+  applyPvpState(pkt) {
+    const s = this.state;
+    if (pkt.capturePoints?.length) {
+      s.capturePoints = pkt.capturePoints.map(cp => ({
         ...cp,
         owner: cp.owner === s.factionId ? 'ally' : cp.owner === 'neutral' ? 'neutral' : 'enemy'
       }));
     }
-    if (snap.pvpScore) {
+    if (pkt.pvpScore) {
       s.pvpScore = {
-        ally: s.factionId === 'alliance' ? snap.pvpScore.alliance : snap.pvpScore.legion,
-        enemy: s.factionId === 'alliance' ? snap.pvpScore.legion : snap.pvpScore.alliance
+        ally: s.factionId === 'alliance' ? pkt.pvpScore.alliance : pkt.pvpScore.legion,
+        enemy: s.factionId === 'alliance' ? pkt.pvpScore.legion : pkt.pvpScore.alliance
       };
     }
   }
@@ -507,7 +640,6 @@ export class NetClient {
     }
     if (msg.pvp) { s.honor += 95; s.pvpKills = (s.pvpKills || 0) + 1; }
 
-    // Records & Achievements tracking
     s.records.kills = (s.records.kills || 0) + 1;
     if (msg.rank === 'boss') {
       s.records.bossKills = (s.records.bossKills || 0) + 1;
@@ -519,21 +651,15 @@ export class NetClient {
     const pTag = msg.partyBonus > 0 ? ` (+${Math.round(msg.partyBonus * 100)}% Co-op!)` : '';
     s.addChat('combat', `Derrotaste a ${msg.mobName} (+${xpGain} XP${pTag}, +${zenGain} Zen).`);
 
-    // Personal Loot Drops (Box of Kundun + Equipment + Jewels/Orbs in 3D!)
     s.spawnLootDrops({
-      x: msg.x,
-      z: msg.z,
-      level: msg.level,
-      rank: msg.rank,
-      golden: !!msg.golden,
-      boxTier: msg.boxTier || 1,
-      pvp: !!msg.pvp,
-      mobName: msg.mobName
+      x: msg.x, z: msg.z, level: msg.level, rank: msg.rank,
+      golden: !!msg.golden, boxTier: msg.boxTier || 1, pvp: !!msg.pvp, mobName: msg.mobName
     });
 
     if (Math.random() < 0.45) { s.hpPots++; s.mpPots++; }
     if (Math.random() < 0.25) { s.sdPots = (s.sdPots || 0) + 1; }
     s.notifyQuestKill(msg.tplId);
+    s.advanceTutorial?.('kill');
     if (msg.rank === 'boss') {
       s.pushBanner(`¡JEFE DERROTADO: ${msg.mobName}!`, 'Recoge tu Botín Personal (Box of Kundun, Épicos y Joyas)', '#ff9f1a');
       sound.playLevelUp();
@@ -550,34 +676,65 @@ export class NetClient {
     if (!s.started || !s.onlineMode || !this.connected) return;
 
     this.moveAccum += dt;
-    if (this.moveAccum >= 0.075) { // ~13 Hz transform sync
-      this.moveAccum = 0;
-      const p = s.player;
-      const wings = s.equipment.wings;
-      this.send({
-        t: 'move',
-        zoneId: s.zoneId,
-        x: +p.x.toFixed(2),
-        y: +p.y.toFixed(2),
-        z: +p.z.toFixed(2),
-        yaw: +p.yaw.toFixed(3),
-        isMoving: p.isMoving,
-        sprinting: !!p.sprinting,
-        attackAnim: +p.attackAnim.toFixed(2),
-        attackStyle: p.attackStyle || 'slash',
-        hp: Math.round(p.hp),
-        maxHp: p.maxHp,
-        mp: Math.round(p.mp),
-        maxMp: p.maxMp,
-        sd: Math.round(p.sd || 0),
-        maxSd: p.maxSd || 100,
-        heroTitle: s.heroTitle || '',
-        level: s.level,
-        masterLevel: s.masterLevel,
-        wingsTier: wings ? wings.wingsTier : 0,
-        wingColor: wings ? wings.wingColor : null,
-        vis: s.getVisualSummary()
-      });
+    this.idleAccum += dt;
+    if (this.moveAccum < 0.085) return; // ~12 Hz max while moving
+    this.moveAccum = 0;
+
+    const p = s.player;
+    const x = +p.x.toFixed(2), y = +p.y.toFixed(2), z = +p.z.toFixed(2), yaw = +p.yaw.toFixed(3);
+    const wings = s.equipment.wings;
+    const vis = s.getVisualSummary();
+    const staticSig = JSON.stringify({
+      t: s.heroTitle || '', lv: s.level, ml: s.masterLevel,
+      wt: wings ? wings.wingsTier : 0, wc: wings ? wings.wingColor : null,
+      hp: Math.round(p.hp), mp: Math.round(p.mp), sd: Math.round(p.sd || 0),
+      vis
+    });
+
+    const moved =
+      this.lastMovePos.zone !== s.zoneId ||
+      Math.abs(this.lastMovePos.x - x) > 0.04 ||
+      Math.abs(this.lastMovePos.z - z) > 0.04 ||
+      Math.abs(this.lastMovePos.yaw - yaw) > 0.04 ||
+      this.lastMovePos.moving !== p.isMoving ||
+      p.attackAnim > 0.05 ||
+      !!this.pendingTeleportReason;
+
+    const staticChanged = staticSig !== this.lastStaticSig;
+    if (!moved && !staticChanged && this.idleAccum < 1.0) return; // Skip redundant idle packets!
+    this.idleAccum = 0;
+
+    const pkt = {
+      t: 'move',
+      zoneId: s.zoneId,
+      x, y, z, yaw,
+      isMoving: p.isMoving,
+      sprinting: !!p.sprinting,
+      attackAnim: +p.attackAnim.toFixed(2),
+      attackStyle: p.attackStyle || 'slash'
+    };
+    if (this.pendingTeleportReason) {
+      pkt.teleportReason = this.pendingTeleportReason;
+      this.pendingTeleportReason = '';
     }
+    // Only send heavy metadata & visuals when they actually change!
+    if (staticChanged) {
+      this.lastStaticSig = staticSig;
+      pkt.hp = Math.round(p.hp);
+      pkt.maxHp = p.maxHp;
+      pkt.mp = Math.round(p.mp);
+      pkt.maxMp = p.maxMp;
+      pkt.sd = Math.round(p.sd || 0);
+      pkt.maxSd = p.maxSd || 100;
+      pkt.heroTitle = s.heroTitle || '';
+      pkt.level = s.level;
+      pkt.masterLevel = s.masterLevel;
+      pkt.wingsTier = wings ? wings.wingsTier : 0;
+      pkt.wingColor = wings ? wings.wingColor : null;
+      pkt.vis = vis;
+    }
+
+    this.lastMovePos = { x, y, z, yaw, moving: p.isMoving, zone: s.zoneId };
+    this.send(pkt);
   }
 }

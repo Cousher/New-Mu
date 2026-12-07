@@ -933,12 +933,20 @@ export class MuWorldRenderer {
     // 1. Add 1-draw-call WebGL2 MU Terrain Mesh + Living Ground Foliage (or luminous celestial sky-bridges on Icarus!)
     if (!bundle.objectsJson?.terrainHidden) {
       const terrainMesh = this.buildTerrainMesh(zone, bundle, fogColor, fogDensity);
+      terrainMesh.userData.zoneOwned = true;
       targetGroup.add(terrainMesh);
       const foliageMesh = this.buildGroundFoliage(zone, bundle);
-      if (foliageMesh) targetGroup.add(foliageMesh);
+      if (foliageMesh) {
+        foliageMesh.userData.zoneOwned = true;
+        foliageMesh.userData.isFoliage = true;
+        targetGroup.add(foliageMesh);
+      }
     } else {
       const skyBridge = this.buildSkyBridgeMesh(zone, bundle);
-      if (skyBridge) targetGroup.add(skyBridge);
+      if (skyBridge) {
+        skyBridge.userData.zoneOwned = true;
+        targetGroup.add(skyBridge);
+      }
     }
     onReady?.('terrain', bundle);
 

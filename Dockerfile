@@ -1,7 +1,11 @@
 FROM node:22-alpine
 
 WORKDIR /app
-COPY package.json index.html build.mjs ./
+COPY package.json package-lock.json* index.html sw.js build.mjs ./
+COPY public ./public
+COPY assets ./assets
+COPY vendor ./vendor
+COPY shared ./shared
 COPY styles ./styles
 COPY src ./src
 COPY server ./server
@@ -9,6 +13,7 @@ COPY server ./server
 RUN mkdir -p /app/server/data && chown -R node:node /app
 USER node
 
+ENV NODE_ENV=production_strict
 ENV PORT=4173
 ENV HOST=0.0.0.0
 EXPOSE 4173

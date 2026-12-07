@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MU: Crónicas de Lorencia — Season 6 × World of Warcraft</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23101218'/%3E%3Cpath d='M12 2l7 6-7 14L5 8z' fill='%23e8c266'/%3E%3C/svg%3E" />
+  <meta name="description" content="MMORPG 3D en navegador que fusiona MU Online Season 6 (7 clases, Lorencia, Noria, Devias, Blood Castle, Kalima/Kundun, Kanturu/Selupan, Chaos Machine, Harmony y Alas) con World of Warcraft (sin resets, talentos, procs, raids multi-fase, party y PvP)." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.bundle.css?v=074f1eafae" />
+</head>
+<body>
+  <!-- 3D WebGL2 Canvas + 2D Projected Nameplates Overlay -->
+  <canvas id="glCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+
+  <!-- ==================== LIVE-3D CHARACTER CREATION THEATER ==================== -->
+  <div id="startScreen">
+    <div class="start-top-crest">
+      <div class="crest-ornament"><span></span><i>✦</i><span></span></div>
+      <h1>MU: CRÓNICAS DE LORENCIA</h1>
+      <div class="start-sub">MU Online Season 6 × World of Warcraft • 13 Reinos 3D • Campaña, NPCs y Códice de Lore</div>
+      <div id="serverStatusBadge" class="srv-badge offline">○ Conectando al servidor multijugador...</div>
+    </div>
+
+    <div class="start-stage">
+      <!-- Left Obsidian Drawer: Identity, Faction & 7 Classes -->
+      <aside class="start-wing start-wing-left wow-panel">
+        <div class="wing-section">
+          <label class="field-label" for="heroNameInput">Nombre del Héroe</label>
+          <input id="heroNameInput" type="text" value="Aldric" maxlength="18" placeholder="Nombre de tu héroe..." />
+        </div>
+
+        <div class="wing-section">
+          <span class="field-label">Facción PvP — Valle de Loren</span>
+          <div class="faction-row">
+            <button class="faction-btn selected" data-faction="alliance">
+              <div class="fb-title" style="color:#60a5fa">Alianza de la Luz</div>
+              <div class="fb-sub">Arcángel • Lorencia y Noria</div>
+            </button>
+            <button class="faction-btn" data-faction="legion">
+              <div class="fb-title" style="color:#f87171">Legión de Kundun</div>
+              <div class="fb-sub">Sombras • Devias y Kalima</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="wing-section wing-grow">
+          <span class="field-label">7 Clases MU Season 6 (Vista 3D en Vivo)</span>
+          <div id="classSelectGrid" class="class-grid"></div>
+        </div>
+      </aside>
+
+      <!-- Center Open Stage: Unobstructed Live 3D Hero in Golden-Hour Lorencia Plaza -->
+      <div class="start-center-stage" aria-hidden="true">
+        <div class="stage-caption">
+          <span class="stage-cap-tag">VISTA EN VIVO 3D • EQUIPO +13 Y ALAS S6</span>
+        </div>
+      </div>
+
+      <!-- Right Obsidian Drawer: Class Lore, Cloud Account & Enter CTA -->
+      <aside class="start-wing start-wing-right wow-panel">
+        <div id="classSelectDetail" class="class-detail"></div>
+
+        <div class="auth-box">
+          <div class="field-label" style="margin-bottom:6px">Cuenta Online (Guardado en la Nube)</div>
+          <div id="savedSessionBanner" class="session-banner hidden">
+            <span id="savedSessionText">☁ Cuenta guardada</span>
+            <button id="btnLogoutSession" class="btn-mini-link" type="button">Cambiar</button>
+          </div>
+          <div class="auth-inputs">
+            <input id="accUserInput" type="text" maxlength="18" placeholder="Usuario" autocomplete="username" />
+            <input id="accPassInput" type="password" maxlength="32" placeholder="Contraseña (4+)" autocomplete="current-password" />
+            <button id="btnLoginOnline" class="btn-sub" type="button">Entrar</button>
+            <button id="btnRegisterOnline" class="btn-sub" type="button">Crear Cuenta</button>
+          </div>
+          <div id="authErrorMsg" class="auth-err hidden"></div>
+        </div>
+
+        <div class="start-actions">
+          <button id="btnContinueGame" class="btn-gold hidden">▶ Continuar Partida Guardada</button>
+          <button id="btnStartGame" class="btn-gold">Entrar a Lorencia</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ==================== IN-GAME AAA DARK-FANTASY HUD ==================== -->
+  <div id="gameHud" class="hidden">
+    <!-- Sleek Whisper-Quiet Top Utility Bar (declutters the Hero Unit Frame!) -->
+    <div class="sys-toolbar">
+      <button id="btnCamMode" class="sys-pill" title="Alternar cámara: 1ª Persona / 3ª Persona / MU Clásica [V]">1ª Pers. [V]</button>
+      <button id="btnGfxQuality" class="sys-pill" title="Motor WebGL2: Alternar ULTRA (Bloom + CAS + Sombras 2048px) / MEDIO">ULTRA • 60 FPS</button>
+      <button id="btnPointerLock" class="sys-pill" title="Bloquea el ratón estilo FPS (ESC para soltar)">Ratón FPS</button>
+      <button id="btnMute" class="sys-pill" title="Silenciar o activar audio">Audio: ON</button>
+      <button id="btnSaveNow" class="sys-pill" title="Auto-guardado activo — clic para guardar ahora">✓ Guardado</button>
+    </div>
+
+    <!-- Left Rail: Regal Hero Unit Frame, Active Golden Invasion & WoW Party Frames -->
+    <div class="left-rail">
+      <div class="unit-frame wow-panel">
+        <div class="uf-top">
+          <div class="uf-crest">
+            <span id="ufCrest"></span>
+            <span id="ufLevel" class="uf-lv">1</span>
+          </div>
+          <div class="uf-id">
+            <div id="ufName" class="uf-name">Aldric</div>
+            <div id="ufTitle" class="uf-title hidden"></div>
+            <div id="ufClass" class="uf-class">Dark Knight • Luz</div>
+          </div>
+        </div>
+
+        <div class="uf-bars">
+          <div class="bar-wrap bar-wrap-hp">
+            <div id="ufHpBar" class="bar-fill bar-hp" style="width:100%"></div>
+            <div id="ufHpText" class="bar-txt">220 / 220</div>
+          </div>
+          <div class="bar-wrap bar-wrap-mp">
+            <div id="ufMpBar" class="bar-fill bar-mp" style="width:100%"></div>
+            <div id="ufMpText" class="bar-txt">90 / 90</div>
+          </div>
+          <div class="bar-wrap bar-wrap-sd" title="SD (Shield Defense MU): absorbe 45% daño PvE y 70% daño PvP">
+            <div id="ufSdBar" class="bar-fill bar-sd" style="width:100%"></div>
+            <div id="ufSdText" class="bar-txt">SD 140 / 140</div>
+          </div>
+        </div>
+
+        <div class="uf-foot">
+          <span id="ufZen" class="uf-zen">950 Zen</span>
+          <span id="dpsMeterPill" class="dps-pill" title="Daño por segundo en tiempo real (últimos 8s)">DPS 0</span>
+          <span id="ufIlvl" class="uf-ilvl">iLvl 5</span>
+        </div>
+
+        <div class="uf-controls">
+          <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Jugadores conectados, Grupo/Party y Salón de la Fama [O]">● Online: 1</button>
+          <button id="btnMuHelper" class="mini-ctrl" title="MU Helper S6: Auto-Caza, Combos, Interrupciones, Pociones y Auto-Loot [Home]">⚙ Helper: OFF</button>
+          <button id="btnTownPortal" class="mini-ctrl" title="Portal / Piedra de Hogar a Lorencia [T]">✦ Portal [T]</button>
+          <button id="btnOpenShop" class="mini-ctrl" data-panel="shop" title="Tienda de Pociones HP/MP/SD y Frascos WoW [K]">Tienda [K]</button>
+        </div>
+        <div id="ufBuffs" class="uf-buffs"></div>
+      </div>
+
+      <!-- Golden Invasion Active Pill -->
+      <div id="goldenEventPill" class="golden-pill hidden" title="¡Evento Invasión de Dragones Dorados activo! Clic para viajar"></div>
+
+      <!-- WoW Party / Raid Group Frames -->
+      <div id="partyFrames" class="party-frames hidden"></div>
+    </div>
+
+    <!-- Pending Party / Guild / Trade Invite Banner -->
+    <div id="partyInviteToast" class="party-invite-toast wow-panel hidden"></div>
+
+    <!-- Zone Streaming Loader Pill -->
+    <div id="zoneLoader" class="zone-loader wow-panel hidden">
+      <span class="zl-spin">✦</span>
+      <span id="zoneLoaderText">Cargando reino...</span>
+    </div>
+
+    <!-- Live GPU Performance Telemetry Overlay [F3] -->
+    <div id="perfOverlay" class="perf-overlay wow-panel hidden"></div>
+
+    <!-- Guided Beginner Tutorial Card (WoW Style) -->
+    <div id="tutorialCard" class="tutorial-card wow-panel hidden"></div>
+
+    <!-- Ornate Target & Boss Unit Frame -->
+    <div id="targetFrame" class="target-frame wow-panel hidden">
+      <div class="tf-head-row">
+        <div id="tfName" class="tf-name">Objetivo</div>
+        <div id="tfMeta" class="tf-meta">Niv. 1</div>
+      </div>
+      <div class="bar-wrap tf-bar-wrap">
+        <div id="tfHpBar" class="bar-fill bar-hp" style="width:100%"></div>
+        <div id="tfPhaseTicks" class="tf-phase-ticks hidden"><span style="left:65%" title="Fase 2 (65% HP)"></span><span style="left:30%" title="Fase 3 (30% HP)"></span></div>
+        <div id="tfHpText" class="bar-txt">100 / 100</div>
+      </div>
+      <div class="tf-subrow">
+        <div id="tfDebuffs" class="tf-debuffs"></div>
+        <div id="tfAggro" class="tf-aggro"></div>
+      </div>
+      <div id="tfCastWrap" class="cast-wrap hidden">
+        <div id="tfCastBar" class="cast-fill" style="width:0%"></div>
+        <div id="tfCastName" class="cast-txt">Casteando...</div>
+      </div>
+    </div>
+
+    <!-- Center Zone / Boss / Level-Up Cinematic Banner -->
+    <div id="centerBanner" class="hidden"></div>
+
+    <!-- Nearby NPC / Portal / Loot Interact Prompt -->
+    <div id="interactPrompt" class="hidden">[F] Interactuar</div>
+
+    <!-- Top-Right Minimap & Quest Tracker -->
+    <div class="right-rail">
+      <div class="minimap-box wow-panel">
+        <div class="mini-head">
+          <b id="miniZoneName">Lorencia</b>
+          <span id="miniCoords" class="mini-coords">0, 8</span>
+        </div>
+        <div class="mini-ring">
+          <span class="mini-n">N</span>
+          <canvas id="minimapCanvas" width="148" height="148"></canvas>
+        </div>
+        <div class="mini-btns mini-btns-3">
+          <button class="mini-ctrl" data-panel="map" title="Atlas de los 13 Reinos [M]">Mapa [M]</button>
+          <button class="mini-ctrl" data-panel="lore" title="Códice de Lore y Crónicas de MU [J]">Lore [J]</button>
+          <button class="mini-ctrl" data-panel="dungeon" title="Mazmorras, Bandas y Valle de Loren PvP [I]">Raids [I]</button>
+        </div>
+      </div>
+      <div id="questTracker" class="quest-tracker wow-panel"></div>
+    </div>
+
+    <!-- Chat & Combat Log (Bottom-Left) -->
+    <div class="chat-box wow-panel">
+      <div class="chat-tabs">
+        <button class="chat-tab active" data-channel="all">Todo</button>
+        <button class="chat-tab" data-channel="combat">Combate</button>
+        <button class="chat-tab" data-channel="loot">Botín</button>
+        <button class="chat-tab" data-channel="world">Mundo</button>
+      </div>
+      <div id="chatMessages"></div>
+      <input id="chatInput" type="text" placeholder="Chatea o usa /invasion, /helper, /portal, /invite, /help..." />
+    </div>
+
+    <!-- Bottom Sculpted MU Season 6 × WoW Liquid Orbs & Action Dock -->
+    <div class="bottom-dock">
+      <div id="playerCastWrap" class="cast-wrap hidden">
+        <div id="playerCastBar" class="cast-fill" style="width:0%"></div>
+        <div id="playerCastName" class="cast-txt">Lanzando...</div>
+      </div>
+
+      <div id="comboTrack" class="combo-track"></div>
+
+      <div class="dock-console">
+        <!-- Left Sculpted Crimson Health Globe (clickable [Q] HP Potion!) -->
+        <button id="btnHpPot" class="mu-orb mu-orb-hp" title="Poción de Vida (Restaura 42% HP) [Q]">
+          <div class="orb-glass">
+            <div id="orbHpFill" class="orb-liquid orb-liquid-hp" style="height:100%"></div>
+            <div class="orb-sheen"></div>
+            <div class="orb-readout">
+              <span id="orbHpVal" class="orb-val">220</span>
+              <span class="orb-tag">HP</span>
+            </div>
+          </div>
+          <span class="orb-key">Q</span>
+          <span id="hpPotQty" class="orb-qty">12</span>
+        </button>
+
+        <!-- Forged-Metal Skill Rack (1–6) -->
+        <div class="action-bar wow-panel">
+          <div id="skillSlots"></div>
+        </div>
+
+        <!-- Right Sculpted Sapphire / Resource Globe (clickable [E] MP Potion!) -->
+        <button id="btnMpPot" class="mu-orb mu-orb-mp" title="Poción de Maná (Restaura 55% MP) [E]">
+          <div class="orb-glass">
+            <div id="orbMpFill" class="orb-liquid orb-liquid-mp" style="height:100%"></div>
+            <div class="orb-sheen"></div>
+            <div class="orb-readout">
+              <span id="orbMpVal" class="orb-val">90</span>
+              <span class="orb-tag">MP</span>
+            </div>
+          </div>
+          <span class="orb-key">E</span>
+          <span id="mpPotQty" class="orb-qty">10</span>
+        </button>
+
+        <!-- Sculpted MU Season 6 Golden SD Shield Vial (clickable [R] SD Potion!) -->
+        <button id="btnSdPot" class="mu-vial-sd" title="Poción SD (Restaura 60% Escudo SD) [R]">
+          <div class="vial-glass">
+            <div id="orbSdFill" class="vial-liquid-sd" style="height:100%"></div>
+            <div class="vial-sheen"></div>
+            <span class="vial-lbl">SD</span>
+          </div>
+          <span class="orb-key">R</span>
+          <span id="sdPotQty" class="orb-qty">6</span>
+        </button>
+      </div>
+
+      <!-- 20-Segment Antique-Gold Experience Bar -->
+      <div class="xp-bar-wrap">
+        <div id="xpBarFill"></div>
+        <div class="xp-ticks" aria-hidden="true"></div>
+        <div id="xpBarText">NIVEL 1/60 — Progresión Sin Resets</div>
+      </div>
+
+      <!-- Sculpted Micro-Menu Bar -->
+      <div class="micro-menu">
+        <button class="mm-btn" data-panel="character"><span class="mm-k">C</span> Personaje <span id="badgeCharStats" class="mm-badge mm-badge-gold hidden"></span></button>
+        <button class="mm-btn" data-panel="inventory"><span class="mm-k">B</span> Mochila <span id="badgeBoxes" class="mm-badge mm-badge-gold hidden"></span></button>
+        <button class="mm-btn" data-panel="talents"><span class="mm-k">N</span> Talentos <span id="badgeTalents" class="mm-badge hidden"></span></button>
+        <button class="mm-btn" data-panel="quests"><span class="mm-k">L</span> Misiones <span id="badgeQuests" class="mm-badge hidden"></span></button>
+        <button class="mm-btn" data-panel="dungeon"><span class="mm-k">I</span> Raids</button>
+        <button class="mm-btn" data-panel="chaos"><span class="mm-k">G</span> Chaos</button>
+        <button class="mm-btn" data-panel="auction"><span class="mm-k">H</span> Subastas</button>
+        <button class="mm-btn" data-panel="shop"><span class="mm-k">K</span> Tienda</button>
+        <button class="mm-btn" data-panel="online"><span class="mm-k">O</span> Online</button>
+        <button class="mm-btn" data-panel="map"><span class="mm-k">M</span> Mapa</button>
+      </div>
+    </div>
+    <div id="touchJoy" class="touch-joy" aria-hidden="true"><div id="touchStick" class="touch-stick"></div></div>
+  </div>
+
+  <!-- ==================== MODAL CONTAINER ==================== -->
+  <div id="modalBackdrop" class="hidden">
+    <div class="modal-window wow-panel">
+      <div class="modal-head">
+        <h2 id="modalTitle">Panel</h2>
+        <button id="modalClose" aria-label="Cerrar">✕</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script defer src="./app.bundle.js?v=d14ad99e2f"></script>
+</body>
+</html>

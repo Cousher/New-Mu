@@ -1,24 +1,35 @@
-// MU: Crónicas de Lorencia — Multiplayer Authoritative Server (HTTP Static + WebSocket + Accounts + Shared World + Shared AH)
+// MU: Crónicas de Lorencia — Hardened Authoritative Multiplayer Server
+// Features: Whitelisted Static + Gzip/Brotli + Immutable Cache, SQLite WAL, Async scrypt, Auth/WS Rate Limits,
+// Authoritative PvE/PvP Combat, Speed-Hack Guard, AOI Delta Snapshots, Atomic Auctions, Direct Trade, Guilds & Admin Tools
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import { attachWebSocketServer } from './ws.js';
 import { RealmDB } from './db.js';
 import { WorldSim } from './worldSim.js';
+import { TradeManager } from './trade.js';
+import { AuthRateLimiter, WsRateLimiter, resolveSafeStaticPath } from './security.js';
+import { validateClientMessage } from '../shared/protocol.js';
+import { validateMoveStep, computeHeroStats } from '../shared/rules.js';
 import { ZONES } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { getItemDisplayName } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
 
-const PORT = Number(process.env.PORT || 4173);
-const HOST = process.env.HOST || '0.0.0.0';
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
-for (const zoneId of Object.keys(MU_MAP_ORIGINS)) {
-  const fp = path.join(ROOT_DIR, 'assets', 'maps', zoneId, 'terrain.bin');
-  if (fs.existsSync(fp)) {
-    const buf = fs.readFileSync(fp);
-    registerMuTerrainBuffer(zoneId, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+let terrainsLoaded = false;
+function loadAllMuTerrains() {
+  if (terrainsLoaded) return;
+  terrainsLoaded = true;
+  for (const zoneId of Object.keys(MU_MAP_ORIGINS)) {
+    const fp = path.join(ROOT_DIR, 'assets', 'maps', zoneId, 'terrain.bin');
+    if (fs.existsSync(fp)) {
+      const buf = fs.readFileSync(fp);
+      registerMuTerrainBuffer(zoneId, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+    }
   }
 }
 
@@ -41,642 +52,1093 @@ const MIME = {
   '.ico':  'image/x-icon'
 };
 
-const db = new RealmDB();
-const onlinePlayers = new Map(); // clientId -> player session
-const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set }
-let partySeq = 1;
+const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.glb', '.gltf', '.bin']);
 
-function getPlayersInZone(zoneId) {
-  const arr = [];
-  for (const p of onlinePlayers.values()) {
-    if (p.authenticated && p.zoneId === zoneId) arr.push(p);
-  }
-  return arr;
-}
+export function createGameServer({
+  port = Number(process.env.PORT || 4173),
+  host = process.env.HOST || '0.0.0.0',
+  dataDir = path.resolve(import.meta.dirname, 'data'),
+  dbFileName = 'realm.sqlite',
+  allowSourceFallback = process.env.NODE_ENV !== 'production_strict'
+} = {}) {
+  loadAllMuTerrains();
 
-function getPlayerById(id) {
-  return onlinePlayers.get(id) || null;
-}
+  const db = new RealmDB({ dataDir, dbFileName });
+  const authLimiter = new AuthRateLimiter({ maxAttempts: 8, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 });
+  const onlinePlayers = new Map(); // clientId -> session
+  const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set }
+  const guildInvites = new Map();  // `${guildId}:${targetId}` -> { guildId, guildName, guildTag, fromName, createdAt }
+  let partySeq = 1;
 
-function getPartyMemberIds(playerId) {
-  const p = onlinePlayers.get(playerId);
-  if (!p || !p.partyId) return [];
-  const party = parties.get(p.partyId);
-  return party ? [...party.memberIds] : [];
-}
-
-function syncParty(partyId) {
-  const party = parties.get(partyId);
-  if (!party) return;
-  const members = [];
-  for (const mid of [...party.memberIds]) {
-    const mp = onlinePlayers.get(mid);
-    if (!mp || !mp.authenticated) {
-      party.memberIds.delete(mid);
-      continue;
-    }
-    members.push({
-      id: mp.id,
-      name: mp.name,
-      heroTitle: mp.heroTitle || '',
-      classId: mp.classId,
-      level: mp.level,
-      hp: Math.round(mp.hp || 0),
-      maxHp: Math.round(mp.maxHp || 100),
-      mp: Math.round(mp.mp || 0),
-      maxMp: Math.round(mp.maxMp || 100),
-      sd: Math.round(mp.sd || 0),
-      maxSd: Math.round(mp.maxSd || 100),
-      zoneId: mp.zoneId,
-      isLeader: mp.id === party.leaderId
-    });
-  }
-  if (!members.length) {
-    parties.delete(partyId);
-    return;
-  }
-  if (!party.memberIds.has(party.leaderId)) {
-    party.leaderId = members[0].id;
-    members[0].isLeader = true;
-  }
-  const payload = { t: 'party_sync', party: { id: party.id, leaderId: party.leaderId, members } };
-  for (const m of members) sendToPlayer(m.id, payload);
-}
-
-function removeFromParty(session) {
-  if (!session.partyId) return;
-  const pid = session.partyId;
-  session.partyId = null;
-  const party = parties.get(pid);
-  if (party) {
-    party.memberIds.delete(session.id);
-    for (const mid of party.memberIds) {
-      sendToPlayer(mid, { t: 'chat', channel: 'system', text: `[Grupo] ${session.name} salió del grupo.` });
-    }
-    syncParty(pid);
-  }
-  if (onlinePlayers.has(session.id)) {
-    session.ws.send({ t: 'party_sync', party: null });
-  }
-}
-
-function broadcastZone(zoneId, payload, excludeId = null) {
-  const raw = JSON.stringify(payload);
-  for (const p of onlinePlayers.values()) {
-    if (p.authenticated && p.zoneId === zoneId && p.id !== excludeId) {
-      p.ws.send(raw);
-    }
-  }
-}
-
-function broadcastAll(payload, excludeId = null) {
-  const raw = JSON.stringify(payload);
-  for (const p of onlinePlayers.values()) {
-    if (p.authenticated && p.id !== excludeId) p.ws.send(raw);
-  }
-}
-
-function sendToPlayer(id, payload) {
-  const p = onlinePlayers.get(id);
-  if (p) p.ws.send(payload);
-}
-
-const world = new WorldSim({
-  broadcastZone,
-  broadcastAll,
-  sendToPlayer,
-  getPlayersInZone,
-  getPlayerById,
-  getPartyMemberIds
-});
-
-// HTTP Server (serves frontend static assets + /health + /api/status)
-const server = http.createServer((req, res) => {
-  const reqUrl = (req.url || '/').split('?')[0];
-
-  if (reqUrl === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + MU Season 6 GLB + A* Nav', online: onlinePlayers.size, uptimeSec: Math.round(process.uptime()) }));
-    return;
-  }
-
-  if (reqUrl === '/api/status') {
-    const roster = [];
-    for (const p of onlinePlayers.values()) {
-      if (p.authenticated) roster.push({ name: p.name, heroTitle: p.heroTitle || '', classId: p.classId, factionId: p.factionId, level: p.level, zoneId: p.zoneId });
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + MU Season 6 GLB + A* Nav', realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)', online: roster.length, players: roster }));
-    return;
-  }
-
-  if (reqUrl === '/api/leaderboard') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, top: db.getLeaderboard(20) }));
-    return;
-  }
-
-  if (reqUrl === '/api/save' && req.method === 'POST') {
-    let rawBody = '';
-    let aborted = false;
-    req.on('data', chunk => {
-      rawBody += chunk;
-      if (rawBody.length > 131072) {
-        aborted = true;
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
-        req.destroy();
-      }
-    });
-    req.on('end', () => {
-      if (aborted) return;
-      try {
-        const body = JSON.parse(rawBody || '{}');
-        const auth = db.loginWithToken(body.token);
-        if (!auth.ok || !body.character || typeof body.character !== 'object') {
-          res.writeHead(401, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false }));
-          return;
-        }
-        db.saveCharacter(auth.account.username, body.character, true);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false }));
-      }
-    });
-    return;
-  }
-
-  // Safe static file resolution
-  let relPath = reqUrl === '/' ? '/index.html' : reqUrl;
-  try { relPath = decodeURIComponent(relPath); } catch {}
-  const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-  const fullPath = path.join(ROOT_DIR, safePath);
-
-  // Never serve server/ private data over HTTP!
-  if (!fullPath.startsWith(ROOT_DIR) || safePath.startsWith('/server') || safePath.startsWith('server')) {
-    res.writeHead(403); res.end('Forbidden'); return;
-  }
-
-  fs.stat(fullPath, (err, st) => {
-    if (err || !st.isFile()) {
-      res.writeHead(404); res.end('Not found'); return;
-    }
-    const ext = path.extname(fullPath);
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    fs.createReadStream(fullPath).pipe(res);
-  });
-});
-
-// WebSocket Gateway
-const wss = attachWebSocketServer(server, '/ws');
-
-wss.on('connection', ws => {
-  const session = {
-    id: ws.id,
-    ws,
-    authenticated: false,
-    accountKey: null,
-    isGuest: false,
-    name: 'Viajero',
-    heroTitle: '',
-    classId: 'dk',
-    factionId: 'alliance',
-    partyId: null,
-    level: 1,
-    masterLevel: 0,
-    hp: 220, maxHp: 220,
-    mp: 100, maxMp: 100,
-    sd: 120, maxSd: 120,
-    zoneId: 'lorencia',
-    x: 0, y: 0, z: 12, yaw: Math.PI,
-    isMoving: false,
-    attackAnim: 0,
-    wingsTier: 0,
-    wingColor: null
+  const metrics = {
+    startedAt: Date.now(),
+    totalConnections: 0,
+    rateLimitedMsgs: 0,
+    schemaRejections: 0,
+    antiCheatAlerts: 0,
+    recentAlerts: []
   };
-  onlinePlayers.set(ws.id, session);
 
-  // Send immediate welcome & online player count for start screen badge
-  ws.send({ t: 'hello', id: ws.id, online: [...onlinePlayers.values()].filter(p => p.authenticated).length });
+  function recordAntiCheat(session, kind, detail) {
+    metrics.antiCheatAlerts++;
+    const line = `[${new Date().toISOString().slice(11, 19)}] ${session.name}(${session.accountKey || 'guest'}) ${kind}: ${detail}`;
+    metrics.recentAlerts.unshift(line);
+    if (metrics.recentAlerts.length > 40) metrics.recentAlerts.pop();
+  }
 
-  ws.on('message', raw => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-    if (!msg || typeof msg.t !== 'string') return;
+  function getPlayersInZone(zoneId) {
+    const arr = [];
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated && p.zoneId === zoneId) arr.push(p);
+    }
+    return arr;
+  }
 
-    // 1. Authentication (Register / Login / Session Token / Guest Quick-Join)
-    if (msg.t === 'auth_register' || msg.t === 'auth_login' || msg.t === 'auth_token' || msg.t === 'auth_guest') {
-      let character = null;
-      let sessionToken = null;
-      const resumeLive = !!msg.resumeLive;
+  function getPlayerById(id) {
+    return onlinePlayers.get(id) || null;
+  }
 
-      const kickDuplicates = accountKey => {
-        for (const other of onlinePlayers.values()) {
-          if (other.id !== session.id && other.accountKey === accountKey) {
-            other.ws.send({ t: 'chat', channel: 'system', text: 'Se inició sesión con esta cuenta desde otro lugar.' });
-            other.ws.close();
-          }
+  function findOnlineByNameOrAccount(needleRaw) {
+    const needle = String(needleRaw || '').trim().toLowerCase();
+    if (!needle) return null;
+    for (const p of onlinePlayers.values()) {
+      if (!p.authenticated) continue;
+      if (p.name.toLowerCase() === needle || (p.accountKey && p.accountKey.toLowerCase() === needle)) return p;
+    }
+    return null;
+  }
+
+  function getPartyMemberIds(playerId) {
+    const p = onlinePlayers.get(playerId);
+    if (!p || !p.partyId) return [];
+    const party = parties.get(p.partyId);
+    return party ? [...party.memberIds] : [];
+  }
+
+  function broadcastZone(zoneId, payload, excludeId = null) {
+    const raw = JSON.stringify(payload);
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated && p.zoneId === zoneId && p.id !== excludeId) {
+        p.ws.send(raw);
+      }
+    }
+  }
+
+  function broadcastAll(payload, excludeId = null) {
+    const raw = JSON.stringify(payload);
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated && p.id !== excludeId) p.ws.send(raw);
+    }
+  }
+
+  function broadcastGuild(guildId, payload) {
+    if (!guildId) return;
+    const raw = JSON.stringify(payload);
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated && p.guildId === guildId) p.ws.send(raw);
+    }
+  }
+
+  function sendToPlayer(id, payload) {
+    const p = onlinePlayers.get(id);
+    if (p) p.ws.send(payload);
+  }
+
+  function syncGuildForAllMembers(guildId) {
+    if (!guildId) return;
+    const snap = db.getGuildSnapshot(guildId);
+    const onlineSet = new Set();
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated && p.accountKey && p.guildId === guildId) onlineSet.add(p.accountKey);
+    }
+    if (snap) {
+      snap.members = snap.members.map(m => ({ ...m, online: onlineSet.has(m.account) }));
+    }
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated && p.guildId === guildId) {
+        p.guildTag = snap ? snap.tag : '';
+        p.ws.send({ t: 'guild_sync', guild: snap });
+      }
+    }
+  }
+
+  function syncParty(partyId) {
+    const party = parties.get(partyId);
+    if (!party) return;
+    const members = [];
+    for (const mid of [...party.memberIds]) {
+      const mp = onlinePlayers.get(mid);
+      if (!mp || !mp.authenticated) {
+        party.memberIds.delete(mid);
+        continue;
+      }
+      members.push({
+        id: mp.id,
+        name: mp.name,
+        heroTitle: mp.heroTitle || '',
+        classId: mp.classId,
+        level: mp.level,
+        hp: Math.round(mp.hp || 0),
+        maxHp: Math.round(mp.maxHp || 100),
+        mp: Math.round(mp.mp || 0),
+        maxMp: Math.round(mp.maxMp || 100),
+        sd: Math.round(mp.sd || 0),
+        maxSd: Math.round(mp.maxSd || 100),
+        zoneId: mp.zoneId,
+        isLeader: mp.id === party.leaderId
+      });
+    }
+    if (!members.length) {
+      parties.delete(partyId);
+      return;
+    }
+    if (!party.memberIds.has(party.leaderId)) {
+      party.leaderId = members[0].id;
+      members[0].isLeader = true;
+    }
+    const payload = { t: 'party_sync', party: { id: party.id, leaderId: party.leaderId, members } };
+    for (const m of members) sendToPlayer(m.id, payload);
+  }
+
+  function removeFromParty(session) {
+    if (!session.partyId) return;
+    const pid = session.partyId;
+    session.partyId = null;
+    const party = parties.get(pid);
+    if (party) {
+      party.memberIds.delete(session.id);
+      for (const mid of party.memberIds) {
+        sendToPlayer(mid, { t: 'chat', channel: 'system', text: `[Grupo] ${session.name} salió del grupo.` });
+      }
+      syncParty(pid);
+    }
+    if (onlinePlayers.has(session.id)) {
+      session.ws.send({ t: 'party_sync', party: null });
+    }
+  }
+
+  function makeUniqueGuestName(desired) {
+    let base = String(desired || 'Héroe').trim().replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ _-]/g, '').slice(0, 14) || 'Héroe';
+    const isTaken = candidate => {
+      const low = candidate.toLowerCase();
+      if (db.isNameTakenByAccount(low)) return true;
+      for (const p of onlinePlayers.values()) {
+        if (p.authenticated && p.name.toLowerCase() === low) return true;
+      }
+      return false;
+    };
+    if (!isTaken(base)) return base;
+    for (let n = 2; n < 999; n++) {
+      const cand = `${base}#${n}`.slice(0, 18);
+      if (!isTaken(cand)) return cand;
+    }
+    return `Viajero#${Math.floor(100 + Math.random() * 900)}`;
+  }
+
+  function getRosterSummary() {
+    const list = [];
+    for (const p of onlinePlayers.values()) {
+      if (!p.authenticated) continue;
+      list.push({
+        id: p.id, name: p.name, guildTag: p.guildTag || '', heroTitle: p.heroTitle || '',
+        classId: p.classId, factionId: p.factionId,
+        level: p.level, masterLevel: p.masterLevel, zoneId: p.zoneId, partyId: p.partyId || null
+      });
+    }
+    return list;
+  }
+
+  function broadcastRoster() {
+    broadcastAll({ t: 'roster', players: getRosterSummary() });
+  }
+
+  function buildAdminMetrics() {
+    const byZone = {};
+    for (const p of onlinePlayers.values()) {
+      if (p.authenticated) byZone[p.zoneId] = (byZone[p.zoneId] || 0) + 1;
+    }
+    const mem = process.memoryUsage();
+    return {
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+      online: [...onlinePlayers.values()].filter(p => p.authenticated).length,
+      byZone,
+      db: db.getDbStats(),
+      security: {
+        totalConnections: metrics.totalConnections,
+        rateLimitedMsgs: metrics.rateLimitedMsgs,
+        schemaRejections: metrics.schemaRejections,
+        antiCheatAlerts: metrics.antiCheatAlerts,
+        recentAlerts: metrics.recentAlerts.slice(0, 12)
+      },
+      memoryMB: {
+        rss: Math.round(mem.rss / 1048576),
+        heapUsed: Math.round(mem.heapUsed / 1048576)
+      }
+    };
+  }
+
+  const world = new WorldSim({
+    broadcastZone,
+    broadcastAll,
+    sendToPlayer,
+    getPlayersInZone,
+    getPlayerById,
+    getPartyMemberIds,
+    onAntiCheat: recordAntiCheat
+  });
+
+  const trades = new TradeManager({ db, getPlayerById, sendToPlayer });
+
+  // ==================== HTTP SERVER (Whitelisted Static + Gzip/Brotli + ETag + API) ====================
+  const server = http.createServer((req, res) => {
+    const reqUrl = (req.url || '/').split('?')[0];
+
+    if (reqUrl === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        engine: 'Three.js r187 + MU Season 6 GLB + A* Nav',
+        db: db.engine,
+        online: [...onlinePlayers.values()].filter(p => p.authenticated).length,
+        uptimeSec: Math.round(process.uptime())
+      }));
+      return;
+    }
+
+    if (reqUrl === '/api/status') {
+      const roster = getRosterSummary().map(p => ({
+        name: p.name, guildTag: p.guildTag, heroTitle: p.heroTitle,
+        classId: p.classId, factionId: p.factionId, level: p.level, zoneId: p.zoneId
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        engine: 'Three.js r187 + MU Season 6 GLB + A* Nav',
+        realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)',
+        online: roster.length,
+        players: roster
+      }));
+      return;
+    }
+
+    if (reqUrl === '/api/leaderboard') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=15' });
+      res.end(JSON.stringify({ ok: true, top: db.getLeaderboard(20) }));
+      return;
+    }
+
+    if (reqUrl === '/api/admin/metrics') {
+      const token = String(req.headers['x-admin-token'] || '');
+      const auth = db.loginWithToken(token);
+      if (!auth.ok || !auth.account?.isAdmin) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Requiere permisos de administrador.' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildAdminMetrics()));
+      return;
+    }
+
+    if (reqUrl === '/api/save' && req.method === 'POST') {
+      let rawBody = '';
+      let aborted = false;
+      req.on('data', chunk => {
+        rawBody += chunk;
+        if (rawBody.length > 131072) {
+          aborted = true;
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+          req.destroy();
         }
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        try {
+          const body = JSON.parse(rawBody || '{}');
+          const auth = db.loginWithToken(body.token);
+          if (!auth.ok || !body.character || typeof body.character !== 'object') {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false }));
+            return;
+          }
+          // Find live session budget if connected so legitimate XP/Zen is respected
+          let budget = null;
+          for (const p of onlinePlayers.values()) {
+            if (p.accountKey === auth.account.username) { budget = p.authBudget; break; }
+          }
+          db.saveCharacter(auth.account.username, body.character, budget);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false }));
+        }
+      });
+      return;
+    }
+
+    // Strict Whitelisted Static File Resolution (Blocks .git/, server/, scripts/, deploy/, tests/, dotfiles!)
+    const resolved = resolveSafeStaticPath(ROOT_DIR, reqUrl, { allowSourceFallback });
+    if (!resolved) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Forbidden');
+      return;
+    }
+
+    fs.stat(resolved.fullPath, (err, st) => {
+      if (err || !st.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found');
+        return;
+      }
+
+      const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ETag: etag });
+        res.end();
+        return;
+      }
+
+      const ext = path.extname(resolved.fullPath).toLowerCase();
+      const headers = {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'ETag': etag,
+        'Vary': 'Accept-Encoding',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': resolved.immutable
+          ? 'public, max-age=31536000, immutable'
+          : (resolved.isHtml || reqUrl === '/sw.js' ? 'no-cache' : 'public, max-age=300')
       };
 
-      if (msg.t === 'auth_register') {
-        const res = db.register(msg.username, msg.password, msg.character || null);
-        if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
-        session.accountKey = res.account.username;
-        sessionToken = res.account.sessionToken;
-        character = res.account.character;
-      } else if (msg.t === 'auth_login') {
-        const res = db.login(msg.username, msg.password);
-        if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
-        kickDuplicates(res.account.username);
-        session.accountKey = res.account.username;
-        sessionToken = res.account.sessionToken;
-        character = res.account.character;
-      } else if (msg.t === 'auth_token') {
-        const res = db.loginWithToken(msg.token);
-        if (!res.ok) { ws.send({ t: 'auth_err', error: res.error, tokenInvalid: true }); return; }
-        kickDuplicates(res.account.username);
-        session.accountKey = res.account.username;
-        sessionToken = res.account.sessionToken;
-        if (resumeLive && msg.character && typeof msg.character === 'object') {
-          db.saveCharacter(res.account.username, msg.character, true);
-          character = msg.character;
-        } else {
-          character = res.account.character;
-        }
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      const canCompress = COMPRESSIBLE.has(ext) && st.size >= 1024;
+      const stream = fs.createReadStream(resolved.fullPath);
+
+      if (canCompress && acceptEnc.includes('br')) {
+        headers['Content-Encoding'] = 'br';
+        res.writeHead(200, headers);
+        stream.pipe(zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })).pipe(res);
+      } else if (canCompress && acceptEnc.includes('gzip')) {
+        headers['Content-Encoding'] = 'gzip';
+        res.writeHead(200, headers);
+        stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
       } else {
-        session.isGuest = true;
-        session.accountKey = null;
-        character = msg.character || null;
+        headers['Content-Length'] = st.size;
+        res.writeHead(200, headers);
+        stream.pipe(res);
       }
+    });
+  });
 
-      session.authenticated = true;
-      session.name = String(character?.playerName || msg.name || 'Héroe').trim().slice(0, 18) || 'Héroe';
-      session.heroTitle = String(character?.heroTitle || '').trim().slice(0, 28);
-      const cid = character?.classId || msg.classId;
-      const fid = character?.factionId || msg.factionId;
-      session.classId = CLASS_DATA[cid] ? cid : 'dk';
-      session.factionId = FACTION_DATA[fid] ? fid : 'alliance';
-      session.level = character?.level || 1;
-      session.masterLevel = character?.masterLevel || 0;
-      session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
-      if (Number.isFinite(character?.px)) session.x = character.px;
-      if (Number.isFinite(character?.pz)) session.z = character.pz;
-      session.wingsTier = character?.equipment?.wings?.wingsTier || 0;
-      session.wingColor = character?.equipment?.wings?.wingColor || null;
+  // ==================== WEBSOCKET GATEWAY ====================
+  const wss = attachWebSocketServer(server, '/ws');
 
-      const claimed = session.accountKey ? db.claimPendingSales(session.accountKey) : { zen: 0, logs: [] };
+  wss.on('connection', (ws, req) => {
+    metrics.totalConnections++;
+    const clientIp = authLimiter.getClientIp(req);
+    const wsLimiter = new WsRateLimiter({ maxPerSecond: 60, burst: 95 });
 
-      ws.send({
-        t: 'auth_ok',
-        id: session.id,
-        accountKey: session.accountKey,
-        sessionToken,
-        resumeLive,
-        character,
-        pendingZen: claimed.zen,
-        salesLog: claimed.logs,
-        auctions: db.getAuctions(),
-        roster: getRosterSummary(),
-        goldenEvent: world.getGoldenState()
-      });
+    const session = {
+      id: ws.id,
+      ws,
+      ip: clientIp,
+      authenticated: false,
+      accountKey: null,
+      isAdmin: false,
+      isGuest: false,
+      guestZen: 950,
+      guildId: null,
+      guildTag: '',
+      guildRank: 'member',
+      authChar: null,
+      authBudget: { xpEarned: 0, zenEarned: 0, honorEarned: 0, pvpKillsEarned: 0, questSlack: 12000 },
+      name: 'Viajero',
+      heroTitle: '',
+      classId: 'dk',
+      factionId: 'alliance',
+      partyId: null,
+      level: 1,
+      masterLevel: 0,
+      hp: 220, maxHp: 220,
+      mp: 100, maxMp: 100,
+      sd: 120, maxSd: 120,
+      zoneId: 'lorencia',
+      x: 0, y: 0, z: 12, yaw: Math.PI,
+      lastMoveAt: Date.now(),
+      isMoving: false,
+      sprinting: false,
+      attackAnim: 0,
+      attackStyle: 'slash',
+      wingsTier: 0,
+      wingColor: null,
+      vis: null,
+      _deltaCache: null
+    };
+    onlinePlayers.set(ws.id, session);
 
-      ws.send(world.getZoneSnapshot(session.zoneId));
-      if (!resumeLive) {
-        broadcastAll({
-          t: 'chat',
-          channel: 'system',
-          text: `✦ ${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
-        }, session.id);
-      }
-      broadcastRoster();
-      return;
-    }
+    ws.send({ t: 'hello', id: ws.id, online: [...onlinePlayers.values()].filter(p => p.authenticated).length });
 
-    if (!session.authenticated) return;
-
-    // 2. Real-time Player Transform & Visual State Sync
-    if (msg.t === 'move') {
-      if (ZONES[msg.zoneId] && msg.zoneId !== session.zoneId) {
-        session.zoneId = msg.zoneId;
-        ws.send(world.getZoneSnapshot(session.zoneId));
-        broadcastRoster();
-      }
-      session.x = Number(msg.x) || 0;
-      session.y = Number(msg.y) || 0;
-      session.z = Number(msg.z) || 0;
-      session.yaw = Number(msg.yaw) || 0;
-      session.isMoving = !!msg.isMoving;
-      session.sprinting = !!msg.sprinting;
-      session.attackAnim = Number(msg.attackAnim) || 0;
-      if (msg.attackStyle) session.attackStyle = String(msg.attackStyle).slice(0, 16);
-      session.hp = Number(msg.hp) || session.hp;
-      session.maxHp = Number(msg.maxHp) || session.maxHp;
-      if (Number.isFinite(Number(msg.mp))) session.mp = Number(msg.mp);
-      if (Number.isFinite(Number(msg.maxMp))) session.maxMp = Number(msg.maxMp);
-      if (Number.isFinite(Number(msg.sd))) session.sd = Number(msg.sd);
-      if (Number.isFinite(Number(msg.maxSd))) session.maxSd = Number(msg.maxSd);
-      if (typeof msg.heroTitle === 'string') session.heroTitle = msg.heroTitle.trim().slice(0, 28);
-      session.level = Number(msg.level) || session.level;
-      session.masterLevel = Number(msg.masterLevel) || 0;
-      session.wingsTier = Number(msg.wingsTier) || 0;
-      session.wingColor = msg.wingColor || null;
-      if (msg.vis && typeof msg.vis === 'object') session.vis = msg.vis;
-      return;
-    }
-
-    // 2b. Golden Invasion Trigger (/invasion)
-    if (msg.t === 'trigger_invasion') {
-      const zId = ZONES[msg.zoneId] ? msg.zoneId : session.zoneId;
-      const res = world.triggerGoldenInvasion(zId, { x: session.x, z: session.z });
-      if (res.ok) {
-        const snap = world.getZoneSnapshot(res.event.zoneId);
-        if (snap) broadcastZone(res.event.zoneId, snap);
-      } else if (res.active) {
-        ws.send({ t: 'chat', channel: 'world', text: `★ [INVASIÓN DORADA] Ya está activa: ${res.event.mobName} en ${res.event.label}.` });
-      }
-      return;
-    }
-
-    // 2c. WoW Party / Raid Group System
-    if (msg.t === 'party_create') {
-      if (session.partyId && parties.has(session.partyId)) {
-        syncParty(session.partyId);
-        return;
-      }
-      const pid = 'party_' + (++partySeq);
-      parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
-      session.partyId = pid;
-      ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Creaste un Grupo de Banda (+25% XP Co-op y botín/misiones compartidas).' });
-      syncParty(pid);
-      broadcastRoster();
-      return;
-    }
-
-    if (msg.t === 'party_invite') {
-      let target = msg.targetId ? getPlayerById(msg.targetId) : null;
-      if (!target && msg.targetName) {
-        const needle = String(msg.targetName).trim().toLowerCase();
-        for (const p of onlinePlayers.values()) {
-          if (p.authenticated && p.id !== session.id && p.name.toLowerCase() === needle) { target = p; break; }
+    ws.on('message', async raw => {
+      if (!wsLimiter.consume()) {
+        metrics.rateLimitedMsgs++;
+        if (wsLimiter.violations > 25) {
+          recordAntiCheat(session, 'ws_flood', `violations=${wsLimiter.violations}`);
+          ws.close();
         }
-      }
-      if (!target || !target.authenticated || target.id === session.id) {
-        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Jugador no encontrado en línea.' });
         return;
       }
-      if (!session.partyId || !parties.has(session.partyId)) {
+
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { return; }
+      const checked = validateClientMessage(parsed);
+      if (!checked.ok) {
+        metrics.schemaRejections++;
+        return;
+      }
+      const msg = checked.msg;
+
+      // 1. ASYNC AUTHENTICATION WITH IP BRUTE-FORCE RATE LIMITING
+      if (msg.t === 'auth_register' || msg.t === 'auth_login' || msg.t === 'auth_token' || msg.t === 'auth_guest') {
+        if (msg.t !== 'auth_guest') {
+          const lim = authLimiter.check(session.ip);
+          if (!lim.allowed) {
+            ws.send({ t: 'auth_err', error: `Demasiados intentos fallidos. Espera ${lim.remainSec}s antes de reintentar.` });
+            return;
+          }
+        }
+
+        let character = null;
+        let sessionToken = null;
+        let account = null;
+        const resumeLive = !!msg.resumeLive;
+
+        const kickDuplicates = accountKey => {
+          for (const other of onlinePlayers.values()) {
+            if (other.id !== session.id && other.accountKey === accountKey) {
+              other.ws.send({ t: 'chat', channel: 'system', text: 'Se inició sesión con esta cuenta desde otro lugar.' });
+              other.ws.close();
+            }
+          }
+        };
+
+        if (msg.t === 'auth_register') {
+          const res = await db.register(msg.username, msg.password, msg.character || null);
+          if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error }); return; }
+          authLimiter.clear(session.ip);
+          account = res.account;
+          session.accountKey = account.username;
+          sessionToken = account.sessionToken;
+          character = account.character;
+        } else if (msg.t === 'auth_login') {
+          const res = await db.login(msg.username, msg.password);
+          if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error }); return; }
+          authLimiter.clear(session.ip);
+          account = res.account;
+          kickDuplicates(account.username);
+          session.accountKey = account.username;
+          sessionToken = account.sessionToken;
+          character = account.character;
+        } else if (msg.t === 'auth_token') {
+          const res = db.loginWithToken(msg.token);
+          if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error, tokenInvalid: true }); return; }
+          authLimiter.clear(session.ip);
+          account = res.account;
+          kickDuplicates(account.username);
+          session.accountKey = account.username;
+          sessionToken = account.sessionToken;
+          if (resumeLive && msg.character) {
+            const saved = db.saveCharacter(account.username, msg.character, session.authBudget);
+            character = saved.character || account.character;
+          } else {
+            character = account.character;
+          }
+        } else {
+          session.isGuest = true;
+          session.accountKey = null;
+          character = msg.character || null;
+        }
+
+        session.authenticated = true;
+        session.isAdmin = !!account?.isAdmin;
+        session.guildId = account?.guildId || null;
+        session.guildRank = account?.guildRank || 'member';
+        const guildSnap = session.guildId ? db.getGuildSnapshot(session.guildId) : null;
+        session.guildTag = guildSnap ? guildSnap.tag : '';
+        session.authChar = character;
+
+        if (session.isGuest) {
+          session.name = makeUniqueGuestName(character?.playerName || msg.name || 'Viajero');
+          session.guestZen = Math.min(1500, Math.max(0, Math.floor(Number(character?.zen) || 950)));
+        } else {
+          session.name = String(character?.playerName || msg.name || account?.username || 'Héroe').trim().slice(0, 18) || 'Héroe';
+        }
+        session.heroTitle = String(character?.heroTitle || '').trim().slice(0, 28);
+        const cid = character?.classId || msg.classId;
+        const fid = character?.factionId || msg.factionId;
+        session.classId = CLASS_DATA[cid] ? cid : 'dk';
+        session.factionId = FACTION_DATA[fid] ? fid : 'alliance';
+        session.level = Math.max(1, Math.min(60, Math.floor(Number(character?.level) || 1)));
+        session.masterLevel = Math.max(0, Math.min(40, Math.floor(Number(character?.masterLevel) || 0)));
+        const derived = computeHeroStats({ ...character, classId: session.classId, level: session.level, masterLevel: session.masterLevel });
+        session.maxHp = derived.maxHp; session.hp = derived.maxHp;
+        session.maxMp = derived.maxMp; session.mp = derived.maxMp;
+        session.maxSd = derived.maxSd; session.sd = derived.maxSd;
+
+        session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
+        const zDef = ZONES[session.zoneId];
+        session.x = Number.isFinite(character?.px) ? character.px : zDef.spawn.x;
+        session.z = Number.isFinite(character?.pz) ? character.pz : zDef.spawn.z;
+        session.lastMoveAt = Date.now();
+        session.wingsTier = character?.equipment?.wings?.wingsTier || 0;
+        session.wingColor = character?.equipment?.wings?.wingColor || null;
+
+        const claimed = session.accountKey ? db.claimPendingSales(session.accountKey) : { zen: 0, logs: [] };
+        if (claimed.zen > 0) {
+          session.authBudget.zenEarned += claimed.zen;
+          const refreshed = db.getAccount(session.accountKey);
+          if (refreshed?.character) { character = refreshed.character; session.authChar = character; }
+        }
+
+        ws.send({
+          t: 'auth_ok',
+          id: session.id,
+          accountKey: session.accountKey,
+          isAdmin: session.isAdmin,
+          assignedName: session.name,
+          sessionToken,
+          resumeLive,
+          character,
+          guild: guildSnap,
+          pendingZen: claimed.zen,
+          salesLog: claimed.logs,
+          auctions: db.getAuctions(),
+          roster: getRosterSummary(),
+          goldenEvent: world.getGoldenState()
+        });
+
+        ws.send(world.getZoneSnapshot(session.zoneId, session));
+        if (session.guildId) syncGuildForAllMembers(session.guildId);
+        if (!resumeLive) {
+          const gPrefix = session.guildTag ? `[${session.guildTag}] ` : '';
+          broadcastAll({
+            t: 'chat',
+            channel: 'system',
+            text: `✦ ${gPrefix}${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
+          }, session.id);
+        }
+        broadcastRoster();
+        return;
+      }
+
+      if (!session.authenticated) return;
+
+      // 2. MOVEMENT WITH SERVER-SIDE SPEED-HACK VALIDATION
+      if (msg.t === 'move') {
+        const now = Date.now();
+        const dtSec = (now - session.lastMoveAt) / 1000;
+        session.lastMoveAt = now;
+
+        const changedZone = ZONES[msg.zoneId] && msg.zoneId !== session.zoneId;
+        if (changedZone) {
+          trades.cancelTradeForPlayer(session.id, 'Intercambio cancelado al cambiar de zona.');
+          session.zoneId = msg.zoneId;
+          const zSpawn = ZONES[session.zoneId].spawn;
+          session.x = Number.isFinite(msg.x) ? msg.x : zSpawn.x;
+          session.z = Number.isFinite(msg.z) ? msg.z : zSpawn.z;
+          session.y = Number.isFinite(msg.y) ? msg.y : 0;
+          session._deltaCache = null;
+          ws.send(world.getZoneSnapshot(session.zoneId, session));
+          broadcastRoster();
+        } else {
+          const spdCheck = validateMoveStep(
+            { x: session.x, z: session.z },
+            { x: msg.x, z: msg.z },
+            dtSec,
+            { sprinting: msg.sprinting, teleportReason: msg.teleportReason }
+          );
+          if (!spdCheck.ok) {
+            recordAntiCheat(session, 'speed_hack', `dist=${spdCheck.actualDist.toFixed(1)} > max=${spdCheck.maxDist.toFixed(1)} in ${dtSec.toFixed(2)}s`);
+            ws.send({ t: 'pos_correct', x: session.x, y: session.y, z: session.z });
+            return;
+          }
+          session.x = msg.x;
+          session.y = msg.y;
+          session.z = msg.z;
+        }
+
+        session.yaw = msg.yaw;
+        session.isMoving = msg.isMoving;
+        session.sprinting = msg.sprinting;
+        session.attackAnim = msg.attackAnim;
+        if (msg.attackStyle) session.attackStyle = msg.attackStyle;
+        if (msg.hp !== undefined) session.hp = Math.max(0, Math.min(session.maxHp * 1.4, msg.hp));
+        if (msg.mp !== undefined) session.mp = Math.max(0, Math.min(session.maxMp * 1.4, msg.mp));
+        if (msg.sd !== undefined) session.sd = Math.max(0, Math.min(session.maxSd * 1.4, msg.sd));
+        if (msg.heroTitle !== undefined) session.heroTitle = msg.heroTitle;
+        if (msg.wingsTier !== undefined) session.wingsTier = msg.wingsTier;
+        if (msg.wingColor !== undefined) session.wingColor = msg.wingColor;
+        if (msg.vis) session.vis = msg.vis;
+        return;
+      }
+
+      // 3. GOLDEN INVASION TRIGGER (ADMIN ONLY!)
+      if (msg.t === 'trigger_invasion') {
+        if (!session.isAdmin) {
+          ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden invocar una Invasión Dorada manualmente (ocurren automáticamente cada 4 minutos).' });
+          return;
+        }
+        const zId = ZONES[msg.zoneId] ? msg.zoneId : session.zoneId;
+        const res = world.triggerGoldenInvasion(zId, { x: session.x, z: session.z });
+        if (res.ok) {
+          db.logAdminAction(session.accountKey || session.name, 'trigger_invasion', zId, res.event.mobName);
+          for (const p of getPlayersInZone(res.event.zoneId)) {
+            p.ws.send(world.getZoneSnapshot(res.event.zoneId, p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `★ [INVASIÓN DORADA] Ya está activa: ${res.event.mobName} en ${res.event.label}.` });
+        }
+        return;
+      }
+
+      // 4. ADMIN COMMANDS (/kick, /ban, /unban, /announce, /metrics)
+      if (msg.t === 'admin_cmd') {
+        if (!session.isAdmin) {
+          ws.send({ t: 'chat', channel: 'system', text: '⛔ Comando restringido a Administradores del Reino.' });
+          return;
+        }
+        const actor = session.accountKey || session.name;
+        if (msg.cmd === 'announce') {
+          if (!msg.arg) return;
+          db.logAdminAction(actor, 'announce', 'all', msg.arg);
+          broadcastAll({ t: 'chat', channel: 'system', text: `📢 [ADMIN ${session.name}] ${msg.arg}` });
+          broadcastAll({ t: 'banner', title: 'ANUNCIO DEL REINO', sub: msg.arg, color: '#facc15' });
+        } else if (msg.cmd === 'kick') {
+          const target = findOnlineByNameOrAccount(msg.target);
+          if (!target) { ws.send({ t: 'chat', channel: 'system', text: `[Admin] Jugador "${msg.target}" no está en línea.` }); return; }
+          db.logAdminAction(actor, 'kick', target.accountKey || target.name, msg.arg || '');
+          target.ws.send({ t: 'chat', channel: 'system', text: `⛔ Fuiste expulsado por un Administrador. ${msg.arg || ''}` });
+          target.ws.close();
+          ws.send({ t: 'chat', channel: 'system', text: `[Admin] ${target.name} fue expulsado.` });
+        } else if (msg.cmd === 'ban') {
+          const res = db.banAccount(actor, msg.target, msg.arg || 'Suspendido por administrador');
+          if (!res.ok) { ws.send({ t: 'chat', channel: 'system', text: `[Admin] ${res.error}` }); return; }
+          const online = findOnlineByNameOrAccount(res.username);
+          if (online) {
+            online.ws.send({ t: 'chat', channel: 'system', text: `⛔ Tu cuenta fue suspendida: ${res.reason}` });
+            online.ws.close();
+          }
+          ws.send({ t: 'chat', channel: 'system', text: `[Admin] Cuenta @${res.username} baneada (${res.reason}).` });
+        } else if (msg.cmd === 'unban') {
+          const res = db.unbanAccount(actor, msg.target);
+          ws.send({ t: 'chat', channel: 'system', text: res.ok ? `[Admin] Cuenta @${res.username} desbaneada.` : `[Admin] ${res.error}` });
+        } else if (msg.cmd === 'metrics') {
+          const m = buildAdminMetrics();
+          ws.send({
+            t: 'chat',
+            channel: 'system',
+            text: `[Métricas] Online: ${m.online} | DB: ${m.db.engine} (${m.db.accounts} cuentas, ${m.db.guilds} gremios) | AntiCheat: ${m.security.antiCheatAlerts} alertas | RAM: ${m.memoryMB.rss}MB | Uptime: ${m.uptimeSec}s`
+          });
+        }
+        return;
+      }
+
+      // 5. PARTY SYSTEM
+      if (msg.t === 'party_create') {
+        if (session.partyId && parties.has(session.partyId)) { syncParty(session.partyId); return; }
         const pid = 'party_' + (++partySeq);
         parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
         session.partyId = pid;
+        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Creaste un Grupo de Banda (+25% XP Co-op y botín/misiones compartidas).' });
         syncParty(pid);
-      }
-      const party = parties.get(session.partyId);
-      if (party.memberIds.size >= 5) {
-        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] El grupo está lleno (5/5).' });
+        broadcastRoster();
         return;
       }
-      if (party.memberIds.has(target.id)) {
-        ws.send({ t: 'chat', channel: 'system', text: `[Grupo] ${target.name} ya está en tu grupo.` });
-        return;
-      }
-      sendToPlayer(target.id, {
-        t: 'party_invite',
-        partyId: party.id,
-        fromId: session.id,
-        fromName: session.name,
-        fromClass: session.classId,
-        fromLevel: session.level
-      });
-      ws.send({ t: 'chat', channel: 'system', text: `[Grupo] Invitación enviada a ${target.name}.` });
-      return;
-    }
 
-    if (msg.t === 'party_accept') {
-      const party = parties.get(msg.partyId);
-      if (!party || party.memberIds.size >= 5) {
-        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] La invitación expiró o el grupo está lleno.' });
+      if (msg.t === 'party_invite') {
+        let target = msg.targetId ? getPlayerById(msg.targetId) : findOnlineByNameOrAccount(msg.targetName);
+        if (!target || !target.authenticated || target.id === session.id) {
+          ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Jugador no encontrado en línea.' });
+          return;
+        }
+        if (!session.partyId || !parties.has(session.partyId)) {
+          const pid = 'party_' + (++partySeq);
+          parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
+          session.partyId = pid;
+          syncParty(pid);
+        }
+        const party = parties.get(session.partyId);
+        if (party.memberIds.size >= 5) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] El grupo está lleno (5/5).' }); return; }
+        if (party.memberIds.has(target.id)) { ws.send({ t: 'chat', channel: 'system', text: `[Grupo] ${target.name} ya está en tu grupo.` }); return; }
+        sendToPlayer(target.id, { t: 'party_invite', partyId: party.id, fromId: session.id, fromName: session.name, fromClass: session.classId, fromLevel: session.level });
+        ws.send({ t: 'chat', channel: 'system', text: `[Grupo] Invitación enviada a ${target.name}.` });
         return;
       }
-      if (session.partyId && session.partyId !== party.id) removeFromParty(session);
-      party.memberIds.add(session.id);
-      session.partyId = party.id;
-      for (const mid of party.memberIds) {
-        sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Grupo] ${session.name} se unió al grupo (+25% XP Co-op).` });
-      }
-      syncParty(party.id);
-      broadcastRoster();
-      return;
-    }
 
-    if (msg.t === 'party_leave') {
+      if (msg.t === 'party_accept') {
+        const party = parties.get(msg.partyId);
+        if (!party || party.memberIds.size >= 5) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] La invitación expiró o el grupo está lleno.' }); return; }
+        if (session.partyId && session.partyId !== party.id) removeFromParty(session);
+        party.memberIds.add(session.id);
+        session.partyId = party.id;
+        for (const mid of party.memberIds) sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Grupo] ${session.name} se unió al grupo (+25% XP Co-op).` });
+        syncParty(party.id);
+        broadcastRoster();
+        return;
+      }
+
+      if (msg.t === 'party_leave') { removeFromParty(session); broadcastRoster(); return; }
+
+      if (msg.t === 'party_kick' && session.partyId) {
+        const party = parties.get(session.partyId);
+        if (!party || party.leaderId !== session.id) return;
+        const target = getPlayerById(msg.targetId);
+        if (target && target.id !== session.id && target.partyId === party.id) {
+          removeFromParty(target);
+          target.ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Fuiste expulsado del grupo.' });
+          broadcastRoster();
+        }
+        return;
+      }
+
+      // 6. AUTHORITATIVE GUILD SYSTEM (SQLite Persisted: Create, Invite, Ranks, Chat, Shared Bank)
+      if (msg.t === 'guild_info') {
+        const snap = session.guildId ? db.getGuildSnapshot(session.guildId) : null;
+        ws.send({ t: 'guild_sync', guild: snap });
+        return;
+      }
+
+      if (msg.t === 'guild_create') {
+        if (!session.accountKey) { ws.send({ t: 'guild_err', error: 'Debes usar una cuenta registrada para fundar un Gremio.' }); return; }
+        const res = db.createGuild({ leaderAccount: session.accountKey, name: msg.name, tag: msg.tag });
+        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
+        session.guildId = res.guild.id;
+        session.guildTag = res.guild.tag;
+        session.guildRank = 'leader';
+        if (session.authChar) session.authChar.zen = res.newZen;
+        ws.send({ t: 'zen_sync', zen: res.newZen });
+        syncGuildForAllMembers(session.guildId);
+        broadcastAll({ t: 'chat', channel: 'system', text: `🏰 ¡Se ha fundado el Gremio [${res.guild.tag}] ${res.guild.name} liderado por ${session.name}!` });
+        broadcastRoster();
+        return;
+      }
+
+      if (msg.t === 'guild_invite') {
+        if (!session.guildId || (session.guildRank !== 'leader' && session.guildRank !== 'officer')) {
+          ws.send({ t: 'guild_err', error: 'Solo el Maestro u Oficiales pueden invitar al Gremio.' });
+          return;
+        }
+        const target = msg.targetId ? getPlayerById(msg.targetId) : findOnlineByNameOrAccount(msg.targetName);
+        if (!target || !target.authenticated || !target.accountKey || target.id === session.id) {
+          ws.send({ t: 'guild_err', error: 'Jugador no encontrado o jugando como invitado.' });
+          return;
+        }
+        if (target.guildId) { ws.send({ t: 'guild_err', error: `${target.name} ya pertenece a un Gremio.` }); return; }
+        const g = db.getGuildSnapshot(session.guildId);
+        if (!g) return;
+        guildInvites.set(`${g.id}:${target.id}`, { guildId: g.id, guildName: g.name, guildTag: g.tag, fromName: session.name, createdAt: Date.now() });
+        sendToPlayer(target.id, { t: 'guild_invite', guildId: g.id, guildName: g.name, guildTag: g.tag, fromName: session.name });
+        ws.send({ t: 'chat', channel: 'system', text: `🏰 [Gremio] Invitación enviada a ${target.name}.` });
+        return;
+      }
+
+      if (msg.t === 'guild_accept') {
+        if (!session.accountKey) return;
+        const key = `${msg.guildId}:${session.id}`;
+        const inv = guildInvites.get(key);
+        if (!inv) { ws.send({ t: 'guild_err', error: 'La invitación al gremio expiró.' }); return; }
+        guildInvites.delete(key);
+        const res = db.joinGuild(session.accountKey, inv.guildId);
+        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
+        session.guildId = res.guild.id;
+        session.guildTag = res.guild.tag;
+        session.guildRank = 'member';
+        syncGuildForAllMembers(session.guildId);
+        broadcastGuild(session.guildId, { t: 'chat', channel: 'world', text: `🏰 [Gremio] ¡${session.name} se ha unido a [${res.guild.tag}] ${res.guild.name}!` });
+        broadcastRoster();
+        return;
+      }
+
+      if (msg.t === 'guild_leave') {
+        if (!session.accountKey || !session.guildId) return;
+        const oldGuildId = session.guildId;
+        const res = db.leaveGuild(session.accountKey);
+        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
+        session.guildId = null;
+        session.guildTag = '';
+        session.guildRank = 'member';
+        ws.send({ t: 'guild_sync', guild: null });
+        ws.send({ t: 'chat', channel: 'system', text: '🏰 Abandonaste el Gremio.' });
+        if (!res.disbanded) {
+          broadcastGuild(oldGuildId, { t: 'chat', channel: 'world', text: `🏰 [Gremio] ${session.name} abandonó el gremio.` });
+          syncGuildForAllMembers(oldGuildId);
+        }
+        broadcastRoster();
+        return;
+      }
+
+      if (msg.t === 'guild_rank') {
+        if (!session.accountKey || !session.guildId) return;
+        const res = db.setGuildRank(session.accountKey, msg.targetAccount, msg.rank);
+        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
+        for (const p of onlinePlayers.values()) {
+          if (p.accountKey === db.cleanUsername(msg.targetAccount)) p.guildRank = msg.rank === 'officer' ? 'officer' : 'member';
+        }
+        syncGuildForAllMembers(session.guildId);
+        return;
+      }
+
+      if (msg.t === 'guild_kick') {
+        if (!session.accountKey || !session.guildId) return;
+        const res = db.kickGuildMember(session.accountKey, msg.targetAccount);
+        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
+        for (const p of onlinePlayers.values()) {
+          if (p.accountKey === db.cleanUsername(msg.targetAccount)) {
+            p.guildId = null; p.guildTag = ''; p.guildRank = 'member';
+            p.ws.send({ t: 'guild_sync', guild: null });
+            p.ws.send({ t: 'chat', channel: 'system', text: '🏰 Fuiste expulsado del Gremio.' });
+          }
+        }
+        syncGuildForAllMembers(res.guildId);
+        broadcastRoster();
+        return;
+      }
+
+      if (msg.t === 'guild_chat') {
+        if (!session.guildId || !msg.text) return;
+        const rankTag = session.guildRank === 'leader' ? '★' : session.guildRank === 'officer' ? '◆' : '';
+        broadcastGuild(session.guildId, {
+          t: 'chat', channel: 'guild',
+          text: `[Gremio ${session.guildTag}] ${rankTag}${session.name}: ${msg.text}`
+        });
+        return;
+      }
+
+      if (msg.t === 'guild_bank_deposit' || msg.t === 'guild_bank_withdraw') {
+        if (!session.accountKey || !session.guildId) return;
+        const mode = msg.t === 'guild_bank_deposit' ? 'deposit' : 'withdraw';
+        const res = db.guildBankTransfer(session.accountKey, msg.amount, mode);
+        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
+        if (session.authChar) session.authChar.zen = res.newZen;
+        if (mode === 'withdraw') session.authBudget.zenEarned += msg.amount;
+        ws.send({ t: 'zen_sync', zen: res.newZen });
+        syncGuildForAllMembers(session.guildId);
+        return;
+      }
+
+      // 7. AUTHORITATIVE DIRECT PLAYER TRADE (MU-Style Double Confirmation)
+      if (msg.t === 'trade_request') {
+        const target = msg.targetId ? getPlayerById(msg.targetId) : findOnlineByNameOrAccount(msg.targetName);
+        if (!target || !target.authenticated) {
+          ws.send({ t: 'chat', channel: 'system', text: '[Comercio] Jugador no encontrado en línea.' });
+          return;
+        }
+        trades.requestTrade(session, target);
+        return;
+      }
+      if (msg.t === 'trade_accept') { trades.acceptTrade(session, msg.tradeId); return; }
+      if (msg.t === 'trade_update') { trades.updateOffer(session, msg); return; }
+      if (msg.t === 'trade_lock') { trades.lockOffer(session); return; }
+      if (msg.t === 'trade_confirm') {
+        const res = trades.confirmTrade(session);
+        if (res.completed) {
+          // Refresh cached authoritative characters for both traders
+          for (const p of onlinePlayers.values()) {
+            if (p.accountKey) {
+              const acc = db.getAccount(p.accountKey);
+              if (acc?.character) p.authChar = acc.character;
+            }
+          }
+        }
+        return;
+      }
+      if (msg.t === 'trade_cancel') { trades.cancelTradeForPlayer(session.id, `${session.name} canceló el intercambio.`); return; }
+
+      // 8. SHARED VFX, AUTHORITATIVE COMBAT & ALLY SUPPORT
+      if (msg.t === 'cast_vfx') {
+        broadcastZone(session.zoneId, {
+          t: 'vfx', kind: msg.kind, x: msg.x, y: msg.y, z: msg.z,
+          color: msg.color, radius: msg.radius, scale: msg.scale, life: msg.life
+        }, session.id);
+        return;
+      }
+
+      if (msg.t === 'mob_hit') { world.handleMobDamage(session, msg); return; }
+      if (msg.t === 'pvp_hit') { world.handlePvpHit(session, msg); return; }
+      if (msg.t === 'ally_support') { world.handleAllySupport(session, msg); return; }
+
+      // 9. WORLD CHAT
+      if (msg.t === 'chat') {
+        if (!msg.text) return;
+        const fac = FACTION_DATA[session.factionId]?.short || 'Reino';
+        const gTag = session.guildTag ? `[${session.guildTag}] ` : '';
+        const titleTag = session.heroTitle ? ` <${session.heroTitle}>` : '';
+        broadcastAll({
+          t: 'chat', channel: 'world',
+          text: `[${fac}] ${gTag}${session.name}${titleTag}: ${msg.text}`
+        });
+        return;
+      }
+
+      // 10. SANITIZED CHARACTER SAVE TO SQLITE
+      if (msg.t === 'save_char' && session.accountKey && msg.character) {
+        const res = db.saveCharacter(session.accountKey, msg.character, session.authBudget);
+        if (res.ok && res.character) {
+          session.authChar = res.character;
+          session.level = res.character.level;
+          session.masterLevel = res.character.masterLevel;
+          session.heroTitle = String(res.character.heroTitle || '').slice(0, 28);
+          const derived = computeHeroStats(res.character);
+          session.maxHp = derived.maxHp;
+          session.maxMp = derived.maxMp;
+          session.maxSd = derived.maxSd;
+          if (msg.force) ws.send({ t: 'save_ack', ts: Date.now() });
+        }
+        return;
+      }
+
+      // 11. AUTHORITATIVE ATOMIC AUCTION HOUSE
+      if (msg.t === 'ah_list') {
+        ws.send({ t: 'ah_sync', auctions: db.getAuctions() });
+        return;
+      }
+
+      if (msg.t === 'ah_post') {
+        const res = db.postAuctionAuthoritative({
+          accountKey: session.accountKey,
+          itemUid: msg.itemUid,
+          sellerName: session.name,
+          buyout: msg.buyout
+        });
+        if (!res.ok) {
+          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
+          return;
+        }
+        const refreshed = db.getAccount(session.accountKey);
+        if (refreshed?.character) session.authChar = refreshed.character;
+        ws.send({ t: 'inv_sync', inventory: res.updatedInventory });
+        broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() });
+        broadcastAll({
+          t: 'chat', channel: 'loot',
+          text: `[Subasta] ${session.name} publicó [${getItemDisplayName(res.listing.item)}] por ${res.listing.buyout} Zen.`
+        });
+        return;
+      }
+
+      if (msg.t === 'ah_buy') {
+        const res = db.buyAuctionAuthoritative({
+          listingId: msg.id,
+          buyerAccountKey: session.accountKey,
+          guestZen: session.isGuest ? session.guestZen : null
+        });
+        if (!res.ok) {
+          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
+          return;
+        }
+        const l = res.listing;
+        if (session.isGuest) session.guestZen = res.buyerZen;
+        else {
+          const refreshed = db.getAccount(session.accountKey);
+          if (refreshed?.character) session.authChar = refreshed.character;
+        }
+        ws.send({ t: 'ah_buy_res', ok: true, listing: l, buyerZen: res.buyerZen, auctions: db.getAuctions() });
+        broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() }, session.id);
+
+        if (!l.isNpc) {
+          const msgTxt = `[Subasta] ¡${session.name} compró tu [${getItemDisplayName(l.item)}] por ${l.buyout} Zen!`;
+          const onlineSeller = [...onlinePlayers.values()].find(p =>
+            (l.sellerAccount && p.accountKey === l.sellerAccount) || (!l.sellerAccount && p.name === l.seller)
+          );
+          if (onlineSeller) {
+            onlineSeller.authBudget.zenEarned += l.buyout;
+            if (onlineSeller.accountKey) {
+              const sAcc = db.getAccount(onlineSeller.accountKey);
+              if (sAcc?.character) {
+                sAcc.character.zen = (sAcc.character.zen || 0) + l.buyout;
+                db.setCharacterTrusted(onlineSeller.accountKey, sAcc.character);
+                onlineSeller.authChar = sAcc.character;
+              }
+            }
+            onlineSeller.ws.send({ t: 'ah_sale_paid', zen: l.buyout, text: msgTxt });
+          } else if (l.sellerAccount) {
+            db.creditOfflineSale(l.sellerAccount, l.buyout, msgTxt);
+          }
+        }
+        return;
+      }
+    });
+
+    ws.on('close', () => {
+      const wasAuth = session.authenticated;
+      const oldGuild = session.guildId;
+      trades.cancelTradeForPlayer(session.id, `${session.name} se desconectó.`);
       removeFromParty(session);
-      broadcastRoster();
-      return;
-    }
-
-    if (msg.t === 'party_kick' && session.partyId) {
-      const party = parties.get(session.partyId);
-      if (!party || party.leaderId !== session.id) return;
-      const target = getPlayerById(msg.targetId);
-      if (target && target.id !== session.id && target.partyId === party.id) {
-        removeFromParty(target);
-        target.ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Fuiste expulsado del grupo.' });
+      db.flush();
+      onlinePlayers.delete(ws.id);
+      if (wasAuth) {
+        if (oldGuild) syncGuildForAllMembers(oldGuild);
+        broadcastAll({ t: 'chat', channel: 'system', text: `${session.name} abandonó el reino.` });
         broadcastRoster();
       }
-      return;
-    }
-
-    // 3. Shared Spell VFX broadcast
-    if (msg.t === 'cast_vfx') {
-      broadcastZone(session.zoneId, {
-        t: 'vfx',
-        kind: msg.kind,
-        x: Number(msg.x) || session.x,
-        y: Number(msg.y) || session.y,
-        z: Number(msg.z) || session.z,
-        color: msg.color || '#facc15',
-        radius: Number(msg.radius) || 5,
-        scale: Number(msg.scale) || 0.8,
-        life: Number(msg.life) || 0.5
-      }, session.id);
-      return;
-    }
-
-    // 4. Shared Combat against World Mobs & Raid Bosses
-    if (msg.t === 'mob_hit') {
-      world.handleMobDamage(session, msg);
-      return;
-    }
-
-    // 5. Real PvP Hit in Valle de Loren
-    if (msg.t === 'pvp_hit') {
-      world.handlePvpHit(session, msg);
-      return;
-    }
-
-    if (msg.t === 'pvp_killed') {
-      const killer = getPlayerById(msg.killerId);
-      if (killer && killer.zoneId === 'loren_pvp') {
-        const z = world.zones.loren_pvp;
-        if (killer.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
-        else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
-        sendToPlayer(killer.id, { t: 'pvp_kill_credit', victimName: session.name, honor: 120 });
-        broadcastZone('loren_pvp', {
-          t: 'chat', channel: 'combat',
-          text: `⚔ [PvP] ¡${killer.name} derrotó a ${session.name} en el Valle de Loren! (+150 pts de Facción)`
-        });
-      }
-      return;
-    }
-
-    // 6. Co-op Ally Heal & Buffs
-    if (msg.t === 'ally_support') {
-      world.handleAllySupport(session, msg);
-      return;
-    }
-
-    // 7. Global & Zone Real Chat + Realm Announcements
-    if (msg.t === 'chat') {
-      const text = String(msg.text || '').trim().slice(0, 180);
-      if (!text) return;
-      const fac = FACTION_DATA[session.factionId]?.short || 'Reino';
-      const titleTag = session.heroTitle ? ` <${session.heroTitle}>` : '';
-      broadcastAll({
-        t: 'chat',
-        channel: 'world',
-        text: `[${fac}] ${session.name}${titleTag}: ${text}`
-      });
-      return;
-    }
-
-    if (msg.t === 'announce') {
-      const text = String(msg.text || '').trim().slice(0, 180);
-      if (text) broadcastAll({ t: 'chat', channel: 'system', text });
-      return;
-    }
-
-    // 8. Save Character Snapshot to Server DB
-    if (msg.t === 'save_char' && session.accountKey && msg.character) {
-      if (msg.character.level) session.level = msg.character.level;
-      if (msg.character.masterLevel !== undefined) session.masterLevel = msg.character.masterLevel;
-      if (typeof msg.character.heroTitle === 'string') session.heroTitle = msg.character.heroTitle.trim().slice(0, 28);
-      if (ZONES[msg.character.zoneId]) session.zoneId = msg.character.zoneId;
-      db.saveCharacter(session.accountKey, msg.character, !!msg.force);
-      if (msg.force) ws.send({ t: 'save_ack', ts: Date.now() });
-      return;
-    }
-
-    // 9. Real Player-to-Player Shared Auction House!
-    if (msg.t === 'ah_list') {
-      ws.send({ t: 'ah_sync', auctions: db.getAuctions() });
-      return;
-    }
-
-    if (msg.t === 'ah_post' && msg.item) {
-      const listing = db.postAuction({
-        item: msg.item,
-        sellerName: session.name,
-        sellerAccount: session.accountKey,
-        buyout: msg.buyout
-      });
-      broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() });
-      broadcastAll({
-        t: 'chat', channel: 'loot',
-        text: `[Subasta] ${session.name} publicó [${getItemDisplayName(listing.item)}] por ${listing.buyout} Zen.`
-      });
-      return;
-    }
-
-    if (msg.t === 'ah_buy') {
-      const res = db.buyAuction(msg.id);
-      if (!res.ok) {
-        ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
-        return;
-      }
-      const l = res.listing;
-      ws.send({ t: 'ah_buy_res', ok: true, listing: l, auctions: db.getAuctions() });
-      broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() }, session.id);
-
-      // Pay real seller (live if online, or queued in RealmDB if offline!)
-      if (!l.isNpc) {
-        const msgTxt = `[Subasta] ¡${session.name} compró tu [${getItemDisplayName(l.item)}] por ${l.buyout} Zen!`;
-        const onlineSeller = [...onlinePlayers.values()].find(p =>
-          (l.sellerAccount && p.accountKey === l.sellerAccount) || (!l.sellerAccount && p.name === l.seller)
-        );
-        if (onlineSeller) {
-          onlineSeller.ws.send({ t: 'ah_sale_paid', zen: l.buyout, text: msgTxt });
-        } else if (l.sellerAccount) {
-          db.creditOfflineSale(l.sellerAccount, l.buyout, msgTxt);
-        }
-      }
-      return;
-    }
-  });
-
-  ws.on('close', () => {
-    const wasAuth = session.authenticated;
-    removeFromParty(session);
-    if (session.accountKey) db.flush();
-    onlinePlayers.delete(ws.id);
-    if (wasAuth) {
-      broadcastAll({ t: 'chat', channel: 'system', text: `${session.name} abandonó el reino.` });
-      broadcastRoster();
-    }
-  });
-});
-
-function getRosterSummary() {
-  const list = [];
-  for (const p of onlinePlayers.values()) {
-    if (!p.authenticated) continue;
-    list.push({
-      id: p.id, name: p.name, heroTitle: p.heroTitle || '', classId: p.classId, factionId: p.factionId,
-      level: p.level, masterLevel: p.masterLevel, zoneId: p.zoneId, partyId: p.partyId || null
     });
+  });
+
+  // Authoritative 10 Hz Simulation + Bandwidth-Optimized AOI Delta Snapshots
+  const TICK_MS = 100;
+  let tickCounter = 0;
+  const simTimer = setInterval(() => {
+    tickCounter++;
+    world.step(TICK_MS / 1000);
+    const fullResync = (tickCounter % 60 === 0); // Periodic full snapshot every 6s for drift immunity
+
+    for (const p of onlinePlayers.values()) {
+      if (!p.authenticated) continue;
+      if (fullResync) {
+        const snap = world.getZoneSnapshot(p.zoneId, p);
+        if (snap) p.ws.send(snap);
+      } else {
+        const delta = world.getZoneDeltaForViewer(p.zoneId, p);
+        if (delta) p.ws.send(delta);
+      }
+    }
+
+    if (tickCounter % 4 === 0 && parties.size > 0) {
+      for (const pid of [...parties.keys()]) syncParty(pid);
+    }
+  }, TICK_MS);
+  simTimer.unref?.();
+
+  async function start() {
+    await new Promise(resolve => server.listen(port, host, resolve));
+    const addr = server.address();
+    return { port: addr.port, host: addr.address };
   }
-  return list;
+
+  async function stop() {
+    clearInterval(simTimer);
+    for (const p of onlinePlayers.values()) {
+      try { p.ws.close(); } catch {}
+    }
+    db.close();
+    await new Promise(resolve => server.close(() => resolve()));
+  }
+
+  return { server, db, world, start, stop, buildAdminMetrics };
 }
 
-function broadcastRoster() {
-  broadcastAll({ t: 'roster', players: getRosterSummary() });
+// Direct CLI execution (`node server/index.js`)
+const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isDirectRun) {
+  const app = createGameServer();
+  app.start().then(({ host, port }) => {
+    console.log(`[MU-S6-WoW] Authoritative Server listening on http://${host}:${port} (WebSocket /ws, DB: ${app.db.engine})`);
+  });
+  const shutdown = sig => {
+    console.log(`[MU-S6-WoW] Received ${sig}, shutting down cleanly...`);
+    app.stop().then(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref?.();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
-
-// Authoritative Simulation & Snapshot Tick (10 Hz)
-const TICK_MS = 100;
-let tickCounter = 0;
-setInterval(() => {
-  tickCounter++;
-  world.step(TICK_MS / 1000);
-  // Broadcast compact snapshots only to active zones
-  const activeZones = new Set();
-  for (const p of onlinePlayers.values()) {
-    if (p.authenticated) activeZones.add(p.zoneId);
-  }
-  for (const zId of activeZones) {
-    const snap = world.getZoneSnapshot(zId);
-    if (snap) broadcastZone(zId, snap);
-  }
-  // Sync Party HP/MP/SD/Zone frames at 2.5 Hz
-  if (tickCounter % 4 === 0 && parties.size > 0) {
-    for (const pid of [...parties.keys()]) syncParty(pid);
-  }
-}, TICK_MS);
-
-function gracefulShutdown(signal) {
-  console.log(`[MU-S6-WoW] Received ${signal}, flushing RealmDB to disk...`);
-  db.flush();
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 1500).unref?.();
-}
-
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-process.on('beforeExit', () => db.flush());
-
-server.listen(PORT, HOST, () => {
-  console.log(`[MU-S6-WoW] Multiplayer Server listening on http://${HOST}:${PORT} (WebSocket /ws)`);
-});

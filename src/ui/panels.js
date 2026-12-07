@@ -299,6 +299,7 @@ export class PanelManager {
     if (!this.state.started || !npc) return;
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.state.notifyNpcTalked(npc.id);
+    this.state.advanceTutorial('npc');
     this.activeNpc = npc;
     this.activeNpcReply = null;
     this.activePanel = 'npc_dialog';
@@ -311,6 +312,7 @@ export class PanelManager {
   openLoreEntry(loreId) {
     if (!this.state.started) return;
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.state.advanceTutorial('lore');
     if (loreId && LORE_ENTRIES[loreId]) {
       this.selectedLoreId = loreId;
       this.loreCat = 'all';
@@ -434,7 +436,8 @@ export class PanelManager {
       map:        'Atlas del Continente de MU — 13 Reinos (Viaje Rápido)',
       lore:       'Códice de Lore — Crónicas del Continente de MU',
       npc_dialog: this.activeNpc ? `${this.activeNpc.name} — ${this.activeNpc.title}` : 'Diálogo',
-      online:     'Reino Multijugador — Grupo (Party) y Ranking'
+      online:     'Reino Multijugador — Grupo, Gremio y Ranking',
+      trade:      'Comercio Directo entre Jugadores (Doble Confirmación MU)'
     };
     this.titleEl.textContent = titles[this.activePanel] || 'Panel';
 
@@ -451,6 +454,7 @@ export class PanelManager {
       case 'lore':       this.renderLoreCodex(); break;
       case 'npc_dialog': this.renderNpcDialogue(); break;
       case 'online':     this.renderOnlineRoster(); break;
+      case 'trade':      this.renderTrade(); break;
     }
     this.bodyEl.scrollTop = prevScroll;
   }
@@ -1857,7 +1861,11 @@ export class PanelManager {
     const s = this.state;
     const list = s.roster || [];
     const party = s.party;
+    const guild = s.guild;
     const isLeader = party && party.leaderId === s.myNetId;
+    const myGuildMember = guild?.members?.find(m => m.account === s.accountKey);
+    const myGuildRank = myGuildMember?.rank || 'member';
+    const canManageGuild = myGuildRank === 'leader' || myGuildRank === 'officer';
 
     if (this.onlineTab === 'leaderboard' && this.leaderboardData === null && !this.leaderboardLoading) {
       this.loadLeaderboard();
@@ -1871,9 +1879,10 @@ export class PanelManager {
       <div class="tab-strip" style="justify-content:space-between;align-items:center">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="tab-btn ${this.onlineTab === 'roster' ? 'active' : ''}" data-ot="roster">Jugadores & Grupo (${list.length})</button>
-          <button class="tab-btn ${this.onlineTab === 'leaderboard' ? 'active' : ''}" data-ot="leaderboard">🏆 Salón de la Fama (Ranking)</button>
+          <button class="tab-btn ${this.onlineTab === 'guild' ? 'active' : ''}" data-ot="guild">🏰 Gremio ${guild ? `[${guild.tag}]` : ''}</button>
+          <button class="tab-btn ${this.onlineTab === 'leaderboard' ? 'active' : ''}" data-ot="leaderboard">🏆 Salón de la Fama</button>
         </div>
-        <button class="mini-act-btn" id="btnTriggerInvasion" title="Invoca un Dragón Dorado en tu zona actual (Box of Kundun garantizado)">★ Invocar Invasión Dorada</button>
+        ${(s.isAdmin || !s.onlineMode) ? `<button class="mini-act-btn" id="btnTriggerInvasion" title="Invocar Invasión Dorada (Admin / Local)">★ Invocar Invasión Dorada</button>` : ''}
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
 
@@ -1881,9 +1890,9 @@ export class PanelManager {
         <div class="df-intro">
           Estado del Reino: <b style="color:${s.onlineMode ? '#4ade80' : '#f87171'}">${s.onlineMode ? 'CONECTADO EN TIEMPO REAL' : 'MODO LOCAL (OFFLINE)'}</b>
           • Cuenta: <b>${s.accountKey ? '@' + s.accountKey + ' (Nube)' : 'Invitado Online'}</b>
+          ${s.isAdmin ? ' • <b style="color:#facc15">★ ADMIN</b>' : ''}
         </div>
 
-        <!-- WoW Party / Raid Group Management -->
         <div class="party-box">
           <div class="party-box-head">
             <div>
@@ -1927,22 +1936,113 @@ export class PanelManager {
               <div class="ah-row">
                 <div>
                   <div style="font-weight:700;color:${cls.color}">
-                    ${p.name} ${p.heroTitle ? `<span style="color:#fde68a;font-size:11px">&lt;${p.heroTitle}&gt;</span>` : ''} ${isMe ? '<span style="color:#facc15">(Tú)</span>' : ''}
+                    ${p.guildTag ? `<span class="guild-tag-pill">[${p.guildTag}]</span> ` : ''}${p.name} ${p.heroTitle ? `<span style="color:#fde68a;font-size:11px">&lt;${p.heroTitle}&gt;</span>` : ''} ${isMe ? '<span style="color:#facc15">(Tú)</span>' : ''}
                     <span style="color:#efe5cf;font-weight:600">• Niv.${p.level}${p.masterLevel ? ' ML ' + p.masterLevel : ''} ${cls.name}</span>
                   </div>
                   <div class="muted"><span style="color:${fac.color}">${fac.name}</span> • Ubicación: <b>${z?.name || p.zoneId}</b></div>
                 </div>
-                <div class="ah-buy">
-                  ${!isMe && !inMyParty && s.onlineMode ? `<button class="btn-sub" data-invite="${p.id}" style="padding:5px 9px">Invitar</button>` : ''}
-                  ${!isMe && p.zoneId !== s.zoneId ? `<button class="btn-gold" data-joinzone="${p.zoneId}">Ir a ${z?.name || p.zoneId}</button>` : `<span class="muted">${isMe ? 'En línea' : inMyParty ? 'En tu Grupo' : 'Misma zona'}</span>`}
+                <div class="ah-buy" style="gap:5px">
+                  ${!isMe && !inMyParty && s.onlineMode ? `<button class="btn-sub" data-invite="${p.id}" style="padding:4px 8px;font-size:11.5px">+ Grupo</button>` : ''}
+                  ${!isMe && s.onlineMode && s.accountKey && p.zoneId === s.zoneId ? `<button class="btn-sub" data-trade="${p.id}" style="padding:4px 8px;font-size:11.5px">🤝 Comerciar</button>` : ''}
+                  ${!isMe && s.onlineMode && canManageGuild && !p.guildTag ? `<button class="btn-sub" data-ginvite="${p.id}" style="padding:4px 8px;font-size:11.5px">+ Gremio</button>` : ''}
+                  ${!isMe && p.zoneId !== s.zoneId ? `<button class="btn-gold" data-joinzone="${p.zoneId}" style="padding:4px 8px;font-size:11.5px">Ir a ${z?.name || p.zoneId}</button>` : `<span class="muted">${isMe ? 'En línea' : inMyParty ? 'En Grupo' : ''}</span>`}
                 </div>
               </div>
             `;
           }).join('') || '<div class="empty-tip">Conéctate al servidor multijugador para ver a los héroes del reino en vivo.</div>'}
         </div>
+
+      ` : this.onlineTab === 'guild' ? `
+        ${!s.onlineMode || !s.accountKey ? `
+          <div class="empty-tip">Los Gremios (chat, rangos y banco compartido en SQLite) requieren iniciar sesión con una cuenta registrada en línea.</div>
+        ` : !guild ? `
+          ${s.pendingGuildInvite ? `
+            <div class="party-box" style="border-color:#d4af37">
+              <div><b>🏰 Invitación pendiente:</b> ${s.pendingGuildInvite.fromName} te invitó a unirte a <b>[${s.pendingGuildInvite.guildTag}] ${s.pendingGuildInvite.guildName}</b></div>
+              <div style="margin-top:8px;display:flex;gap:8px">
+                <button class="btn-gold" id="btnAcceptGuildPanel">Aceptar Invitación</button>
+                <button class="btn-sub" id="btnDeclineGuildPanel">Rechazar</button>
+              </div>
+            </div>
+          ` : ''}
+          <div class="party-box">
+            <h4 style="margin:0 0 6px;color:#f6d784">🏰 Fundar un Nuevo Gremio (Costo: 500 Zen)</h4>
+            <p class="muted" style="margin:0 0 10px">Un Gremio otorga etiqueta <b>[TAG]</b> compartida, Chat de Gremio (<code>/g mensaje</code>), Rangos (Maestro / Oficial / Miembro) y un <b>Banco de Zen Compartido</b> persistido en el servidor.</p>
+            <div class="guild-form-row">
+              <input id="inpGuildName" class="wow-input" maxlength="26" placeholder="Nombre del Gremio (ej. Orden de Lorencia)" />
+              <input id="inpGuildTag" class="wow-input" maxlength="5" style="width:110px;text-transform:uppercase" placeholder="TAG (ej. MU)" />
+              <button class="btn-gold" id="btnCreateGuild">Fundar Gremio (500 Zen)</button>
+            </div>
+          </div>
+        ` : `
+          <div class="party-box">
+            <div class="party-box-head">
+              <div>
+                <b style="color:#f6d784;font-size:15px">🏰 [${guild.tag}] ${guild.name}</b>
+                <span class="muted"> • ${guild.members.length}/30 miembros • Tu rango: <b>${myGuildRank === 'leader' ? '★ Maestro' : myGuildRank === 'officer' ? '◆ Oficial' : 'Miembro'}</b></span>
+              </div>
+              <button class="btn-danger" id="btnLeaveGuild" style="padding:4px 10px;font-size:11.5px">Salir del Gremio</button>
+            </div>
+
+            <div class="guild-grid">
+              <div class="guild-card">
+                <div class="sec-label" style="margin-top:0">💰 Banco del Gremio</div>
+                <div class="guild-bank-val">${(guild.bankZen || 0).toLocaleString()} Zen</div>
+                <div class="guild-form-row" style="margin-top:8px">
+                  <input id="inpGuildBankAmt" class="wow-input" type="number" min="1" max="5000000" value="250" style="width:115px" />
+                  <button class="btn-gold" id="btnGuildDeposit" style="padding:5px 10px;font-size:11.5px">Depositar</button>
+                  ${canManageGuild ? `<button class="btn-sub" id="btnGuildWithdraw" style="padding:5px 10px;font-size:11.5px">Retirar</button>` : ''}
+                </div>
+                <div class="guild-log">
+                  ${(guild.log || []).slice(-6).reverse().map(line => `<div>• ${line}</div>`).join('')}
+                </div>
+              </div>
+
+              <div class="guild-card">
+                <div class="sec-label" style="margin-top:0">💬 Chat y Reclutamiento</div>
+                <div class="guild-form-row">
+                  <input id="inpGuildChat" class="wow-input" maxlength="160" placeholder="Mensaje al gremio (/g)..." />
+                  <button class="btn-gold" id="btnSendGuildChat" style="padding:5px 10px;font-size:11.5px">Enviar</button>
+                </div>
+                ${canManageGuild ? `
+                  <div class="guild-form-row" style="margin-top:8px">
+                    <input id="inpGuildInvite" class="wow-input" maxlength="20" placeholder="Invitar jugador online..." />
+                    <button class="btn-sub" id="btnSendGuildInvite" style="padding:5px 10px;font-size:11.5px">Invitar</button>
+                  </div>
+                ` : `<div class="muted" style="margin-top:8px">Usa <code>/g mensaje</code> en el chat principal en cualquier momento.</div>`}
+              </div>
+            </div>
+
+            <div class="sec-label">Miembros del Gremio (${guild.members.length})</div>
+            <div class="ah-table">
+              ${guild.members.map(m => {
+                const mc = CLASS_DATA[m.classId] || CLASS_DATA.dk;
+                const rk = m.rank === 'leader' ? '★ Maestro' : m.rank === 'officer' ? '◆ Oficial' : 'Miembro';
+                return `
+                  <div class="ah-row">
+                    <div>
+                      <span style="color:${m.online ? '#4ade80' : '#64748b'}">●</span>
+                      <b style="color:${mc.color}">${m.name}</b>
+                      <span class="muted"> (@${m.account}) • Niv.${m.level} ${mc.name} • <b>${rk}</b></span>
+                    </div>
+                    <div class="ah-buy" style="gap:5px">
+                      ${myGuildRank === 'leader' && m.account !== s.accountKey ? `
+                        <button class="mini-act-btn" data-grank="${m.account}" data-nextrank="${m.rank === 'officer' ? 'member' : 'officer'}">${m.rank === 'officer' ? 'Degradar' : 'Ascender'}</button>
+                      ` : ''}
+                      ${canManageGuild && m.account !== s.accountKey && m.rank !== 'leader' && !(myGuildRank === 'officer' && m.rank === 'officer') ? `
+                        <button class="mini-act-btn danger" data-gkick="${m.account}">Expulsar</button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `}
+
       ` : `
         <div class="df-intro" style="display:flex;justify-content:space-between;align-items:center">
-          <span>Top 20 Héroes del Reino ordenados por Nivel, Master Level e iLvl.</span>
+          <span>Top 20 Héroes del Reino ordenados por Nivel, Master Level y Honor PvP.</span>
           <button class="mini-act-btn" id="btnRefreshLb">↻ Actualizar</button>
         </div>
         ${this.leaderboardLoading ? `<div class="empty-tip">Cargando Salón de la Fama...</div>` : `
@@ -1956,11 +2056,11 @@ export class PanelManager {
                     <span class="lb-rank">${medal}</span>
                     <div>
                       <div style="font-weight:700;color:${cls.color}">${row.playerName || row.name || 'Héroe'} <span style="color:#efe5cf;font-weight:600">• ${cls.name}</span></div>
-                      <div class="muted">Niv.${row.level || 1}${row.masterLevel ? ` • Master Lv.${row.masterLevel}` : ''} • Honor: ${row.honor || 0}</div>
+                      <div class="muted">Niv.${row.level || 1}${row.masterLevel ? ` • Master Lv.${row.masterLevel}` : ''} • PvP Kills: ${row.pvpKills || 0}</div>
                     </div>
                   </div>
                   <div class="ah-buy">
-                    <span class="ah-price">iLvl ${row.iLvl || 5}</span>
+                    <span class="ah-price">${(row.zen || 0).toLocaleString()} Zen</span>
                   </div>
                 </div>
               `;
@@ -1974,6 +2074,7 @@ export class PanelManager {
       this.onlineTab = b.dataset.ot;
       this.feedbackMsg = '';
       if (this.onlineTab === 'leaderboard') this.leaderboardData = null;
+      if (this.onlineTab === 'guild' && s.onlineMode) s.net?.send({ t: 'guild_info' });
       this.render();
     }));
     this.bodyEl.querySelector('#btnTriggerInvasion')?.addEventListener('click', () => {
@@ -1995,9 +2096,61 @@ export class PanelManager {
       this.feedbackMsg = 'Invitación de grupo enviada.';
       this.render();
     }));
+    this.bodyEl.querySelectorAll('[data-trade]').forEach(b => b.addEventListener('click', () => {
+      s.save(true);
+      s.net?.send({ t: 'trade_request', targetId: b.dataset.trade });
+      this.feedbackMsg = 'Solicitud de comercio directo enviada.';
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-ginvite]').forEach(b => b.addEventListener('click', () => {
+      s.net?.send({ t: 'guild_invite', targetId: b.dataset.ginvite });
+      this.feedbackMsg = 'Invitación al gremio enviada.';
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-kick]').forEach(b => b.addEventListener('click', () => {
       s.net?.send({ t: 'party_kick', targetId: b.dataset.kick });
       this.render();
+    }));
+    // Guild actions
+    this.bodyEl.querySelector('#btnCreateGuild')?.addEventListener('click', () => {
+      const name = this.bodyEl.querySelector('#inpGuildName')?.value?.trim() || '';
+      const tag = this.bodyEl.querySelector('#inpGuildTag')?.value?.trim() || '';
+      s.save(true);
+      s.net?.send({ t: 'guild_create', name, tag });
+    });
+    this.bodyEl.querySelector('#btnAcceptGuildPanel')?.addEventListener('click', () => {
+      if (s.pendingGuildInvite) s.net?.send({ t: 'guild_accept', guildId: s.pendingGuildInvite.guildId });
+    });
+    this.bodyEl.querySelector('#btnDeclineGuildPanel')?.addEventListener('click', () => {
+      s.pendingGuildInvite = null;
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnLeaveGuild')?.addEventListener('click', () => {
+      s.net?.send({ t: 'guild_leave' });
+    });
+    this.bodyEl.querySelector('#btnGuildDeposit')?.addEventListener('click', () => {
+      const amt = Number(this.bodyEl.querySelector('#inpGuildBankAmt')?.value) || 0;
+      if (amt > 0) { s.save(true); s.net?.send({ t: 'guild_bank_deposit', amount: amt }); }
+    });
+    this.bodyEl.querySelector('#btnGuildWithdraw')?.addEventListener('click', () => {
+      const amt = Number(this.bodyEl.querySelector('#inpGuildBankAmt')?.value) || 0;
+      if (amt > 0) s.net?.send({ t: 'guild_bank_withdraw', amount: amt });
+    });
+    this.bodyEl.querySelector('#btnSendGuildChat')?.addEventListener('click', () => {
+      const inp = this.bodyEl.querySelector('#inpGuildChat');
+      const txt = inp?.value?.trim() || '';
+      if (txt) { s.net?.send({ t: 'guild_chat', text: txt }); inp.value = ''; }
+    });
+    this.bodyEl.querySelector('#btnSendGuildInvite')?.addEventListener('click', () => {
+      const inp = this.bodyEl.querySelector('#inpGuildInvite');
+      const targetName = inp?.value?.trim() || '';
+      if (targetName) { s.net?.send({ t: 'guild_invite', targetName }); inp.value = ''; }
+    });
+    this.bodyEl.querySelectorAll('[data-grank]').forEach(b => b.addEventListener('click', () => {
+      s.net?.send({ t: 'guild_rank', targetAccount: b.dataset.grank, rank: b.dataset.nextrank });
+    }));
+    this.bodyEl.querySelectorAll('[data-gkick]').forEach(b => b.addEventListener('click', () => {
+      s.net?.send({ t: 'guild_kick', targetAccount: b.dataset.gkick });
     }));
     this.bodyEl.querySelector('#btnRefreshLb')?.addEventListener('click', () => {
       this.leaderboardData = null;
@@ -2007,5 +2160,104 @@ export class PanelManager {
       s.enterZone(b.dataset.joinzone);
       this.close();
     }));
+  }
+
+  // MU-Style Direct Player-to-Player Trade Modal with Double Confirmation
+  renderTrade() {
+    const s = this.state;
+    const tr = s.activeTrade;
+    if (!tr) {
+      this.bodyEl.innerHTML = `<div class="empty-tip">No hay ningún intercambio activo. Usa <code>/trade &lt;nombre&gt;</code> o el botón Comerciar en [O].</div>`;
+      return;
+    }
+    const mine = tr.mine || { zen: 0, items: [], locked: false, confirmed: false };
+    const theirs = tr.theirs || { zen: 0, items: [], locked: false, confirmed: false };
+    const selectedSet = new Set((mine.items || []).map(i => i.uid));
+    const tradeableBag = (s.inventory || []).filter(i => i && i.bind !== 'BoP' && !i.bound);
+    const bothLocked = !!(mine.locked && theirs.locked);
+
+    this.bodyEl.innerHTML = `
+      <div class="df-intro">
+        Intercambio seguro con <b style="color:#f6d784">${tr.partnerName}</b> — Cualquier modificación cancela ambos bloqueos automáticamente (seguridad estilo MU Online).
+      </div>
+      <div class="trade-grid">
+        <div class="trade-col ${mine.locked ? 'locked' : ''}">
+          <div class="trade-head">
+            <b>Tu Oferta (${s.playerName})</b>
+            <span class="trade-status ${mine.confirmed ? 'ok' : mine.locked ? 'lock' : ''}">${mine.confirmed ? '✓ CONFIRMADO' : mine.locked ? '🔒 BLOQUEADO' : 'Editando'}</span>
+          </div>
+          <div class="trade-zen-row">
+            <span>Zen a ofrecer (Tienes ${s.zen.toLocaleString()}):</span>
+            <input id="inpTradeZen" class="wow-input" type="number" min="0" max="${s.zen}" value="${mine.zen}" style="width:110px" />
+            <button class="btn-sub" id="btnSetTradeZen" style="padding:4px 8px;font-size:11px">Fijar</button>
+          </div>
+          <div class="trade-items">
+            ${(mine.items || []).map(it => `
+              <div class="trade-item-chip" style="border-color:${RARITIES[it.rarity]?.color || '#94a3b8'}">
+                <span>${getItemDisplayName(it)}</span>
+                <button class="mini-act-btn danger" data-trrem="${it.uid}">✕</button>
+              </div>
+            `).join('') || '<div class="muted">Sin objetos ofrecidos (selecciona debajo de tu mochila).</div>'}
+          </div>
+        </div>
+
+        <div class="trade-col ${theirs.locked ? 'locked' : ''}">
+          <div class="trade-head">
+            <b>Oferta de ${tr.partnerName}</b>
+            <span class="trade-status ${theirs.confirmed ? 'ok' : theirs.locked ? 'lock' : ''}">${theirs.confirmed ? '✓ CONFIRMADO' : theirs.locked ? '🔒 BLOQUEADO' : 'Editando'}</span>
+          </div>
+          <div class="trade-zen-show">💰 ${(theirs.zen || 0).toLocaleString()} Zen</div>
+          <div class="trade-items">
+            ${(theirs.items || []).map(it => `
+              <div class="trade-item-chip" style="border-color:${RARITIES[it.rarity]?.color || '#94a3b8'}">
+                <span>${getItemDisplayName(it)} (iLvl ${it.iLvl || 1})</span>
+              </div>
+            `).join('') || '<div class="muted">Sin objetos ofrecidos todavía.</div>'}
+          </div>
+        </div>
+      </div>
+
+      <div class="trade-actions">
+        <button class="btn-sub" id="btnTradeLock" ${mine.locked ? 'disabled' : ''}>1. Bloquear Oferta</button>
+        <button class="btn-gold" id="btnTradeConfirm" ${(!bothLocked || mine.confirmed) ? 'disabled' : ''}>2. Confirmar Intercambio</button>
+        <button class="btn-danger" id="btnTradeCancel">Cancelar</button>
+      </div>
+
+      <div class="sec-label">Tu Mochila Comerciable (clic para añadir — máx. 6 objetos, BoP excluidos)</div>
+      <div class="trade-bag-list">
+        ${tradeableBag.map(it => {
+          const added = selectedSet.has(it.uid);
+          return `<button class="trade-bag-btn ${added ? 'added' : ''}" data-tradd="${it.uid}" style="border-color:${RARITIES[it.rarity]?.color || '#64748b'}">${added ? '✓ ' : '+ '}${getItemDisplayName(it)}</button>`;
+        }).join('') || '<div class="muted">No tienes objetos comerciables (BoE) en tu mochila.</div>'}
+      </div>
+    `;
+
+    const sendUpdate = (nextZen, nextUids) => {
+      s.save(true);
+      s.net?.send({ t: 'trade_update', zen: nextZen, itemUids: nextUids });
+    };
+
+    this.bodyEl.querySelector('#btnSetTradeZen')?.addEventListener('click', () => {
+      const z = Math.max(0, Math.min(s.zen, Math.floor(Number(this.bodyEl.querySelector('#inpTradeZen')?.value) || 0)));
+      sendUpdate(z, [...selectedSet]);
+    });
+    this.bodyEl.querySelectorAll('[data-tradd]').forEach(b => b.addEventListener('click', () => {
+      const uid = b.dataset.tradd;
+      const next = new Set(selectedSet);
+      if (next.has(uid)) next.delete(uid);
+      else if (next.size < 6) next.add(uid);
+      sendUpdate(mine.zen || 0, [...next]);
+    }));
+    this.bodyEl.querySelectorAll('[data-trrem]').forEach(b => b.addEventListener('click', () => {
+      const next = new Set(selectedSet);
+      next.delete(b.dataset.trrem);
+      sendUpdate(mine.zen || 0, [...next]);
+    }));
+    this.bodyEl.querySelector('#btnTradeLock')?.addEventListener('click', () => s.net?.send({ t: 'trade_lock' }));
+    this.bodyEl.querySelector('#btnTradeConfirm')?.addEventListener('click', () => s.net?.send({ t: 'trade_confirm' }));
+    this.bodyEl.querySelector('#btnTradeCancel')?.addEventListener('click', () => {
+      s.net?.send({ t: 'trade_cancel' });
+      this.close();
+    });
   }
 }

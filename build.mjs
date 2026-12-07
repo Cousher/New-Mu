@@ -1,13 +1,15 @@
-// Bundles modular Three.js ES project into a standalone self-contained HTML file
+// Production Build Pipeline (esbuild):
+// Generates minified public/app.bundle.js, public/styles.bundle.css, and cache-busted public/index.html
+// Pass --standalone to also emit dist/mu_s6_warcraft.html
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname);
-const css = fs.readFileSync(path.join(root, 'styles/main.css'), 'utf8');
-let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const standalone = process.argv.includes('--standalone');
 
-const res = await build({
+const jsRes = await build({
   entryPoints: [path.join(root, 'src/main.js')],
   bundle: true,
   format: 'iife',
@@ -16,18 +18,47 @@ const res = await build({
   write: false
 });
 
-const bundledJs = res.outputFiles[0].text.replace(/<\/script>/gi, '<\\/script>');
+const cssRes = await build({
+  entryPoints: [path.join(root, 'styles/main.css')],
+  bundle: true,
+  minify: true,
+  target: ['chrome100', 'firefox100', 'safari15'],
+  write: false
+});
 
-html = html.replace(
+const jsText = jsRes.outputFiles[0].text;
+const cssText = cssRes.outputFiles[0].text;
+const jsHash = crypto.createHash('sha256').update(jsText).digest('hex').slice(0, 10);
+const cssHash = crypto.createHash('sha256').update(cssText).digest('hex').slice(0, 10);
+
+const pubDir = path.join(root, 'public');
+fs.mkdirSync(pubDir, { recursive: true });
+fs.writeFileSync(path.join(pubDir, 'app.bundle.js'), jsText, 'utf8');
+fs.writeFileSync(path.join(pubDir, 'styles.bundle.css'), cssText, 'utf8');
+
+let pubHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+pubHtml = pubHtml.replace(
   /<link\s+rel="stylesheet"\s+href="\.\/styles\/main\.css"\s*\/>/,
-  () => `<style>\n${css}\n</style>`
+  `<link rel="stylesheet" href="./styles.bundle.css?v=${cssHash}" />`
 );
-html = html.replace(
+pubHtml = pubHtml.replace(
   /<script\s+type="module"\s+src="\.\/src\/main\.js"><\/script>/,
-  () => `<script>\n${bundledJs}\n</script>`
+  `<script defer src="./app.bundle.js?v=${jsHash}"></script>`
+);
+fs.writeFileSync(path.join(pubDir, 'index.html'), pubHtml, 'utf8');
+
+console.log(
+  `Built public/ -> app.bundle.js (${(Buffer.byteLength(jsText) / 1024).toFixed(1)} KB, v=${jsHash}), ` +
+  `styles.bundle.css (${(Buffer.byteLength(cssText) / 1024).toFixed(1)} KB, v=${cssHash}), index.html`
 );
 
-fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
-const outPath = path.join(root, 'dist/mu_s6_warcraft.html');
-fs.writeFileSync(outPath, html, 'utf8');
-console.log(`Built ${outPath} (${(Buffer.byteLength(html) / 1024).toFixed(1)} KB)`);
+if (standalone) {
+  let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const safeJs = jsText.replace(/<\/script>/gi, '<\\/script>');
+  html = html.replace(/<link\s+rel="stylesheet"\s+href="\.\/styles\/main\.css"\s*\/>/, () => `<style>\n${cssText}\n</style>`);
+  html = html.replace(/<script\s+type="module"\s+src="\.\/src\/main\.js"><\/script>/, () => `<script>\n${safeJs}\n</script>`);
+  fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+  const outPath = path.join(root, 'dist/mu_s6_warcraft.html');
+  fs.writeFileSync(outPath, html, 'utf8');
+  console.log(`Built standalone ${outPath} (${(Buffer.byteLength(html) / 1024).toFixed(1)} KB)`);
+}

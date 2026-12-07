@@ -10,7 +10,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check all server, shared, and client modules
+        run: |
+          for f in shared/*.js server/*.js src/*.js src/data/*.js src/engine/*.js src/game/*.js src/net/*.js src/ui/*.js sw.js; do
+            node --check "$f"
+          done
+
+      - name: Run automated unit and integration test suite
+        run: npm test
+
+      - name: Verify production esbuild bundle
+        run: npm run build
+
   deploy:
+    needs: test-and-build
     runs-on: ubuntu-latest
     steps:
       - name: Validate required secrets
@@ -27,6 +55,7 @@ jobs:
       - name: Configure SSH
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |

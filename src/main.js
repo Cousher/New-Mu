@@ -28,8 +28,18 @@ const hud = new HudManager(state, renderer, {
   openPanel: name => panels.open(name)
 });
 
-state.onUiNotify = topic => {
+state.onUiNotify = (topic, feedback) => {
+  if (topic === 'trade') {
+    panels.open('trade');
+    return;
+  }
+  if (topic === 'trade_close') {
+    if (panels.activePanel === 'trade') panels.close();
+    else if (panels.isOpen()) panels.render();
+    return;
+  }
   if (!panels.isOpen()) return;
+  if (feedback) panels.feedbackMsg = feedback;
   if (!topic || panels.activePanel === topic) panels.render();
 };
 
@@ -274,16 +284,17 @@ window.addEventListener('keydown', e => {
     else if (document.pointerLockElement) document.exitPointerLock?.();
     return;
   }
+  if (e.key === 'F3') { e.preventDefault(); hud.togglePerfOverlay(); return; }
   if (k === 'c') { panels.open('character'); return; }
-  if (k === 'b') { panels.open('inventory'); return; }
+  if (k === 'b') { panels.open('inventory'); state.advanceTutorial('bag'); return; }
   if (k === 'n') { panels.open('talents'); return; }
   if (k === 'l') { panels.open('quests'); return; }
   if (k === 'i') { panels.open('dungeon'); return; }
   if (k === 'g') { panels.open('chaos'); return; }
   if (k === 'h') { panels.open('auction'); return; }
   if (k === 'k') { panels.open('shop'); return; }
-  if (k === 'j') { panels.open('lore'); return; }
-  if (k === 'm') { panels.open('map'); return; }
+  if (k === 'j') { panels.open('lore'); state.advanceTutorial('lore'); return; }
+  if (k === 'm') { panels.open('map'); state.advanceTutorial('lore'); return; }
   if (k === 'o') { panels.open('online'); return; }
   if (e.key === 'Home') { e.preventDefault(); state.toggleHelper(); return; }
 

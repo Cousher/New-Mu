@@ -1,15 +1,17 @@
 {
   "name": "mu-cronicas-de-lorencia",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "MU Online Season 6 x World of Warcraft — Multijugador 3D en 1a Persona con motor Three.js (WebGL2 PBR + UnrealBloom + GLTFLoader)",
+  "description": "MU Online Season 6 x World of Warcraft — Multijugador 3D en 1a Persona con motor Three.js (WebGL2 PBR + UnrealBloom + GLTFLoader + SQLite WAL)",
   "scripts": {
     "start": "node server/index.js",
     "build:vendor": "node scripts/build-vendor.mjs",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "build:standalone": "node build.mjs --standalone",
+    "test": "node --test tests/*.test.mjs"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",

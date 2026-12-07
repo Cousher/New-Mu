@@ -771,22 +771,51 @@ export class GameRenderer {
   }
 
   setQuality(mode) {
-    this.quality = mode === 'medium' ? 'medium' : 'ultra';
-    this.threeRenderer.setPixelRatio(this.quality === 'ultra' ? Math.min(window.devicePixelRatio || 1, 1.75) : 1.0);
-    this.sunLight.shadow.mapSize.set(this.quality === 'ultra' ? 2048 : 1024, this.quality === 'ultra' ? 2048 : 1024);
-    if (this.sunLight.shadow.map) {
-      this.sunLight.shadow.map.dispose();
-      this.sunLight.shadow.map = null;
+    this.quality = (mode === 'low' || mode === 'medium') ? mode : 'ultra';
+    const dpr = this.quality === 'ultra' ? Math.min(window.devicePixelRatio || 1, 1.75)
+              : this.quality === 'medium' ? 1.0
+              : 0.78;
+    this.threeRenderer.setPixelRatio(dpr);
+    const shadowsOn = this.quality !== 'low';
+    this.threeRenderer.shadowMap.enabled = shadowsOn;
+    this.sunLight.castShadow = shadowsOn;
+    if (shadowsOn) {
+      const sz = this.quality === 'ultra' ? 2048 : 1024;
+      this.sunLight.shadow.mapSize.set(sz, sz);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
     }
+    // Hide dense ground grass on LOW quality for integrated/mobile GPUs
+    this.zoneGroup.traverse(obj => {
+      if (obj.userData && obj.userData.isFoliage) obj.visible = this.quality !== 'low';
+    });
     this.resize(this.width, this.height);
+    const label = this.quality === 'ultra' ? 'ULTRA' : this.quality === 'medium' ? 'MEDIO' : 'BAJO';
     const btn = document.getElementById('btnGfxQuality');
-    if (btn) btn.textContent = this.quality === 'ultra' ? `Gráficos: ULTRA` : `Gráficos: MEDIO`;
+    if (btn) btn.textContent = `Gráficos: ${label}`;
     return this.quality;
   }
 
   toggleQuality() {
     this._autoDowngraded = true; // User explicitly chose mode; don't override
-    return this.setQuality(this.quality === 'ultra' ? 'medium' : 'ultra');
+    const next = this.quality === 'ultra' ? 'medium' : this.quality === 'medium' ? 'low' : 'ultra';
+    return this.setQuality(next);
+  }
+
+  getPerfMetrics() {
+    const info = this.threeRenderer?.info || {};
+    return {
+      fps: this.fps || 60,
+      frameMs: this.fps > 0 ? +(1000 / this.fps).toFixed(1) : 16.7,
+      calls: info.render?.calls ?? 0,
+      triangles: info.render?.triangles ?? 0,
+      geometries: info.memory?.geometries ?? 0,
+      textures: info.memory?.textures ?? 0,
+      quality: this.quality,
+      zone: this.currentZoneId || ''
+    };
   }
 
   updatePerformanceGovernor(dt, state) {
@@ -804,7 +833,7 @@ export class GameRenderer {
           if (this._lowFpsSec >= 3.5) {
             this._autoDowngraded = true;
             this.setQuality('medium');
-            state.addChat('system', 'Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes reactivar ULTRA en el botón Gráficos.');
+            state.addChat('system', 'Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes cambiar entre ULTRA / MEDIO / BAJO en el botón Gráficos.');
           }
         } else {
           this._lowFpsSec = 0;
@@ -813,11 +842,11 @@ export class GameRenderer {
     }
   }
 
-  // Top-12 Nearest Shadow Caster Budget (re-ranked every 0.25s, saves >50% shadow draw calls in crowds)
+  // Nearest Shadow Caster Budget (0 on low, 6 on medium, 12 on ultra)
   updateShadowBudget(p, timeSec) {
     if (timeSec - this._lastShadowRankSec < 0.25) return;
     this._lastShadowRankSec = timeSec;
-    const maxCasters = this.quality === 'ultra' ? 12 : 6;
+    const maxCasters = this.quality === 'ultra' ? 12 : this.quality === 'medium' ? 6 : 0;
     const candidates = [];
     for (const map of [this.mobRigs, this.npcRigs, this.remoteRigs]) {
       for (const rig of map.values()) {
@@ -961,6 +990,17 @@ export class GameRenderer {
     this.models.ensureZone(zoneId);
     const zone = ZONES[zoneId];
 
+    // Properly dispose zone-exclusive GPU geometries & materials to prevent WebGL memory leaks across 13 maps
+    this.zoneGroup.traverse(obj => {
+      if (obj.userData && obj.userData.zoneOwned) {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          if (Array.isArray(obj.material)) obj.material.forEach(m => m?.dispose?.());
+          else obj.material.dispose?.();
+        }
+      }
+    });
+
     // Clear previous zone meshes & entity rigs
     while (this.zoneGroup.children.length > 0) this.zoneGroup.remove(this.zoneGroup.children[0]);
     while (this.vfxGroup.children.length > 0) this.vfxGroup.remove(this.vfxGroup.children[0]);
@@ -976,6 +1016,13 @@ export class GameRenderer {
     this.portalGroups = [];
     this.loreStoneVisuals = [];
     this.muPropMixers = [];
+
+    const loaderEl = document.getElementById('zoneLoader');
+    const loaderTxt = document.getElementById('zoneLoaderText');
+    if (loaderEl && !this.muWorld.zoneCache.has(zoneId)) {
+      if (loaderTxt) loaderTxt.textContent = `Cargando ${zone.name}...`;
+      loaderEl.classList.remove('hidden');
+    }
 
     // Atmospheric Fog + Aurora/Twilight/Underwater Sky + 3-Point Sun/Rim/Hemisphere IBL
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
@@ -1018,6 +1065,11 @@ export class GameRenderer {
       fogDensity: fogDens,
       onReady: phase => {
         if (phase === 'terrain' && this.currentZoneId === zoneId) {
+          document.getElementById('zoneLoader')?.classList.add('hidden');
+          // Respect LOW quality foliage hiding
+          if (this.quality === 'low') {
+            muGroup.traverse(obj => { if (obj.userData?.isFoliage) obj.visible = false; });
+          }
           // Re-seat portals, capture altars & 3D Lore Obelisks cleanly onto exact MU TerrainHeight.OZB elevation!
           for (const pg of this.portalGroups) {
             pg.group.position.y = terrainHeight(zoneId, pg.x, pg.z);
@@ -3163,7 +3215,9 @@ export class GameRenderer {
 
     if (this._contextLost) return;
 
-    // 7. Render Frame (ULTRA = EffectComposer + UnrealBloomPass + CAS Filmic Grading + ACES OutputPass; MEDIO = Direct WebGL2 PBR)
+    // 7. Render Frame (accumulate real full-frame draw calls & triangles for [F3] telemetry!)
+    this.threeRenderer.info.autoReset = false;
+    this.threeRenderer.info.reset();
     if (this.quality === 'ultra') {
       this.composer.render();
     } else {

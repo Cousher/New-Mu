@@ -88,23 +88,33 @@ export class HudManager {
     });
     document.getElementById('btnGfxQuality')?.addEventListener('click', e => {
       const q = this.renderer.toggleQuality();
-      e.currentTarget.textContent = q === 'ultra' ? 'Gráficos: ULTRA' : 'Gráficos: MEDIO';
+      const qTxt = q === 'ultra' ? 'ULTRA' : q === 'medium' ? 'MEDIO' : 'BAJO';
+      e.currentTarget.textContent = `Gráficos: ${qTxt}`;
       sound.playClick();
     });
+  }
+
+  togglePerfOverlay() {
+    this.showPerf = !this.showPerf;
+    const el = document.getElementById('perfOverlay');
+    if (el) el.classList.toggle('hidden', !this.showPerf);
+    return this.showPerf;
   }
 
   handleChatCommand(val) {
     const s = this.state;
     const lower = val.toLowerCase();
     if (lower === '/help') {
-      s.addChat('system', 'Comandos: /invasion (invoca Dragón Dorado), /helper (MU Helper), /portal (Hogar), /invite <nombre>, /party, /stats, /respec, /unstuck, /clear.');
+      s.addChat('system', 'Comandos: /g <msg> (Gremio), /trade <nombre> (Comercio), /invite <nombre> (Grupo), /party, /helper, /portal, /stats, /respec, /perf [F3], /unstuck, /clear.');
+      if (s.isAdmin) s.addChat('system', '[Admin] /kick <nombre>, /ban <cuenta> <motivo>, /unban <cuenta>, /announce <msg>, /invasion, /metrics.');
     } else if (lower === '/unstuck') {
       s.enterZone('lorencia');
     } else if (lower === '/clear') {
       s.chatLog = [];
       this.lastChatLen = -1;
-    } else if (lower === '/leveltest') {
-      s.gainXp(1000);
+    } else if (lower === '/perf') {
+      const on = this.togglePerfOverlay();
+      s.addChat('system', `Panel de rendimiento [F3]: ${on ? 'ACTIVADO' : 'OCULTO'}.`);
     } else if (lower === '/invasion') {
       s.triggerGoldenInvasion(true);
     } else if (lower === '/helper') {
@@ -121,11 +131,28 @@ export class HudManager {
       else s.addChat('system', '[Grupo] Los grupos cooperativos requieren conexión multijugador.');
     } else if (lower.startsWith('/invite ')) {
       const targetName = val.slice(8).trim();
-      if (targetName && s.onlineMode && s.net) {
-        s.net.send({ t: 'party_invite', targetName });
-      } else {
-        s.addChat('system', '[Grupo] Uso: /invite <NombreDelJugador>');
-      }
+      if (targetName && s.onlineMode && s.net) s.net.send({ t: 'party_invite', targetName });
+      else s.addChat('system', '[Grupo] Uso: /invite <NombreDelJugador>');
+    } else if (lower.startsWith('/g ')) {
+      const msgText = val.slice(3).trim();
+      if (msgText && s.onlineMode && s.net) s.net.send({ t: 'guild_chat', text: msgText });
+      else s.addChat('system', '[Gremio] Debes estar en un gremio online. Uso: /g <mensaje>');
+    } else if (lower.startsWith('/trade ')) {
+      const targetName = val.slice(7).trim();
+      if (targetName && s.onlineMode && s.net) s.net.send({ t: 'trade_request', targetName });
+      else s.addChat('system', '[Comercio] Uso: /trade <NombreDelJugador>');
+    } else if (lower.startsWith('/announce ')) {
+      if (s.onlineMode && s.net) s.net.send({ t: 'admin_cmd', cmd: 'announce', arg: val.slice(10).trim() });
+    } else if (lower.startsWith('/kick ')) {
+      const parts = val.slice(6).trim().split(/\s+/);
+      if (s.onlineMode && s.net) s.net.send({ t: 'admin_cmd', cmd: 'kick', target: parts[0] || '', arg: parts.slice(1).join(' ') });
+    } else if (lower.startsWith('/ban ')) {
+      const parts = val.slice(5).trim().split(/\s+/);
+      if (s.onlineMode && s.net) s.net.send({ t: 'admin_cmd', cmd: 'ban', target: parts[0] || '', arg: parts.slice(1).join(' ') });
+    } else if (lower.startsWith('/unban ')) {
+      if (s.onlineMode && s.net) s.net.send({ t: 'admin_cmd', cmd: 'unban', target: val.slice(7).trim() });
+    } else if (lower === '/metrics') {
+      if (s.onlineMode && s.net) s.net.send({ t: 'admin_cmd', cmd: 'metrics' });
     } else if (s.onlineMode && s.net) {
       s.net.send({ t: 'chat', text: val });
     } else {
@@ -704,8 +731,59 @@ export class HudManager {
     document.getElementById('btnCamMode').textContent = camLabels[p.cameraMode || (p.thirdPerson ? 1 : 0)];
     const gfxBtn = document.getElementById('btnGfxQuality');
     if (gfxBtn && this.renderer) {
-      const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : 'MEDIO';
+      const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : this.renderer.quality === 'medium' ? 'MEDIO' : 'BAJO';
       gfxBtn.textContent = `${qLabel} • ${this.renderer.fps || 60} FPS`;
+    }
+
+    // Live GPU Performance Telemetry [F3]
+    if (this.showPerf && this.renderer?.getPerfMetrics) {
+      const perfEl = document.getElementById('perfOverlay');
+      const perfNow = performance.now();
+      if (perfEl && (!this._lastPerfUi || (perfNow - this._lastPerfUi) > 280)) {
+        this._lastPerfUi = perfNow;
+        const m = this.renderer.getPerfMetrics();
+        perfEl.innerHTML = `
+          <div class="po-title">TELEMETRÍA 3D [F3]</div>
+          <div class="po-row"><span>FPS / Frame:</span><b>${m.fps} FPS (${m.frameMs} ms)</b></div>
+          <div class="po-row"><span>Draw Calls:</span><b>${m.calls}</b></div>
+          <div class="po-row"><span>Triángulos:</span><b>${m.triangles.toLocaleString()}</b></div>
+          <div class="po-row"><span>Geos / Tex:</span><b>${m.geometries} / ${m.textures}</b></div>
+          <div class="po-row"><span>Calidad / Zona:</span><b>${m.quality.toUpperCase()} • ${m.zone}</b></div>
+        `;
+      }
+    }
+
+    // Guided Beginner Tutorial Card (WoW Style)
+    const tutEl = document.getElementById('tutorialCard');
+    if (tutEl) {
+      if (s.started && s.tutorial && !s.tutorial.done) {
+        const steps = s.getTutorialSteps();
+        const cur = steps[s.tutorial.step];
+        if (cur) {
+          tutEl.classList.remove('hidden');
+          const sig = `${s.tutorial.step}`;
+          if (tutEl.dataset.step !== sig) {
+            tutEl.dataset.step = sig;
+            tutEl.innerHTML = `
+              <div class="tut-head">
+                <span class="tut-badge">GUÍA DE HÉROE</span>
+                <button id="btnDismissTut" class="tut-skip" title="Omitir tutorial">Omitir ✕</button>
+              </div>
+              <div class="tut-title">${cur.title}</div>
+              <div class="tut-hint">${cur.hint}</div>
+              <div class="tut-pips">${steps.map((_, i) => `<span class="${i < s.tutorial.step ? 'done' : i === s.tutorial.step ? 'cur' : ''}"></span>`).join('')}</div>
+            `;
+            tutEl.querySelector('#btnDismissTut')?.addEventListener('click', () => {
+              s.dismissTutorial();
+              tutEl.classList.add('hidden');
+            });
+          }
+        } else {
+          tutEl.classList.add('hidden');
+        }
+      } else {
+        tutEl.classList.add('hidden');
+      }
     }
 
     // Buffs strip
@@ -713,7 +791,7 @@ export class HudManager {
     const buffs = Object.values(p.buffs);
     buffEl.innerHTML = buffs.map(b => `<span class="buff-pill">${b.name} ${Math.ceil(b.remain)}s</span>`).join('');
 
-    // WoW Party Unit Frames & Pending Party Invite Toast
+    // WoW Party Unit Frames & Pending Party/Guild/Trade Invite Toast
     const pfEl = document.getElementById('partyFrames');
     if (pfEl) {
       if (s.party && Array.isArray(s.party.members) && s.party.members.length > 0) {
@@ -742,7 +820,49 @@ export class HudManager {
 
     const invEl = document.getElementById('partyInviteToast');
     if (invEl) {
-      if (s.pendingPartyInvite) {
+      if (s.pendingTradeInvite) {
+        const tr = s.pendingTradeInvite;
+        const key = 'tr:' + tr.tradeId;
+        if (invEl.dataset.pid !== key) {
+          invEl.dataset.pid = key;
+          invEl.innerHTML = `
+            <div class="pi-text">🤝 <b>${tr.fromName}</b> (Niv.${tr.fromLevel}) quiere comerciar contigo</div>
+            <div class="pi-btns">
+              <button id="btnAcceptTrade" class="btn-mini btn-gold">Comerciar</button>
+              <button id="btnDeclineTrade" class="btn-mini">Rechazar</button>
+            </div>
+          `;
+          invEl.querySelector('#btnAcceptTrade')?.addEventListener('click', () => {
+            s.net?.send({ t: 'trade_accept', tradeId: tr.tradeId });
+            s.pendingTradeInvite = null;
+          });
+          invEl.querySelector('#btnDeclineTrade')?.addEventListener('click', () => {
+            s.pendingTradeInvite = null;
+          });
+        }
+        invEl.classList.remove('hidden');
+      } else if (s.pendingGuildInvite) {
+        const gi = s.pendingGuildInvite;
+        const key = 'g:' + gi.guildId;
+        if (invEl.dataset.pid !== key) {
+          invEl.dataset.pid = key;
+          invEl.innerHTML = `
+            <div class="pi-text">🏰 <b>${gi.fromName}</b> te invita al Gremio <b>[${gi.guildTag}] ${gi.guildName}</b></div>
+            <div class="pi-btns">
+              <button id="btnAcceptGuild" class="btn-mini btn-gold">Unirme</button>
+              <button id="btnDeclineGuild" class="btn-mini">Rechazar</button>
+            </div>
+          `;
+          invEl.querySelector('#btnAcceptGuild')?.addEventListener('click', () => {
+            s.net?.send({ t: 'guild_accept', guildId: gi.guildId });
+            s.pendingGuildInvite = null;
+          });
+          invEl.querySelector('#btnDeclineGuild')?.addEventListener('click', () => {
+            s.pendingGuildInvite = null;
+          });
+        }
+        invEl.classList.remove('hidden');
+      } else if (s.pendingPartyInvite) {
         const inv = s.pendingPartyInvite;
         if (invEl.dataset.pid !== inv.partyId) {
           invEl.dataset.pid = inv.partyId;

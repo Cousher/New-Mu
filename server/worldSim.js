@@ -1,12 +1,17 @@
-// Authoritative Shared World Simulation for MU: Crónicas de Lorencia (13 Zones, Raid Bosses, Threat, Golden Invasions, Party Co-op Loot & PvP)
+// Authoritative Shared World Simulation for MU: Crónicas de Lorencia
+// 13 Zones, Server-Calculated PvE & PvP Combat, Raid Bosses, Threat Table, Golden Invasions, AOI & Delta Snapshots
 import { ZONES, MOB_TEMPLATES, GOLDEN_INVASION_SPOTS } from '../src/data/world.js';
+import { CLASS_DATA } from '../src/data/classes.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
+import { computeHeroStats, computeServerHit, getMaxSkillReach } from '../shared/rules.js';
+
+const AOI_RADIUS = 104;
 
 export class WorldSim {
   constructor(callbacks) {
-    this.cb = callbacks; // { broadcastZone, broadcastAll, sendToPlayer, getPlayersInZone, getPlayerById, getPartyMemberIds }
+    this.cb = callbacks; // { broadcastZone, broadcastAll, sendToPlayer, getPlayersInZone, getPlayerById, getPartyMemberIds, onAntiCheat }
     this.zones = {};
     this.uidSeq = 1;
     this.goldenEvent = { active: false, zoneId: null, mobUid: null, mobName: '', label: '', remain: 0, nextIn: 210 };
@@ -38,8 +43,8 @@ export class WorldSim {
     const def = ZONES[zoneId];
     const angle = total > 1 ? (idx / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.5 : Math.random() * Math.PI * 2;
     const dist = total > 1 ? radius * (0.35 + Math.random() * 0.65) : Math.random() * radius;
-    let rx = cx + Math.cos(angle) * dist;
-    let rz = cz + Math.sin(angle) * dist;
+    const rx = cx + Math.cos(angle) * dist;
+    const rz = cz + Math.sin(angle) * dist;
     const safe = findNearestMuWalkable(zoneId, rx, rz, { avoidSafe: def.type === 'open' || zoneId === 'kanturu', maxRadiusTiles: 16 });
     const x = safe.x, z = safe.z;
     return {
@@ -75,8 +80,8 @@ export class WorldSim {
       sunderTimer: 0,
       weakTimer: 0,
       aggroTarget: null,
-      threatMap: new Map(),     // playerId -> accumulated threat (WoW Aggro Table)
-      contributors: new Map(),  // playerId -> totalDamage
+      threatMap: new Map(),
+      contributors: new Map(),
       dead: false,
       noRespawn: false,
       respawnTimer: 0,
@@ -158,35 +163,33 @@ export class WorldSim {
     return { ok: true, mob, event: ev };
   }
 
-  getZoneSnapshot(zoneId) {
-    const z = this.zones[zoneId];
-    if (!z) return null;
-    const players = this.cb.getPlayersInZone(zoneId).map(p => ({
+  serializePlayer(p) {
+    return {
       id: p.id,
       name: p.name,
+      guildTag: p.guildTag || '',
       heroTitle: p.heroTitle || '',
       classId: p.classId,
       factionId: p.factionId,
       partyId: p.partyId || null,
       level: p.level,
       masterLevel: p.masterLevel || 0,
-      hp: p.hp, maxHp: p.maxHp,
-      sd: p.sd || 0, maxSd: p.maxSd || 100,
-      x: p.x, y: p.y, z: p.z, yaw: p.yaw,
+      hp: Math.round(p.hp), maxHp: Math.round(p.maxHp),
+      sd: Math.round(p.sd || 0), maxSd: Math.round(p.maxSd || 100),
+      x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), yaw: +p.yaw.toFixed(2),
       isMoving: p.isMoving,
       sprinting: !!p.sprinting,
-      attackAnim: p.attackAnim,
+      attackAnim: +Number(p.attackAnim || 0).toFixed(2),
       attackStyle: p.attackStyle || 'slash',
       wingsTier: p.wingsTier || 0,
       wingColor: p.wingColor || null,
       vis: p.vis || null
-    }));
+    };
+  }
 
-    const mobs = z.mobs.map(m => m.dead ? {
-      uid: m.uid,
-      tplId: m.tplId,
-      dead: true
-    } : {
+  serializeMob(m) {
+    if (m.dead) return { uid: m.uid, tplId: m.tplId, dead: true };
+    return {
       uid: m.uid,
       tplId: m.tplId,
       modelTpl: m.modelTpl || m.tplId,
@@ -205,45 +208,222 @@ export class WorldSim {
       slow: m.slowTimer > 0,
       sunder: m.sunderTimer > 0,
       weak: m.weakTimer > 0,
-      hitFlash: m.hitFlash,
-      swingAnim: m.swingAnim,
+      hitFlash: +m.hitFlash.toFixed(2),
+      swingAnim: +m.swingAnim.toFixed(2),
       casting: m.casting ? {
         name: m.casting.name,
         elapsed: +m.casting.elapsed.toFixed(2),
         duration: m.casting.duration,
         interruptible: m.casting.interruptible
       } : null
-    });
+    };
+  }
 
-    return {
+  inAoi(viewer, x, z, alwaysVisible = false) {
+    if (!viewer || alwaysVisible) return true;
+    return Math.hypot(x - viewer.x, z - viewer.z) <= AOI_RADIUS;
+  }
+
+  // Full zone snapshot (filtered by AOI for viewer) & seeds delta cache!
+  getZoneSnapshot(zoneId, viewer = null) {
+    const z = this.zones[zoneId];
+    if (!z) return null;
+    const allPlayers = this.cb.getPlayersInZone(zoneId);
+    const players = [];
+    const pMap = new Map();
+    for (const p of allPlayers) {
+      if (viewer && p.id !== viewer.id && !this.inAoi(viewer, p.x, p.z, false)) continue;
+      const sp = this.serializePlayer(p);
+      players.push(sp);
+      if (viewer) pMap.set(sp.id, JSON.stringify(sp));
+    }
+
+    const mobs = [];
+    const mMap = new Map();
+    for (const m of z.mobs) {
+      const always = m.rank === 'boss' || m.golden;
+      if (viewer && !m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
+      const sm = this.serializeMob(m);
+      mobs.push(sm);
+      if (viewer) mMap.set(sm.uid, JSON.stringify(sm));
+    }
+
+    const telegraphs = z.telegraphs.map(tg => ({
+      name: tg.name, x: +tg.x.toFixed(2), z: +tg.z.toFixed(2), radius: tg.radius,
+      elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
+    }));
+
+    const snap = {
       t: 'zone_snap',
       zoneId,
       players,
       mobs,
-      telegraphs: z.telegraphs.map(tg => ({
-        name: tg.name, x: tg.x, z: tg.z, radius: tg.radius,
-        elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
-      })),
+      telegraphs,
       capturePoints: z.capturePoints,
       pvpScore: z.pvpScore
     };
+
+    if (viewer) {
+      viewer._deltaCache = {
+        zoneId,
+        players: pMap,
+        mobs: mMap,
+        teleSig: JSON.stringify(telegraphs),
+        pvpSig: JSON.stringify({ c: z.capturePoints, s: z.pvpScore })
+      };
+    }
+    return snap;
   }
 
-  // Player attacks a shared world mob or Raid Boss
+  // Bandwidth-optimized Area-of-Interest Delta Snapshot (only sends changed entities!)
+  getZoneDeltaForViewer(zoneId, viewer) {
+    const z = this.zones[zoneId];
+    if (!z) return null;
+    if (!viewer._deltaCache || viewer._deltaCache.zoneId !== zoneId) {
+      return this.getZoneSnapshot(zoneId, viewer);
+    }
+
+    const cache = viewer._deltaCache;
+    const allPlayers = this.cb.getPlayersInZone(zoneId);
+    const nextPlayers = new Map();
+    const playersUpsert = [];
+    for (const p of allPlayers) {
+      if (p.id !== viewer.id && !this.inAoi(viewer, p.x, p.z, false)) continue;
+      const sp = this.serializePlayer(p);
+      const sig = JSON.stringify(sp);
+      nextPlayers.set(sp.id, sig);
+      if (cache.players.get(sp.id) !== sig) playersUpsert.push(sp);
+    }
+    const playersRemove = [];
+    for (const oldId of cache.players.keys()) {
+      if (!nextPlayers.has(oldId)) playersRemove.push(oldId);
+    }
+
+    const nextMobs = new Map();
+    const mobsUpsert = [];
+    for (const m of z.mobs) {
+      const always = m.rank === 'boss' || m.golden;
+      if (!m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
+      const sm = this.serializeMob(m);
+      const sig = JSON.stringify(sm);
+      nextMobs.set(sm.uid, sig);
+      if (cache.mobs.get(sm.uid) !== sig) mobsUpsert.push(sm);
+    }
+    const mobsRemove = [];
+    for (const oldUid of cache.mobs.keys()) {
+      if (!nextMobs.has(oldUid)) mobsRemove.push(oldUid);
+    }
+
+    const telegraphs = z.telegraphs.map(tg => ({
+      name: tg.name, x: +tg.x.toFixed(2), z: +tg.z.toFixed(2), radius: tg.radius,
+      elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
+    }));
+    const teleSig = JSON.stringify(telegraphs);
+    const pvpSig = JSON.stringify({ c: z.capturePoints, s: z.pvpScore });
+
+    const teleChanged = teleSig !== cache.teleSig;
+    const pvpChanged = pvpSig !== cache.pvpSig;
+
+    cache.players = nextPlayers;
+    cache.mobs = nextMobs;
+    cache.teleSig = teleSig;
+    cache.pvpSig = pvpSig;
+
+    if (!playersUpsert.length && !playersRemove.length && !mobsUpsert.length && !mobsRemove.length && !teleChanged && !pvpChanged) {
+      return null; // Nothing changed -> send 0 bytes!
+    }
+
+    const delta = { t: 'zone_delta', zoneId };
+    if (playersUpsert.length) delta.playersUpsert = playersUpsert;
+    if (playersRemove.length) delta.playersRemove = playersRemove;
+    if (mobsUpsert.length) delta.mobsUpsert = mobsUpsert;
+    if (mobsRemove.length) delta.mobsRemove = mobsRemove;
+    if (teleChanged) delta.telegraphs = telegraphs;
+    if (pvpChanged) {
+      delta.capturePoints = z.capturePoints;
+      delta.pvpScore = z.pvpScore;
+    }
+    return delta;
+  }
+
+  getAttackerStats(player) {
+    if (player.authChar) return computeHeroStats(player.authChar);
+    return computeHeroStats({
+      classId: player.classId,
+      level: player.level,
+      masterLevel: player.masterLevel || 0
+    });
+  }
+
+  checkSkillCooldown(player, skillIdx, isCombo, isReflect, castSeq) {
+    if (isReflect) return true;
+    const now = Date.now();
+    player.skillLastCast = player.skillLastCast || {};
+    const key = isCombo ? 'combo' : `s_${skillIdx}`;
+    const last = player.skillLastCast[key];
+
+    // Allow AoE multi-target ticks belonging to the same cast window (within 320ms or same castSeq)
+    if (last && ((castSeq && last.seq === castSeq) || (now - last.at < 320))) {
+      return true;
+    }
+
+    const cls = CLASS_DATA[player.classId] || CLASS_DATA.dk;
+    const sk = cls.skills[skillIdx] || cls.skills[0];
+    // Minimum legitimate cooldown accounting for max 45% CDR + proc + latency tolerance
+    const minCdMs = isCombo ? 1400 : Math.max(380, Math.round((sk?.cd || 1.2) * 420));
+    if (last && (now - last.at) < minCdMs) {
+      return false;
+    }
+    player.skillLastCast[key] = { at: now, seq: castSeq || 0 };
+    return true;
+  }
+
+  // Authoritative Server-Calculated Damage against Shared World Mob or Raid Boss!
   handleMobDamage(player, msg) {
     const z = this.zones[player.zoneId];
-    if (!z) return;
+    if (!z) return { ok: false, reason: 'zone' };
     const mob = z.mobs.find(m => m.uid === msg.mobUid);
-    if (!mob || mob.dead) return;
+    if (!mob || mob.dead) return { ok: false, reason: 'dead' };
 
-    const dmg = Math.max(1, Math.min(35000, Math.round(Number(msg.dmg) || 0)));
+    const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
+    const isCombo = !!msg.isCombo;
+    const isReflect = !!msg.isReflect;
+
+    // 1. Authoritative Range Check
+    const maxReach = getMaxSkillReach(player.classId, skillIdx, isCombo, isReflect) + (mob.scale || 1) * 1.4;
+    const dist = Math.hypot(mob.x - player.x, mob.z - player.z);
+    if (dist > maxReach) {
+      this.cb.onAntiCheat?.(player, 'range_mob', `dist=${dist.toFixed(1)} max=${maxReach.toFixed(1)}`);
+      return { ok: false, reason: 'range' };
+    }
+
+    // 2. Authoritative Cooldown Check
+    if (!this.checkSkillCooldown(player, skillIdx, isCombo, isReflect, msg.castSeq)) {
+      this.cb.onAntiCheat?.(player, 'cd_mob', `skill=${skillIdx}`);
+      return { ok: false, reason: 'cooldown' };
+    }
+
+    // 3. Authoritative Server Damage Calculation (client dmg is completely ignored!)
+    const attackerStats = this.getAttackerStats(player);
+    const hit = computeServerHit({
+      attackerStats,
+      skillIdx,
+      isCombo,
+      isReflect,
+      targetSundered: mob.sunderTimer > 0,
+      isPvp: false
+    });
+    const dmg = hit.dmg;
+
     mob.hp -= dmg;
     mob.hitFlash = 0.22;
     mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + dmg);
 
-    // WoW Real Threat Table & Tank Taunt!
-    const threatMult = Math.max(0.25, Math.min(5.0, Number(msg.threatMult) || 1.0));
-    if (msg.taunt) {
+    // WoW Real Threat Table & Tank Taunt (only if skill actually has taunt!)
+    const skillDef = hit.skill;
+    const allowTaunt = !!(skillDef?.taunt && msg.taunt);
+    const threatMult = Math.max(0.25, Math.min(3.5, Number(skillDef?.threatMult || msg.threatMult) || 1.0));
+    if (allowTaunt) {
       let maxThreat = 0;
       for (const tv of mob.threatMap.values()) if (tv > maxThreat) maxThreat = tv;
       mob.threatMap.set(player.id, Math.max(maxThreat * 1.15 + 60, (mob.threatMap.get(player.id) || 0) + dmg * 2.5));
@@ -284,8 +464,8 @@ export class WorldSim {
       }
     }
 
-    // Interrupt boss cast for EVERYONE in the zone!
-    if (msg.interrupt && mob.casting) {
+    // Interrupt boss cast ONLY if skill legitimately interrupts!
+    if (skillDef?.interrupt && msg.interrupt && mob.casting) {
       const spellName = mob.casting.name;
       mob.casting = null;
       z.telegraphs = z.telegraphs.filter(t => t.mobUid !== mob.uid);
@@ -299,23 +479,24 @@ export class WorldSim {
         x: mob.x, y: mob.y, z: mob.z
       });
     }
-    if (msg.stun) mob.stunTimer = Math.max(mob.stunTimer, mob.rank === 'boss' ? msg.stun * 0.6 : msg.stun);
-    if (msg.slow) mob.slowTimer = Math.max(mob.slowTimer, msg.slow);
-    if (msg.debuff === 'sunder') mob.sunderTimer = 8;
-    if (msg.debuff === 'weakness') mob.weakTimer = 8;
+    if (skillDef?.stun) mob.stunTimer = Math.max(mob.stunTimer, mob.rank === 'boss' ? skillDef.stun * 0.6 : skillDef.stun);
+    if (skillDef?.slow) mob.slowTimer = Math.max(mob.slowTimer, skillDef.slow);
+    if (skillDef?.debuff === 'sunder') mob.sunderTimer = 8;
+    if (skillDef?.debuff === 'weakness') mob.weakTimer = 8;
 
-    // Broadcast hit visual number to other players in the zone
+    // Broadcast authoritative damage number to ALL players in zone (including attacker!)
     this.cb.broadcastZone(player.zoneId, {
       t: 'float_text',
       x: mob.x, y: mob.y + mob.scale * 0.6, z: mob.z,
-      text: `${dmg}${msg.tag || ''}`,
-      color: msg.color || '#f8fafc',
-      big: !!msg.big
-    }, player.id);
+      text: `${dmg}${hit.tag}`,
+      color: hit.color,
+      big: hit.big
+    });
 
     if (mob.hp <= 0) {
       this.killMob(z, mob, player);
     }
+    return { ok: true, dmg, killed: mob.dead };
   }
 
   killMob(z, mob, killer) {
@@ -329,7 +510,6 @@ export class WorldSim {
     const zoneDef = ZONES[z.id];
     const recipients = new Set(mob.contributors.keys());
     if (killer) recipients.add(killer.id);
-    // Share XP, Loot & Quest kills with Party members in the same zone!
     const snapshotIds = [...recipients];
     let hasPartyBoost = false;
     for (const pid of snapshotIds) {
@@ -350,10 +530,18 @@ export class WorldSim {
     const baseCoopBonus = recList.length > 1 ? Math.min(0.35, (recList.length - 1) * 0.15) : 0;
     const partyBonus = Math.min(0.55, baseCoopBonus + (hasPartyBoost ? 0.25 : 0));
 
-    // Award Personal Loot, XP, Zen, Reputation & Quest Kill Credit to ALL participants + Party!
     for (const pid of recList) {
       const p = this.cb.getPlayerById(pid);
       if (!p || p.zoneId !== z.id) continue;
+      // Credit authoritative session budget so save_char sanitizer approves legitimate progression!
+      if (p.authBudget) {
+        p.authBudget.xpEarned += Math.round(mob.xp * (1 + partyBonus) * 1.5);
+        p.authBudget.zenEarned += Math.round(mob.zen * 2.2);
+        if (mob.pvp) p.authBudget.honorEarned += 95;
+      }
+      if (p.isGuest) {
+        p.guestZen = (p.guestZen || 0) + mob.zen;
+      }
       this.cb.sendToPlayer(pid, {
         t: 'mob_reward',
         tplId: mob.tplId,
@@ -371,7 +559,6 @@ export class WorldSim {
       });
     }
 
-    // Valle de Loren PvP NPC Champion kill -> award Faction Score!
     if (z.id === 'loren_pvp' && mob.pvp && killer) {
       if (killer.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
       else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
@@ -381,7 +568,6 @@ export class WorldSim {
       });
     }
 
-    // Blood Castle Crystal Gate Shattered!
     if (mob.tplId === 'crystal_gate') {
       this.cb.broadcastZone(z.id, {
         t: 'banner',
@@ -391,7 +577,6 @@ export class WorldSim {
       });
     }
 
-    // Golden Invasion Mob Defeated!
     if (mob.golden) {
       if (this.goldenEvent.mobUid === mob.uid) {
         this.goldenEvent.active = false;
@@ -419,42 +604,102 @@ export class WorldSim {
     }
   }
 
-  // Real Player vs Player combat in Valle de Loren!
+  // Authoritative Player vs Player Combat & Death in Valle de Loren!
   handlePvpHit(attacker, msg) {
-    if (attacker.zoneId !== 'loren_pvp') return;
+    if (attacker.zoneId !== 'loren_pvp') return { ok: false, reason: 'zone' };
     const victim = this.cb.getPlayerById(msg.targetPlayerId);
-    if (!victim || victim.zoneId !== 'loren_pvp') return;
-    if (victim.factionId === attacker.factionId) return; // Same faction cannot harm each other
+    if (!victim || victim.zoneId !== 'loren_pvp') return { ok: false, reason: 'target' };
+    if (victim.factionId === attacker.factionId) return { ok: false, reason: 'ally' };
 
+    const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
+    const isCombo = !!msg.isCombo;
+    const maxReach = getMaxSkillReach(attacker.classId, skillIdx, isCombo, false) + 2;
     const dist = Math.hypot(victim.x - attacker.x, victim.z - attacker.z);
-    if (dist > 34) return;
+    if (dist > maxReach) {
+      this.cb.onAntiCheat?.(attacker, 'range_pvp', `dist=${dist.toFixed(1)}`);
+      return { ok: false, reason: 'range' };
+    }
+    if (!this.checkSkillCooldown(attacker, skillIdx, isCombo, false, 0)) {
+      this.cb.onAntiCheat?.(attacker, 'cd_pvp', `skill=${skillIdx}`);
+      return { ok: false, reason: 'cooldown' };
+    }
 
-    const raw = Math.max(5, Math.min(4000, Math.round((Number(msg.dmg) || 20) * 0.45)));
+    const atkStats = this.getAttackerStats(attacker);
+    const vicStats = this.getAttackerStats(victim);
+    const hit = computeServerHit({
+      attackerStats: atkStats,
+      skillIdx,
+      isCombo,
+      targetArmor: vicStats.armor,
+      isPvp: true
+    });
+
+    // Authoritative SD + HP deduction on server!
+    let dmgToHp = hit.dmg;
+    const bypassSd = !!msg.bypassSd && isCombo;
+    if (!bypassSd && (victim.sd || 0) > 0) {
+      const sdAbsorb = Math.min(victim.sd, Math.round(hit.dmg * 0.72));
+      victim.sd = Math.max(0, victim.sd - sdAbsorb);
+      dmgToHp = Math.max(1, hit.dmg - sdAbsorb);
+    }
+    victim.hp = Math.max(0, (victim.hp || vicStats.maxHp) - dmgToHp);
+    const killed = victim.hp <= 0;
+
     this.cb.sendToPlayer(victim.id, {
       t: 'pvp_incoming',
       fromId: attacker.id,
       fromName: attacker.name,
-      dmg: raw,
-      skillName: msg.skillName || 'Ataque PvP',
-      stun: msg.stun ? Math.min(2.0, msg.stun) : 0,
-      bypassSd: !!msg.bypassSd
+      dmg: hit.dmg,
+      newHp: Math.round(victim.hp),
+      newSd: Math.round(victim.sd || 0),
+      died: killed,
+      skillName: hit.skill?.name || msg.skillName || 'Ataque PvP',
+      stun: hit.skill?.stun ? Math.min(2.0, hit.skill.stun) : 0,
+      bypassSd
     });
 
     this.cb.broadcastZone('loren_pvp', {
       t: 'float_text',
       x: victim.x, y: victim.y + 1.8, z: victim.z,
-      text: `${raw}${msg.tag || ''}`,
+      text: `${hit.dmg}${hit.tag}`,
       color: '#ff6b6b',
-      big: !!msg.big
+      big: hit.big
     });
+
+    if (killed) {
+      // ONLY the server awards PvP kills and faction score!
+      const z = this.zones.loren_pvp;
+      if (attacker.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
+      else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
+
+      if (attacker.authBudget) {
+        attacker.authBudget.honorEarned += 120;
+        attacker.authBudget.pvpKillsEarned += 1;
+      }
+      // Reset victim HP/SD to respawn state on server
+      victim.hp = vicStats.maxHp;
+      victim.sd = vicStats.maxSd;
+      const sp = ZONES.loren_pvp.spawn;
+      victim.x = sp.x;
+      victim.z = sp.z;
+
+      this.cb.sendToPlayer(attacker.id, { t: 'pvp_kill_credit', victimName: victim.name, honor: 120 });
+      this.cb.broadcastZone('loren_pvp', {
+        t: 'chat', channel: 'combat',
+        text: `⚔ [PvP] ¡${attacker.name} derrotó a ${victim.name} en el Valle de Loren! (+150 pts de Facción)`
+      });
+    }
+    return { ok: true, dmg: hit.dmg, killed };
   }
 
-  // Co-op Fairy Elf Heals & Dark Lord / DK / Elf Auras shared with Party + nearby faction allies!
   handleAllySupport(caster, msg) {
     const partySet = new Set(this.cb.getPartyMemberIds?.(caster.id) || []);
     const allies = this.cb.getPlayersInZone(caster.zoneId)
       .filter(p => p.id !== caster.id && (partySet.has(p.id) || p.factionId === caster.factionId) && Math.hypot(p.x - caster.x, p.z - caster.z) <= 26);
     for (const ally of allies) {
+      if (msg.healPct > 0) {
+        ally.hp = Math.min(ally.maxHp || 200, (ally.hp || 100) + Math.round((ally.maxHp || 200) * msg.healPct));
+      }
       this.cb.sendToPlayer(ally.id, {
         t: 'ally_support_rx',
         fromName: caster.name,
@@ -465,7 +710,6 @@ export class WorldSim {
   }
 
   step(dt) {
-    // Global Golden Invasion Event Timer
     let anyOnline = false;
     for (const zId of Object.keys(this.zones)) {
       if (this.cb.getPlayersInZone(zId).length > 0) { anyOnline = true; break; }
@@ -493,11 +737,10 @@ export class WorldSim {
       const z = this.zones[zId];
       const def = ZONES[zId];
       const players = this.cb.getPlayersInZone(zId);
-      if (!players.length) continue; // Zero CPU spent on empty zones!
+      if (!players.length) continue;
 
       let pruneDeadNoRespawn = false;
 
-      // 1. Update Mobs & Shared Raid Boss AI
       for (const m of z.mobs) {
         if (m.dead) {
           m.respawnTimer -= dt;
@@ -536,7 +779,6 @@ export class WorldSim {
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
 
-        // Pick best target from WoW Threat Table (highest threat valid player nearby), else nearest non-safe player
         let target = null;
         let bestThreat = -1;
         for (const p of players) {
@@ -579,7 +821,6 @@ export class WorldSim {
         const dist = Math.hypot(dx, dz);
         m.yaw = Math.atan2(dx, dz);
 
-        // Boss/Elite Casting
         if (m.casting) {
           m.casting.elapsed += dt;
           if (m.casting.elapsed >= m.casting.duration) {
@@ -597,7 +838,6 @@ export class WorldSim {
           continue;
         }
 
-        // Trigger Boss / Elite Mechanics
         if (m.mechanics.length && dist < 24) {
           for (const mech of m.mechanics) {
             if ((m.mechCds[mech.name] || 0) <= 0) {
@@ -621,7 +861,6 @@ export class WorldSim {
           }
         }
 
-        // Chase (A* obstacle-aware navigation) or Melee/Ranged Attack
         if (dist > m.range && m.speed > 0) {
           const spd = m.speed * (m.slowTimer > 0 ? 0.5 : 1.0);
           const wp = findNextWaypoint(zId, m.x, m.z, target.x, target.z);
@@ -643,7 +882,6 @@ export class WorldSim {
         z.mobs = z.mobs.filter(m => !(m.dead && m.noRespawn && m.respawnTimer <= 0));
       }
 
-      // 2. Shared Ground Telegraphs (affect ALL players standing in the zone!)
       for (let i = z.telegraphs.length - 1; i >= 0; i--) {
         const tg = z.telegraphs[i];
         tg.elapsed += dt;
@@ -661,7 +899,6 @@ export class WorldSim {
         }
       }
 
-      // 3. Shared Valle de Loren PvP Altars & Faction Scoreboard!
       if (zId === 'loren_pvp' && z.capturePoints.length) {
         let al = 0, lg = 0;
         for (const cp of z.capturePoints) {
@@ -696,6 +933,10 @@ export class WorldSim {
           z.pvpScore.legion = 0;
           for (const p of players) {
             if (p.factionId === winner) {
+              if (p.authBudget) {
+                p.authBudget.honorEarned += 300;
+                p.authBudget.zenEarned += 2000;
+              }
               this.cb.sendToPlayer(p.id, { t: 'pvp_victory', winner });
             }
           }

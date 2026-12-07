@@ -78,6 +78,13 @@ export class GameState {
     this.talkedNpcs = {};
     this.achievements = {}; // achId -> timestamp
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
+    this.guild = null;
+    this.pendingGuildInvite = null;
+    this.pendingTradeInvite = null;
+    this.activeTrade = null;
+    this.isAdmin = false;
+    this.castSeq = 1;
+    this.tutorial = { step: 0, done: false };
 
     this.auctionListings = [];
     this.myListings = [];
@@ -206,6 +213,7 @@ export class GameState {
       talkedNpcs: this.talkedNpcs || {},
       achievements: this.achievements || {},
       records: this.records || { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} },
+      tutorial: this.tutorial || { step: 0, done: false },
       px: +this.player.x.toFixed(2), pz: +this.player.z.toFixed(2), pyaw: +this.player.yaw.toFixed(3),
       savedAt: Date.now()
     };
@@ -324,7 +332,8 @@ export class GameState {
       records: {
         kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {},
         ...(d.records && typeof d.records === 'object' ? d.records : {})
-      }
+      },
+      tutorial: d.tutorial && typeof d.tutorial === 'object' ? { step: Number(d.tutorial.step) || 0, done: !!d.tutorial.done } : { step: 5, done: (d.level || 1) >= 4 }
     });
     this.sanitizeItems();
     if (!this.onlineMode) this.auctionListings = generateAuctionListings(this.level, this.classId);
@@ -342,6 +351,42 @@ export class GameState {
     this.checkAchievements(true);
     this.save(false); // Mirror loaded character into localStorage backup
     this.addChat('system', `Personaje cargado: ${this.playerName} (${this.classData.name} Niv.${this.level}${this.masterLevel ? ' ML ' + this.masterLevel : ''})${this.accountKey ? ` [@${this.accountKey} • Nube]` : this.onlineMode ? ' [ONLINE • Local]' : ' [LOCAL]'}.`);
+  }
+
+  getTutorialSteps() {
+    return [
+      { id: 'move',  title: 'Paso 1/5: Explora la Plaza',         hint: 'Muévete con [W A S D] y gira la cámara arrastrando el ratón (o [V] para 3ª persona).' },
+      { id: 'npc',   title: 'Paso 2/5: Habla con un NPC',         hint: 'Acércate al Comandante Liam o Lumen en la plaza y pulsa [F] para abrir su diálogo RPG.' },
+      { id: 'kill',  title: 'Paso 3/5: Tu Primer Combate',        hint: 'Sal por la puerta este de Lorencia y derrota un Budge Dragon usando [1], [2] y [3] (Combo MU).' },
+      { id: 'bag',   title: 'Paso 4/5: Mochila y Box of Kundun',  hint: 'Abre tu Mochila con [B], equipa un objeto nuevo o abre tu Box of Kundun +1.' },
+      { id: 'lore',  title: 'Paso 5/5: Lore y Atlas de 13 Reinos',hint: 'Lee una Piedra de Lore brillante [F] o abre el Atlas del Continente con [M].' }
+    ];
+  }
+
+  advanceTutorial(eventId) {
+    if (!this.started || !this.tutorial || this.tutorial.done) return;
+    const steps = this.getTutorialSteps();
+    const cur = steps[this.tutorial.step];
+    if (!cur || cur.id !== eventId) return;
+    this.tutorial.step++;
+    sound.playQuestComplete();
+    if (this.tutorial.step >= steps.length) {
+      this.tutorial.done = true;
+      this.zen += 600;
+      this.hpPots += 5;
+      this.mpPots += 5;
+      this.jewels.bless = (this.jewels.bless || 0) + 1;
+      this.pushBanner('¡ENTRENAMIENTO COMPLETADO!', '+600 Zen, +1 Jewel of Bless y +5 Pociones', '#4ade80');
+      this.addChat('system', '✦ [Tutorial] ¡Completaste la guía de bienvenida! Recibiste +600 Zen, +1 Jewel of Bless y Pociones.');
+    } else {
+      this.addChat('system', `✦ [Guía] ¡${cur.title} completado! Siguiente: ${steps[this.tutorial.step].title}`);
+    }
+    this.save(false);
+  }
+
+  dismissTutorial() {
+    this.tutorial = { step: 5, done: true };
+    this.save(false);
   }
 
   newGame({ name, classId, factionId }) {
@@ -375,6 +420,7 @@ export class GameState {
     this.talkedNpcs = {};
     this.achievements = {};
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
+    this.tutorial = { step: 0, done: false };
     this.player.combo = { step: 0, timer: 0 };
     this.player.activeProc = null;
     this.helper.enabled = false;
@@ -1108,6 +1154,7 @@ export class GameState {
       p.x = safe.x;
       p.z = safe.z;
       p.y = terrainHeight(this.zoneId, p.x, p.z);
+      this.net?.markTeleport('blink');
       this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { radius: 2.2, life: 0.45 });
       return;
     }
@@ -1195,12 +1242,13 @@ export class GameState {
       const totalLeech = c.leech + (skill.leechBonus || 0);
       if (totalLeech > 0) p.hp = Math.min(p.maxHp, p.hp + Math.max(2, Math.round(dmg * totalLeech)));
 
-      // Real Player-vs-Player Hit online!
+      // Real Player-vs-Player Hit online (server calculates authoritative PvP damage & kill!)
       if (mob.isRemotePlayer && this.onlineMode && this.net) {
         this.net.send({
           t: 'pvp_hit',
           targetPlayerId: mob.playerId,
-          dmg, tag: label, big,
+          skillIdx: idx,
+          isCombo: false,
           skillName: skill.name,
           stun: skill.stun || 0,
           bypassSd: !!(c.ignoreDef || Math.random() < (c.sdBypass || 0))
@@ -1208,14 +1256,15 @@ export class GameState {
         continue;
       }
 
-      // Online Authoritative Shared Mob/Boss Hit
+      // Online Authoritative Shared Mob/Boss Hit (server computes real damage & broadcasts floating number!)
       if (this.onlineMode && this.net) {
         mob.hitFlash = 0.22;
-        this.spawnFloatingText(mob.x, mob.y + mob.scale * 0.5, mob.z, `${dmg}${label}`, color, big);
         this.net.send({
           t: 'mob_hit',
           mobUid: mob.uid,
-          dmg, tag: label, color, big,
+          skillIdx: idx,
+          castSeq: p.attackSeq || (++this.castSeq),
+          isCombo: false,
           interrupt: !!skill.interrupt,
           taunt: !!skill.taunt,
           threatMult,
@@ -1265,16 +1314,17 @@ export class GameState {
           sound.playCombo();
           this.broadcastVfx('ring', anchor.x, anchor.y, anchor.z, '#38bdf8', { radius: 7.4, life: 0.6 });
           this.broadcastVfx('pillar', anchor.x, anchor.y, anchor.z, '#f59e0b', { radius: 1.55, life: 0.42 });
-          this.spawnFloatingText(anchor.x, anchor.y + 1.6, anchor.z, `★ ¡COMBO MU! ${comboDmg}`, '#38bdf8', true);
-          this.addChat('combat', `★ ¡${comboDef.name} detonado! (+${comboDmg} daño expansivo, +${mpRestore} MP)`);
+          if (!this.onlineMode) this.spawnFloatingText(anchor.x, anchor.y + 1.6, anchor.z, `★ ¡COMBO MU! ${comboDmg}`, '#38bdf8', true);
+          this.addChat('combat', `★ ¡${comboDef.name} detonado! (+${mpRestore} MP)`);
           this.records.combos = (this.records.combos || 0) + 1;
+          const comboSeq = ++this.castSeq;
           for (const cm of this.getTargetableEntities()) {
             if (Math.hypot(cm.x - anchor.x, cm.z - anchor.z) > 8.2 + (cm.scale || 1)) continue;
             this.recordDamage(comboDmg);
             if (cm.isRemotePlayer && this.onlineMode && this.net) {
-              this.net.send({ t: 'pvp_hit', targetPlayerId: cm.playerId, dmg: comboDmg, tag: ' ¡COMBO!', big: true, skillName: comboDef.name, bypassSd: true });
+              this.net.send({ t: 'pvp_hit', targetPlayerId: cm.playerId, skillIdx: idx, isCombo: true, skillName: comboDef.name, bypassSd: true });
             } else if (this.onlineMode && this.net) {
-              this.net.send({ t: 'mob_hit', mobUid: cm.uid, dmg: comboDmg, tag: ' ¡COMBO!', color: '#38bdf8', big: true, threatMult: threatMult * 1.4 });
+              this.net.send({ t: 'mob_hit', mobUid: cm.uid, skillIdx: idx, castSeq: comboSeq, isCombo: true, threatMult: threatMult * 1.4 });
             } else if (!cm.dead) {
               cm.hp -= comboDmg;
               cm.hitFlash = 0.25;
@@ -1343,6 +1393,7 @@ export class GameState {
       this.player.pitch = -0.04;
       this.player.casting = null;
       this.targetId = null;
+      this.net?.markTeleport('portal');
       for (const m of this.mobs) m.aggro = false;
       this.pushBanner(z.name, 'Has regresado a la Plaza Segura de Lorencia', '#60a5fa');
     } else {
@@ -1359,6 +1410,7 @@ export class GameState {
     mob.casting = null;
     mob.respawnTimer = mob.noRespawn ? 999999 : mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8;
     if (this.targetId === mob.uid) this.targetId = null;
+    this.advanceTutorial('kill');
 
     // Combat records & Achievements tracking
     this.records.kills = (this.records.kills || 0) + 1;
@@ -2396,15 +2448,19 @@ export class GameState {
     const itm = this.inventory[idx];
     if (itm.bind === 'BoP') return { ok: false, msg: 'Los objetos Ligados al Recoger (BoP) no pueden subastarse.' };
     const cleanPrice = Math.max(50, Math.round(Number(price) || itm.value * 1.4));
-    this.inventory.splice(idx, 1);
 
     if (this.onlineMode && this.net) {
-      this.net.send({ t: 'ah_post', item: itm, buyout: cleanPrice });
+      if (!this.accountKey) {
+        return { ok: false, msg: 'Inicia sesión con una cuenta registrada para publicar en la Casa de Subastas.' };
+      }
+      // Ensure latest inventory is saved on server before atomic post
       this.save(true);
+      this.net.send({ t: 'ah_post', itemUid: itm.uid, buyout: cleanPrice });
       sound.playClick();
-      return { ok: true, msg: '¡Publicado en la Casa de Subastas del Servidor!' };
+      return { ok: true, msg: 'Publicando en la Casa de Subastas del Servidor...' };
     }
 
+    this.inventory.splice(idx, 1);
     this.myListings.push({ id: 'myah_' + (++this.uidCounter), item: itm, buyout: cleanPrice, timer: 12 + Math.random() * 14 });
     this.addChat('system', `Publicaste [${getItemDisplayName(itm)}] en la Casa de Subastas por ${cleanPrice} Zen.`);
     sound.playClick();
@@ -2488,6 +2544,7 @@ export class GameState {
       p.x = res.x; p.z = res.z;
       p.inSafeZone = isMuSafeZone(this.zoneId, p.x, p.z);
       p.walkPhase += dt * (input.shift ? 13 : 9.5);
+      if (this.tutorial && !this.tutorial.done && this.tutorial.step === 0) this.advanceTutorial('move');
     }
 
     // Jump & Gravity
@@ -2846,10 +2903,7 @@ export class GameState {
     this.spawnFloatingText(p.x, p.y, p.z, `-${hpDmg}`, '#ff5252');
 
     if (p.hp <= 0) {
-      if (this.onlineMode && this.net && this.zoneId === 'loren_pvp' && this.lastPvpAttackerId) {
-        this.net.send({ t: 'pvp_killed', killerId: this.lastPvpAttackerId });
-        this.lastPvpAttackerId = null;
-      }
+      this.lastPvpAttackerId = null;
       p.hp = p.maxHp;
       p.mp = p.maxMp;
       p.sd = p.maxSd;
@@ -2860,6 +2914,7 @@ export class GameState {
       p.casting = null;
       const z = ZONES[this.zoneId];
       p.x = z.spawn.x; p.z = z.spawn.z; p.y = terrainHeight(this.zoneId, p.x, p.z);
+      this.net?.markTeleport('respawn');
       for (const m of this.mobs) m.aggro = false;
       this.telegraphs = [];
       this.pushBanner('Has Caído en Combate', 'El Ángel de la Resurrección te restauró en el punto seguro', '#f87171');
