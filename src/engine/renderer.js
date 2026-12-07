@@ -18,6 +18,8 @@ import { ModelLibrary } from './modelLoader.js';
 import { MuWorldRenderer } from './muWorldRenderer.js';
 import { isMuSafeZone } from './muMapData.js';
 import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
+import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile } from './muDetailMaps.js';
+import { MuSkillVfxRenderer, buildMuMapAmbientFx, createWeaponFx } from './muEffects.js';
 
 // =========================================================================
 // CUSTOM GLSL SHADERS (HDR Aurora/Mountain Sky, Filmic CAS Grading, VFX)
@@ -507,19 +509,19 @@ export class GameRenderer {
     // World Scene + Camera
     this.scene = new THREE.Scene();
     this.scene.environment = this.envTexture;
-    this.scene.environmentIntensity = 0.48;
+    this.scene.environmentIntensity = 0.28;
     this.camera = new THREE.PerspectiveCamera(62, this.width / Math.max(1, this.height), 0.15, 380);
 
     // First-Person Viewmodel Scene + Camera (sculpted 3-point studio lighting for crisp metal & runes)
     this.viewScene = new THREE.Scene();
     this.viewScene.environment = this.envTexture;
-    this.viewScene.environmentIntensity = 0.36;
+    this.viewScene.environmentIntensity = 0.26;
     this.viewCamera = new THREE.PerspectiveCamera(54, this.width / Math.max(1, this.height), 0.05, 12);
-    const vKey = new THREE.DirectionalLight(0xffefd2, 1.05);
+    const vKey = new THREE.DirectionalLight(0xffefd2, 1.15);
     vKey.position.set(1.5, 2.4, 2.0);
-    const vRim = new THREE.DirectionalLight(0x7cc4ff, 0.62);
+    const vRim = new THREE.DirectionalLight(0x7cc4ff, 0.52);
     vRim.position.set(-2.2, 1.3, -1.5);
-    const vHemi = new THREE.HemisphereLight(0xdceaff, 0x423120, 0.52);
+    const vHemi = new THREE.HemisphereLight(0xdceaff, 0x423120, 0.44);
     this.viewScene.add(vKey, vRim, vHemi);
 
     // Post-Processing Pipeline: World RenderPass -> Viewmodel RenderPass -> UnrealBloomPass -> CAS Filmic Grading -> ACES OutputPass
@@ -701,6 +703,8 @@ export class GameRenderer {
     this.dropVisuals = new Map();
     this.telegraphPool = [];
     this.vfxPool = [];
+    this.muSkillVfx = new MuSkillVfxRenderer(this.vfxGroup);
+    this.mapAmbientFx = null;
     this._heroPosVec = new THREE.Vector3();
     this._spellPosVec = new THREE.Vector3();
     this._spellColVec = new THREE.Vector3();
@@ -904,10 +908,10 @@ export class GameRenderer {
     sigilDisc.rotation.x = -Math.PI / 2;
     sigilDisc.position.y = 0.06;
 
-    const spot = new THREE.PointLight(0xffd47a, 5.8, 14, 1.5);
-    spot.position.set(1.8, 3.1, 2.2);
-    const backRim = new THREE.PointLight(0x60a5fa, 6.2, 12, 1.5);
-    backRim.position.set(-2.0, 2.8, -2.2);
+    const spot = new THREE.PointLight(0xffd47a, 2.6, 13, 1.6);
+    spot.position.set(1.9, 3.0, 2.3);
+    const backRim = new THREE.PointLight(0x60a5fa, 3.1, 12, 1.6);
+    backRim.position.set(-2.0, 2.7, -2.2);
 
     grp.add(sigilDisc, spot, backRim);
     grp.userData = { sigilUni, spot, backRim };
@@ -1009,6 +1013,8 @@ export class GameRenderer {
     this.dropVisuals.clear();
     this.telegraphPool = [];
     this.vfxPool = [];
+    this.muSkillVfx?.clear();
+    this.mapAmbientFx = null;
     this.animatedShaderUniforms = [];
     this.animatedProps = [];
     this.flickerLights = [];
@@ -1195,8 +1201,10 @@ export class GameRenderer {
       this.loreStoneVisuals.push({ id: st.id, loreId: st.loreId, group: sGrp, x: st.x, z: st.z, crystalMat, haloMat, light: sLight });
     }
 
-    // 3. GPU Weather Particle System (360 particles)
-    this.buildWeatherParticles(zone);
+    // 3. Authentic OpenMU Per-Map Ambient VFX (Leaves, Petals, Snow Squalls, Atlans Bubbles/Caustics, Icarus Clouds, Volcanic Embers!)
+    this.weatherPoints = null;
+    this.weatherData = null;
+    this.mapAmbientFx = buildMuMapAmbientFx(zone, this.zoneGroup);
   }
 
   buildOpenTerrain(zone) {
@@ -2311,21 +2319,23 @@ export class GameRenderer {
       rig.group.scale.setScalar(opts.scale || 1.0);
     }
     if (opts.golden) {
-      rig.group.traverse(obj => {
-        if (!obj.isMesh || !obj.material) return;
-        const applyGold = mat => {
-          const cloned = mat.clone();
-          if (cloned.color) cloned.color.lerp(new THREE.Color(0xffd54f), 0.72);
-          if (cloned.emissive) {
-            cloned.emissive.setHex(0xb47800);
-            cloned.emissiveIntensity = 0.62;
-          }
-          if ('metalness' in cloned) cloned.metalness = Math.max(0.65, cloned.metalness || 0);
-          if ('roughness' in cloned) cloned.roughness = Math.min(0.36, cloned.roughness ?? 0.45);
-          return cloned;
-        };
-        obj.material = Array.isArray(obj.material) ? obj.material.map(applyGold) : applyGold(obj.material);
-      });
+      if (!rig.isGlb) {
+        rig.group.traverse(obj => {
+          if (!obj.isMesh || !obj.material) return;
+          const applyGold = mat => {
+            const cloned = mat.clone();
+            if (cloned.color) cloned.color.lerp(new THREE.Color(0xffd54f), 0.72);
+            if (cloned.emissive) {
+              cloned.emissive.setHex(0xb47800);
+              cloned.emissiveIntensity = 0.62;
+            }
+            if ('metalness' in cloned) cloned.metalness = Math.max(0.65, cloned.metalness || 0);
+            if ('roughness' in cloned) cloned.roughness = Math.min(0.36, cloned.roughness ?? 0.45);
+            return cloned;
+          };
+          obj.material = Array.isArray(obj.material) ? obj.material.map(applyGold) : applyGold(obj.material);
+        });
+      }
       const haloGeo = new THREE.RingGeometry(0.95, 1.48, 32);
       haloGeo.rotateX(-Math.PI / 2);
       const haloMat = new THREE.MeshBasicMaterial({
@@ -2363,11 +2373,26 @@ export class GameRenderer {
     const leftHand = new THREE.Group();
     root.add(rightHand, leftHand);
 
-    const muEnchant = { uMuTime: { value: 0 }, uMuLevel: { value: 0 }, uMuColor: { value: new THREE.Color(0xffc940) } };
+    const wProf = resolveMuChromeProfile(wpnKey || '', '', vis?.weaponPlus || 0, vis?.weaponRarity || 'common');
+    const muEnchant = createMuEnchantUniforms({
+      plus: wProf.plus,
+      flags: wProf.flags,
+      chromeColor: wProf.chromeColor,
+      chrome2Color: wProf.chrome2Color
+    });
+    const oProf = resolveMuChromeProfile(offKey || '', '', vis?.offhandPlus || 0, vis?.offhandRarity || 'common');
+    const offEnchant = createMuEnchantUniforms({
+      plus: oProf.plus,
+      flags: oProf.flags,
+      chromeColor: oProf.chromeColor,
+      chrome2Color: oProf.chrome2Color
+    });
     const spinners = [];
-    const propOpts = { fitMaxDim: true, centerOrigin: true, castShadow: false, receiveShadow: false, envMapIntensity: 0.30, roughness: 0.46, metalness: 0.24 };
-    const attachEnchant = mats => {
-      for (const m of mats) if (!m.isMeshBasicMaterial) injectMuEnchantShader(m, muEnchant);
+    const vmFxList = [];
+    // Do NOT override roughness/metalness here so derived PBR Normal/Roughness/Metalness maps stay tack-sharp!
+    const propOpts = { fitMaxDim: true, centerOrigin: true, castShadow: false, receiveShadow: false };
+    const attachEnchant = (mats, uni) => {
+      for (const m of mats) if (!m.isMeshBasicMaterial) injectOpenMuShader(m, uni);
     };
 
     const isBow = vis?.weaponKind === 'bow' || wt === 'bow';
@@ -2380,7 +2405,9 @@ export class GameRenderer {
         if (bow) {
           bow.group.rotation.order = 'YXZ';
           bow.group.rotation.set(-Math.PI / 2, -Math.PI * 0.86, 0.04);
-          attachEnchant(bow.materials);
+          attachEnchant(bow.materials, muEnchant);
+          const fx = createWeaponFx(bow.inner, null, wpnKey, vis?.weaponPlus || 0, true);
+          if (fx) vmFxList.push(fx);
           leftHand.add(bow.group);
         }
       } else if (isClaws) {
@@ -2389,7 +2416,9 @@ export class GameRenderer {
           clawR.group.rotation.order = 'YXZ';
           clawR.group.rotation.set(-Math.PI / 2, Math.PI * 0.28, 0);
           clawR.group.position.set(0, 0.08, 0);
-          attachEnchant(clawR.materials);
+          attachEnchant(clawR.materials, muEnchant);
+          const fx = createWeaponFx(clawR.inner, null, wpnKey, vis?.weaponPlus || 0, true);
+          if (fx) vmFxList.push(fx);
           rightHand.add(clawR.group);
         }
       } else if (isStaff) {
@@ -2397,7 +2426,9 @@ export class GameRenderer {
         if (staff) {
           staff.group.rotation.set(-Math.PI / 2, 0, 0);
           staff.group.position.set(0, 0.30, 0);
-          attachEnchant(staff.materials);
+          attachEnchant(staff.materials, muEnchant);
+          const fx = createWeaponFx(staff.inner, null, wpnKey, vis?.weaponPlus || 0, true);
+          if (fx) vmFxList.push(fx);
           rightHand.add(staff.group);
         }
       } else {
@@ -2408,7 +2439,9 @@ export class GameRenderer {
           sword.group.rotation.order = 'YXZ';
           sword.group.rotation.set(-Math.PI / 2, Math.PI * 0.38, 0);
           sword.group.position.set(0, 0.24, 0);
-          attachEnchant(sword.materials);
+          attachEnchant(sword.materials, muEnchant);
+          const fx = createWeaponFx(sword.inner, null, wpnKey, vis?.weaponPlus || 0, true);
+          if (fx) vmFxList.push(fx);
           rightHand.add(sword.group);
         }
       }
@@ -2420,7 +2453,7 @@ export class GameRenderer {
         const book = this.models.instantiateItemProp(offKey, 0.42, propOpts);
         if (book) {
           book.group.rotation.set(0.45, 0.35, -0.18);
-          attachEnchant(book.materials);
+          attachEnchant(book.materials, offEnchant);
           leftHand.add(book.group);
         }
       } else if (isClaws) {
@@ -2429,7 +2462,7 @@ export class GameRenderer {
           clawL.group.rotation.order = 'YXZ';
           clawL.group.rotation.set(-Math.PI / 2, -Math.PI * 0.28, 0);
           clawL.group.position.set(0, 0.08, 0);
-          attachEnchant(clawL.materials);
+          attachEnchant(clawL.materials, offEnchant);
           leftHand.add(clawL.group);
         }
       } else {
@@ -2437,7 +2470,9 @@ export class GameRenderer {
         const shield = this.models.instantiateItemProp(offKey, 0.40, propOpts);
         if (shield) {
           shield.group.rotation.set(0.08, -Math.PI * 0.42, -0.06);
-          attachEnchant(shield.materials);
+          attachEnchant(shield.materials, offEnchant);
+          const fx = createWeaponFx(shield.inner, null, offKey, vis?.offhandPlus || 0, true);
+          if (fx) vmFxList.push(fx);
           leftHand.add(shield.group);
         }
       }
@@ -2447,7 +2482,7 @@ export class GameRenderer {
       root,
       weaponType: wt,
       isMu: true,
-      dyn: { bladeMat: null, runeMat: null, muEnchant, rightHand, leftHand, spinners }
+      dyn: { bladeMat: null, runeMat: null, muEnchant, offEnchant, vmFxList, rightHand, leftHand, spinners }
     };
   }
 
@@ -2457,7 +2492,7 @@ export class GameRenderer {
     const vis = getEquipmentVisuals(state.equipment, state.classId);
     if (vis.weaponKey) this.models.ensureItem(vis.weaponKey);
     if (vis.offhandKey) this.models.ensureItem(vis.offhandKey);
-    const vmKey = `${wt}|${vis.weaponKey || 'unarmed'}|${vis.offhandKey || 'none'}|${this.models.hasItem(vis.weaponKey) ? 1 : 0}|${this.models.hasItem(vis.offhandKey) ? 1 : 0}`;
+    const vmKey = `${wt}|${vis.weaponKey || 'unarmed'}:${vis.weaponPlus}:${vis.weaponRarity}|${vis.offhandKey || 'none'}:${vis.offhandPlus}|${this.models.hasItem(vis.weaponKey) ? 1 : 0}|${this.models.hasItem(vis.offhandKey) ? 1 : 0}`;
     if (!this.viewmodel || this.viewmodelType !== vmKey || this.viewmodelDirty) {
       if (this.viewmodel) this.viewScene.remove(this.viewmodel.root);
       this.viewmodel = this.createMuViewmodel(vis, wt) || createViewmodelRig(wt, this.textures);
@@ -2483,17 +2518,20 @@ export class GameRenderer {
     const sw = p.attackAnim || 0;
     const swingArc = Math.sin(sw * Math.PI);
 
-    // MU Season 6 +7..+15 Enchantment Aura, Diagonal Shimmer Wave & Rune Glow
-    const { bladeMat, runeMat, muEnchant, rightHand, leftHand, spinners } = this.viewmodel.dyn;
+    // MU Season 6 +7..+15 Enchantment Aura, OpenMU Chrome01/Chrome02 & Held Weapon Glints
+    const { bladeMat, runeMat, muEnchant, offEnchant, vmFxList, rightHand, leftHand, spinners } = this.viewmodel.dyn;
     const enchant = plus >= 7 ? Math.min(1.0, (plus - 5) / 10) : plus >= 3 ? 0.14 : 0;
     const pulse = 0.72 + 0.28 * Math.sin(timeSec * 5.2);
     if (muEnchant) {
       muEnchant.uMuTime.value = timeSec;
+      if (muEnchant.uMuPlus) muEnchant.uMuPlus.value = plus;
       muEnchant.uMuLevel.value = this.viewmodel.isMu
         ? (plus >= 13 ? 0.32 : enchant * 0.22)
         : (plus >= 13 ? 0.36 : enchant * 0.26);
-      if (plus >= 13) muEnchant.uMuColor.value.setHex(0xffc940);
-      else muEnchant.uMuColor.value.setRGB(rarCol[0], rarCol[1], rarCol[2], THREE.SRGBColorSpace);
+    }
+    if (offEnchant) offEnchant.uMuTime.value = timeSec;
+    if (vmFxList) {
+      for (const fx of vmFxList) fx.update(dt, timeSec, 0, null);
     }
     if (bladeMat && runeMat) {
       if (plus >= 13) {
@@ -2717,7 +2755,7 @@ export class GameRenderer {
       this.camera.lookAt(sx, sy + 1.42, sz);
       this._heroPosVec.set(sx, sy + 1.8, sz);
       this.heroFillLight.position.set(sx + Math.sin(orbitA + 0.5) * 2.5, sy + 2.8, sz + Math.cos(orbitA + 0.5) * 2.5);
-      this.heroFillLight.intensity = 7.2;
+      this.heroFillLight.intensity = 2.6;
     } else if (camMode === 2) {
       // Iconic MU Online Season 6 45-degree elevated isometric camera!
       const isoYaw = effYaw;
@@ -2729,7 +2767,7 @@ export class GameRenderer {
       this.camera.lookAt(p.x, p.y + 1.3, p.z);
       this._heroPosVec.set(p.x, p.y + 1.8, p.z);
       this.heroFillLight.position.set(p.x, p.y + 2.6, p.z);
-      this.heroFillLight.intensity = 4.6;
+      this.heroFillLight.intensity = 3.2;
     } else if (camMode === 1) {
       const dist = 7.8;
       const cx = p.x - lookX * dist;
@@ -2739,13 +2777,13 @@ export class GameRenderer {
       this.camera.lookAt(p.x, p.y + 1.85, p.z);
       this._heroPosVec.set(p.x, p.y + 1.8, p.z);
       this.heroFillLight.position.set(p.x, p.y + 2.5, p.z);
-      this.heroFillLight.intensity = 4.8;
+      this.heroFillLight.intensity = 3.2;
     } else {
       this.camera.position.set(p.x, p.y + eyeH, p.z);
       this.camera.lookAt(p.x + lookX, p.y + eyeH + lookY, p.z + lookZ);
       this._heroPosVec.set(p.x, p.y + 1.8, p.z);
       this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
-      this.heroFillLight.intensity = 3.8;
+      this.heroFillLight.intensity = 2.8;
     }
     this.camera.updateMatrixWorld();
     this._vpMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
@@ -2790,26 +2828,9 @@ export class GameRenderer {
       fl.light.intensity = fl.base + Math.sin(timeSec * 9.5 + fl.phase) * 1.4 + Math.sin(timeSec * 16.0 + fl.phase) * 0.7;
     }
 
-    // Animate Weather Particles
-    if (this.weatherPoints && this.weatherData) {
-      const posAttr = this.weatherPoints.geometry.attributes.position;
-      const arr = posAttr.array;
-      const { count, speeds, phases, weather } = this.weatherData;
-      const fallDir = weather === 'snow' ? -2.2 : weather === 'bubbles' ? 1.45 : weather === 'sand' ? 0.12 : 0.72;
-      const windX = weather === 'sand' ? 4.2 : 0.0;
-      for (let i = 0; i < count; i++) {
-        let y = arr[i * 3 + 1] + dt * speeds[i] * fallDir;
-        if (y < 0.3) y += 20;
-        if (y > 20.3) y -= 20;
-        arr[i * 3 + 1] = y;
-        let dx = arr[i * 3] - p.x + (Math.sin(timeSec + phases[i]) * 0.4 + windX) * dt;
-        let dz = arr[i * 3 + 2] - p.z;
-        if (dx > 45) dx -= 90; if (dx < -45) dx += 90;
-        if (dz > 45) dz -= 90; if (dz < -45) dz += 90;
-        arr[i * 3] = p.x + dx;
-        arr[i * 3 + 2] = p.z + dz;
-      }
-      posAttr.needsUpdate = true;
+    // Animate Authentic OpenMU Map Ambient Particles (Leaves, Petals, Snow, Bubbles, Caustic Shafts, Icarus Clouds, Embers!)
+    if (this.mapAmbientFx) {
+      this.mapAmbientFx.update(dt, timeSec, focusX, focusZ);
     }
 
     // 1B. Sync Ancient 3D Lore Obelisks (hide on start screen; bright gold when unread, calm sapphire once discovered!)
@@ -3065,8 +3086,9 @@ export class GameRenderer {
           baseSet: preset.baseSet,
           helmSet: preset.set, armorSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
           helmPlus: 13, armorPlus: 13, glovesPlus: 13, bootsPlus: 13,
-          weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13,
-          offhandKey: preset.offhandKey, offhandPlus: 13,
+          helmRarity: 'epic', armorRarity: 'epic', glovesRarity: 'epic', bootsRarity: 'epic',
+          weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13, weaponRarity: 'legendary',
+          offhandKey: preset.offhandKey, offhandPlus: 13, offhandRarity: 'epic',
           wingKey: preset.wingKey, wingsTier: 3, wingColor: preset.wingColor
         };
         const sOpts = {
@@ -3081,7 +3103,10 @@ export class GameRenderer {
         };
         const modRig = this.models.instantiateModularHero(sVis, 1.18, sOpts);
         if (modRig) {
-          if (this.showcaseRig) this.showcaseGroup.remove(this.showcaseRig.group);
+          if (this.showcaseRig) {
+            this.showcaseRig.dispose?.();
+            this.showcaseGroup.remove(this.showcaseRig.group);
+          }
           this.showcaseRig = modRig;
           this.showcaseRigKey = sKey;
           this.showcaseGroup.add(this.showcaseRig.group);
@@ -3141,7 +3166,7 @@ export class GameRenderer {
         && (!localVis.weaponKey || this.models.hasItem(localVis.weaponKey))
         && (!localVis.offhandKey || this.models.hasItem(localVis.offhandKey))
         && (!localVis.wingKey || this.models.hasItem(localVis.wingKey));
-      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}|${localVis.armorSet}:${localVis.armorPlus}|${localVis.glovesSet}:${localVis.glovesPlus}|${localVis.bootsSet}:${localVis.bootsPlus}|${localVis.weaponKey || ''}:${localVis.weaponPlus}|${localVis.offhandKey || ''}:${localVis.offhandPlus}|${localVis.wingKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.glovesSet}:${localVis.glovesPlus}|${localVis.bootsSet}:${localVis.bootsPlus}|${localVis.weaponKey || ''}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}|${localVis.wingKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
       if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {
@@ -3156,7 +3181,10 @@ export class GameRenderer {
         };
         const modRig = this.models.instantiateModularHero(localVis, 1.08, pOpts);
         if (modRig) {
-          if (this.playerRig) this.entityGroup.remove(this.playerRig.group);
+          if (this.playerRig) {
+            this.playerRig.dispose?.();
+            this.entityGroup.remove(this.playerRig.group);
+          }
           this.playerRig = modRig;
           this.playerRigKey = pKey;
           this.entityGroup.add(this.playerRig.group);
@@ -3180,6 +3208,7 @@ export class GameRenderer {
           weaponKind: localVis.weaponKind,
           swingAnim: p.attackAnim || 0,
           attackStyle: p.attackStyle || 'slash',
+          attackColor: p.attackColor || '#ff944d',
           attackSeq: p.attackSeq || 0,
           hitFlash: p.hitFlash || 0,
           dead: p.hp <= 0,
@@ -3199,7 +3228,7 @@ export class GameRenderer {
     // 6. Dynamic Shadow Budget, Performance Governor, Dynamic VFX & Cinematic Grading Pulses
     this.updateShadowBudget(p, timeSec);
     this.updatePerformanceGovernor(dt, state);
-    this.syncDynamicVfx(state, timeSec);
+    this.syncDynamicVfx(state, timeSec, dt);
 
     if (this.gradePass?.uniforms) {
       const gu = this.gradePass.uniforms;
@@ -3230,7 +3259,7 @@ export class GameRenderer {
     }
   }
 
-  syncDynamicVfx(state, timeSec) {
+  syncDynamicVfx(state, timeSec, dt = 0.016) {
     // Capture Point War Altars & Swallowtail Faction Banners (Valle de Loren)
     for (const cp of (state.capturePoints || [])) {
       let cv = this.captureVisuals.get(cp.id);
@@ -3416,65 +3445,9 @@ export class GameRenderer {
       item.dMat.color.setRGB(tg.rgb[0], tg.rgb[1], tg.rgb[2]);
     });
 
-    for (const m of this.vfxPool) m.grp.visible = false;
-    state.vfx.forEach((v, i) => {
-      let item = this.vfxPool[i];
-      if (!item) {
-        const mat = new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
-        });
-        const pillarUni = { uTime: { value: 0 }, uColor: { value: new THREE.Color(0xffffff) }, uOpacity: { value: 0.8 } };
-        const pillarMat = new THREE.ShaderMaterial({
-          vertexShader: LAVA_VS,
-          fragmentShader: VORTEX_PILLAR_FS,
-          uniforms: pillarUni,
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide
-        });
-        const ringGeo = new THREE.RingGeometry(0.76, 1.0, 36); ringGeo.rotateX(-Math.PI / 2);
-        const ring = new THREE.Mesh(ringGeo, mat);
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.15, 6.8, 22, 1, true), pillarMat);
-        const pillarBase = new THREE.Mesh(ringGeo, mat);
-        pillarBase.position.y = 0.14;
-        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), mat);
-        const grp = new THREE.Group();
-        grp.add(ring, pillar, pillarBase, orb);
-        this.vfxGroup.add(grp);
-        item = { grp, ring, pillar, pillarBase, orb, mat, pillarUni };
-        this.vfxPool[i] = item;
-      }
-      const prog = 1 - v.life / v.maxLife;
-      const alpha = Math.max(0, 1 - prog);
-      item.grp.visible = true;
-      item.grp.position.set(v.x, v.y, v.z);
-      item.mat.color.setRGB(v.rgb[0], v.rgb[1], v.rgb[2]);
-      item.mat.opacity = alpha * 0.82;
-      item.ring.visible = v.kind === 'ring';
-      item.pillar.visible = v.kind === 'pillar';
-      item.pillarBase.visible = v.kind === 'pillar';
-      item.orb.visible = v.kind !== 'ring' && v.kind !== 'pillar';
-      if (v.kind === 'ring') {
-        const r = 0.8 + prog * (v.radius || 7.5);
-        item.ring.position.y = 0.32 + prog * 0.9;
-        item.ring.scale.setScalar(r);
-        item.ring.rotation.y = timeSec * 5.2;
-      } else if (v.kind === 'pillar') {
-        const r = (v.radius || 1.5) * (0.85 + prog * 0.35);
-        item.pillarUni.uTime.value = timeSec;
-        item.pillarUni.uColor.value.setRGB(v.rgb[0], v.rgb[1], v.rgb[2]);
-        item.pillarUni.uOpacity.value = alpha * 0.92;
-        item.pillar.position.y = 3.2;
-        item.pillar.scale.set(r, 1 + prog * 0.18, r);
-        item.pillar.rotation.y = timeSec * 3.8;
-        item.pillarBase.scale.setScalar(r * 1.45);
-        item.pillarBase.rotation.y = -timeSec * 4.5;
-      } else {
-        item.orb.scale.setScalar((v.scale || 0.72) * (0.8 + alpha * 0.35));
-        item.orb.rotation.set(timeSec * 7, timeSec * 5, 0);
-      }
-    });
+    // Authentic OpenMU Season 6 Skill Effects (Evil Spirit, Twisting Slash, Death Stab, Ice Storm, Meteorite, Multi-Shot, etc.)
+    if (this.muSkillVfx) {
+      this.muSkillVfx.sync(state.vfx, timeSec, dt);
+    }
   }
 }

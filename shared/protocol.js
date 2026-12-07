@@ -149,7 +149,10 @@ export function validateClientMessage(raw) {
           color: MAX_STR(raw.color, 16) || '#facc15',
           radius: Math.max(0.5, Math.min(18, FINITE(raw.radius, 5))),
           scale: Math.max(0.2, Math.min(4, FINITE(raw.scale, 0.8))),
-          life: Math.max(0.1, Math.min(2.5, FINITE(raw.life, 0.5)))
+          life: Math.max(0.1, Math.min(2.5, FINITE(raw.life, 0.5))),
+          skillId: MAX_STR(raw.skillId, 24) || '',
+          vfxTag: MAX_STR(raw.vfxTag, 24) || '',
+          yaw: FINITE(raw.yaw, 0)
         }
       };
 

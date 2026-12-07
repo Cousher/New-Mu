@@ -3,6 +3,7 @@
 // - GPU-Instanced World Objects (Object1/3/4/12/25/31/38/*.glb) with exact MU AngleMatrix rotation & TerrainLight tinting
 // - GPU vertex-shader wind sway on trees/foliage & real MU TerrainLight/Walkability Minimap generator
 import { THREE, GLTFLoader } from '../../vendor/three-engine.js';
+import { getMuFxTextures } from './muDetailMaps.js';
 import {
   MU_TILE_SCALE,
   MU_HEIGHT_SCALE,
@@ -310,9 +311,9 @@ export class MuWorldRenderer {
             } else {
               mat = srcMat;
               mat.side = THREE.DoubleSide;
-              if ('envMapIntensity' in mat) mat.envMapIntensity = 0.78;
-              if ('roughness' in mat) mat.roughness = Math.max(0.48, Math.min(0.86, mat.roughness || 0.72));
-              if ('metalness' in mat) mat.metalness = Math.min(0.32, mat.metalness || 0.08);
+              if ('envMapIntensity' in mat) mat.envMapIntensity = 0.28;
+              if ('roughness' in mat) mat.roughness = Math.max(0.66, Math.min(0.92, mat.roughness || 0.80));
+              if ('metalness' in mat) mat.metalness = Math.min(0.22, mat.metalness || 0.06);
               // Prevent pitch-black untextured dark statues / ironwork by giving a soft ambient bounce lift
               if (mat.color && (mat.color.r + mat.color.g + mat.color.b) < 0.25) {
                 mat.color.setRGB(0.42, 0.44, 0.48);
@@ -950,45 +951,52 @@ export class MuWorldRenderer {
     }
     onReady?.('terrain', bundle);
 
-    // 2. Add layered volumetric MU lamp/bonfire light halos + nearest dynamic PointLights
+    // 2. Add authentic OpenMU flickering Torchfire/Flame01 sprites + Flare corona halos + dynamic PointLights
+    const fxTex = getMuFxTextures(this.maxAnisotropy);
+    this.activeFlameSprites = [];
     const { objectsJson, lightPixels } = bundle;
     const lp = lightPixels?.data;
     const lights = objectsJson.lights || [];
     const spX = zone.spawn?.x || 0, spZ = zone.spawn?.z || 0;
     const sortedLights = [...lights].sort((a, b) => ((a[0] - spX) ** 2 + (a[2] - spZ) ** 2) - ((b[0] - spX) ** 2 + (b[2] - spZ) ** 2));
     const maxDynamicLights = 10;
+    const isWarmFireZone = zone.id === 'lorencia' || zone.id === 'dungeon' || zone.id === 'losttower' || zone.id === 'bloodcastle' || zone.id === 'tarkan' || zone.id === 'loren_pvp';
     for (let i = 0; i < sortedLights.length; i++) {
       const [lx, ly, lz, hex, range] = sortedLights[i];
-      if (this.particleSprite) {
-        // Warm bright core + soft wide atmospheric corona halo!
-        const spCore = new THREE.Sprite(
-          new THREE.SpriteMaterial({
-            map: this.particleSprite,
-            color: hex,
-            transparent: true,
-            opacity: 0.52,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-          })
-        );
-        spCore.position.set(lx, ly, lz);
-        spCore.scale.set(1.05, 1.05, 1);
-        targetGroup.add(spCore);
+      const flameTex = isWarmFireZone ? fxTex.torchfire : fxTex.flare;
+      const spCore = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: flameTex,
+          color: hex,
+          transparent: true,
+          opacity: isWarmFireZone ? 0.88 : 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false
+        })
+      );
+      spCore.position.set(lx, ly + (isWarmFireZone ? 0.25 : 0), lz);
+      const baseW = isWarmFireZone ? 1.15 : 1.10;
+      const baseH = isWarmFireZone ? 1.65 : 1.10;
+      spCore.scale.set(baseW, baseH, 1);
+      spCore.userData.zoneOwned = true;
+      targetGroup.add(spCore);
+      this.activeFlameSprites.push({ sprite: spCore, baseW, baseH, phase: lx * 0.7 + lz * 0.5 });
 
-        const spHalo = new THREE.Sprite(
-          new THREE.SpriteMaterial({
-            map: this.particleSprite,
-            color: hex,
-            transparent: true,
-            opacity: 0.22,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-          })
-        );
-        spHalo.position.set(lx, ly, lz);
-        spHalo.scale.set(2.85, 2.85, 1);
-        targetGroup.add(spHalo);
-      }
+      const spHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: fxTex.flare,
+          color: hex,
+          transparent: true,
+          opacity: 0.28,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      spHalo.position.set(lx, ly + 0.12, lz);
+      spHalo.scale.set(2.95, 2.95, 1);
+      spHalo.userData.zoneOwned = true;
+      targetGroup.add(spHalo);
       if (i < maxDynamicLights) {
         const pl = new THREE.PointLight(hex, 10.5, (range || 18) * 1.25, 1.45);
         pl.position.set(lx, ly + 0.5, lz);
@@ -1080,6 +1088,12 @@ export class MuWorldRenderer {
     }
     for (const fl of this.activeFlickerLights) {
       fl.light.intensity = fl.base + Math.sin(timeSec * 8.5 + fl.phase) * 1.45 + Math.sin(timeSec * 15.0 + fl.phase) * 0.65;
+    }
+    if (this.activeFlameSprites) {
+      for (const fs of this.activeFlameSprites) {
+        const flick = 0.88 + 0.14 * Math.sin(timeSec * 11.5 + fs.phase) + 0.08 * Math.cos(timeSec * 19.0 + fs.phase * 1.3);
+        fs.sprite.scale.set(fs.baseW * (0.94 + 0.08 * flick), fs.baseH * flick, 1);
+      }
     }
   }
 }

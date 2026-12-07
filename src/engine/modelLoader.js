@@ -7,6 +7,14 @@
 // - Full MU MonsterActionType State Machine (Idle/Idle2, Fixed Walk, Attack/Attack2/Attack3, Hit, Die)
 import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
+import {
+  applyMuDetailToMaterial,
+  createMuEnchantUniforms,
+  injectOpenMuShader,
+  resolveMuChromeProfile,
+  MU_FX_GOLDEN_MOB
+} from './muDetailMaps.js';
+import { createWingFx, createWeaponFx, createArmorAuraFx } from './muEffects.js';
 
 let _contactShadowGeo = null;
 let _contactShadowMat = null;
@@ -142,12 +150,18 @@ export class ModelLibrary {
                     m.map.anisotropy = this.maxAnisotropy;
                     m.map.needsUpdate = true;
                   }
-                  // MU Online Season 6 RENDER_BRIGHT black-keyed additive textures (Wings glow/feathers, Forge fire, Selupan mane, Shield aura, Streetlamp glow)
-                  const isMuAdditive = m.map && (
-                    /^(ju01_r|lpwing|serufanhair_r|fire_0[23]|gra|streetlight_brightness|elfin_wing|newingel|lightningblast)/i.test(name) ||
-                    /_r\.(jpg|jpeg|ozj)$/i.test(name)
+                  // Hide untextured MU effect helper quads (e.g. Selupan blast2_r or Shield flareRed without Effect/ texture)
+                  if (/^(blast\d*_r|flarered)\./i.test(name) && !m.map) {
+                    obj.visible = false;
+                    return m;
+                  }
+                  // Authentic MU Season 6 RENDER_BRIGHT black-keyed additive overlays ONLY!
+                  // (Solid weapon/armor/hair textures like sword44_R.jpg, hair_R.jpg, kundunStic_R.jpg stay SOLID PBR + OpenMU Metal/Chrome!)
+                  const isTrueMuAdditive = m.map && (
+                    /^(ndw_r|neww_r|ju01_r|lpwing|serufanhair_r|fire_0[23]|gra|streetlight_brightness|elfin_wing|newingel|elfwing3d_r|lightningblast|mmsss_r)\./i.test(name) ||
+                    (/^(wd_r|wdn_r)\./i.test(name) && rawUrl.includes('shd_elemental'))
                   );
-                  if (isMuAdditive) {
+                  if (isTrueMuAdditive) {
                     obj.castShadow = false;
                     obj.receiveShadow = false;
                     return new THREE.MeshBasicMaterial({
@@ -156,19 +170,14 @@ export class ModelLibrary {
                       color: 0xffffff,
                       blending: THREE.AdditiveBlending,
                       transparent: true,
+                      opacity: 0.92,
                       depthWrite: false,
                       side: THREE.DoubleSide,
                       toneMapped: false
                     });
                   }
-                  // Hide untextured MU effect helper quads (e.g. Selupan blast2_r or Shield flareRed without Effect/ texture)
-                  if (/^(blast\d*_r|flarered)\./i.test(name) && !m.map) {
-                    obj.visible = false;
-                    return m;
-                  }
-                  if ('envMapIntensity' in m) m.envMapIntensity = 0.65;
-                  if ('roughness' in m && m.roughness < 0.32) m.roughness = 0.42;
-                  return m;
+                  // Run OpenMU PBR Micro-Detail Derivation (upscaled crisp diffuse + Sobel Normal + Roughness/Metalness + anti-plastic calibration!)
+                  return applyMuDetailToMaterial(m, rawUrl, this.maxAnisotropy);
                 };
                 obj.material = Array.isArray(obj.material) ? obj.material.map(fixMat) : fixMat(obj.material);
               }
@@ -421,12 +430,18 @@ export class ModelLibrary {
     const shadowMeshes = [];
     const enchantUniforms = [];
     const subMixers = [];
+    const weaponFxList = [];
+    let wingFx = null;
 
-    const makeEnchantForPlus = (plus, colorHex = '#ffbe40') => {
-      if (!plus || plus < 7) return null;
-      const lvl = plus >= 13 ? 0.34 : Math.min(0.28, ((plus - 5) / 10) * 0.24);
-      const col = plus >= 13 ? new THREE.Color(0xffcc38) : new THREE.Color(colorHex || '#7cc8ff');
-      const uni = { uMuTime: { value: 0 }, uMuLevel: { value: lvl }, uMuColor: { value: col } };
+    const makeSlotShader = (itemKey, setId, plus, rarity = 'common') => {
+      const prof = resolveMuChromeProfile(itemKey, setId, plus, rarity);
+      if (prof.plus < 7 && prof.flags === 0) return null;
+      const uni = createMuEnchantUniforms({
+        plus: prof.plus,
+        flags: prof.flags,
+        chromeColor: prof.chromeColor,
+        chrome2Color: prof.chrome2Color
+      });
       enchantUniforms.push(uni);
       return uni;
     };
@@ -444,24 +459,27 @@ export class ModelLibrary {
     // Rebind all 5 modular MU armor slots onto the single live 60-bone Player.bmd Skeleton!
     const fallbackAsset = baseAsset || armorAsset || helmAsset;
     const slotConfigs = [
-      ['Slot_Helm',   helmAsset,   visuals.helmPlus   || 0],
-      ['Slot_Armor',  armorAsset,  visuals.armorPlus  || 0],
-      ['Slot_Pants',  armorAsset,  visuals.armorPlus  || 0],
-      ['Slot_Gloves', glovesAsset, visuals.glovesPlus || 0],
-      ['Slot_Boots',  bootsAsset,  visuals.bootsPlus  || 0]
+      ['Slot_Helm',   helmAsset,   visuals.helmSet   || baseSetId, visuals.helmPlus   || 0, visuals.helmRarity   || 'common'],
+      ['Slot_Armor',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
+      ['Slot_Pants',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
+      ['Slot_Gloves', glovesAsset, visuals.glovesSet || baseSetId, visuals.glovesPlus || 0, visuals.glovesRarity || 'common'],
+      ['Slot_Boots',  bootsAsset,  visuals.bootsSet  || baseSetId, visuals.bootsPlus  || 0, visuals.bootsRarity  || 'common']
     ];
 
-    for (const [slotName, primaryAsset, plus] of slotConfigs) {
+    for (const [slotName, primaryAsset, setId, plus, rarity] of slotConfigs) {
       let srcMeshes = collectSlotSkinnedMeshes(primaryAsset, slotName);
       // Authentic MU fallback: MG Storm Crow has no Helm -> shows Class04 spiky hair; RF Sacred Fire has no Gloves -> shows base arms!
       if (!srcMeshes.length) srcMeshes = collectSlotSkinnedMeshes(fallbackAsset, slotName);
       if (!srcMeshes.length) continue;
 
-      const slotEnch = makeEnchantForPlus(plus, plus >= 11 ? '#ffd048' : '#7ac8ff');
+      const slotEnch = makeSlotShader('', setId, plus, rarity);
       for (const src of srcMeshes) {
         const cloneMat = m => {
           const c = m.clone();
-          if (slotEnch && !c.isMeshBasicMaterial) injectMuEnchantShader(c, slotEnch);
+          // Never put metallic +7..+15 chrome wash on organic skin/hair surfaces!
+          if (slotEnch && !c.isMeshBasicMaterial && c.userData?.muSurface !== 'skin') {
+            injectOpenMuShader(c, slotEnch);
+          }
           clonedMats.push(c);
           return c;
         };
@@ -487,8 +505,8 @@ export class ModelLibrary {
       else if (o.name === 'Bone05') wingBone = o;
     });
 
-    const mountBoneItem = (targetBone, asset, { plus = 0, colorHex = '#ffbe40', isWing = false, animSpeed = 1.0 } = {}) => {
-      if (!targetBone || !asset) return;
+    const mountBoneItem = (targetBone, asset, { itemKey = '', plus = 0, rarity = 'common', isWing = false, isOffhand = false, animSpeed = 1.0 } = {}) => {
+      if (!targetBone || !asset) return null;
       const cloned = SkeletonUtils.clone(asset.scene);
       // Bone is already inside hero's MU_Root (RotX(-90°) + scale 0.01), so reset item's MU_Root to pure MU Z-up cm space!
       const itemMuRoot = cloned.getObjectByName('MU_Root');
@@ -497,7 +515,7 @@ export class ModelLibrary {
         itemMuRoot.rotation.set(0, 0, 0);
         itemMuRoot.scale.set(1, 1, 1);
       }
-      const itemEnch = !isWing ? makeEnchantForPlus(plus, colorHex) : null;
+      const itemEnch = !isWing ? makeSlotShader(itemKey, '', plus, rarity) : null;
       cloned.traverse(obj => {
         if (obj.isMesh && obj.visible) {
           obj.castShadow = !isWing;
@@ -507,7 +525,7 @@ export class ModelLibrary {
           if (obj.material) {
             const cloneOne = m => {
               const c = m.clone();
-              if (itemEnch && !c.isMeshBasicMaterial) injectMuEnchantShader(c, itemEnch);
+              if (itemEnch && !c.isMeshBasicMaterial) injectOpenMuShader(c, itemEnch);
               clonedMats.push(c);
               return c;
             };
@@ -523,29 +541,40 @@ export class ModelLibrary {
         act.play();
         subMixers.push(smx);
       }
+      if (isWing && itemKey) {
+        wingFx = createWingFx(cloned, wrapper, itemKey);
+      } else if (!isWing && itemKey) {
+        const wfx = createWeaponFx(cloned, wrapper, itemKey, plus, isOffhand);
+        if (wfx) weaponFxList.push(wfx);
+      }
+      return cloned;
     };
 
     // Mount Weapon onto authentic MU hand bone (Bows go in Left Hand hand_bofdgne01; Swords/Staffs/Scepters/Claws go in Right Hand knife_gdf!)
     const isBowEquipped = visuals.weaponKind === 'bow';
     if (weaponAsset) {
       mountBoneItem(isBowEquipped ? leftHandBone : rightHandBone, weaponAsset, {
+        itemKey: visuals.weaponKey || '',
         plus: visuals.weaponPlus || 0,
-        colorHex: visuals.weaponColor || '#ffbe40'
+        rarity: visuals.weaponRarity || 'common',
+        isOffhand: false
       });
     }
     // Mount Offhand Shield / Book / Offhand Claw onto Left Hand (unless Bow already occupies Left Hand!)
     if (offAsset && !isBowEquipped) {
       mountBoneItem(leftHandBone, offAsset, {
+        itemKey: visuals.offhandKey || '',
         plus: visuals.offhandPlus || 0,
-        colorHex: '#7ac8ff'
+        rarity: visuals.offhandRarity || 'common',
+        isOffhand: true
       });
     }
 
-    // Mount Authentic Animated MU Wings directly onto Bone05 (Bone 47) so wings tilt, pitch & fly with the torso!
+    // Mount Authentic Animated MU Wings directly onto Bone05 (Bone 47) + OpenMU Wing Flares/Thunder/Feathers!
     let proceduralWingSides = null;
     if (visuals.wingKey) {
       if (wingAsset) {
-        mountBoneItem(wingBone, wingAsset, { isWing: true, animSpeed: 1.05 });
+        mountBoneItem(wingBone, wingAsset, { itemKey: visuals.wingKey, isWing: true, animSpeed: 1.05 });
       } else {
         // Brief procedural wings fallback only for the few ms while wing_*.glb downloads
         const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
@@ -555,6 +584,16 @@ export class ModelLibrary {
         proceduralWingSides = wp.sides;
       }
     }
+
+    // OpenMU +11..+15 Orbiting Starlight Sparkle Aura around highly enchanted heroes!
+    const maxPlus = Math.max(
+      visuals.helmPlus || 0,
+      visuals.armorPlus || 0,
+      visuals.glovesPlus || 0,
+      visuals.bootsPlus || 0,
+      visuals.weaponPlus || 0
+    );
+    const armorAuraFx = createArmorAuraFx(wrapper, maxPlus, visuals.wingColor || '#ffd24d');
 
     // =========================================================================
     // FULL 44-ACTION PLAYER.BMD ANIMATION STATE MACHINE
@@ -737,6 +776,10 @@ export class ModelLibrary {
         aoShadow.scale.setScalar(targetShadowR);
 
         for (const u of enchantUniforms) u.uMuTime.value = timeSec;
+        if (wingFx) wingFx.update(dt, timeSec);
+        const atkCol = (animOrWalk && typeof animOrWalk === 'object') ? animOrWalk.attackColor : null;
+        for (const wfx of weaponFxList) wfx.update(dt, timeSec, swingAnim, atkCol);
+        if (armorAuraFx) armorAuraFx.update(dt, timeSec);
         for (const m of clonedMats) {
           if (m.emissive && !m.isMeshBasicMaterial) {
             if (hitFlash > 0.01) {
@@ -748,6 +791,11 @@ export class ModelLibrary {
             }
           }
         }
+      },
+      dispose() {
+        wingFx?.dispose?.();
+        for (const wfx of weaponFxList) wfx.dispose?.();
+        armorAuraFx?.dispose?.();
       }
     };
   }
@@ -766,10 +814,18 @@ export class ModelLibrary {
     const hideSet = cfg.hideNodes ? new Set(cfg.hideNodes) : null;
     const tintColor = cfg.tint ? new THREE.Color(cfg.tint) : null;
     const isBoss = opts.shape === 'boss';
+    const isGolden = !!opts.golden;
     const isMu = !!cfg.isMu;
     const clonedMats = [];
     const shadowMeshes = [];
     let muUniforms = null;
+
+    if (isGolden) {
+      muUniforms = createMuEnchantUniforms({ plus: 13, flags: MU_FX_GOLDEN_MOB, chromeColor: new THREE.Color(0xffb824), chrome2Color: new THREE.Color(0xffe066) });
+    } else if (isBoss) {
+      const bCol = opts.accentRgb ? new THREE.Color().setRGB(opts.accentRgb[0], opts.accentRgb[1], opts.accentRgb[2], THREE.SRGBColorSpace) : new THREE.Color(0xffb830);
+      muUniforms = createMuEnchantUniforms({ plus: 11, flags: 0, chromeColor: bCol, chrome2Color: bCol });
+    }
 
     cloned.traverse(obj => {
       if (hideSet && hideSet.has(obj.name)) {
@@ -784,12 +840,8 @@ export class ModelLibrary {
           const cloneOne = m => {
             const c = m.clone();
             if (tintColor && c.color) c.color.multiply(tintColor);
-            if (isBoss && !c.isMeshBasicMaterial) {
-              muUniforms = injectMuEnchantShader(c, {
-                uMuTime: { value: 0 },
-                uMuLevel: { value: 0.34 },
-                uMuColor: { value: opts.accentRgb ? new THREE.Color().setRGB(opts.accentRgb[0], opts.accentRgb[1], opts.accentRgb[2], THREE.SRGBColorSpace) : new THREE.Color(0xffb830) }
-              });
+            if (muUniforms && !c.isMeshBasicMaterial) {
+              injectOpenMuShader(c, muUniforms);
             }
             clonedMats.push(c);
             return c;

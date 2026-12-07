@@ -1,5 +1,6 @@
 // Three.js Articulated Fantasy Character, Dragon, Raid Boss, MU Wings & First-Person Weapon Sculptor
 import { THREE } from '../../vendor/three-engine.js';
+import { injectOpenMuShader } from './muDetailMaps.js';
 
 let _geos = null;
 
@@ -192,37 +193,9 @@ export function getSharedGeos() {
   return _geos;
 }
 
-// MU Season 6 +7..+15 Excellent / Ancient animated holographic shimmer + AAA Fresnel Hero Rim Lighting!
+// MU Season 6 +7..+15 / Excellent / Ancient / Archangel authentic OpenMU Chrome/Metal shader!
 export function injectMuEnchantShader(material, uniforms = { uMuTime: { value: 0 }, uMuLevel: { value: 0 }, uMuColor: { value: new THREE.Color(0xffc940) } }) {
-  material.userData.muUniforms = uniforms;
-  material.onBeforeCompile = shader => {
-    shader.uniforms.uMuTime = uniforms.uMuTime;
-    shader.uniforms.uMuLevel = uniforms.uMuLevel;
-    shader.uniforms.uMuColor = uniforms.uMuColor;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMuWorldPos;')
-      .replace('#include <project_vertex>', 'vMuWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uMuTime;\nuniform float uMuLevel;\nuniform vec3 uMuColor;\nvarying vec3 vMuWorldPos;')
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        vec3 muViewDir = normalize(vViewPosition);
-        float muFresnel = pow(1.0 - clamp(abs(dot(normalize(vNormal), muViewDir)), 0.0, 1.0), 3.0);
-        // Subtle cinematic cool-gold rim silhouette so dark armor plates read crisply at every angle
-        totalEmissiveRadiance += vec3(0.24, 0.22, 0.28) * muFresnel * 0.22;
-        if (uMuLevel > 0.01) {
-          float diag = sin((vMuWorldPos.y * 4.2 + vMuWorldPos.x * 2.6 + vMuWorldPos.z * 2.3) - uMuTime * 4.6);
-          float band = smoothstep(0.66, 0.99, diag);
-          float diag2 = sin((vMuWorldPos.y * 8.5 - vMuWorldPos.x * 4.0) + uMuTime * 6.0);
-          float sparkle = smoothstep(0.84, 1.0, diag2) * 0.35;
-          float pulse = 0.72 + 0.28 * sin(uMuTime * 4.5 + vMuWorldPos.y * 1.8);
-          totalEmissiveRadiance += uMuColor * (band * 0.68 + muFresnel * 0.52 + sparkle + 0.10 * pulse) * uMuLevel;
-        }`
-      );
-  };
-  material.customProgramCacheKey = () => 'mu_s6_enchant_pbr_v3';
-  return uniforms;
+  return injectOpenMuShader(material, uniforms);
 }
 
 export function makeWingPair(wingRgb, geos = getSharedGeos(), scale = 1.0, featherCount = 5) {

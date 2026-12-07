@@ -353,7 +353,10 @@ export class NetClient {
     }
 
     if (msg.t === 'vfx') {
-      s.spawnVfx(msg.kind, msg.x, msg.y, msg.z, msg.color, { radius: msg.radius, scale: msg.scale, life: msg.life });
+      s.spawnVfx(msg.kind, msg.x, msg.y, msg.z, msg.color, {
+        radius: msg.radius, scale: msg.scale, life: msg.life,
+        skillId: msg.skillId || '', vfxTag: msg.vfxTag || '', yaw: msg.yaw || 0
+      });
       return;
     }
 

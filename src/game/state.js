@@ -958,7 +958,10 @@ export class GameState {
       radius: opts.radius || 5,
       scale: opts.scale || 0.75,
       life: opts.life || 0.55,
-      maxLife: opts.life || 0.55
+      maxLife: opts.life || 0.55,
+      skillId: opts.skillId || '',
+      vfxTag: opts.vfxTag || '',
+      yaw: opts.yaw || 0
     });
   }
 
@@ -1115,7 +1118,11 @@ export class GameState {
   broadcastVfx(kind, x, y, z, color, opts = {}) {
     this.spawnVfx(kind, x, y, z, color, opts);
     if (this.onlineMode && this.net) {
-      this.net.send({ t: 'cast_vfx', kind, x, y, z, color, radius: opts.radius || 5, scale: opts.scale || 0.8, life: opts.life || 0.5 });
+      this.net.send({
+        t: 'cast_vfx', kind, x, y, z, color,
+        radius: opts.radius || 5, scale: opts.scale || 0.8, life: opts.life || 0.5,
+        skillId: opts.skillId || '', vfxTag: opts.vfxTag || '', yaw: opts.yaw || 0
+      });
     }
   }
 
@@ -1145,7 +1152,10 @@ export class GameState {
     else if (style === 'slash' || style === 'punch') p.camShake = Math.max(p.camShake, 0.12);
     sound.playSkill(skill.vfx);
 
+    const vfxMeta = { skillId: skill.id, vfxTag: skill.vfx || '', yaw: p.yaw };
+
     if (skill.type === 'blink') {
+      this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { ...vfxMeta, radius: 2.2, life: 0.45 });
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
       const b = ZONES[this.zoneId].bounds - 3;
       const nx = Math.max(-b, Math.min(b, p.x + fx * skill.dist));
@@ -1155,7 +1165,7 @@ export class GameState {
       p.z = safe.z;
       p.y = terrainHeight(this.zoneId, p.x, p.z);
       this.net?.markTeleport('blink');
-      this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { radius: 2.2, life: 0.45 });
+      this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { ...vfxMeta, radius: 2.6, life: 0.55 });
       return;
     }
 
@@ -1164,7 +1174,7 @@ export class GameState {
       const amt = Math.round(p.maxHp * (skill.healPct + extraHeal) * c.healBonus);
       p.hp = Math.min(p.maxHp, p.hp + amt);
       this.spawnFloatingText(p.x, p.y, p.z, `+${amt} HP`, '#4ade80', true);
-      this.broadcastVfx('pillar', p.x, p.y, p.z, '#4ade80', { radius: 2.4, life: 0.65 });
+      this.broadcastVfx('pillar', p.x, p.y, p.z, '#4ade80', { ...vfxMeta, radius: 3.0, life: 0.85 });
       if (this.onlineMode && this.net && this.classId === 'fe') {
         this.net.send({ t: 'ally_support', healPct: skill.healPct * 0.75 });
       }
@@ -1177,7 +1187,7 @@ export class GameState {
       }
       p.buffs[appliedBuff.id] = appliedBuff;
       this.recalcStats(false);
-      this.broadcastVfx('ring', p.x, p.y, p.z, skill.color, { radius: 4.5, life: 0.6 });
+      this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { ...vfxMeta, radius: 4.2, life: 0.9 });
       this.addChat('combat', `Activas [${appliedBuff.name}] (${appliedBuff.dur}s).`);
       if (this.onlineMode && this.net && (appliedBuff.id === 'elvenbuff' || appliedBuff.id === 'critaura' || appliedBuff.id === 'swell')) {
         this.net.send({ t: 'ally_support', buff: appliedBuff });
@@ -1192,20 +1202,31 @@ export class GameState {
 
     const candidates = this.getTargetableEntities();
     const hitList = [];
+    const castYaw = target ? Math.atan2(target.x - p.x, target.z - p.z) : p.yaw;
+    const skillMeta = { skillId: skill.id, vfxTag: skill.vfx || '', yaw: castYaw };
+    const isLongSpell = skill.id === 'evilspirit' || skill.id === 'redstorm' || skill.id === 'icestorm' || skill.id === 'meteor' || skill.id === 'twisting' || skill.id === 'rageful' || skill.id === 'gigantic' || skill.id === 'earthshake';
+    const fxLife = isLongSpell ? 0.95 : 0.62;
+
     if (skill.type === 'aoe') {
-      this.broadcastVfx('ring', p.x, p.y, p.z, skill.color, { radius: skill.aoe, life: 0.55 });
+      this.broadcastVfx('ring', p.x, p.y, p.z, skill.color, { ...skillMeta, radius: skill.aoe, life: fxLife });
       for (const m of candidates) {
         if (Math.hypot(m.x - p.x, m.z - p.z) <= skill.aoe + m.scale) hitList.push(m);
       }
     } else if (skill.type === 'ranged_aoe' && target) {
-      this.broadcastVfx('ring', target.x, target.y, target.z, skill.color, { radius: skill.aoe, life: 0.55 });
-      this.broadcastVfx('pillar', target.x, target.y, target.z, skill.color, { radius: 2.4, life: 0.5 });
+      const originX = (skill.id === 'multishot') ? p.x : target.x;
+      const originY = (skill.id === 'multishot') ? p.y : target.y;
+      const originZ = (skill.id === 'multishot') ? p.z : target.z;
+      this.broadcastVfx('ring', originX, originY, originZ, skill.color, { ...skillMeta, radius: skill.aoe, life: fxLife });
       for (const m of candidates) {
         if (Math.hypot(m.x - target.x, m.z - target.z) <= skill.aoe + m.scale) hitList.push(m);
       }
     } else if (target) {
       hitList.push(target);
-      this.broadcastVfx('orb', target.x, target.y + 1.5, target.z, skill.color, { scale: 1.1, life: 0.35 });
+      const isArrowVolley = skill.id === 'tripleshot' || skill.id === 'penetration';
+      const fxX = isArrowVolley ? p.x : target.x;
+      const fxY = isArrowVolley ? p.y : (skill.id === 'meteor' || skill.id === 'fireburst' || skill.id === 'deathstab' || skill.id === 'icearrow' ? target.y : target.y + 1.35);
+      const fxZ = isArrowVolley ? p.z : target.z;
+      this.broadcastVfx('orb', fxX, fxY, fxZ, skill.color, { ...skillMeta, radius: skill.aoe || 5.2, scale: 1.15, life: isLongSpell ? 0.92 : 0.52 });
     }
 
     if (!hitList.length) return;

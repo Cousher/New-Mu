@@ -959,7 +959,8 @@ export function createGameServer({
       if (msg.t === 'cast_vfx') {
         broadcastZone(session.zoneId, {
           t: 'vfx', kind: msg.kind, x: msg.x, y: msg.y, z: msg.z,
-          color: msg.color, radius: msg.radius, scale: msg.scale, life: msg.life
+          color: msg.color, radius: msg.radius, scale: msg.scale, life: msg.life,
+          skillId: msg.skillId || '', vfxTag: msg.vfxTag || '', yaw: msg.yaw || 0
         }, session.id);
         return;
       }
