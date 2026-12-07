@@ -79,9 +79,9 @@ jobs:
             cd /var/www/New-Mu
             git fetch origin main
             git reset --hard origin/main
-            pm2 restart mu-cronicas-lorencia || pm2 start deploy/ecosystem.config.cjs
+            pm2 startOrRestart deploy/ecosystem.config.cjs --update-env
             pm2 save
-            sleep 1
-            curl -fsS http://127.0.0.1:4173/health
+            sleep 2
+            curl -fsS http://127.0.0.1:4173/health || (pm2 logs mu-cronicas-lorencia --lines 25 --nostream; exit 1)
             echo ""
           '

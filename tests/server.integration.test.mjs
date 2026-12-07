@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createGameServer } from '../server/index.js';
+import { createGameServer } from '../server/app.js';
 
 function connectWs(url) {
   return new Promise((resolve, reject) => {
