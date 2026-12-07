@@ -8,7 +8,7 @@ import {
   getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO,
   CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings
 } from '../data/items.js';
-import { hexToRgb, terrainHeight } from '../engine/math.js';
+import { hexToRgb, terrainHeight, lerpAngle } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
 import { sound } from '../engine/audio.js';
@@ -76,6 +76,7 @@ export class GameState {
     this.discoveredStones = {};
     this.visitedZones = { lorencia: true };
     this.talkedNpcs = {};
+    this.talkingNpcId = null;
     this.achievements = {}; // achId -> timestamp
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
     this.guild = null;
@@ -95,7 +96,7 @@ export class GameState {
     // Live 3D entities (cameraMode: 0 = 1ª Persona, 1 = 3ª Persona, 2 = Clásica MU Isométrica)
     this.player = {
       x: 0, y: 2.15, z: 0, vy: 0,
-      yaw: Math.PI * 0.5, pitch: -0.04,
+      yaw: Math.PI * 0.5, facingYaw: Math.PI * 0.5, pitch: -0.04,
       hp: 220, maxHp: 220, mp: 90, maxMp: 90, sd: 140, maxSd: 140,
       grounded: true, isMoving: false, sprinting: false, inSafeZone: true, hitFlash: 0,
       stunTimer: 0, townPortalCd: 0,
@@ -402,7 +403,10 @@ export class GameState {
       this.player.x = safeP.x;
       this.player.z = safeP.z;
       this.player.y = terrainHeight(targetZone, safeP.x, safeP.z);
-      if (Number.isFinite(d.pyaw)) this.player.yaw = d.pyaw;
+      if (Number.isFinite(d.pyaw)) {
+        this.player.yaw = d.pyaw;
+        this.player.facingYaw = d.pyaw;
+      }
     }
     this.started = true;
     this.checkAchievements(true);
@@ -829,8 +833,10 @@ export class GameState {
     this.player.y = terrainHeight(zoneId, z.spawn.x, z.spawn.z);
     this.player.vy = 0;
     this.player.yaw = z.spawn.yaw;
+    this.player.facingYaw = z.spawn.yaw;
     this.player.pitch = -0.04;
     this.player.casting = null;
+    this.talkingNpcId = null;
     this.targetId = null;
     this.mobs = [];
     this.drops = [];
@@ -1224,12 +1230,17 @@ export class GameState {
     p.attackColor = skill.color || '#ff944d';
     p.attackSeq = (p.attackSeq || 0) + 1;
     p.attackAnim = 1.0;
+    if (target && Number.isFinite(target.x) && Number.isFinite(target.z)) {
+      p.facingYaw = Math.atan2(target.x - p.x, target.z - p.z);
+    } else if (skill.type === 'blink' || !p.thirdPerson) {
+      p.facingYaw = p.yaw;
+    }
     if (style === 'slam') p.camShake = Math.max(p.camShake, 0.55);
     else if (style === 'spin' || style === 'stab') p.camShake = Math.max(p.camShake, 0.28);
     else if (style === 'slash' || style === 'punch') p.camShake = Math.max(p.camShake, 0.12);
     sound.playSkill(skill.vfx);
 
-    const vfxMeta = { skillId: skill.id, vfxTag: skill.vfx || '', yaw: p.yaw };
+    const vfxMeta = { skillId: skill.id, vfxTag: skill.vfx || '', yaw: Number.isFinite(p.facingYaw) ? p.facingYaw : p.yaw };
 
     if (skill.type === 'blink') {
       this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { ...vfxMeta, radius: 2.2, life: 0.45 });
@@ -1489,6 +1500,7 @@ export class GameState {
       this.player.y = terrainHeight('lorencia', z.spawn.x, z.spawn.z);
       this.player.vy = 0;
       this.player.yaw = z.spawn.yaw;
+      this.player.facingYaw = z.spawn.yaw;
       this.player.pitch = -0.04;
       this.player.casting = null;
       this.targetId = null;
@@ -2533,6 +2545,7 @@ export class GameState {
     const dx = target.x - p.x, dz = target.z - p.z;
     const dist = Math.hypot(dx, dz);
     p.yaw = Math.atan2(dx, dz);
+    p.facingYaw = lerpAngle(Number.isFinite(p.facingYaw) ? p.facingYaw : p.yaw, p.yaw, Math.min(1, dt * 14));
 
     // Move closer if out of primary skill range
     const primaryRange = (cls.skills[0]?.range || 5.5) + (target.scale || 1) - 0.6;
@@ -2723,13 +2736,16 @@ export class GameState {
     p.isMoving = mag > 0.05;
     p.sprinting = p.isMoving && !!input.shift;
     p.inSafeZone = isMuSafeZone(this.zoneId, p.x, p.z);
+    let moveDirX = 0, moveDirZ = 0;
     if (p.isMoving) {
       if (mag > 1) { moveF /= mag; moveS /= mag; }
       const spd = 10.6 * c.moveSpd * (input.shift ? 1.38 : 1.0);
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
       const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
-      let nx = p.x + (fx * moveF + rx * moveS) * spd * dt;
-      let nz = p.z + (fz * moveF + rz * moveS) * spd * dt;
+      moveDirX = fx * moveF + rx * moveS;
+      moveDirZ = fz * moveF + rz * moveS;
+      let nx = p.x + moveDirX * spd * dt;
+      let nz = p.z + moveDirZ * spd * dt;
       const lim = zone.bounds - 3;
       nx = Math.max(-lim, Math.min(lim, nx));
       nz = Math.max(-lim, Math.min(lim, nz));
@@ -2738,6 +2754,25 @@ export class GameState {
       p.inSafeZone = isMuSafeZone(this.zoneId, p.x, p.z);
       p.walkPhase += dt * (input.shift ? 13 : 9.5);
       if (this.tutorial && !this.tutorial.done && this.tutorial.step === 0) this.advanceTutorial('move');
+    }
+
+    // Realistic 3rd-Person / MU Isometric Body Orientation (faces lateral A/D, diagonal & backward movement!)
+    if (!p.thirdPerson) {
+      p.facingYaw = p.yaw;
+    } else {
+      const curFacing = Number.isFinite(p.facingYaw) ? p.facingYaw : p.yaw;
+      if (p.attackAnim > 0.25 || p.casting) {
+        const t = this.getTarget();
+        const atkYaw = (t && Number.isFinite(t.x) && Number.isFinite(t.z))
+          ? Math.atan2(t.x - p.x, t.z - p.z)
+          : (p.isMoving && Math.hypot(moveDirX, moveDirZ) > 0.01 ? Math.atan2(moveDirX, moveDirZ) : p.yaw);
+        p.facingYaw = lerpAngle(curFacing, atkYaw, Math.min(1, dt * 18));
+      } else if (p.isMoving && Math.hypot(moveDirX, moveDirZ) > 0.01) {
+        const moveYaw = Math.atan2(moveDirX, moveDirZ);
+        p.facingYaw = lerpAngle(curFacing, moveYaw, Math.min(1, dt * 13));
+      } else if (input.turnLeft || input.turnRight) {
+        p.facingYaw = lerpAngle(curFacing, p.yaw, Math.min(1, dt * 12));
+      }
     }
 
     // Jump & Gravity

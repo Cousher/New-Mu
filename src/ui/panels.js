@@ -288,6 +288,8 @@ export class PanelManager {
     if (!this.state.started) return;
     if (this.activePanel === panelName) { this.close(); return; }
     if (document.pointerLockElement) document.exitPointerLock?.();
+    this.state.talkingNpcId = null;
+    this.activeNpc = null;
     this.activePanel = panelName;
     this.feedbackMsg = '';
     this.modalEl.classList.remove('hidden');
@@ -300,6 +302,7 @@ export class PanelManager {
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.state.notifyNpcTalked(npc.id);
     this.state.advanceTutorial('npc');
+    this.state.talkingNpcId = npc.id;
     this.activeNpc = npc;
     this.activeNpcReply = null;
     this.activePanel = 'npc_dialog';
@@ -313,6 +316,8 @@ export class PanelManager {
     if (!this.state.started) return;
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.state.advanceTutorial('lore');
+    this.state.talkingNpcId = null;
+    this.activeNpc = null;
     if (loreId && LORE_ENTRIES[loreId]) {
       this.selectedLoreId = loreId;
       this.loreCat = 'all';
@@ -328,6 +333,7 @@ export class PanelManager {
     this.activePanel = null;
     this.activeNpc = null;
     this.activeNpcReply = null;
+    this.state.talkingNpcId = null;
     this.lastBoxReveal = null;
     this.modalWinEl?.classList.remove('wide-inv');
     this.modalEl.classList.add('hidden');

@@ -12,7 +12,7 @@ import { ZONES } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
 import { CLASS_DATA } from '../data/classes.js';
 import { RARITIES, getEquipmentVisuals } from '../data/items.js';
-import { hexToRgb, terrainHeight } from './math.js';
+import { hexToRgb, terrainHeight, lerpAngle } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
 import { ModelLibrary } from './modelLoader.js';
 import { MuWorldRenderer } from './muWorldRenderer.js';
@@ -2916,7 +2916,9 @@ export class GameRenderer {
       ls.light.intensity = isRead ? 2.2 : 4.2;
     }
 
-    // 2. Sync NPCs
+    // 2. Sync NPCs (natural fixed post orientation; only turn smoothly to greet while actively talking!)
+    const spX = zone.spawn?.x ?? 0;
+    const spZ = zone.spawn?.z ?? 0;
     for (const npc of (zone.npcs || [])) {
       const ny = terrainHeight(state.zoneId, npc.x, npc.z);
       const rig = this.getOrCreateRig(this.npcRigs, npc.id, npc.modelKey || npc.id, {
@@ -2928,9 +2930,22 @@ export class GameRenderer {
         wings: npc.role === 'dungeon',
         wingColor: [1.0, 0.88, 0.36]
       });
+      if (!Number.isFinite(rig.restYaw)) {
+        if (Number.isFinite(npc.yaw)) {
+          rig.restYaw = npc.yaw;
+        } else {
+          const dxS = spX - npc.x;
+          const dzS = spZ - npc.z;
+          rig.restYaw = Math.hypot(dxS, dzS) > 1.2 ? Math.atan2(dxS, dzS) : 0;
+        }
+        rig.curYaw = rig.restYaw;
+      }
+      const isTalking = state.started && state.talkingNpcId === npc.id;
+      const targetNpcYaw = isTalking ? Math.atan2(p.x - npc.x, p.z - npc.z) : rig.restYaw;
+      rig.curYaw = lerpAngle(rig.curYaw, targetNpcYaw, Math.min(1, dt * 7.5));
       rig.group.visible = !!state.started;
       rig.group.position.set(npc.x, ny, npc.z);
-      rig.group.rotation.y = Math.atan2(p.x - npc.x, p.z - npc.z);
+      rig.group.rotation.y = rig.curYaw;
       if (state.started) rig.update(dt, 0, 0, 0, timeSec);
     }
 
@@ -3272,7 +3287,7 @@ export class GameRenderer {
       }
       this.playerRig.group.visible = true;
       this.playerRig.group.position.set(p.x, p.y, p.z);
-      this.playerRig.group.rotation.y = p.yaw;
+      this.playerRig.group.rotation.y = Number.isFinite(p.facingYaw) ? p.facingYaw : p.yaw;
       if (this.playerRig.isModularHero) {
         this.playerRig.update(dt, {
           walkPhase: p.walkPhase || 0,

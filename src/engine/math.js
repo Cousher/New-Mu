@@ -126,3 +126,10 @@ export function terrainHeight(zoneId, x, z) {
   if (muH !== null) return muH;
   return 2.15;
 }
+
+export function lerpAngle(cur, target, t) {
+  let diff = target - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return cur + diff * Math.min(1, Math.max(0, t));
+}

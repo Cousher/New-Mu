@@ -770,7 +770,8 @@ export class NetClient {
     this.moveAccum = 0;
 
     const p = s.player;
-    const x = +p.x.toFixed(2), y = +p.y.toFixed(2), z = +p.z.toFixed(2), yaw = +p.yaw.toFixed(3);
+    const visYaw = Number.isFinite(p.facingYaw) ? p.facingYaw : p.yaw;
+    const x = +p.x.toFixed(2), y = +p.y.toFixed(2), z = +p.z.toFixed(2), yaw = +visYaw.toFixed(3);
     const wings = s.equipment.wings;
     const vis = s.getVisualSummary();
     const staticSig = JSON.stringify({
