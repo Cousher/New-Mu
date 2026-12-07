@@ -161,6 +161,7 @@ function interactNearest() {
     const npc = near.obj;
     if (npc.role === 'chaos') panels.open('chaos');
     else if (npc.role === 'auction') panels.open('auction');
+    else if (npc.role === 'shop') panels.open('shop');
     else if (npc.role === 'dungeon' || npc.role === 'pvp') panels.open('dungeon');
     else panels.open('quests');
   }
@@ -279,8 +280,10 @@ window.addEventListener('keydown', e => {
   if (k === 'i') { panels.open('dungeon'); return; }
   if (k === 'g') { panels.open('chaos'); return; }
   if (k === 'h') { panels.open('auction'); return; }
+  if (k === 'k') { panels.open('shop'); return; }
   if (k === 'm') { panels.open('map'); return; }
   if (k === 'o') { panels.open('online'); return; }
+  if (e.key === 'Home') { e.preventDefault(); state.toggleHelper(); return; }
 
   if (panels.isOpen()) return;
 
@@ -299,6 +302,8 @@ window.addEventListener('keydown', e => {
   if (k === 'v') { state.cycleCameraMode(); sound.playClick(); }
   if (k === 'q') state.usePotion('hp');
   if (k === 'e') state.usePotion('mp');
+  if (k === 'r') state.usePotion('sd');
+  if (k === 't') state.useTownPortal();
   if (k >= '1' && k <= '6') state.useSkill(Number(k) - 1);
 });
 

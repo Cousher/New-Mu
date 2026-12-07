@@ -1,14 +1,15 @@
-// Authoritative Shared World Simulation for MU: Crónicas de Lorencia (7 Zones, Raid Bosses, Threat, Co-op Loot & PvP)
-import { ZONES, MOB_TEMPLATES } from '../src/data/world.js';
+// Authoritative Shared World Simulation for MU: Crónicas de Lorencia (7 Zones, Raid Bosses, Threat, Golden Invasions, Party Co-op Loot & PvP)
+import { ZONES, MOB_TEMPLATES, GOLDEN_INVASION_SPOTS } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
 
 export class WorldSim {
   constructor(callbacks) {
-    this.cb = callbacks; // { broadcastZone, broadcastAll, sendToPlayer, getPlayersInZone, getPlayerById }
+    this.cb = callbacks; // { broadcastZone, broadcastAll, sendToPlayer, getPlayersInZone, getPlayerById, getPartyMemberIds }
     this.zones = {};
     this.uidSeq = 1;
+    this.goldenEvent = { active: false, zoneId: null, mobUid: null, mobName: '', label: '', remain: 0, nextIn: 210 };
 
     for (const zId of Object.keys(ZONES)) {
       this.initZone(zId);
@@ -44,9 +45,12 @@ export class WorldSim {
     return {
       uid: 'smob_' + (++this.uidSeq),
       tplId,
+      modelTpl: tpl.modelTpl || tplId,
       name: tpl.name,
       level: tpl.level,
       rank: tpl.rank,
+      golden: !!tpl.golden,
+      boxTier: tpl.boxTier || 1,
       pvp: !!tpl.pvp,
       shape: tpl.shape,
       wings: !!tpl.wings,
@@ -57,9 +61,12 @@ export class WorldSim {
       x, z, y: terrainHeight(zoneId, x, z),
       yaw: Math.random() * Math.PI * 2,
       hp: tpl.hp, maxHp: tpl.hp,
-      dmg: tpl.dmg, xp: tpl.xp, zen: tpl.zen,
+      dmg: tpl.dmg, baseDmg: tpl.dmg,
+      xp: tpl.xp, zen: tpl.zen,
       speed: tpl.speed, range: tpl.range,
       mechanics: tpl.mechanics || [],
+      phases: tpl.phases || [],
+      phaseIdx: 0,
       mechCds: {},
       casting: null,
       atkCd: 0,
@@ -68,13 +75,87 @@ export class WorldSim {
       sunderTimer: 0,
       weakTimer: 0,
       aggroTarget: null,
-      contributors: new Map(), // playerId -> totalDamage
+      threatMap: new Map(),     // playerId -> accumulated threat (WoW Aggro Table)
+      contributors: new Map(),  // playerId -> totalDamage
       dead: false,
+      noRespawn: false,
       respawnTimer: 0,
       walkPhase: Math.random() * 6,
       swingAnim: 0,
       hitFlash: 0
     };
+  }
+
+  getGoldenState() {
+    if (!this.goldenEvent.active) return { active: false };
+    return {
+      active: true,
+      zoneId: this.goldenEvent.zoneId,
+      mobName: this.goldenEvent.mobName,
+      label: this.goldenEvent.label,
+      remain: Math.max(0, Math.round(this.goldenEvent.remain))
+    };
+  }
+
+  triggerGoldenInvasion(preferredZoneId = null, anchorPos = null) {
+    if (this.goldenEvent.active && this.goldenEvent.zoneId) {
+      const zActive = this.zones[this.goldenEvent.zoneId];
+      const alive = zActive?.mobs.find(m => m.uid === this.goldenEvent.mobUid && !m.dead);
+      if (alive) {
+        this.cb.broadcastAll({ t: 'golden_event', ...this.getGoldenState() });
+        return { ok: false, active: true, event: this.getGoldenState() };
+      }
+    }
+
+    let targetZoneId = preferredZoneId && this.zones[preferredZoneId] ? preferredZoneId : null;
+    let spot = null;
+
+    if (targetZoneId) {
+      const matching = GOLDEN_INVASION_SPOTS.filter(s => s.zoneId === targetZoneId);
+      if (matching.length) spot = matching[Math.floor(Math.random() * matching.length)];
+    } else {
+      const populatedSpots = GOLDEN_INVASION_SPOTS.filter(s => this.cb.getPlayersInZone(s.zoneId).length > 0);
+      const pool = populatedSpots.length ? populatedSpots : GOLDEN_INVASION_SPOTS;
+      spot = pool[Math.floor(Math.random() * pool.length)];
+      targetZoneId = spot.zoneId;
+    }
+
+    const z = this.zones[targetZoneId];
+    if (!z) return { ok: false };
+    const zoneDef = ZONES[targetZoneId];
+    const tplId = spot ? spot.tplId : 'golden_dragon';
+    const cx = spot ? spot.x : ((anchorPos?.x ?? zoneDef.spawn.x) + 12);
+    const cz = spot ? spot.z : ((anchorPos?.z ?? zoneDef.spawn.z) + 12);
+    const label = spot ? spot.label : zoneDef.name;
+
+    const mob = this.createMob(targetZoneId, tplId, cx, cz, 4, 0, 1);
+    mob.noRespawn = true;
+    z.mobs.push(mob);
+
+    this.goldenEvent = {
+      active: true,
+      zoneId: targetZoneId,
+      mobUid: mob.uid,
+      mobName: mob.name,
+      label,
+      remain: 210,
+      nextIn: 240
+    };
+
+    const ev = this.getGoldenState();
+    this.cb.broadcastAll({ t: 'golden_event', ...ev, announce: true });
+    this.cb.broadcastAll({
+      t: 'banner',
+      title: '★ ¡INVASIÓN DE DRAGONES DORADOS!',
+      sub: `${mob.name} apareció en ${label} — ¡Drop garantizado de Box of Kundun!`,
+      color: '#facc15'
+    });
+    this.cb.broadcastAll({
+      t: 'chat',
+      channel: 'world',
+      text: `★ [INVASIÓN DORADA] ¡${mob.name} invadió ${label}! Derrótalo para conseguir Box of Kundun +${mob.boxTier} y Joyas.`
+    });
+    return { ok: true, mob, event: ev };
   }
 
   getZoneSnapshot(zoneId) {
@@ -83,11 +164,14 @@ export class WorldSim {
     const players = this.cb.getPlayersInZone(zoneId).map(p => ({
       id: p.id,
       name: p.name,
+      heroTitle: p.heroTitle || '',
       classId: p.classId,
       factionId: p.factionId,
+      partyId: p.partyId || null,
       level: p.level,
       masterLevel: p.masterLevel || 0,
       hp: p.hp, maxHp: p.maxHp,
+      sd: p.sd || 0, maxSd: p.maxSd || 100,
       x: p.x, y: p.y, z: p.z, yaw: p.yaw,
       isMoving: p.isMoving,
       sprinting: !!p.sprinting,
@@ -105,6 +189,11 @@ export class WorldSim {
     } : {
       uid: m.uid,
       tplId: m.tplId,
+      modelTpl: m.modelTpl || m.tplId,
+      golden: !!m.golden,
+      boxTier: m.boxTier || 1,
+      phaseIdx: m.phaseIdx || 0,
+      aggroName: m.aggroTarget ? (this.cb.getPlayerById(m.aggroTarget)?.name || '') : '',
       hp: Math.max(0, Math.round(m.hp)),
       maxHp: m.maxHp,
       x: +m.x.toFixed(2),
@@ -147,11 +236,53 @@ export class WorldSim {
     const mob = z.mobs.find(m => m.uid === msg.mobUid);
     if (!mob || mob.dead) return;
 
-    const dmg = Math.max(1, Math.min(25000, Math.round(Number(msg.dmg) || 0)));
+    const dmg = Math.max(1, Math.min(35000, Math.round(Number(msg.dmg) || 0)));
     mob.hp -= dmg;
     mob.hitFlash = 0.22;
-    mob.aggroTarget = player.id;
     mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + dmg);
+
+    // WoW Real Threat Table & Tank Taunt!
+    const threatMult = Math.max(0.25, Math.min(5.0, Number(msg.threatMult) || 1.0));
+    if (msg.taunt) {
+      let maxThreat = 0;
+      for (const tv of mob.threatMap.values()) if (tv > maxThreat) maxThreat = tv;
+      mob.threatMap.set(player.id, Math.max(maxThreat * 1.15 + 60, (mob.threatMap.get(player.id) || 0) + dmg * 2.5));
+      mob.aggroTarget = player.id;
+      this.cb.broadcastZone(player.zoneId, {
+        t: 'float_text',
+        x: mob.x, y: mob.y + mob.scale * 0.9, z: mob.z,
+        text: `¡PROVOCADO (${player.name})!`,
+        color: '#fb923c',
+        big: true
+      });
+    } else {
+      const nextThreat = (mob.threatMap.get(player.id) || 0) + dmg * threatMult;
+      mob.threatMap.set(player.id, nextThreat);
+      const curTankThreat = mob.aggroTarget ? (mob.threatMap.get(mob.aggroTarget) || 0) : 0;
+      if (!mob.aggroTarget || nextThreat > curTankThreat * 1.10) {
+        mob.aggroTarget = player.id;
+      }
+    }
+
+    // WoW Multi-Phase Raid Boss Transitions (65% & 30% HP)
+    if (mob.hp > 0 && mob.phases && mob.phaseIdx < mob.phases.length) {
+      const ph = mob.phases[mob.phaseIdx];
+      if (ph && mob.hp / mob.maxHp <= ph.hpPct) {
+        mob.phaseIdx++;
+        mob.dmg = Math.round((mob.baseDmg || mob.dmg) * (ph.dmgMult || 1.2));
+        this.cb.broadcastZone(player.zoneId, { t: 'vfx', kind: 'ring', x: mob.x, y: mob.y, z: mob.z, color: '#ef4444', radius: 8.5, life: 0.75 });
+        this.cb.broadcastZone(player.zoneId, {
+          t: 'banner',
+          title: `⚠ FASE ${mob.phaseIdx + 1}: ${mob.name.toUpperCase()}`,
+          sub: ph.yell,
+          color: '#ef4444'
+        });
+        this.cb.broadcastZone(player.zoneId, {
+          t: 'chat', channel: 'combat',
+          text: `⚠ [${mob.name}] ${ph.yell} (Daño x${ph.dmgMult})`
+        });
+      }
+    }
 
     // Interrupt boss cast for EVERYONE in the zone!
     if (msg.interrupt && mob.casting) {
@@ -192,15 +323,35 @@ export class WorldSim {
     mob.hp = 0;
     mob.casting = null;
     mob.aggroTarget = null;
-    mob.respawnTimer = mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8;
+    mob.threatMap.clear();
+    mob.respawnTimer = mob.noRespawn ? 1.5 : (mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8);
 
     const zoneDef = ZONES[z.id];
-    const contributors = Array.from(mob.contributors.keys());
-    if (!contributors.includes(killer.id)) contributors.push(killer.id);
+    const recipients = new Set(mob.contributors.keys());
+    if (killer) recipients.add(killer.id);
+    // Share XP, Loot & Quest kills with Party members in the same zone!
+    const snapshotIds = [...recipients];
+    let hasPartyBoost = false;
+    for (const pid of snapshotIds) {
+      const partyMembers = this.cb.getPartyMemberIds?.(pid) || [];
+      let inZoneCount = 0;
+      for (const mId of partyMembers) {
+        const mp = this.cb.getPlayerById(mId);
+        if (mp && mp.zoneId === z.id) {
+          recipients.add(mId);
+          inZoneCount++;
+        }
+      }
+      if (inZoneCount > 1) hasPartyBoost = true;
+    }
     mob.contributors.clear();
 
-    // Award Personal Loot, XP, Zen, Reputation & Quest Kill Credit to ALL participants!
-    for (const pid of contributors) {
+    const recList = [...recipients];
+    const baseCoopBonus = recList.length > 1 ? Math.min(0.35, (recList.length - 1) * 0.15) : 0;
+    const partyBonus = Math.min(0.55, baseCoopBonus + (hasPartyBoost ? 0.25 : 0));
+
+    // Award Personal Loot, XP, Zen, Reputation & Quest Kill Credit to ALL participants + Party!
+    for (const pid of recList) {
       const p = this.cb.getPlayerById(pid);
       if (!p || p.zoneId !== z.id) continue;
       this.cb.sendToPlayer(pid, {
@@ -208,18 +359,54 @@ export class WorldSim {
         tplId: mob.tplId,
         mobName: mob.name,
         rank: mob.rank,
+        golden: !!mob.golden,
+        boxTier: mob.boxTier || 1,
         pvp: mob.pvp,
         level: mob.level,
         xp: mob.xp,
         zen: mob.zen,
         repId: zoneDef.repId,
         x: mob.x, z: mob.z,
-        partyBonus: contributors.length > 1 ? Math.min(0.5, (contributors.length - 1) * 0.15) : 0
+        partyBonus
+      });
+    }
+
+    // Valle de Loren PvP NPC Champion kill -> award Faction Score!
+    if (z.id === 'loren_pvp' && mob.pvp && killer) {
+      if (killer.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
+      else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
+      this.cb.broadcastZone('loren_pvp', {
+        t: 'chat', channel: 'combat',
+        text: `⚔ [Valle de Loren] ¡${killer.name} abatió a ${mob.name}! (+150 pts de Facción)`
+      });
+    }
+
+    // Blood Castle Crystal Gate Shattered!
+    if (mob.tplId === 'crystal_gate') {
+      this.cb.broadcastZone(z.id, {
+        t: 'banner',
+        title: '✦ ¡PUERTA DE CRISTAL DESTRUIDA!',
+        sub: '¡El escudo del Ángel Caído se rompió! Ahora recibe 100% de daño.',
+        color: '#67e8f9'
+      });
+    }
+
+    // Golden Invasion Mob Defeated!
+    if (mob.golden) {
+      if (this.goldenEvent.mobUid === mob.uid) {
+        this.goldenEvent.active = false;
+        this.goldenEvent.mobUid = null;
+        this.goldenEvent.remain = 0;
+        this.cb.broadcastAll({ t: 'golden_event', active: false });
+      }
+      this.cb.broadcastAll({
+        t: 'chat', channel: 'system',
+        text: `★ [INVASIÓN DORADA] ¡${killer?.name || 'Un héroe'} abatió a ${mob.name} en ${zoneDef.name} y reclamó Box of Kundun +${mob.boxTier}!`
       });
     }
 
     if (mob.rank === 'boss') {
-      const names = contributors
+      const names = recList
         .map(pid => this.cb.getPlayerById(pid)?.name)
         .filter(Boolean)
         .slice(0, 4)
@@ -249,7 +436,8 @@ export class WorldSim {
       fromName: attacker.name,
       dmg: raw,
       skillName: msg.skillName || 'Ataque PvP',
-      stun: msg.stun ? Math.min(2.0, msg.stun) : 0
+      stun: msg.stun ? Math.min(2.0, msg.stun) : 0,
+      bypassSd: !!msg.bypassSd
     });
 
     this.cb.broadcastZone('loren_pvp', {
@@ -261,10 +449,11 @@ export class WorldSim {
     });
   }
 
-  // Co-op Fairy Elf Heals & Dark Lord / Elf Auras shared with nearby faction allies!
+  // Co-op Fairy Elf Heals & Dark Lord / DK / Elf Auras shared with Party + nearby faction allies!
   handleAllySupport(caster, msg) {
+    const partySet = new Set(this.cb.getPartyMemberIds?.(caster.id) || []);
     const allies = this.cb.getPlayersInZone(caster.zoneId)
-      .filter(p => p.id !== caster.id && p.factionId === caster.factionId && Math.hypot(p.x - caster.x, p.z - caster.z) <= 22);
+      .filter(p => p.id !== caster.id && (partySet.has(p.id) || p.factionId === caster.factionId) && Math.hypot(p.x - caster.x, p.z - caster.z) <= 26);
     for (const ally of allies) {
       this.cb.sendToPlayer(ally.id, {
         t: 'ally_support_rx',
@@ -276,21 +465,54 @@ export class WorldSim {
   }
 
   step(dt) {
+    // Global Golden Invasion Event Timer
+    let anyOnline = false;
+    for (const zId of Object.keys(this.zones)) {
+      if (this.cb.getPlayersInZone(zId).length > 0) { anyOnline = true; break; }
+    }
+    if (this.goldenEvent.active) {
+      this.goldenEvent.remain -= dt;
+      if (this.goldenEvent.remain <= 0) {
+        const zGold = this.zones[this.goldenEvent.zoneId];
+        if (zGold) zGold.mobs = zGold.mobs.filter(m => m.uid !== this.goldenEvent.mobUid);
+        this.goldenEvent.active = false;
+        this.goldenEvent.mobUid = null;
+        this.goldenEvent.remain = 0;
+        this.cb.broadcastAll({ t: 'golden_event', active: false });
+        this.cb.broadcastAll({ t: 'chat', channel: 'world', text: '★ [INVASIÓN DORADA] Los Dragones Dorados se retiraron a las nubes.' });
+      }
+    } else if (anyOnline) {
+      this.goldenEvent.nextIn -= dt;
+      if (this.goldenEvent.nextIn <= 0) {
+        this.goldenEvent.nextIn = 240;
+        this.triggerGoldenInvasion(null);
+      }
+    }
+
     for (const zId of Object.keys(this.zones)) {
       const z = this.zones[zId];
       const def = ZONES[zId];
       const players = this.cb.getPlayersInZone(zId);
       if (!players.length) continue; // Zero CPU spent on empty zones!
 
+      let pruneDeadNoRespawn = false;
+
       // 1. Update Mobs & Shared Raid Boss AI
       for (const m of z.mobs) {
         if (m.dead) {
           m.respawnTimer -= dt;
+          if (m.noRespawn) {
+            if (m.respawnTimer <= 0) pruneDeadNoRespawn = true;
+            continue;
+          }
           if (m.respawnTimer <= 0) {
             m.dead = false;
             m.hp = m.maxHp;
+            m.dmg = m.baseDmg || m.dmg;
+            m.phaseIdx = 0;
             m.casting = null;
             m.aggroTarget = null;
+            m.threatMap.clear();
             m.contributors.clear();
             const safeSp = findNearestMuWalkable(
               zId,
@@ -314,18 +536,20 @@ export class WorldSim {
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
 
-        // Pick best target (highest threat contributor still nearby, else nearest non-safe player)
+        // Pick best target from WoW Threat Table (highest threat valid player nearby), else nearest non-safe player
         let target = null;
-        let bestDist = m.rank === 'boss' ? 28 : 16;
-        if (m.aggroTarget) {
-          const cur = players.find(p => p.id === m.aggroTarget);
-          if (cur) {
-            const inSafe = isMuSafeZone(zId, cur.x, cur.z);
-            const d = Math.hypot(cur.x - m.x, cur.z - m.z);
-            if (!inSafe && d < 36) target = cur;
+        let bestThreat = -1;
+        for (const p of players) {
+          if (isMuSafeZone(zId, p.x, p.z)) continue;
+          const th = m.threatMap.get(p.id) || 0;
+          if (th > 0 && Math.hypot(p.x - m.x, p.z - m.z) < 38) {
+            if (th > bestThreat) { bestThreat = th; target = p; }
           }
         }
-        if (!target) {
+        if (target) {
+          m.aggroTarget = target.id;
+        } else {
+          let bestDist = m.rank === 'boss' ? 28 : 16;
           for (const p of players) {
             if (isMuSafeZone(zId, p.x, p.z)) continue;
             const d = Math.hypot(p.x - m.x, p.z - m.z);
@@ -335,8 +559,9 @@ export class WorldSim {
         }
 
         const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
-        if (!target || (distHome > 46 && m.rank !== 'boss')) {
+        if (!target || (distHome > 46 && m.rank !== 'boss' && !m.golden)) {
           m.aggroTarget = null;
+          m.threatMap.clear();
           m.casting = null;
           if (distHome > m.homeR + 3 && m.speed > 0) {
             const wp = findNextWaypoint(zId, m.x, m.z, m.homeX, m.homeZ);
@@ -412,6 +637,10 @@ export class WorldSim {
           const raw = Math.round(m.dmg * (m.weakTimer > 0 ? 0.72 : 1.0) * (0.88 + Math.random() * 0.24));
           this.cb.sendToPlayer(target.id, { t: 'mob_hit', dmg: raw, source: m.name, mobUid: m.uid });
         }
+      }
+
+      if (pruneDeadNoRespawn) {
+        z.mobs = z.mobs.filter(m => !(m.dead && m.noRespawn && m.respawnTimer <= 0));
       }
 
       // 2. Shared Ground Telegraphs (affect ALL players standing in the zone!)

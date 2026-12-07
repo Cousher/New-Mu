@@ -69,48 +69,73 @@
 
   <!-- ==================== IN-GAME WOW x MU HUD ==================== -->
   <div id="gameHud" class="hidden">
-    <!-- Player Unit Frame -->
-    <div class="unit-frame wow-panel">
-      <div class="uf-top">
-        <div class="uf-crest">
-          <span id="ufCrest"></span>
-          <span id="ufLevel" class="uf-lv">1</span>
+    <!-- Left Rail: Player Unit Frame, Active Golden Invasion & WoW Party Frames (Zero Overlap!) -->
+    <div class="left-rail">
+      <div class="unit-frame wow-panel">
+        <div class="uf-top">
+          <div class="uf-crest">
+            <span id="ufCrest"></span>
+            <span id="ufLevel" class="uf-lv">1</span>
+          </div>
+          <div class="uf-id">
+            <div id="ufName" class="uf-name">Aldric</div>
+            <div id="ufTitle" class="uf-title hidden"></div>
+            <div id="ufClass" class="uf-class">Dark Knight • Luz</div>
+          </div>
         </div>
-        <div class="uf-id">
-          <div id="ufName" class="uf-name">Aldric</div>
-          <div id="ufClass" class="uf-class">Dark Knight • Luz</div>
+        <div class="bar-wrap">
+          <div id="ufHpBar" class="bar-fill bar-hp" style="width:100%"></div>
+          <div id="ufHpText" class="bar-txt">220 / 220</div>
         </div>
+        <div class="bar-wrap">
+          <div id="ufMpBar" class="bar-fill bar-mp" style="width:100%"></div>
+          <div id="ufMpText" class="bar-txt">90 / 90</div>
+        </div>
+        <div class="bar-wrap bar-wrap-sd" title="SD (Shield Defense MU): absorbe 45% daño PvE y 70% daño PvP">
+          <div id="ufSdBar" class="bar-fill bar-sd" style="width:100%"></div>
+          <div id="ufSdText" class="bar-txt">SD 140 / 140</div>
+        </div>
+        <div class="uf-foot">
+          <span id="ufZen" style="color:#facc15;font-weight:700">950 Zen</span>
+          <span id="dpsMeterPill" class="dps-pill" title="Daño por segundo en tiempo real (últimos 8s)">DPS 0</span>
+          <span id="ufIlvl" style="color:#93c5fd;font-weight:700">iLvl 5</span>
+        </div>
+        <div class="uf-controls">
+          <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Ver jugadores conectados, Grupo/Party y Ranking [O]">● Online: 1</button>
+          <button id="btnMuHelper" class="mini-ctrl" title="MU Helper S6: Auto-Caza, Combos, Interrupciones, Pociones y Auto-Loot [Home]">⚙ Helper: OFF</button>
+          <button id="btnTownPortal" class="mini-ctrl" title="Portal / Piedra de Hogar a Lorencia [T]">✦ Portal [T]</button>
+          <button id="btnOpenShop" class="mini-ctrl" data-panel="shop" title="Tienda de Pociones HP/MP/SD y Frascos WoW [K]">🧪 Tienda</button>
+          <button id="btnCamMode" class="mini-ctrl">Vista: 1ª Persona [V]</button>
+          <button id="btnGfxQuality" class="mini-ctrl" title="Motor Three.js: Alternar UnrealBloom + Sombras 2048px PCFSoft">Gráficos: ULTRA</button>
+          <button id="btnPointerLock" class="mini-ctrl" title="Bloquea el ratón estilo FPS (ESC para soltar)">Ratón FPS</button>
+          <button id="btnMute" class="mini-ctrl">Audio: ON</button>
+          <button id="btnSaveNow" class="mini-ctrl" title="Auto-guardado activo — clic para guardar ahora">✓ Guardado</button>
+        </div>
+        <div id="ufBuffs" class="uf-buffs"></div>
       </div>
-      <div class="bar-wrap">
-        <div id="ufHpBar" class="bar-fill bar-hp" style="width:100%"></div>
-        <div id="ufHpText" class="bar-txt">220 / 220</div>
-      </div>
-      <div class="bar-wrap">
-        <div id="ufMpBar" class="bar-fill bar-mp" style="width:100%"></div>
-        <div id="ufMpText" class="bar-txt">90 / 90</div>
-      </div>
-      <div class="uf-foot">
-        <span id="ufZen" style="color:#facc15;font-weight:700">950 Zen</span>
-        <span id="ufIlvl" style="color:#93c5fd;font-weight:700">iLvl 5</span>
-      </div>
-      <div class="uf-controls">
-        <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Ver jugadores conectados y viajar en Party [O]">● Online: 1</button>
-        <button id="btnCamMode" class="mini-ctrl">Vista: 1ª Persona [V]</button>
-        <button id="btnGfxQuality" class="mini-ctrl" title="Motor Three.js: Alternar UnrealBloom + Sombras 2048px PCFSoft">Gráficos: ULTRA</button>
-        <button id="btnPointerLock" class="mini-ctrl" title="Bloquea el ratón estilo FPS (ESC para soltar)">Modo Ratón FPS</button>
-        <button id="btnMute" class="mini-ctrl">Audio: ON</button>
-        <button id="btnSaveNow" class="mini-ctrl" title="Auto-guardado activo — clic para guardar ahora">✓ Guardado</button>
-      </div>
-      <div id="ufBuffs" class="uf-buffs"></div>
+
+      <!-- Golden Invasion Active Pill -->
+      <div id="goldenEventPill" class="golden-pill hidden" title="¡Evento Invasión de Dragones Dorados activo! Clic para viajar"></div>
+
+      <!-- WoW Party / Raid Group Frames -->
+      <div id="partyFrames" class="party-frames hidden"></div>
     </div>
+
+    <!-- Pending Party Invite Banner -->
+    <div id="partyInviteToast" class="party-invite-toast wow-panel hidden"></div>
 
     <!-- Target Unit Frame -->
     <div id="targetFrame" class="target-frame wow-panel hidden">
       <div id="tfName" class="tf-name">Objetivo</div>
       <div id="tfMeta" class="tf-meta">Niv. 1</div>
-      <div class="bar-wrap">
+      <div class="bar-wrap tf-bar-wrap">
         <div id="tfHpBar" class="bar-fill bar-hp" style="width:100%"></div>
+        <div id="tfPhaseTicks" class="tf-phase-ticks hidden"><span style="left:65%" title="Fase 2 (65% HP)"></span><span style="left:30%" title="Fase 3 (30% HP)"></span></div>
         <div id="tfHpText" class="bar-txt">100 / 100</div>
+      </div>
+      <div class="tf-subrow">
+        <div id="tfDebuffs" class="tf-debuffs"></div>
+        <div id="tfAggro" class="tf-aggro"></div>
       </div>
       <div id="tfCastWrap" class="cast-wrap hidden">
         <div id="tfCastBar" class="cast-fill" style="width:0%"></div>
@@ -152,15 +177,17 @@
         <button class="chat-tab" data-channel="world">Mundo</button>
       </div>
       <div id="chatMessages"></div>
-      <input id="chatInput" type="text" placeholder="Chatea con el reino o escribe /help..." />
+      <input id="chatInput" type="text" placeholder="Chatea o usa /invasion, /helper, /portal, /invite, /help..." />
     </div>
 
-    <!-- Bottom WoW Action Bar, XP Bar & Micro Menu -->
+    <!-- Bottom WoW Action Bar, MU Combo Tracker, XP Bar & Micro Menu -->
     <div class="bottom-dock">
       <div id="playerCastWrap" class="cast-wrap hidden">
         <div id="playerCastBar" class="cast-fill" style="width:0%"></div>
         <div id="playerCastName" class="cast-txt">Lanzando...</div>
       </div>
+
+      <div id="comboTrack" class="combo-track"></div>
 
       <div class="action-bar wow-panel">
         <div id="skillSlots"></div>
@@ -175,6 +202,11 @@
           <span style="color:#60a5fa;font-weight:900;font-size:15px">MP</span>
           <span id="mpPotQty" class="sk-name">10</span>
         </button>
+        <button id="btnSdPot" class="pot-btn pot-btn-sd" title="Poción SD (Restaura 60% Escudo SD) [R]">
+          <span class="sk-key">R</span>
+          <span style="color:#facc15;font-weight:900;font-size:15px">SD</span>
+          <span id="sdPotQty" class="sk-name">6</span>
+        </button>
       </div>
 
       <div class="xp-bar-wrap">
@@ -183,13 +215,14 @@
       </div>
 
       <div class="micro-menu">
-        <button class="mm-btn" data-panel="character">[C] Personaje</button>
+        <button class="mm-btn" data-panel="character">[C] Personaje <span id="badgeCharStats" class="mm-badge mm-badge-gold hidden"></span></button>
         <button class="mm-btn" data-panel="inventory">[B] Mochila <span id="badgeBoxes" class="mm-badge mm-badge-gold hidden"></span></button>
         <button class="mm-btn" data-panel="talents">[N] Talentos <span id="badgeTalents" class="mm-badge hidden"></span></button>
         <button class="mm-btn" data-panel="quests">[L] Misiones <span id="badgeQuests" class="mm-badge hidden"></span></button>
         <button class="mm-btn" data-panel="dungeon">[I] Raids / PvP</button>
         <button class="mm-btn" data-panel="chaos">[G] Chaos</button>
         <button class="mm-btn" data-panel="auction">[H] Subastas</button>
+        <button class="mm-btn" data-panel="shop">[K] Tienda</button>
         <button class="mm-btn" data-panel="online">[O] Online</button>
         <button class="mm-btn" data-panel="map">[M] Mapa</button>
       </div>

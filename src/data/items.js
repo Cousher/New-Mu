@@ -520,8 +520,83 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
   };
 }
 
+export const HARMONY_OPTIONS = {
+  weapon: [
+    { id: 'sd_bypass', label: 'Harmony: Ignorar SD Enemigo +15%', stat: 'sdBypass', val: 0.15 },
+    { id: 'crit_dmg',  label: 'Harmony: Daño Crítico +18%',       stat: 'critDmg',  val: 0.18 },
+    { id: 'skill_pwr', label: 'Harmony: Poder de Habilidad +10%', stat: 'skillDmg', val: 0.10 },
+    { id: 'exc_harm',  label: 'Harmony: Tasa Excelente +8%',      stat: 'excRate',  val: 8 }
+  ],
+  armor: [
+    { id: 'dd_harm',   label: 'Harmony: Reducción de Daño +6%',   stat: 'dmgRed',   val: 0.06 },
+    { id: 'sd_ratio',  label: 'Harmony: Escudo SD Máximo +140',   stat: 'sdMax',    val: 140 },
+    { id: 'sd_regen',  label: 'Harmony: Regeneración SD +6%/s',   stat: 'sdRegen',  val: 0.06 },
+    { id: 'pvp_def',   label: 'Harmony: Defensa & Evasión +5%',   stat: 'dodge',    val: 5 }
+  ]
+};
+
+export function rollHarmonyOption(item) {
+  const pool = item?.slot === 'weapon' ? HARMONY_OPTIONS.weapon : HARMONY_OPTIONS.armor;
+  const curId = item?.harmonyOpt?.id;
+  const filtered = pool.filter(o => o.id !== curId);
+  const src = filtered.length ? filtered : pool;
+  return { ...src[Math.floor(Math.random() * src.length)] };
+}
+
+const SET_LABELS = {
+  set_leather: 'Leather', set_bronze: 'Bronze', set_scale: 'Scale', set_brass: 'Brass',
+  set_plate: 'Plate', set_dragon: 'Dragon', set_black_dragon: 'Black Dragon', set_great_dragon: 'Great Dragon',
+  set_pad: 'Pad', set_bone: 'Bone', set_sphinx: 'Sphinx', set_legendary: 'Legendary', set_grand_soul: 'Grand Soul',
+  set_vine: 'Vine', set_silk: 'Silk', set_wind: 'Wind', set_spirit: 'Spirit', set_guardian: 'Guardian', set_red_spirit: 'Red Spirit',
+  set_storm_crow: 'Storm Crow', set_dark_steel: 'Dark Steel', set_dark_master: 'Dark Master',
+  set_mystery: 'Mystery', set_red_wing: 'Red Wing', set_sacred_fire: 'Sacred Fire', set_phoenix_soul: 'Phoenix Soul'
+};
+
+export function getArmorSetBonuses(equipment) {
+  const armorSlots = ['helm', 'armor', 'gloves', 'boots'];
+  const counts = {};
+  const minPlusBySet = {};
+  for (const sl of armorSlots) {
+    const itm = equipment?.[sl];
+    if (!itm) continue;
+    const vis = resolveItemVisual(itm);
+    const sid = itm.setId || vis?.setId;
+    if (!sid || sid.startsWith('base_')) continue;
+    counts[sid] = (counts[sid] || 0) + 1;
+    const pl = itm.plus || 0;
+    minPlusBySet[sid] = minPlusBySet[sid] === undefined ? pl : Math.min(minPlusBySet[sid], pl);
+  }
+  const bonuses = { armorPct: 0, hpPct: 0, sdPct: 0, dmgMult: 1.0, labels: [] };
+  for (const [sid, cnt] of Object.entries(counts)) {
+    const nice = SET_LABELS[sid] || sid.replace(/^set_/, '').replace(/_/g, ' ');
+    if (cnt >= 2) {
+      bonuses.armorPct += 0.08;
+      bonuses.sdPct += 0.08;
+      bonuses.labels.push(`Set ${nice} (${cnt}/4): +8% DEF, +8% SD`);
+    }
+    if (cnt >= 4) {
+      bonuses.armorPct += 0.12;
+      bonuses.hpPct += 0.10;
+      bonuses.sdPct += 0.12;
+      const mp = minPlusBySet[sid] || 0;
+      if (mp >= 13) {
+        bonuses.dmgMult *= 1.15;
+        bonuses.armorPct += 0.12;
+        bonuses.labels.push(`★ Set ${nice} Completo +13: +15% Daño, +12% DEF, +10% HP`);
+      } else if (mp >= 9) {
+        bonuses.dmgMult *= 1.08;
+        bonuses.armorPct += 0.08;
+        bonuses.labels.push(`✦ Set ${nice} Completo +9: +8% Daño, +8% DEF, +10% HP`);
+      } else {
+        bonuses.labels.push(`✦ Set ${nice} Completo (4/4): +12% DEF, +10% HP, +12% SD`);
+      }
+    }
+  }
+  return bonuses;
+}
+
 export function getItemEffectiveStats(item) {
-  if (!item) return { ap: 0, sp: 0, armor: 0, hp: 0, crit: 0, haste: 0, excRate: 0, dmgRed: 0, hpPct: 0, leech: 0, moveSpd: 0 };
+  if (!item) return { ap: 0, sp: 0, armor: 0, hp: 0, crit: 0, haste: 0, excRate: 0, dmgRed: 0, hpPct: 0, leech: 0, moveSpd: 0, sdMax: 0, sdRegen: 0, sdBypass: 0, critDmg: 0, skillDmg: 0, dodge: 0 };
   const plusMult = 1 + (item.plus || 0) * 0.085 + (item.plus >= 10 ? (item.plus - 9) * 0.04 : 0);
   const addBonus = item.addOpt || 0;
   const out = {
@@ -535,10 +610,19 @@ export function getItemEffectiveStats(item) {
     dmgRed: item.stats.dmgRed || 0,
     hpPct: 0,
     leech: 0,
-    moveSpd: item.stats.moveSpd || 0
+    moveSpd: item.stats.moveSpd || 0,
+    sdMax: 0,
+    sdRegen: 0,
+    sdBypass: 0,
+    critDmg: 0,
+    skillDmg: 0,
+    dodge: 0
   };
   for (const opt of (item.excOptions || [])) {
     out[opt.stat] = (out[opt.stat] || 0) + opt.val;
+  }
+  if (item.harmonyOpt && item.harmonyOpt.stat) {
+    out[item.harmonyOpt.stat] = (out[item.harmonyOpt.stat] || 0) + (item.harmonyOpt.val || 0);
   }
   return out;
 }
@@ -614,9 +698,7 @@ export function rollKundunBoxReward(box, classId = 'dk', playerLevel = 1) {
   if (Math.random() < jewelChance) {
     const pool = t === 5
       ? ['bless', 'soul', 'chaos', 'harmony', 'life']
-      : t >= 3
-        ? ['bless', 'soul', 'chaos', 'life']
-        : ['bless', 'soul', 'chaos', 'life'];
+      : ['bless', 'soul', 'chaos', 'life'];
     jewel = pool[Math.floor(Math.random() * pool.length)];
     jewelQty = t === 5 ? 2 : 1;
   }
@@ -670,7 +752,53 @@ export const CHAOS_RECIPES = [
     cost: { chaos: 3, bless: 3, soul: 2, harmony: 1, zen: 6500 },
     chance: 80,
     make: (classId) => generateItem({ level: 60, classId, slot: 'weapon', rarity: 'legendary', plus: 9, bind: 'BoP' })
+  },
+  {
+    id: 'fruit_stats',
+    name: 'Forjar Fruta del Caos (+5 Puntos de Atributo MU)',
+    desc: 'Fruta mística de Noria: otorga +5 Puntos de Atributo permanentes para STR/AGI/VIT/ENE/CMD.',
+    cost: { chaos: 1, life: 1, zen: 900 },
+    chance: 92,
+    special: 'stat_points',
+    amount: 5
   }
+];
+
+export const SHOP_CATALOG = [
+  { id: 'pot_hp_5',  name: 'Pack x5 Pociones de Vida [Q]',   icon: 'heart',   color: '#f87171', cost: 180,  desc: 'Restaura 42% de tu HP al instante.', kind: 'hpPots', qty: 5 },
+  { id: 'pot_mp_5',  name: 'Pack x5 Pociones de Maná [E]',   icon: 'orb',     color: '#60a5fa', cost: 160,  desc: 'Restaura 55% de tu Maná/Energía.', kind: 'mpPots', qty: 5 },
+  { id: 'pot_sd_5',  name: 'Pack x5 Pociones de Escudo SD [R]', icon: 'shield', color: '#facc15', cost: 260, desc: 'Restaura 60% de tu Barra SD (Escudo de Combate y PvP).', kind: 'sdPots', qty: 5 },
+  { id: 'flask_war', name: 'Frasco de Furia de Lorencia (WoW)', icon: 'fire', color: '#fb923c', cost: 450,  desc: 'Elixir de Banda (300s): +16% Daño Total y +15% Vida Máxima.', kind: 'buff', buff: { id: 'flask_war', name: 'Frasco de Furia', dur: 300, dmgMult: 1.16, hpMult: 1.15 } },
+  { id: 'flask_def', name: 'Frasco de Titán de Kalima (WoW)', icon: 'barrier', color: '#38bdf8', cost: 450, desc: 'Elixir Defensivo (300s): +25% Armadura y -12% Daño Recibido.', kind: 'buff', buff: { id: 'flask_def', name: 'Frasco de Titán', dur: 300, armorMult: 1.25, dmgTakenMult: 0.88 } },
+  { id: 'box_k1',    name: 'Box of Kundun +1 (Mercader)',    icon: 'box',     color: '#fde047', cost: 1100, desc: 'Cofre sellado abrible en tu Mochila [B].', kind: 'box', tier: 1 }
+];
+
+export const REP_REWARDS = [
+  { id: 'rep_lor_1', repId: 'lorencia', reqTier: 'Amistoso',  reqPts: 300,  cost: 650,  name: 'Box of Kundun +2 (Guardia)', desc: 'Cofre sellado Excelente de Lorencia.', kind: 'box', tier: 2 },
+  { id: 'rep_lor_2', repId: 'lorencia', reqTier: 'Honorable', reqPts: 900,  cost: 1600, name: 'Anillo Real de Lorencia (Épico +7)', desc: 'Anillo BoP de la Guardia con opciones Excelentes.', kind: 'item', slot: 'ring', rarity: 'epic', plus: 7, level: 24 },
+  { id: 'rep_nor_1', repId: 'noria',    reqTier: 'Amistoso',  reqPts: 300,  cost: 900,  name: 'Cofre de Joyas del Cónclave', desc: 'Recibe 2x Bless, 2x Soul y 2x Chaos.', kind: 'jewels', jewels: { bless: 2, soul: 2, chaos: 2 } },
+  { id: 'rep_nor_2', repId: 'noria',    reqTier: 'Venerado',  reqPts: 2000, cost: 3400, name: 'Alas Nivel 2 del Cónclave', desc: 'Alas épicas Lv.2 forjadas para tu clase.', kind: 'wings', tier: 2 },
+  { id: 'rep_dev_1', repId: 'devias',   reqTier: 'Honorable', reqPts: 900,  cost: 2200, name: 'Box of Kundun +3 (Centinela)', desc: 'Cofre Excelente/Ancient de Devias.', kind: 'box', tier: 3 },
+  { id: 'rep_dev_2', repId: 'devias',   reqTier: 'Exaltado',  reqPts: 3800, cost: 5200, name: 'Pechera Ancient de Devias (+9)', desc: 'Armadura Ancient +9 para tu clase.', kind: 'item', slot: 'armor', rarity: 'epic', plus: 9, level: 48 },
+  { id: 'rep_arc_1', repId: 'archangel',reqTier: 'Honorable', reqPts: 900,  cost: 3200, name: 'Box of Kundun +4 (Arcángel)', desc: 'Reliquia oscura Ancient/Legendaria.', kind: 'box', tier: 4 },
+  { id: 'rep_arc_2', repId: 'archangel',reqTier: 'Exaltado',  reqPts: 3800, cost: 8500, name: 'Box of Kundun +5 (Suprema)', desc: 'El tesoro supremo del continente de MU.', kind: 'box', tier: 5 },
+  { id: 'rep_pvp_1', repId: 'pvp',      reqTier: 'Amistoso',  reqPts: 300,  cost: 1200, name: 'Pack x3 Jewel of Harmony (PvP)', desc: 'Imbuye opciones amarillas de PvP en la Chaos Machine.', kind: 'jewels', jewels: { harmony: 3 } },
+  { id: 'rep_pvp_2', repId: 'pvp',      reqTier: 'Venerado',  reqPts: 2000, cost: 4800, name: 'Arma de Gladiador de Loren (Legendaria +9)', desc: 'Arma Legendaria BoP forjada en el Valle de Loren.', kind: 'item', slot: 'weapon', rarity: 'legendary', plus: 9, level: 55 }
+];
+
+export const ACHIEVEMENTS = [
+  { id: 'first_blood',   name: 'Bautismo de Acero',      desc: 'Derrota tu primer monstruo en el Continente de MU.',     title: 'Explorador de Lorencia', rewardZen: 300,  rewardJewels: { bless: 1 }, check: s => (s.records?.kills || 0) >= 1 },
+  { id: 'combo_master',  name: 'Maestro del Combo MU',   desc: 'Ejecuta 3 Combos de 3 habilidades en combate.',          title: 'Maestro del Combo',      rewardZen: 600,  rewardJewels: { soul: 1 },  check: s => (s.records?.combos || 0) >= 3 },
+  { id: 'interrupter',   name: 'Silenciador de Bandas',  desc: 'Interrumpe un hechizo de Jefe o Élite.',                 title: 'Rompehechizos',          rewardZen: 500,  rewardJewels: { chaos: 1 }, check: s => (s.records?.interrupts || 0) >= 1 },
+  { id: 'box_opener',    name: 'Cazador de Kundun',      desc: 'Abre 3 Cajas de Kundun en tu Mochila [B].',              title: 'Buscador de Tesoros',    rewardZen: 700,  rewardJewels: { bless: 2 }, check: s => (s.records?.boxesOpened || 0) >= 3 },
+  { id: 'golden_hunter', name: 'Cazador de Dragones Dorados', desc: 'Derrota un monstruo de Invasión Dorada.',           title: 'Cazador Dorado',         rewardZen: 1500, rewardJewels: { chaos: 2, harmony: 1 }, check: s => (s.records?.goldenKills || 0) >= 1 },
+  { id: 'forger_9',      name: 'Brillo de Lorencia +9',  desc: 'Equipa o forja un objeto hasta +9 o superior.',          title: 'Herrero del Caos',       rewardZen: 1000, rewardJewels: { soul: 2 },  check: s => (s.records?.maxPlus || 0) >= 9 },
+  { id: 'wing_bearer',   name: 'Señor de los Cielos',    desc: 'Equipa unas Alas de MU Season 6.',                       title: 'Alado de Season 6',      rewardZen: 1200, rewardJewels: { life: 2 },  check: s => !!s.equipment?.wings },
+  { id: 'bc_hero',       name: 'Campeón de Blood Castle',desc: 'Derrota al Guardián del Puente en Blood Castle.',        title: 'Campeón del Arcángel',   rewardZen: 2000, rewardJewels: { bless: 2, soul: 2 }, check: s => (s.records?.bossIds?.bc_boss || 0) >= 1 },
+  { id: 'kundun_slayer', name: 'Azote de Kalima',        desc: 'Derrota al Lord of Kundun en el Santuario de Kalima.',   title: 'Asesino de Kundun',      rewardZen: 4500, rewardJewels: { harmony: 2, chaos: 2 }, check: s => (s.records?.bossIds?.kundun_boss || 0) >= 1 },
+  { id: 'selupan_lord',  name: 'Leyenda de LaCleon',     desc: 'Derrota a Selupan en las Ruinas de Kanturu.',            title: 'Leyenda Master S6',      rewardZen: 6500, rewardJewels: { harmony: 3, chaos: 3 }, check: s => (s.records?.bossIds?.selupan_boss || 0) >= 1 },
+  { id: 'pvp_gladiator', name: 'Gladiador de Loren',     desc: 'Consigue 3 victorias o bajas PvP en el Valle de Loren.', title: 'Señor de la Guerra',     rewardZen: 2500, rewardJewels: { harmony: 2 }, check: s => (s.pvpKills || 0) >= 3 },
+  { id: 'max_level',     name: 'Héroe Sin Resets',       desc: 'Alcanza el Nivel 60 y desbloquea el Master Tree S6.',    title: 'Gran Maestro Eterno',    rewardZen: 5000, rewardJewels: { bless: 3, soul: 3, harmony: 2 }, check: s => (s.level || 1) >= 60 }
 ];
 
 export function generateAuctionListings(playerLevel, classId) {

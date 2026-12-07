@@ -153,6 +153,25 @@ class SoundEngine {
     this.tone(195, 0.45, 'triangle', 0.1, 145, 0.05);
   }
 
+  playCombo() {
+    this.noise(0.28, 0.16, 1200);
+    this.tone(180, 0.22, 'sawtooth', 0.13, 70);
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this.tone(f, 0.28, 'triangle', 0.11, f * 1.05, 0.03 + i * 0.045);
+    });
+  }
+
+  playProc() {
+    this.tone(880, 0.14, 'sine', 0.11, 1320);
+    this.tone(1320, 0.22, 'triangle', 0.10, 1760, 0.06);
+  }
+
+  playGoldenHorn() {
+    this.tone(220, 0.55, 'sawtooth', 0.11, 246.9);
+    this.tone(329.6, 0.65, 'triangle', 0.12, 392.0, 0.12);
+    this.tone(440, 0.75, 'sine', 0.11, 523.25, 0.24);
+  }
+
   playClick() {
     this.tone(620, 0.045, 'triangle', 0.06, 480);
   }

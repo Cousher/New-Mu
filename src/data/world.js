@@ -67,6 +67,7 @@ export const ZONES = {
     ],
     npcs: [
       { id: 'npc_commander', name: 'Comandante Liam', title: 'Guardia de Lorencia', ...P('lorencia', 138, 131), role: 'quest', color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_bc_1'] },
+      { id: 'npc_lumen',     name: 'Lumen la Mercader', title: 'Pociones, Frascos y Tienda', ...P('lorencia', 136, 127), role: 'shop', modelKey: 'npc_smith', color: '#38bdf8', quests: [] },
       { id: 'npc_goblin',    name: 'Chaos Goblin', title: 'Maestro de la Chaos Machine', ...P('lorencia', 132, 134), role: 'chaos', color: '#fbbf24', quests: ['q_chaos_1'] },
       { id: 'npc_auction',   name: 'Subastador Hans', title: 'Casa de Subastas', ...P('lorencia', 142, 135), role: 'auction', color: '#60a5fa', quests: [] },
       { id: 'npc_archangel', name: 'Mensajero del Arcángel', title: 'Buscador de Bandas & Mazmorras', ...P('lorencia', 145, 123), role: 'dungeon', color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
@@ -117,6 +118,7 @@ export const ZONES = {
     ],
     npcs: [
       { id: 'npc_eo', name: 'Centinela Eo', title: 'Cónclave de Noria', ...P('noria', 176, 119), role: 'quest', color: '#4ade80', quests: ['q_nor_1', 'q_nor_2'] },
+      { id: 'npc_lumen_nor', name: 'Mercader Élfica', title: 'Pociones y Frascos', ...P('noria', 172, 117), role: 'shop', modelKey: 'npc_elf', color: '#38bdf8', quests: [] },
       { id: 'npc_goblin_noria', name: 'Chaos Goblin Ancestral', title: 'Forja de Alas S6', ...P('noria', 180, 102), role: 'chaos', color: '#fbbf24', quests: [] }
     ],
     spawns: [
@@ -157,7 +159,8 @@ export const ZONES = {
       { id: 'to_kal', target: 'kalima', label: 'Banda: Santuario de Kalima', ...P('devias', 213, 31), color: '#a855f7' }
     ],
     npcs: [
-      { id: 'npc_zienna', name: 'Capitana Zienna', title: 'Centinelas de Devias', ...P('devias', 217, 27), role: 'quest', color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2'] }
+      { id: 'npc_zienna', name: 'Capitana Zienna', title: 'Centinelas de Devias', ...P('devias', 217, 27), role: 'quest', color: '#60a5fa', quests: ['q_dev_1', 'q_dev_2'] },
+      { id: 'npc_lumen_dev', name: 'Intendente de Devias', title: 'Pociones y Frascos', ...P('devias', 222, 27), role: 'shop', modelKey: 'npc_smith', color: '#38bdf8', quests: [] }
     ],
     spawns: [
       S('devias', 221, 78,  12, 'ice_monster',  7),
@@ -317,6 +320,13 @@ export const ZONES = {
   }
 };
 
+export const GOLDEN_INVASION_SPOTS = [
+  { zoneId: 'lorencia', tplId: 'golden_budge',    ...P('lorencia', 175, 128), label: 'Pradera Este de Lorencia' },
+  { zoneId: 'lorencia', tplId: 'golden_dragon',   ...P('lorencia', 135, 92),  label: 'Puente Sur de Lorencia' },
+  { zoneId: 'noria',    tplId: 'golden_tantallos',...P('noria', 162, 134),    label: 'Claro Sagrado de Noria' },
+  { zoneId: 'devias',   tplId: 'golden_titan',    ...P('devias', 214, 72),    label: 'Llanura Helada de Devias' }
+];
+
 export const MOB_TEMPLATES = {
   // Lorencia
   budge_dragon: { id: 'budge_dragon', name: 'Budge Dragon', level: 3,  rank: 'normal', hp: 165,  dmg: 14, xp: 68,  zen: 55,  speed: 4.2, range: 3.6, scale: 0.95, bodyColor: '#b53b2a', accentColor: '#ffaa33', shape: 'dragon' },
@@ -324,6 +334,16 @@ export const MOB_TEMPLATES = {
   skeleton_war: { id: 'skeleton_war', name: 'Skeleton Warrior', level: 10, rank: 'normal', hp: 380, dmg: 28, xp: 160, zen: 130, speed: 4.8, range: 4.0, scale: 1.05, bodyColor: '#d8d4c5', accentColor: '#8899aa', shape: 'humanoid' },
   lich_elite:   { id: 'lich_elite',   name: 'Lich de Lorencia', level: 14, rank: 'elite', hp: 920, dmg: 44, xp: 420, zen: 340, speed: 4.0, range: 14, scale: 1.35, bodyColor: '#4a2c6b', accentColor: '#58e1ff', shape: 'caster',
     mechanics: [{ name: 'Rayo Necrótico', type: 'cast_interrupt', cd: 9, cast: 2.5, dmgMult: 2.1, color: '#a855f7' }] },
+
+  // Golden Invasion Monsters (MU Online Signature Event!)
+  golden_budge:     { id: 'golden_budge',     modelTpl: 'budge_dragon', name: 'Golden Budge Dragon', level: 10, rank: 'golden', golden: true, boxTier: 1, hp: 780,  dmg: 32, xp: 520,  zen: 850,  speed: 4.8, range: 4.2, scale: 1.35, bodyColor: '#facc15', accentColor: '#fef08a', shape: 'dragon',
+    mechanics: [{ name: 'Aliento Dorado', type: 'aoe_ground', cd: 8, cast: 1.9, radius: 6.5, dmgMult: 1.9, color: '#facc15' }] },
+  golden_dragon:    { id: 'golden_dragon',    modelTpl: 'budge_dragon', name: 'Golden Dragon (Invasión)', level: 22, rank: 'golden', golden: true, boxTier: 3, hp: 2200, dmg: 68, xp: 1450, zen: 2200, speed: 5.0, range: 5.5, scale: 1.95, bodyColor: '#eab308', accentColor: '#fef08a', shape: 'dragon', wings: true,
+    mechanics: [{ name: 'Llamarada Imperial Dorada', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.2, color: '#f59e0b' }] },
+  golden_tantallos: { id: 'golden_tantallos', modelTpl: 'stone_golem',  name: 'Golden Tantallos (Invasión)', level: 26, rank: 'golden', golden: true, boxTier: 3, hp: 2600, dmg: 76, xp: 1700, zen: 2500, speed: 4.2, range: 5.0, scale: 1.75, bodyColor: '#facc15', accentColor: '#fde047', shape: 'brute',
+    mechanics: [{ name: 'Terremoto Áureo', type: 'aoe_ground', cd: 8, cast: 2.0, radius: 8.0, dmgMult: 2.3, color: '#facc15' }] },
+  golden_titan:     { id: 'golden_titan',     modelTpl: 'yeti_dev',     name: 'Golden Titan de Devias', level: 36, rank: 'golden', golden: true, boxTier: 4, hp: 4200, dmg: 105, xp: 2800, zen: 3800, speed: 4.6, range: 5.2, scale: 1.85, bodyColor: '#facc15', accentColor: '#fef9c3', shape: 'brute',
+    mechanics: [{ name: 'Martillo Dorado', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.4, color: '#eab308' }] },
 
   // Noria
   noria_goblin: { id: 'noria_goblin', name: 'Goblin de Noria', level: 17, rank: 'normal', hp: 560, dmg: 38, xp: 240, zen: 200, speed: 5.0, range: 4.0, scale: 0.92, bodyColor: '#3f7d3a', accentColor: '#d9a441', shape: 'humanoid' },
@@ -347,6 +367,10 @@ export const MOB_TEMPLATES = {
   bc_sorcerer:  { id: 'bc_sorcerer',  name: 'Mago de Espíritus', level: 26, rank: 'elite', hp: 1250, dmg: 76, xp: 620, zen: 520, speed: 4.2, range: 16, scale: 1.2, bodyColor: '#581c87', accentColor: '#f87171', shape: 'caster' },
   crystal_gate: { id: 'crystal_gate', name: 'Puerta de Cristal', level: 28, rank: 'elite', hp: 2600, dmg: 22, xp: 900, zen: 750, speed: 0, range: 8, scale: 2.4, bodyColor: '#67e8f9', accentColor: '#ffffff', shape: 'crystal' },
   bc_boss:      { id: 'bc_boss',      name: 'Guardián del Puente (Jefe)', level: 30, rank: 'boss', hp: 5800, dmg: 112, xp: 2800, zen: 2400, speed: 4.6, range: 5.5, scale: 2.0, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss', wings: true,
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: La sangre del puente arde bajo vuestros pies!', dmgMult: 1.15, color: '#ef4444' },
+      { hpPct: 0.30, yell: '¡FASE 3 (ENFURECIDO): Nadie reclamará la Espada del Arcángel!', dmgMult: 1.32, color: '#dc2626' }
+    ],
     mechanics: [
       { name: 'Pilares de Sangre', type: 'aoe_ground', cd: 7.5, cast: 2.0, radius: 8.5, dmgMult: 2.4, color: '#ef4444' },
       { name: 'Ritual del Arcángel Caído', type: 'heal_interrupt', cd: 14, cast: 3.0, healPct: 0.16, color: '#facc15' }
@@ -355,6 +379,10 @@ export const MOB_TEMPLATES = {
   // Kalima Raid
   kalima_guard: { id: 'kalima_guard', name: 'Centinela de Kalima', level: 48, rank: 'elite', hp: 3200, dmg: 130, xp: 1400, zen: 1050, speed: 4.8, range: 5.0, scale: 1.4, bodyColor: '#3b0764', accentColor: '#c084fc', shape: 'humanoid' },
   kundun_boss:  { id: 'kundun_boss',  name: 'Lord of Kundun (Jefe de Banda)', level: 58, rank: 'boss', hp: 14500, dmg: 185, xp: 6800, zen: 6500, speed: 4.5, range: 15, scale: 2.45, bodyColor: '#2e1065', accentColor: '#f59e0b', shape: 'boss', wings: true,
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: Contemplad el Abismo de Kalima!', dmgMult: 1.18, color: '#c084fc' },
+      { hpPct: 0.30, yell: '¡FASE 3 (IRA DE KUNDUN): Vuestras almas me pertenecen!', dmgMult: 1.36, color: '#f97316' }
+    ],
     mechanics: [
       { name: 'Meteoro del Abismo', type: 'aoe_ground', cd: 6.5, cast: 1.9, radius: 9.5, dmgMult: 2.6, color: '#f97316' },
       { name: 'Regeneración de Kundun', type: 'heal_interrupt', cd: 13, cast: 3.2, healPct: 0.15, color: '#c084fc' },
@@ -364,11 +392,19 @@ export const MOB_TEMPLATES = {
   // Kanturu / Selupan Endgame Raid
   kanturu_twin:   { id: 'kanturu_twin', name: 'Twin Tale de Kanturu', level: 54, rank: 'elite', hp: 4100, dmg: 155, xp: 1800, zen: 1400, speed: 5.0, range: 5.2, scale: 1.45, bodyColor: '#1e3a5f', accentColor: '#38bdf8', shape: 'brute' },
   maya_nightmare: { id: 'maya_nightmare', name: 'Nightmare (Mano de Maya)', level: 58, rank: 'boss', hp: 13800, dmg: 195, xp: 6500, zen: 6200, speed: 4.8, range: 10, scale: 2.25, bodyColor: '#1e293b', accentColor: '#22d3ee', shape: 'boss', wings: true,
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: Refinería de Kanturu en sobrecarga!', dmgMult: 1.18, color: '#22d3ee' },
+      { hpPct: 0.30, yell: '¡FASE 3: Colapso del Núcleo de Maya!', dmgMult: 1.35, color: '#818cf8' }
+    ],
     mechanics: [
       { name: 'Láser de Refinería', type: 'aoe_ground', cd: 7.0, cast: 1.9, radius: 9.0, dmgMult: 2.5, color: '#22d3ee' },
       { name: 'Pulso de Maya', type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.8, color: '#818cf8' }
     ] },
   selupan_boss:   { id: 'selupan_boss', name: 'Selupan de LaCleon (Jefe Master)', level: 60, rank: 'boss', hp: 18500, dmg: 220, xp: 9200, zen: 8800, speed: 5.1, range: 12, scale: 2.55, bodyColor: '#0f172a', accentColor: '#34d399', shape: 'dragon', wings: true,
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: El hielo tóxico de LaCleon os consumirá!', dmgMult: 1.20, color: '#10b981' },
+      { hpPct: 0.30, yell: '¡FASE 3 (FURIA MASTER): Selupan desata el invierno eterno!', dmgMult: 1.40, color: '#38bdf8' }
+    ],
     mechanics: [
       { name: 'Tormenta Venenosa de LaCleon', type: 'aoe_ground', cd: 6.5, cast: 1.8, radius: 10.5, dmgMult: 2.7, color: '#10b981' },
       { name: 'Regeneración Glacial', type: 'heal_interrupt', cd: 13, cast: 3.0, healPct: 0.14, color: '#38bdf8' }

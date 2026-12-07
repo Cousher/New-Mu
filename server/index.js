@@ -43,6 +43,8 @@ const MIME = {
 
 const db = new RealmDB();
 const onlinePlayers = new Map(); // clientId -> player session
+const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set }
+let partySeq = 1;
 
 function getPlayersInZone(zoneId) {
   const arr = [];
@@ -54,6 +56,68 @@ function getPlayersInZone(zoneId) {
 
 function getPlayerById(id) {
   return onlinePlayers.get(id) || null;
+}
+
+function getPartyMemberIds(playerId) {
+  const p = onlinePlayers.get(playerId);
+  if (!p || !p.partyId) return [];
+  const party = parties.get(p.partyId);
+  return party ? [...party.memberIds] : [];
+}
+
+function syncParty(partyId) {
+  const party = parties.get(partyId);
+  if (!party) return;
+  const members = [];
+  for (const mid of [...party.memberIds]) {
+    const mp = onlinePlayers.get(mid);
+    if (!mp || !mp.authenticated) {
+      party.memberIds.delete(mid);
+      continue;
+    }
+    members.push({
+      id: mp.id,
+      name: mp.name,
+      heroTitle: mp.heroTitle || '',
+      classId: mp.classId,
+      level: mp.level,
+      hp: Math.round(mp.hp || 0),
+      maxHp: Math.round(mp.maxHp || 100),
+      mp: Math.round(mp.mp || 0),
+      maxMp: Math.round(mp.maxMp || 100),
+      sd: Math.round(mp.sd || 0),
+      maxSd: Math.round(mp.maxSd || 100),
+      zoneId: mp.zoneId,
+      isLeader: mp.id === party.leaderId
+    });
+  }
+  if (!members.length) {
+    parties.delete(partyId);
+    return;
+  }
+  if (!party.memberIds.has(party.leaderId)) {
+    party.leaderId = members[0].id;
+    members[0].isLeader = true;
+  }
+  const payload = { t: 'party_sync', party: { id: party.id, leaderId: party.leaderId, members } };
+  for (const m of members) sendToPlayer(m.id, payload);
+}
+
+function removeFromParty(session) {
+  if (!session.partyId) return;
+  const pid = session.partyId;
+  session.partyId = null;
+  const party = parties.get(pid);
+  if (party) {
+    party.memberIds.delete(session.id);
+    for (const mid of party.memberIds) {
+      sendToPlayer(mid, { t: 'chat', channel: 'system', text: `[Grupo] ${session.name} salió del grupo.` });
+    }
+    syncParty(pid);
+  }
+  if (onlinePlayers.has(session.id)) {
+    session.ws.send({ t: 'party_sync', party: null });
+  }
 }
 
 function broadcastZone(zoneId, payload, excludeId = null) {
@@ -82,7 +146,8 @@ const world = new WorldSim({
   broadcastAll,
   sendToPlayer,
   getPlayersInZone,
-  getPlayerById
+  getPlayerById,
+  getPartyMemberIds
 });
 
 // HTTP Server (serves frontend static assets + /health + /api/status)
@@ -98,7 +163,7 @@ const server = http.createServer((req, res) => {
   if (reqUrl === '/api/status') {
     const roster = [];
     for (const p of onlinePlayers.values()) {
-      if (p.authenticated) roster.push({ name: p.name, classId: p.classId, factionId: p.factionId, level: p.level, zoneId: p.zoneId });
+      if (p.authenticated) roster.push({ name: p.name, heroTitle: p.heroTitle || '', classId: p.classId, factionId: p.factionId, level: p.level, zoneId: p.zoneId });
     }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
     res.end(JSON.stringify({ ok: true, engine: 'Three.js r187 + MU Season 6 GLB + A* Nav', realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)', online: roster.length, players: roster }));
@@ -176,11 +241,15 @@ wss.on('connection', ws => {
     accountKey: null,
     isGuest: false,
     name: 'Viajero',
+    heroTitle: '',
     classId: 'dk',
     factionId: 'alliance',
+    partyId: null,
     level: 1,
     masterLevel: 0,
     hp: 220, maxHp: 220,
+    mp: 100, maxMp: 100,
+    sd: 120, maxSd: 120,
     zoneId: 'lorencia',
     x: 0, y: 0, z: 12, yaw: Math.PI,
     isMoving: false,
@@ -246,6 +315,7 @@ wss.on('connection', ws => {
 
       session.authenticated = true;
       session.name = String(character?.playerName || msg.name || 'Héroe').trim().slice(0, 18) || 'Héroe';
+      session.heroTitle = String(character?.heroTitle || '').trim().slice(0, 28);
       const cid = character?.classId || msg.classId;
       const fid = character?.factionId || msg.factionId;
       session.classId = CLASS_DATA[cid] ? cid : 'dk';
@@ -270,7 +340,8 @@ wss.on('connection', ws => {
         pendingZen: claimed.zen,
         salesLog: claimed.logs,
         auctions: db.getAuctions(),
-        roster: getRosterSummary()
+        roster: getRosterSummary(),
+        goldenEvent: world.getGoldenState()
       });
 
       ws.send(world.getZoneSnapshot(session.zoneId));
@@ -304,11 +375,118 @@ wss.on('connection', ws => {
       if (msg.attackStyle) session.attackStyle = String(msg.attackStyle).slice(0, 16);
       session.hp = Number(msg.hp) || session.hp;
       session.maxHp = Number(msg.maxHp) || session.maxHp;
+      if (Number.isFinite(Number(msg.mp))) session.mp = Number(msg.mp);
+      if (Number.isFinite(Number(msg.maxMp))) session.maxMp = Number(msg.maxMp);
+      if (Number.isFinite(Number(msg.sd))) session.sd = Number(msg.sd);
+      if (Number.isFinite(Number(msg.maxSd))) session.maxSd = Number(msg.maxSd);
+      if (typeof msg.heroTitle === 'string') session.heroTitle = msg.heroTitle.trim().slice(0, 28);
       session.level = Number(msg.level) || session.level;
       session.masterLevel = Number(msg.masterLevel) || 0;
       session.wingsTier = Number(msg.wingsTier) || 0;
       session.wingColor = msg.wingColor || null;
       if (msg.vis && typeof msg.vis === 'object') session.vis = msg.vis;
+      return;
+    }
+
+    // 2b. Golden Invasion Trigger (/invasion)
+    if (msg.t === 'trigger_invasion') {
+      const zId = ZONES[msg.zoneId] ? msg.zoneId : session.zoneId;
+      const res = world.triggerGoldenInvasion(zId, { x: session.x, z: session.z });
+      if (res.ok) {
+        const snap = world.getZoneSnapshot(res.event.zoneId);
+        if (snap) broadcastZone(res.event.zoneId, snap);
+      } else if (res.active) {
+        ws.send({ t: 'chat', channel: 'world', text: `★ [INVASIÓN DORADA] Ya está activa: ${res.event.mobName} en ${res.event.label}.` });
+      }
+      return;
+    }
+
+    // 2c. WoW Party / Raid Group System
+    if (msg.t === 'party_create') {
+      if (session.partyId && parties.has(session.partyId)) {
+        syncParty(session.partyId);
+        return;
+      }
+      const pid = 'party_' + (++partySeq);
+      parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
+      session.partyId = pid;
+      ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Creaste un Grupo de Banda (+25% XP Co-op y botín/misiones compartidas).' });
+      syncParty(pid);
+      broadcastRoster();
+      return;
+    }
+
+    if (msg.t === 'party_invite') {
+      let target = msg.targetId ? getPlayerById(msg.targetId) : null;
+      if (!target && msg.targetName) {
+        const needle = String(msg.targetName).trim().toLowerCase();
+        for (const p of onlinePlayers.values()) {
+          if (p.authenticated && p.id !== session.id && p.name.toLowerCase() === needle) { target = p; break; }
+        }
+      }
+      if (!target || !target.authenticated || target.id === session.id) {
+        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Jugador no encontrado en línea.' });
+        return;
+      }
+      if (!session.partyId || !parties.has(session.partyId)) {
+        const pid = 'party_' + (++partySeq);
+        parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
+        session.partyId = pid;
+        syncParty(pid);
+      }
+      const party = parties.get(session.partyId);
+      if (party.memberIds.size >= 5) {
+        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] El grupo está lleno (5/5).' });
+        return;
+      }
+      if (party.memberIds.has(target.id)) {
+        ws.send({ t: 'chat', channel: 'system', text: `[Grupo] ${target.name} ya está en tu grupo.` });
+        return;
+      }
+      sendToPlayer(target.id, {
+        t: 'party_invite',
+        partyId: party.id,
+        fromId: session.id,
+        fromName: session.name,
+        fromClass: session.classId,
+        fromLevel: session.level
+      });
+      ws.send({ t: 'chat', channel: 'system', text: `[Grupo] Invitación enviada a ${target.name}.` });
+      return;
+    }
+
+    if (msg.t === 'party_accept') {
+      const party = parties.get(msg.partyId);
+      if (!party || party.memberIds.size >= 5) {
+        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] La invitación expiró o el grupo está lleno.' });
+        return;
+      }
+      if (session.partyId && session.partyId !== party.id) removeFromParty(session);
+      party.memberIds.add(session.id);
+      session.partyId = party.id;
+      for (const mid of party.memberIds) {
+        sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Grupo] ${session.name} se unió al grupo (+25% XP Co-op).` });
+      }
+      syncParty(party.id);
+      broadcastRoster();
+      return;
+    }
+
+    if (msg.t === 'party_leave') {
+      removeFromParty(session);
+      broadcastRoster();
+      return;
+    }
+
+    if (msg.t === 'party_kick' && session.partyId) {
+      const party = parties.get(session.partyId);
+      if (!party || party.leaderId !== session.id) return;
+      const target = getPlayerById(msg.targetId);
+      if (target && target.id !== session.id && target.partyId === party.id) {
+        removeFromParty(target);
+        target.ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Fuiste expulsado del grupo.' });
+        broadcastRoster();
+      }
       return;
     }
 
@@ -366,10 +544,11 @@ wss.on('connection', ws => {
       const text = String(msg.text || '').trim().slice(0, 180);
       if (!text) return;
       const fac = FACTION_DATA[session.factionId]?.short || 'Reino';
+      const titleTag = session.heroTitle ? ` <${session.heroTitle}>` : '';
       broadcastAll({
         t: 'chat',
         channel: 'world',
-        text: `[${fac}] ${session.name}: ${text}`
+        text: `[${fac}] ${session.name}${titleTag}: ${text}`
       });
       return;
     }
@@ -384,6 +563,7 @@ wss.on('connection', ws => {
     if (msg.t === 'save_char' && session.accountKey && msg.character) {
       if (msg.character.level) session.level = msg.character.level;
       if (msg.character.masterLevel !== undefined) session.masterLevel = msg.character.masterLevel;
+      if (typeof msg.character.heroTitle === 'string') session.heroTitle = msg.character.heroTitle.trim().slice(0, 28);
       if (ZONES[msg.character.zoneId]) session.zoneId = msg.character.zoneId;
       db.saveCharacter(session.accountKey, msg.character, !!msg.force);
       if (msg.force) ws.send({ t: 'save_ack', ts: Date.now() });
@@ -439,6 +619,7 @@ wss.on('connection', ws => {
 
   ws.on('close', () => {
     const wasAuth = session.authenticated;
+    removeFromParty(session);
     if (session.accountKey) db.flush();
     onlinePlayers.delete(ws.id);
     if (wasAuth) {
@@ -453,8 +634,8 @@ function getRosterSummary() {
   for (const p of onlinePlayers.values()) {
     if (!p.authenticated) continue;
     list.push({
-      id: p.id, name: p.name, classId: p.classId, factionId: p.factionId,
-      level: p.level, masterLevel: p.masterLevel, zoneId: p.zoneId
+      id: p.id, name: p.name, heroTitle: p.heroTitle || '', classId: p.classId, factionId: p.factionId,
+      level: p.level, masterLevel: p.masterLevel, zoneId: p.zoneId, partyId: p.partyId || null
     });
   }
   return list;
@@ -466,7 +647,9 @@ function broadcastRoster() {
 
 // Authoritative Simulation & Snapshot Tick (10 Hz)
 const TICK_MS = 100;
+let tickCounter = 0;
 setInterval(() => {
+  tickCounter++;
   world.step(TICK_MS / 1000);
   // Broadcast compact snapshots only to active zones
   const activeZones = new Set();
@@ -476,6 +659,10 @@ setInterval(() => {
   for (const zId of activeZones) {
     const snap = world.getZoneSnapshot(zId);
     if (snap) broadcastZone(zId, snap);
+  }
+  // Sync Party HP/MP/SD/Zone frames at 2.5 Hz
+  if (tickCounter % 4 === 0 && parties.size > 0) {
+    for (const pid of [...parties.keys()]) syncParty(pid);
   }
 }, TICK_MS);
 

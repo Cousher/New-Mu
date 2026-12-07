@@ -1,7 +1,12 @@
 // Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
-import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
-import { generateItem, createWingsItem, createKundunBox, rollKundunBoxReward, makeItemUid, getItemEffectiveStats, getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, generateAuctionListings } from '../data/items.js';
+import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, getRepTier } from '../data/world.js';
+import {
+  generateItem, createWingsItem, createKundunBox, rollKundunBoxReward,
+  makeItemUid, getItemEffectiveStats, getArmorSetBonuses, rollHarmonyOption,
+  getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO,
+  CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings
+} from '../data/items.js';
 import { hexToRgb, terrainHeight } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
@@ -31,6 +36,7 @@ export class GameState {
     this.classId = 'dk';
     this.factionId = 'alliance';
     this.playerName = 'Aldric';
+    this.heroTitle = '';
 
     this.level = 1;
     this.xp = 0;
@@ -40,6 +46,10 @@ export class GameState {
     this.honor = 0;
     this.hpPots = 10;
     this.mpPots = 10;
+    this.sdPots = 6;
+
+    this.statPoints = 15;
+    this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
 
     this.talentPoints = 1;
     this.masterPoints = 0;
@@ -53,6 +63,8 @@ export class GameState {
     this.reputations = { lorencia: 0, noria: 0, devias: 0, archangel: 0, pvp: 0 };
     this.activeQuests = {}; // id -> { progress }
     this.completedQuests = {};
+    this.achievements = {}; // achId -> timestamp
+    this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
 
     this.auctionListings = [];
     this.myListings = [];
@@ -64,16 +76,25 @@ export class GameState {
     this.player = {
       x: 0, y: 2.15, z: 0, vy: 0,
       yaw: Math.PI * 0.5, pitch: -0.04,
-      hp: 220, maxHp: 220, mp: 90, maxMp: 90,
+      hp: 220, maxHp: 220, mp: 90, maxMp: 90, sd: 140, maxSd: 140,
       grounded: true, isMoving: false, sprinting: false, inSafeZone: true, hitFlash: 0,
+      stunTimer: 0, townPortalCd: 0,
       walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
       cameraMode: 0,
       thirdPerson: false,
       buffs: {},
       cooldowns: {},
       casting: null, // { skill, elapsed, duration, targetId }
+      combo: { step: 0, timer: 0 },
+      activeProc: null, // { slot, name, desc, dmgBonus, remain, dur }
       inCombat: 0
     };
+
+    // MU Season 6 Helper (Auto-Hunt / Auto-Pot / Auto-Loot Assistant)
+    this.helper = { enabled: false, range: 28, autoPotHp: 0.55, autoPotMp: 0.28, autoPotSd: 0.35, tickCd: 0 };
+    this.combatLogDps = [];
+    this.liveDps = 0;
+    this.goldenEvent = { active: false, zoneId: null, mobName: '', label: '', remain: 0, nextIn: 140 };
 
     this.targetId = null;
     this.mobs = [];
@@ -102,6 +123,8 @@ export class GameState {
     this.accountKey = null;
     this.remotePlayers = new Map(); // id -> remote player entity
     this.roster = [];               // global online player summary
+    this.party = null;              // { id, leaderId, members: [...] }
+    this.pendingPartyInvite = null; // { fromId, fromName, partyId }
     this.lastPvpAttackerId = null;
 
     // Snap player & offline mobs onto exact MU terrain height/walkability the instant terrain.bin loads!
@@ -152,15 +175,20 @@ export class GameState {
 
   serializeCharacter() {
     return {
-      playerName: this.playerName, classId: this.classId, factionId: this.factionId,
+      playerName: this.playerName, heroTitle: this.heroTitle || '',
+      classId: this.classId, factionId: this.factionId,
       zoneId: this.zoneId, level: this.level, xp: this.xp,
       masterLevel: this.masterLevel, masterXp: this.masterXp,
       zen: this.zen, honor: this.honor, pvpKills: this.pvpKills || 0,
-      hpPots: this.hpPots, mpPots: this.mpPots,
+      hpPots: this.hpPots, mpPots: this.mpPots, sdPots: this.sdPots ?? 6,
+      statPoints: this.statPoints ?? 0,
+      muStats: this.muStats || { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 },
       talentPoints: this.talentPoints, masterPoints: this.masterPoints,
       talents: this.talents, masterTalents: this.masterTalents,
       jewels: this.jewels, equipment: this.equipment, inventory: this.inventory,
       reputations: this.reputations, activeQuests: this.activeQuests, completedQuests: this.completedQuests,
+      achievements: this.achievements || {},
+      records: this.records || { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} },
       px: +this.player.x.toFixed(2), pz: +this.player.z.toFixed(2), pyaw: +this.player.yaw.toFixed(3),
       savedAt: Date.now()
     };
@@ -238,14 +266,31 @@ export class GameState {
   }
 
   applyCharacterData(d) {
+    const lv = Math.max(1, Math.min(60, Number(d.level) || 1));
+    const hasMuStats = d.muStats && typeof d.muStats === 'object';
+    const rawMu = hasMuStats ? d.muStats : { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
+    const cleanMu = {
+      str: Math.max(0, Math.round(Number(rawMu.str) || 0)),
+      agi: Math.max(0, Math.round(Number(rawMu.agi) || 0)),
+      vit: Math.max(0, Math.round(Number(rawMu.vit) || 0)),
+      ene: Math.max(0, Math.round(Number(rawMu.ene) || 0)),
+      cmd: Math.max(0, Math.round(Number(rawMu.cmd) || 0))
+    };
+    const retroStatPts = Number.isFinite(Number(d.statPoints))
+      ? Math.max(0, Math.round(Number(d.statPoints)))
+      : Math.max(0, 15 + (lv - 1) * 5 - (cleanMu.str + cleanMu.agi + cleanMu.vit + cleanMu.ene + cleanMu.cmd));
+
     Object.assign(this, {
       playerName: d.playerName || 'Héroe',
+      heroTitle: d.heroTitle || '',
       classId: CLASS_DATA[d.classId] ? d.classId : 'dk',
       factionId: FACTION_DATA[d.factionId] ? d.factionId : 'alliance',
-      level: d.level || 1, xp: d.xp || 0,
+      level: lv, xp: d.xp || 0,
       masterLevel: d.masterLevel || 0, masterXp: d.masterXp || 0,
       zen: d.zen ?? 900, honor: d.honor || 0, pvpKills: d.pvpKills || 0,
-      hpPots: d.hpPots ?? 10, mpPots: d.mpPots ?? 10,
+      hpPots: d.hpPots ?? 10, mpPots: d.mpPots ?? 10, sdPots: d.sdPots ?? 6,
+      statPoints: retroStatPts,
+      muStats: cleanMu,
       talentPoints: d.talentPoints ?? 0, masterPoints: d.masterPoints ?? 0,
       talents: d.talents || {}, masterTalents: d.masterTalents || {},
       jewels: d.jewels || { bless: 2, soul: 1, chaos: 1, life: 1, harmony: 0 },
@@ -253,7 +298,12 @@ export class GameState {
       inventory: d.inventory || [],
       reputations: d.reputations || this.reputations,
       activeQuests: d.activeQuests || {},
-      completedQuests: d.completedQuests || {}
+      completedQuests: d.completedQuests || {},
+      achievements: d.achievements && typeof d.achievements === 'object' ? d.achievements : {},
+      records: {
+        kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {},
+        ...(d.records && typeof d.records === 'object' ? d.records : {})
+      }
     });
     this.sanitizeItems();
     if (!this.onlineMode) this.auctionListings = generateAuctionListings(this.level, this.classId);
@@ -268,12 +318,14 @@ export class GameState {
       if (Number.isFinite(d.pyaw)) this.player.yaw = d.pyaw;
     }
     this.started = true;
+    this.checkAchievements(true);
     this.save(false); // Mirror loaded character into localStorage backup
     this.addChat('system', `Personaje cargado: ${this.playerName} (${this.classData.name} Niv.${this.level}${this.masterLevel ? ' ML ' + this.masterLevel : ''})${this.accountKey ? ` [@${this.accountKey} • Nube]` : this.onlineMode ? ' [ONLINE • Local]' : ' [LOCAL]'}.`);
   }
 
   newGame({ name, classId, factionId }) {
     this.playerName = (name || 'Héroe').trim().slice(0, 18) || 'Héroe';
+    this.heroTitle = '';
     this.classId = CLASS_DATA[classId] ? classId : 'dk';
     this.factionId = FACTION_DATA[factionId] ? factionId : 'alliance';
     this.level = 1;
@@ -285,6 +337,9 @@ export class GameState {
     this.pvpKills = 0;
     this.hpPots = 12;
     this.mpPots = 10;
+    this.sdPots = 6;
+    this.statPoints = 15;
+    this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
     this.talentPoints = 2; // Start with 2 points so players can try talents right away!
     this.masterPoints = 0;
     this.talents = {};
@@ -293,6 +348,11 @@ export class GameState {
     this.reputations = { lorencia: 0, noria: 0, devias: 0, archangel: 0, pvp: 0 };
     this.activeQuests = {};
     this.completedQuests = {};
+    this.achievements = {};
+    this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
+    this.player.combo = { step: 0, timer: 0 };
+    this.player.activeProc = null;
+    this.helper.enabled = false;
 
     // Starter MU Season 6 Gear (Tier 1 equipped + visible upgrade pieces & Box of Kundun +1 in bag!)
     this.equipment = {
@@ -319,8 +379,8 @@ export class GameState {
     this.enterZone('lorencia');
     this.started = true;
 
-    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia (${this.onlineMode ? 'Multijugador Online' : 'Modo Local'} • 1ª Persona • Sin Resets)!`);
-    this.addChat('system', `Controles: WASD mover, Arrastrar ratón o Modo FPS para mirar, 1–6 Habilidades, TAB objetivo, F interactuar, O jugadores online, V 1ª/3ª Persona.`);
+    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia (${this.onlineMode ? 'Multijugador Online' : 'Modo Local'} • MU S6 × WoW)!`);
+    this.addChat('system', `Tips: Encadena 3 habilidades para ¡COMBO MU!, usa [R] Poción SD, [Home] MU Helper, [T] Portal a Lorencia, [C] Atributos STR/AGI/VIT/ENE.`);
     this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Consulta tu rastreador de misiones.`);
     this.save(true);
   }
@@ -362,32 +422,118 @@ export class GameState {
     } catch { return false; }
   }
 
+  getTotalMuStats() {
+    const base = this.classData?.baseMuStats || { str: 20, agi: 20, vit: 20, ene: 20, cmd: 0 };
+    const alloc = this.muStats || { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
+    return {
+      str: (base.str || 0) + (alloc.str || 0),
+      agi: (base.agi || 0) + (alloc.agi || 0),
+      vit: (base.vit || 0) + (alloc.vit || 0),
+      ene: (base.ene || 0) + (alloc.ene || 0),
+      cmd: (base.cmd || 0) + (alloc.cmd || 0)
+    };
+  }
+
+  investStat(statKey, amount = 1) {
+    const valid = ['str', 'agi', 'vit', 'ene', 'cmd'];
+    if (!valid.includes(statKey)) return { ok: false, msg: 'Atributo inválido.' };
+    if (statKey === 'cmd' && this.classId !== 'dl') return { ok: false, msg: 'Solo Dark Lord utiliza Comando (CMD).' };
+    const spend = Math.min(Math.max(1, Math.round(amount)), this.statPoints || 0);
+    if (spend <= 0) return { ok: false, msg: 'No tienes Puntos de Atributo disponibles.' };
+    this.muStats[statKey] = (this.muStats[statKey] || 0) + spend;
+    this.statPoints -= spend;
+    this.recalcStats(false);
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: `+${spend} ${statKey.toUpperCase()} asignado.` };
+  }
+
+  autoAssignStats() {
+    const avail = this.statPoints || 0;
+    if (avail <= 0) return { ok: false, msg: 'No tienes puntos libres.' };
+    const plan = this.classData?.autoStatPlan || { str: 0.35, agi: 0.25, vit: 0.25, ene: 0.15 };
+    let rem = avail;
+    const keys = Object.keys(plan);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const add = i === keys.length - 1 ? rem : Math.floor(avail * plan[k]);
+      if (add > 0) {
+        this.muStats[k] = (this.muStats[k] || 0) + add;
+        rem -= add;
+      }
+    }
+    this.statPoints = 0;
+    this.recalcStats(false);
+    sound.playForge(true);
+    this.save(true);
+    return { ok: true, msg: `¡${avail} puntos MU distribuidos óptimamente para ${this.classData.name}!` };
+  }
+
+  respecStats() {
+    const totalSpent = Object.values(this.muStats || {}).reduce((a, b) => a + (b || 0), 0);
+    if (totalSpent <= 0) return { ok: false, msg: 'Aún no has invertido puntos de atributo.' };
+    const cost = this.level < 10 ? 0 : this.level * 35;
+    if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen para reiniciar atributos.` };
+    this.zen -= cost;
+    this.statPoints = (this.statPoints || 0) + totalSpent;
+    this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
+    this.recalcStats(false);
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: `¡Atributos MU reiniciados (+${totalSpent} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!` };
+  }
+
+  respecTalents() {
+    const spent = Object.values(this.talents || {}).reduce((a, b) => a + (b || 0), 0);
+    if (spent <= 0) return { ok: false, msg: 'No tienes talentos invertidos.' };
+    const cost = this.level < 10 ? 0 : this.level * 45;
+    if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen para reiniciar talentos.` };
+    this.zen -= cost;
+    this.talentPoints = (this.talentPoints || 0) + spent;
+    this.talents = {};
+    this.recalcStats(false);
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: `¡Talentos WoW reiniciados (+${spent} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!` };
+  }
+
   recalcStats(refill = false) {
     const cls = this.classData;
     const lv = this.level;
     const b = cls.baseStats, pl = cls.perLevel;
+    const alloc = this.muStats || { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
+    const totalMu = this.getTotalMuStats();
 
-    let maxHp = b.hp + (lv - 1) * pl.hp;
-    let maxMp = b.mp + (lv - 1) * pl.mp;
-    let ap = b.ap + (lv - 1) * pl.ap;
-    let sp = b.sp + (lv - 1) * pl.sp;
-    let armor = b.armor + (lv - 1) * pl.armor;
-    let crit = b.crit + (lv - 1) * pl.crit;
-    let haste = b.haste;
+    let maxHp = b.hp + (lv - 1) * pl.hp + alloc.vit * 7;
+    let maxMp = b.mp + (lv - 1) * pl.mp + alloc.ene * 5;
+    let maxSd = Math.round(115 + lv * 22 + totalMu.vit * 2.5 + totalMu.agi * 1.2);
+    let ap = b.ap + (lv - 1) * pl.ap + alloc.str * 1.15 + (this.classId === 'fe' ? alloc.agi * 0.95 : alloc.agi * 0.25);
+    let sp = b.sp + (lv - 1) * pl.sp + alloc.ene * 1.25;
+    let armor = b.armor + (lv - 1) * pl.armor + alloc.agi * 1.05 + alloc.vit * 0.35;
+    let crit = b.crit + (lv - 1) * pl.crit + alloc.agi * 0.14 + alloc.cmd * 0.16;
+    let critDmg = 1.55 + alloc.cmd * 0.004;
+    let haste = b.haste + alloc.agi * 0.18;
+    let dodge = 2 + alloc.agi * 0.14;
     let excRate = 6;
     let doubleRate = 0;
     let dmgRed = 0;
     let leech = 0;
     let cdr = 0;
     let moveSpd = 1.0;
-    let skillDmg = 1.0;
-    let healBonus = 1.0;
+    let skillDmg = 1.0 + alloc.ene * 0.004;
+    let healBonus = 1.0 + alloc.ene * 0.006;
     let executeBonus = 0;
-    let hpPct = 0, mpPct = 0, apPct = 0, spPct = 0, armorPct = 0;
+    let ccBonus = 0;
+    let bossDmg = 0;
+    let lowHpDmg = 0;
+    let swellBonus = false;
+    let sdRegen = 0;
+    let sdBypass = 0;
+    let hpPct = 0, mpPct = 0, sdPct = 0, apPct = 0, spPct = 0, armorPct = 0;
     let iLvlSum = 0, eqCount = 0;
     const ancientCounts = {};
 
-    // Equipment bonuses
+    // Equipment + Harmony Yellow Options bonuses
     for (const slot of Object.keys(this.equipment)) {
       const itm = this.equipment[slot];
       if (!itm) continue;
@@ -398,45 +544,65 @@ export class GameState {
       crit += es.crit; haste += es.haste; excRate += es.excRate;
       dmgRed += es.dmgRed; hpPct += es.hpPct; leech += es.leech;
       moveSpd += es.moveSpd;
+      maxSd += es.sdMax || 0;
+      sdRegen += es.sdRegen || 0;
+      sdBypass += es.sdBypass || 0;
+      critDmg += es.critDmg || 0;
+      skillDmg += es.skillDmg || 0;
+      dodge += es.dodge || 0;
       if (itm.ancientSet) ancientCounts[itm.ancientSet] = (ancientCounts[itm.ancientSet] || 0) + 1;
     }
+
+    // MU Online Full Armor Set Bonus (2p / 4p / +9 / +13)
+    const muSet = getArmorSetBonuses(this.equipment);
+    armorPct += muSet.armorPct;
+    hpPct += muSet.hpPct;
+    sdPct += muSet.sdPct;
+
     // Ancient Set Bonuses (2p / 4p)
-    let activeSetBonus = [];
+    let activeSetBonus = [...muSet.labels];
     for (const [setName, count] of Object.entries(ancientCounts)) {
       if (count >= 2) {
         excRate += 10; apPct += 0.10; spPct += 0.10;
-        activeSetBonus.push(`${setName} (2p): +10% Poder, +10% Exc`);
+        activeSetBonus.push(`Ancient ${setName} (2p): +10% Poder, +10% Exc`);
       }
       if (count >= 4) {
         doubleRate += 12; crit += 10;
-        activeSetBonus.push(`${setName} (4p): +12% Doble Daño, +10% Crítico`);
+        activeSetBonus.push(`Ancient ${setName} (4p): +12% Doble Daño, +10% Crítico`);
       }
     }
 
-    // Talent bonuses
+    // Helper to apply any talent stat cleanly (fixes all multi-stat & conditional talents!)
+    const applyTalStat = (stat, v, pts) => {
+      switch (stat) {
+        case 'armorPct': armorPct += v; break;
+        case 'hpPct': hpPct += v; break;
+        case 'mpPct': mpPct += v; break;
+        case 'apPct': apPct += v; break;
+        case 'spPct': spPct += v; break;
+        case 'dmgRed': dmgRed += v; break;
+        case 'skillDmg': skillDmg += v; break;
+        case 'critFlat': crit += v; break;
+        case 'hasteFlat': haste += v; break;
+        case 'excRate': excRate += v; break;
+        case 'leech': leech += v; break;
+        case 'cdr': cdr += v; break;
+        case 'moveSpd': moveSpd += v; break;
+        case 'healPct': healBonus += v; spPct += pts * 0.08; break;
+        case 'execute': executeBonus += v; break;
+        case 'ccBonus': ccBonus += v; break;
+        case 'bossDmg': bossDmg += v; break;
+        case 'lowHpDmg': lowHpDmg += v; break;
+        case 'capstone_tank': swellBonus = true; armorPct += 0.10; break;
+      }
+    };
+
     for (const tree of cls.trees) {
       for (const node of tree.nodes) {
         const pts = this.talents[node.id] || 0;
         if (!pts) continue;
-        const v = node.val * pts;
-        switch (node.stat) {
-          case 'armorPct': armorPct += v; break;
-          case 'hpPct': hpPct += v; break;
-          case 'mpPct': mpPct += v; break;
-          case 'apPct': apPct += v; break;
-          case 'spPct': spPct += v; break;
-          case 'dmgRed': dmgRed += v; break;
-          case 'skillDmg': skillDmg += v; break;
-          case 'critFlat': crit += v; break;
-          case 'hasteFlat': haste += v; break;
-          case 'excRate': excRate += v; break;
-          case 'leech': leech += v; break;
-          case 'cdr': cdr += v; break;
-          case 'moveSpd': moveSpd += v; break;
-          case 'healPct': healBonus += v; spPct += pts * 0.08; break;
-          case 'execute': executeBonus += v; break;
-          case 'capstone_tank': armorPct += 0.15; healBonus += 0.10; break;
-        }
+        applyTalStat(node.stat, node.val * pts, pts);
+        if (node.stat2) applyTalStat(node.stat2, (node.val2 || 0) * pts, pts);
       }
     }
 
@@ -445,14 +611,14 @@ export class GameState {
       const pts = this.masterTalents[m.id] || 0;
       if (!pts) continue;
       if (m.stat === 'masterDmg') { apPct += m.val * pts; spPct += m.val * pts; }
-      if (m.stat === 'masterDef') { armorPct += m.val * pts; hpPct += 0.04 * pts; }
+      if (m.stat === 'masterDef') { armorPct += m.val * pts; hpPct += 0.04 * pts; sdPct += 0.05 * pts; }
       if (m.stat === 'excRate') excRate += m.val * pts;
       if (m.stat === 'doubleRate') doubleRate += m.val * pts;
-      if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; }
+      if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; sdRegen += 0.015 * pts; }
     }
 
-    // Active Buffs
-    let dmgMult = 1.0, dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
+    // Active Buffs (including WoW Flasks & MU Auras)
+    let dmgMult = muSet.dmgMult, dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
     for (const bf of Object.values(this.player.buffs)) {
       if (bf.hpMult) maxHp *= bf.hpMult;
       if (bf.armorMult) armor *= bf.armorMult;
@@ -466,34 +632,42 @@ export class GameState {
 
     maxHp = Math.round(maxHp * (1 + hpPct));
     maxMp = Math.round(maxMp * (1 + mpPct));
+    maxSd = Math.round((maxSd + armor * 1.4) * (1 + sdPct));
     ap = Math.round(ap * (1 + apPct));
     sp = Math.round(sp * (1 + spPct));
     armor = Math.round(armor * (1 + armorPct));
 
     this.computed = {
-      maxHp, maxMp, ap, sp, armor,
+      maxHp, maxMp, maxSd, ap, sp, armor,
       crit: Math.min(85, Math.round(crit * 10) / 10),
-      haste: Math.min(60, Math.round(haste)),
-      excRate: Math.min(75, Math.round(excRate)),
-      doubleRate: Math.min(45, Math.round(doubleRate)),
+      critDmg: Math.min(2.4, Math.round(critDmg * 100) / 100),
+      haste: Math.min(65, Math.round(haste)),
+      dodge: Math.min(24, Math.round(dodge * 10) / 10),
+      excRate: Math.min(78, Math.round(excRate)),
+      doubleRate: Math.min(48, Math.round(doubleRate)),
       dmgRed: Math.min(0.68, dmgRed),
       dmgTakenMult, dmgMult, reflect, ignoreDef,
+      sdRegen, sdBypass: Math.min(0.50, sdBypass),
       leech: Math.min(0.35, leech),
-      cdr: Math.min(0.42, cdr),
+      cdr: Math.min(0.45, cdr),
       moveSpd: Math.min(1.85, moveSpd),
-      skillDmg, healBonus, executeBonus,
+      skillDmg, healBonus, executeBonus, ccBonus, bossDmg, lowHpDmg, swellBonus,
       iLvl: eqCount ? Math.round(iLvlSum / Math.max(4, eqCount)) : 1,
-      activeSetBonus
+      activeSetBonus,
+      totalMu
     };
 
     this.player.maxHp = maxHp;
     this.player.maxMp = maxMp;
+    this.player.maxSd = maxSd;
     if (refill) {
       this.player.hp = maxHp;
       this.player.mp = maxMp;
+      this.player.sd = maxSd;
     } else {
       this.player.hp = Math.min(this.player.hp, maxHp);
       this.player.mp = Math.min(this.player.mp, maxMp);
+      this.player.sd = Math.min(this.player.sd ?? maxSd, maxSd);
     }
   }
 
@@ -555,7 +729,7 @@ export class GameState {
 
   spawnMob(tplId, cx, cz, radius, idx = 0, total = 1) {
     const tpl = MOB_TEMPLATES[tplId];
-    if (!tpl) return;
+    if (!tpl) return null;
     const def = ZONES[this.zoneId];
     const angle = total > 1 ? (idx / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.5 : Math.random() * Math.PI * 2;
     const dist = total > 1 ? radius * (0.35 + Math.random() * 0.65) : Math.random() * radius;
@@ -572,12 +746,15 @@ export class GameState {
     const maxHp = Math.round(tpl.hp * pvpScale);
     const dmg = Math.round(tpl.dmg * pvpScale);
 
-    this.mobs.push({
+    const mob = {
       uid: 'mob_' + (++this.uidCounter),
       tplId,
+      modelTpl: tpl.modelTpl || tplId,
       name: tpl.name,
       level: effLv,
       rank: tpl.rank,
+      golden: !!tpl.golden,
+      boxTier: tpl.boxTier || 1,
       pvp: !!tpl.pvp,
       shape: tpl.shape,
       wings: !!tpl.wings,
@@ -587,12 +764,14 @@ export class GameState {
       homeX: cx, homeZ: cz, homeR: radius,
       x, z, y: terrainHeight(this.zoneId, x, z),
       yaw: Math.random() * Math.PI * 2,
-      hp: maxHp, maxHp, dmg,
+      hp: maxHp, maxHp, dmg, baseDmg: dmg,
       xp: Math.round(tpl.xp * (tpl.pvp ? pvpScale : 1)),
       zen: Math.round(tpl.zen * (tpl.pvp ? pvpScale : 1)),
       speed: tpl.speed,
       range: tpl.range,
       mechanics: tpl.mechanics || [],
+      phases: tpl.phases || [],
+      phaseIdx: 0,
       mechCds: {},
       casting: null,
       atkCd: 0,
@@ -606,7 +785,43 @@ export class GameState {
       walkPhase: Math.random() * 6,
       swingAnim: 0,
       hitFlash: 0
-    });
+    };
+    this.mobs.push(mob);
+    return mob;
+  }
+
+  triggerGoldenInvasion(forceHere = false) {
+    if (this.onlineMode && this.net) {
+      this.net.send({ t: 'trigger_invasion', zoneId: this.zoneId });
+      return true;
+    }
+    const existing = this.mobs.find(m => m.golden && !m.dead);
+    if (existing) {
+      this.pushBanner('¡INVASIÓN DORADA ACTIVA!', `${existing.name} acecha en ${ZONES[this.zoneId]?.name}`, '#facc15');
+      return false;
+    }
+    const candidates = GOLDEN_INVASION_SPOTS.filter(s => s.zoneId === this.zoneId);
+    const spot = candidates.length
+      ? candidates[Math.floor(Math.random() * candidates.length)]
+      : GOLDEN_INVASION_SPOTS[0];
+    const tplId = forceHere && !candidates.length ? 'golden_budge' : spot.tplId;
+    const cx = forceHere && !candidates.length ? this.player.x + Math.sin(this.player.yaw) * 14 : spot.x;
+    const cz = forceHere && !candidates.length ? this.player.z + Math.cos(this.player.yaw) * 14 : spot.z;
+    const mob = this.spawnMob(tplId, cx, cz, 4, 0, 1);
+    if (!mob) return false;
+    mob.noRespawn = true;
+    this.goldenEvent = {
+      active: true,
+      zoneId: this.zoneId,
+      mobName: mob.name,
+      label: forceHere && !candidates.length ? ZONES[this.zoneId]?.name : spot.label,
+      remain: 180,
+      nextIn: 240
+    };
+    sound.playGoldenHorn();
+    this.pushBanner('★ ¡INVASIÓN DE DRAGONES DORADOS!', `${mob.name} apareció en ${this.goldenEvent.label} — ¡Drop garantizado de Box of Kundun!`, '#facc15');
+    this.addChat('world', `★ [INVASIÓN DORADA] ¡${mob.name} ha invadido ${this.goldenEvent.label}! Derrótalo para conseguir Box of Kundun y Joyas.`);
+    return true;
   }
 
   addChat(channel, text) {
@@ -725,22 +940,38 @@ export class GameState {
     return 'slash';
   }
 
+  recordDamage(dmg) {
+    if (!dmg || dmg <= 0) return;
+    const now = performance.now();
+    this.combatLogDps.push({ ts: now, dmg });
+    const cutoff = now - 10000;
+    while (this.combatLogDps.length && this.combatLogDps[0].ts < cutoff) this.combatLogDps.shift();
+    const total = this.combatLogDps.reduce((a, b) => a + b.dmg, 0);
+    const spanSec = Math.max(1.5, (now - this.combatLogDps[0].ts) / 1000);
+    this.liveDps = Math.round(total / spanSec);
+    if (this.liveDps > (this.records.dpsPeak || 0)) this.records.dpsPeak = this.liveDps;
+  }
+
   useSkill(index) {
     const skill = this.classData.skills[index];
-    if (!skill) return;
+    if (!skill) return false;
     const p = this.player;
-    if (p.casting) return;
-    if ((p.cooldowns[skill.id] || 0) > 0) return;
-    if (p.mp < skill.mp) {
+    if (p.stunTimer > 0) {
+      this.spawnFloatingText(p.x, p.y, p.z, '¡Aturdido!', '#f87171');
+      return false;
+    }
+    if (p.casting) return false;
+    const procReady = !!(p.activeProc && p.activeProc.slot === index && p.activeProc.remain > 0);
+    if (!procReady && (p.cooldowns[skill.id] || 0) > 0) return false;
+    if (!procReady && p.mp < skill.mp) {
       this.spawnFloatingText(p.x, p.y, p.z, '¡Sin Maná!', '#60a5fa');
-      return;
+      return false;
     }
 
     let target = null;
     if (skill.type === 'melee' || skill.type === 'ranged' || skill.type === 'ranged_aoe') {
       target = this.ensureAutoTarget(skill.range + 4);
       if (!target) {
-        // Allow snappy free dry-swing on primary attack (Left-Click / Key 1) so weapon feels responsive anywhere
         if (index === 0 && p.attackAnim <= 0.14) {
           p.attackStyle = this.resolveAttackStyle(skill);
           p.attackColor = skill.color || '#ff944d';
@@ -749,7 +980,7 @@ export class GameState {
           sound.playSkill(skill.vfx);
         }
         this.spawnFloatingText(p.x, p.y, p.z, 'Sin objetivo (TAB)', '#fbbf24');
-        return;
+        return false;
       }
       const dist = Math.hypot(target.x - p.x, target.z - p.z);
       if (dist > skill.range + target.scale) {
@@ -761,17 +992,18 @@ export class GameState {
           sound.playSkill(skill.vfx);
         }
         this.spawnFloatingText(p.x, p.y, p.z, '¡Fuera de alcance!', '#f87171');
-        return;
+        return false;
       }
     }
 
-    const castTime = skill.cast ? skill.cast / (1 + this.computed.haste / 100) : 0;
+    const castTime = (skill.cast && !procReady) ? skill.cast / (1 + this.computed.haste / 100) : 0;
     if (castTime > 0.08) {
-      p.casting = { skill, elapsed: 0, duration: castTime, targetId: target ? target.uid : null };
+      p.casting = { skill, index, elapsed: 0, duration: castTime, targetId: target ? target.uid : null };
       sound.playClick();
     } else {
-      this.executeSkill(skill, target);
+      this.executeSkill(skill, target, index, procReady);
     }
+    return true;
   }
 
   broadcastVfx(kind, x, y, z, color, opts = {}) {
@@ -781,11 +1013,22 @@ export class GameState {
     }
   }
 
-  executeSkill(skill, target) {
+  executeSkill(skill, target, skillIdx = -1, consumedProc = false) {
     const p = this.player;
     const c = this.computed;
-    p.mp = Math.max(0, p.mp - skill.mp);
-    p.cooldowns[skill.id] = skill.cd * (1 - c.cdr);
+    const cls = this.classData;
+    const idx = skillIdx >= 0 ? skillIdx : cls.skills.findIndex(sk => sk.id === skill.id);
+
+    let procBonus = 1.0;
+    if (consumedProc && p.activeProc && p.activeProc.slot === idx) {
+      procBonus = 1 + (p.activeProc.dmgBonus || 0.35);
+      this.spawnFloatingText(p.x, p.y + 0.5, p.z, `★ ¡${p.activeProc.name.toUpperCase()}!`, '#fde047', true);
+      p.activeProc = null;
+    } else {
+      p.mp = Math.max(0, p.mp - skill.mp);
+      p.cooldowns[skill.id] = skill.cd * (1 - c.cdr);
+    }
+
     const style = this.resolveAttackStyle(skill);
     p.attackStyle = style;
     p.attackColor = skill.color || '#ff944d';
@@ -799,33 +1042,38 @@ export class GameState {
     if (skill.type === 'blink') {
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
       const b = ZONES[this.zoneId].bounds - 3;
-      p.x = Math.max(-b, Math.min(b, p.x + fx * skill.dist));
-      p.z = Math.max(-b, Math.min(b, p.z + fz * skill.dist));
-      if (this.zoneId === 'bloodcastle') p.x = Math.max(-7.8, Math.min(7.8, p.x));
+      const nx = Math.max(-b, Math.min(b, p.x + fx * skill.dist));
+      const nz = Math.max(-b, Math.min(b, p.z + fz * skill.dist));
+      const safe = findNearestMuWalkable(this.zoneId, nx, nz, { avoidSafe: false, maxRadiusTiles: 8 });
+      p.x = safe.x;
+      p.z = safe.z;
       p.y = terrainHeight(this.zoneId, p.x, p.z);
       this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { radius: 2.2, life: 0.45 });
       return;
     }
 
     if (skill.healPct) {
-      const amt = Math.round(p.maxHp * skill.healPct * c.healBonus);
+      const extraHeal = (skill.id === 'swell' && c.swellBonus) ? 0.10 : 0;
+      const amt = Math.round(p.maxHp * (skill.healPct + extraHeal) * c.healBonus);
       p.hp = Math.min(p.maxHp, p.hp + amt);
       this.spawnFloatingText(p.x, p.y, p.z, `+${amt} HP`, '#4ade80', true);
       this.broadcastVfx('pillar', p.x, p.y, p.z, '#4ade80', { radius: 2.4, life: 0.65 });
-      // Share Fairy Elf heals with nearby allies online!
       if (this.onlineMode && this.net && this.classId === 'fe') {
         this.net.send({ t: 'ally_support', healPct: skill.healPct * 0.75 });
       }
     }
 
     if (skill.buff) {
-      p.buffs[skill.buff.id] = { ...skill.buff, remain: skill.buff.dur };
+      const appliedBuff = { ...skill.buff, remain: skill.buff.dur };
+      if (skill.id === 'swell' && c.swellBonus) {
+        appliedBuff.armorMult = (appliedBuff.armorMult || 1.0) * 1.20;
+      }
+      p.buffs[appliedBuff.id] = appliedBuff;
       this.recalcStats(false);
       this.broadcastVfx('ring', p.x, p.y, p.z, skill.color, { radius: 4.5, life: 0.6 });
-      this.addChat('combat', `Activas [${skill.buff.name}] (${skill.buff.dur}s).`);
-      // Share Party/Raid Auras (Fairy Elf & Dark Lord) with nearby allies online!
-      if (this.onlineMode && this.net && (skill.buff.id === 'elvenbuff' || skill.buff.id === 'critaura')) {
-        this.net.send({ t: 'ally_support', buff: skill.buff });
+      this.addChat('combat', `Activas [${appliedBuff.name}] (${appliedBuff.dur}s).`);
+      if (this.onlineMode && this.net && (appliedBuff.id === 'elvenbuff' || appliedBuff.id === 'critaura' || appliedBuff.id === 'swell')) {
+        this.net.send({ t: 'ally_support', buff: appliedBuff });
       }
       if (skill.type === 'buff') return;
     }
@@ -856,22 +1104,34 @@ export class GameState {
     if (!hitList.length) return;
     p.inCombat = 6;
 
+    const hasGateShield = this.zoneId === 'bloodcastle' && this.mobs.some(m => m.tplId === 'crystal_gate' && !m.dead);
+    const threatMult = (skill.threatMult || 1.0) * (this.classId === 'dk' || this.classId === 'rf' ? 1.85 : 1.0);
+    let anyCritOrExc = false;
+
     for (const mob of hitList) {
-      let dmg = power * (skill.dmgMult || 1.2) * c.skillDmg * c.dmgMult * (0.92 + Math.random() * 0.16);
+      let dmg = power * (skill.dmgMult || 1.2) * c.skillDmg * c.dmgMult * procBonus * (0.92 + Math.random() * 0.16);
       if (mob.sunderTimer > 0 || c.ignoreDef) dmg *= 1.22;
       if (c.executeBonus > 0 && mob.hp / mob.maxHp < 0.45) dmg *= (1 + c.executeBonus);
+      if (c.ccBonus > 0 && ((mob.stunTimer || 0) > 0 || (mob.slowTimer || 0) > 0)) dmg *= (1 + c.ccBonus);
+      if (c.bossDmg > 0 && (mob.rank === 'boss' || mob.rank === 'elite' || mob.rank === 'golden')) dmg *= (1 + c.bossDmg);
+      if (c.lowHpDmg > 0 && p.hp / p.maxHp < 0.50) dmg *= (1 + c.lowHpDmg);
+      if (hasGateShield && mob.tplId === 'bc_boss') {
+        dmg *= 0.50;
+        this.spawnFloatingText(mob.x, mob.y + 2.0, mob.z, 'Escudo Puerta Cristal (-50%)', '#67e8f9');
+      }
 
       const rollCrit = Math.random() * 100 < (c.crit + (skill.bonusCrit || 0));
       const rollExc = Math.random() * 100 < c.excRate;
       const rollDbl = Math.random() * 100 < c.doubleRate;
 
       let label = '', color = '#f8fafc', big = false;
-      if (rollDbl) { dmg *= 2.15; label = ' ¡DOBLE!'; color = '#38bdf8'; big = true; }
-      else if (rollExc) { dmg *= 1.85; label = ' EXC!'; color = '#4ade80'; big = true; }
-      else if (rollCrit) { dmg *= 1.55; label = '!'; color = '#facc15'; big = true; }
+      if (rollDbl) { dmg *= 2.15; label = ' ¡DOBLE!'; color = '#38bdf8'; big = true; anyCritOrExc = true; }
+      else if (rollExc) { dmg *= 1.85; label = ' EXC!'; color = '#4ade80'; big = true; anyCritOrExc = true; }
+      else if (rollCrit) { dmg *= (c.critDmg || 1.55); label = '!'; color = '#facc15'; big = true; anyCritOrExc = true; }
       dmg = Math.max(5, Math.round(dmg));
+      this.recordDamage(dmg);
 
-      if (big) p.camShake = 0.45;
+      if (big) p.camShake = Math.max(p.camShake, 0.45);
       const totalLeech = c.leech + (skill.leechBonus || 0);
       if (totalLeech > 0) p.hp = Math.min(p.maxHp, p.hp + Math.max(2, Math.round(dmg * totalLeech)));
 
@@ -882,7 +1142,8 @@ export class GameState {
           targetPlayerId: mob.playerId,
           dmg, tag: label, big,
           skillName: skill.name,
-          stun: skill.stun || 0
+          stun: skill.stun || 0,
+          bypassSd: !!(c.ignoreDef || Math.random() < (c.sdBypass || 0))
         });
         continue;
       }
@@ -896,6 +1157,8 @@ export class GameState {
           mobUid: mob.uid,
           dmg, tag: label, color, big,
           interrupt: !!skill.interrupt,
+          taunt: !!skill.taunt,
+          threatMult,
           stun: skill.stun || 0,
           slow: skill.slow || 0,
           debuff: skill.debuff || null
@@ -913,6 +1176,8 @@ export class GameState {
         this.telegraphs = this.telegraphs.filter(t => t.mobUid !== mob.uid);
         this.spawnFloatingText(mob.x, mob.y + 1.5, mob.z, '¡INTERRUMPIDO!', '#fde047', true);
         this.addChat('combat', `¡Interrumpiste el hechizo de ${mob.name}!`);
+        this.records.interrupts = (this.records.interrupts || 0) + 1;
+        this.checkAchievements();
         sound.playInterrupt();
       }
       if (skill.stun) mob.stunTimer = Math.max(mob.stunTimer, mob.rank === 'boss' ? skill.stun * 0.6 : skill.stun);
@@ -921,18 +1186,76 @@ export class GameState {
       if (skill.debuff === 'weakness') mob.weakTimer = 8;
       if (mob.hp <= 0) this.onMobKilled(mob);
     }
+
+    // MU Online Signature 3-Skill COMBO SYSTEM!
+    const comboDef = cls.combo;
+    if (comboDef && Array.isArray(comboDef.seq) && comboDef.seq.length === 3) {
+      const seq = comboDef.seq;
+      if (idx === seq[p.combo.step]) {
+        p.combo.step++;
+        p.combo.timer = 6.0;
+        if (p.combo.step >= 3) {
+          p.combo.step = 0;
+          p.combo.timer = 0;
+          const anchor = hitList[0] || target || p;
+          const comboDmg = Math.max(25, Math.round(power * 2.15 * c.skillDmg * c.dmgMult));
+          const mpRestore = Math.round(p.maxMp * 0.16);
+          p.mp = Math.min(p.maxMp, p.mp + mpRestore);
+          p.camShake = Math.max(p.camShake, 0.72);
+          sound.playCombo();
+          this.broadcastVfx('ring', anchor.x, anchor.y, anchor.z, '#38bdf8', { radius: 7.4, life: 0.6 });
+          this.broadcastVfx('pillar', anchor.x, anchor.y, anchor.z, '#f59e0b', { radius: 1.55, life: 0.42 });
+          this.spawnFloatingText(anchor.x, anchor.y + 1.6, anchor.z, `★ ¡COMBO MU! ${comboDmg}`, '#38bdf8', true);
+          this.addChat('combat', `★ ¡${comboDef.name} detonado! (+${comboDmg} daño expansivo, +${mpRestore} MP)`);
+          this.records.combos = (this.records.combos || 0) + 1;
+          for (const cm of this.getTargetableEntities()) {
+            if (Math.hypot(cm.x - anchor.x, cm.z - anchor.z) > 8.2 + (cm.scale || 1)) continue;
+            this.recordDamage(comboDmg);
+            if (cm.isRemotePlayer && this.onlineMode && this.net) {
+              this.net.send({ t: 'pvp_hit', targetPlayerId: cm.playerId, dmg: comboDmg, tag: ' ¡COMBO!', big: true, skillName: comboDef.name, bypassSd: true });
+            } else if (this.onlineMode && this.net) {
+              this.net.send({ t: 'mob_hit', mobUid: cm.uid, dmg: comboDmg, tag: ' ¡COMBO!', color: '#38bdf8', big: true, threatMult: threatMult * 1.4 });
+            } else if (!cm.dead) {
+              cm.hp -= comboDmg;
+              cm.hitFlash = 0.25;
+              if (cm.hp <= 0) this.onMobKilled(cm);
+            }
+          }
+          this.checkAchievements();
+        }
+      } else if (idx === seq[0]) {
+        p.combo.step = 1;
+        p.combo.timer = 6.0;
+      }
+    }
+
+    // World of Warcraft Reactive Class Proc!
+    if (anyCritOrExc && !consumedProc && cls.proc && !p.activeProc && Math.random() < 0.30) {
+      p.activeProc = { ...cls.proc, remain: cls.proc.dur };
+      sound.playProc();
+      this.spawnFloatingText(p.x, p.y + 0.8, p.z, `✦ ¡PROC: ${cls.proc.name}!`, '#fde047', true);
+      this.addChat('combat', `✦ [Proc WoW] ¡${cls.proc.name}! ${cls.proc.desc} (${cls.proc.dur}s).`);
+    }
   }
 
   usePotion(kind) {
     if (kind === 'hp') {
-      if (this.hpPots <= 0 || this.player.hp >= this.player.maxHp) return;
+      if (this.hpPots <= 0 || this.player.hp >= this.player.maxHp) return false;
       this.hpPots--;
       const amt = Math.round(this.player.maxHp * 0.42);
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + amt);
       this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} HP`, '#4ade80');
       sound.playSkill('heal');
+    } else if (kind === 'sd') {
+      if ((this.sdPots || 0) <= 0 || this.player.sd >= this.player.maxSd) return false;
+      this.sdPots--;
+      const amt = Math.round(this.player.maxSd * 0.60);
+      this.player.sd = Math.min(this.player.maxSd, this.player.sd + amt);
+      this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} SD`, '#facc15', true);
+      this.broadcastVfx('ring', this.player.x, this.player.y, this.player.z, '#facc15', { radius: 2.8, life: 0.45 });
+      sound.playSkill('shield');
     } else {
-      if (this.mpPots <= 0 || this.player.mp >= this.player.maxMp) return;
+      if (this.mpPots <= 0 || this.player.mp >= this.player.maxMp) return false;
       this.mpPots--;
       const amt = Math.round(this.player.maxMp * 0.55);
       this.player.mp = Math.min(this.player.maxMp, this.player.mp + amt);
@@ -940,13 +1263,62 @@ export class GameState {
       sound.playSkill('aura_blue');
     }
     this.save(false);
+    return true;
+  }
+
+  useTownPortal() {
+    if (this.player.townPortalCd > 0) {
+      this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `Portal en ${Math.ceil(this.player.townPortalCd)}s`, '#93c5fd');
+      return false;
+    }
+    this.player.townPortalCd = 15;
+    this.helper.enabled = false;
+    if (this.zoneId === 'lorencia') {
+      const z = ZONES.lorencia;
+      this.player.x = z.spawn.x;
+      this.player.z = z.spawn.z;
+      this.player.y = terrainHeight('lorencia', z.spawn.x, z.spawn.z);
+      this.player.vy = 0;
+      this.player.yaw = z.spawn.yaw;
+      this.player.pitch = -0.04;
+      this.player.casting = null;
+      this.targetId = null;
+      for (const m of this.mobs) m.aggro = false;
+      this.pushBanner(z.name, 'Has regresado a la Plaza Segura de Lorencia', '#60a5fa');
+    } else {
+      this.enterZone('lorencia');
+    }
+    this.broadcastVfx('pillar', this.player.x, this.player.y, this.player.z, '#60a5fa', { radius: 2.2, life: 0.7 });
+    sound.playSkill('blink');
+    this.addChat('system', '✦ [Piedra de Hogar / Town Portal] Has regresado a la Plaza Segura de Lorencia.');
+    return true;
   }
 
   onMobKilled(mob) {
     mob.dead = true;
     mob.casting = null;
-    mob.respawnTimer = mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8;
+    mob.respawnTimer = mob.noRespawn ? 999999 : mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8;
     if (this.targetId === mob.uid) this.targetId = null;
+
+    // Combat records & Achievements tracking
+    this.records.kills = (this.records.kills || 0) + 1;
+    if (mob.rank === 'boss') {
+      this.records.bossKills = (this.records.bossKills || 0) + 1;
+      this.records.bossIds = this.records.bossIds || {};
+      this.records.bossIds[mob.tplId] = (this.records.bossIds[mob.tplId] || 0) + 1;
+    }
+    if (mob.golden || mob.rank === 'golden') {
+      this.records.goldenKills = (this.records.goldenKills || 0) + 1;
+      this.goldenEvent.active = false;
+      this.goldenEvent.nextIn = 180;
+    }
+
+    // Blood Castle Crystal Gate Shatter Event!
+    if (mob.tplId === 'crystal_gate') {
+      this.pushBanner('¡PUERTA DE CRISTAL DESTRUIDA!', 'El escudo del Guardián del Puente se ha roto — ¡ataca ahora!', '#67e8f9');
+      this.addChat('world', '★ [Blood Castle] ¡La Puerta de Cristal cayó! El Guardián del Puente ya no tiene inmunidad de cristal.');
+      sound.playQuestComplete();
+    }
 
     // XP & Master XP (No-Reset WoW progression!)
     this.gainXp(mob.xp);
@@ -956,7 +1328,7 @@ export class GameState {
     // Zone Reputation
     const repId = ZONES[this.zoneId].repId;
     if (repId) {
-      const repAmt = mob.rank === 'boss' ? 180 : mob.rank === 'elite' ? 55 : mob.pvp ? 65 : 18;
+      const repAmt = mob.rank === 'boss' ? 180 : mob.rank === 'golden' ? 140 : mob.rank === 'elite' ? 55 : mob.pvp ? 65 : 18;
       this.gainReputation(repId, repAmt);
     }
 
@@ -979,23 +1351,31 @@ export class GameState {
       level: mob.level,
       rank: mob.rank,
       pvp: !!mob.pvp,
+      golden: !!mob.golden,
+      boxTier: mob.boxTier || null,
       mobName: mob.name
     });
 
-    // Occasional potions
+    // Occasional potions (HP / MP / SD)
     if (Math.random() < 0.45) { this.hpPots++; this.mpPots++; }
+    if (Math.random() < 0.25) { this.sdPots = (this.sdPots || 0) + 1; }
 
-    // Update Quest Objectives
+    // Update Quest Objectives & Achievements
     this.notifyQuestKill(mob.tplId);
+    this.checkAchievements();
 
-    if (mob.rank === 'boss') {
-      this.pushBanner(`¡JEFE DERROTADO: ${mob.name}!`, 'Botín Épico/Legendario, Box of Kundun y Joyas en el suelo', '#ff9f1a');
+    if (mob.rank === 'boss' || mob.golden) {
+      this.pushBanner(
+        mob.golden ? `★ ¡${mob.name.toUpperCase()} DERROTADO!` : `¡JEFE DERROTADO: ${mob.name}!`,
+        'Box of Kundun garantizada, Joyas y Botín Épico en el suelo',
+        mob.golden ? '#facc15' : '#ff9f1a'
+      );
       sound.playLevelUp();
     }
-    this.save(mob.rank === 'boss');
+    this.save(mob.rank === 'boss' || !!mob.golden);
   }
 
-  spawnLootDrops({ x, z, level = 1, rank = 'normal', pvp = false, mobName = 'Monstruo' } = {}) {
+  spawnLootDrops({ x, z, level = 1, rank = 'normal', pvp = false, golden = false, boxTier = null, mobName = 'Monstruo' } = {}) {
     const zDef = ZONES[this.zoneId] || { bounds: 90 };
     const lim = (zDef.bounds || 90) - 2;
     const clampCoord = (cx, cz) => {
@@ -1013,16 +1393,20 @@ export class GameState {
       return clampCoord(x + Math.cos(ang) * rad, z + Math.sin(ang) * rad);
     };
 
-    // 1. Box of Kundun Drop (+1..+5 sealed loot chest!)
-    const boxChance = rank === 'boss' ? 1.0 : (rank === 'elite' || pvp) ? 0.65 : 0.34;
+    const isGolden = golden || rank === 'golden';
+
+    // 1. Box of Kundun Drop (+1..+5 sealed loot chest — 100% on Golden Invasion & Raid Bosses!)
+    const boxChance = (rank === 'boss' || isGolden) ? 1.0 : (rank === 'elite' || pvp) ? 0.65 : 0.34;
     if (Math.random() < boxChance) {
-      const tier = rank === 'boss'
-        ? (level >= 48 ? 5 : 4)
-        : level >= 50 ? 5
-        : level >= 40 ? 4
-        : level >= 28 ? 3
-        : level >= 15 ? 2
-        : 1;
+      const tier = boxTier
+        ? Math.max(1, Math.min(5, boxTier))
+        : rank === 'boss'
+          ? (level >= 48 ? 5 : 4)
+          : level >= 50 ? 5
+          : level >= 40 ? 4
+          : level >= 28 ? 3
+          : level >= 15 ? 2
+          : 1;
       const box = createKundunBox(tier);
       const id = nextDropUid();
       const [dx, dz] = scatterPos();
@@ -1040,18 +1424,18 @@ export class GameState {
     }
 
     // 2. Direct Equipment Drop (glowing weapon/shield model or rarity crystal in 3D!)
-    const itemChance = rank === 'boss' ? 0.85 : (rank === 'elite' || pvp) ? 0.55 : 0.32;
+    const itemChance = (rank === 'boss' || isGolden) ? 0.88 : (rank === 'elite' || pvp) ? 0.55 : 0.32;
     if (Math.random() < itemChance) {
       const forcedRar = rank === 'boss'
         ? (Math.random() < 0.45 ? 'legendary' : 'epic')
-        : (rank === 'elite' || pvp)
-          ? (Math.random() < 0.35 ? 'epic' : 'rare')
+        : (isGolden || rank === 'elite' || pvp)
+          ? (Math.random() < 0.40 ? 'epic' : 'rare')
           : null;
       const itm = generateItem({
         level,
         classId: this.classId,
         rarity: forcedRar,
-        plus: rank === 'boss' ? 7 : rank === 'elite' ? 4 : 0
+        plus: rank === 'boss' ? 7 : isGolden ? 6 : rank === 'elite' ? 4 : 0
       });
       const id = nextDropUid();
       const [dx, dz] = scatterPos();
@@ -1067,9 +1451,9 @@ export class GameState {
     }
 
     // 3. MU Online Jewel / Orb Drop with iconic DING!
-    const jewelChance = (rank === 'boss' ? 1.0 : rank === 'elite' ? 0.65 : 0.28) + (this.masterTalents.m_zen || 0) * 0.04;
+    const jewelChance = ((rank === 'boss' || isGolden) ? 1.0 : rank === 'elite' ? 0.65 : 0.28) + (this.masterTalents.m_zen || 0) * 0.04;
     if (Math.random() < jewelChance) {
-      const pool = rank === 'boss' ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
+      const pool = (rank === 'boss' || isGolden) ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
       const jKey = pool[Math.floor(Math.random() * pool.length)];
       const j = JEWEL_INFO[jKey];
       const id = nextDropUid();
@@ -1166,6 +1550,8 @@ export class GameState {
     const reward = rollKundunBoxReward(box, this.classId, this.level);
     this.inventory.splice(idx, 1, reward.item);
     this.zen += reward.zen;
+    this.records.boxesOpened = (this.records.boxesOpened || 0) + 1;
+    if ((reward.item.plus || 0) > (this.records.maxPlus || 0)) this.records.maxPlus = reward.item.plus;
 
     let jewelLabel = '';
     if (reward.jewel && reward.jewelQty > 0) {
@@ -1189,6 +1575,7 @@ export class GameState {
 
     const summary = `¡Abriste ${box.name}: obtuviste [${itemName}] + ${reward.zen.toLocaleString()} Zen${jewelLabel}!`;
     this.addChat('loot', `★ ${summary}`);
+    this.checkAchievements();
     this.save(true);
     return { ok: true, box, item: reward.item, zen: reward.zen, jewel: reward.jewel, jewelQty: reward.jewelQty, msg: summary };
   }
@@ -1201,12 +1588,13 @@ export class GameState {
         this.xp -= this.xpForNextLevel(this.level);
         this.level++;
         this.talentPoints++;
+        this.statPoints = (this.statPoints || 0) + 5;
         leveledUp = true;
         this.recalcStats(true);
         sound.playLevelUp();
         this.spawnVfx('pillar', this.player.x, this.player.y, this.player.z, '#facc15', { radius: 3.4, life: 1.2 });
-        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, '+1 Punto de Talento [N] • Sin Resets (Progresión WoW)', '#facc15');
-        this.addChat('system', `¡Has alcanzado el Nivel ${this.level}! Ganaste +1 Punto de Talento.`);
+        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, '+5 Puntos MU [C] • +1 Talento WoW [N] • Sin Resets', '#facc15');
+        this.addChat('system', `¡Has alcanzado el Nivel ${this.level}! Ganaste +5 Puntos de Atributo MU y +1 Punto de Talento.`);
       }
     } else if (this.masterLevel < 40) {
       this.masterXp += amount;
@@ -1221,6 +1609,7 @@ export class GameState {
         this.addChat('system', `¡Has subido a Master Level ${this.masterLevel}!`);
       }
     }
+    if (leveledUp) this.checkAchievements();
     this.save(leveledUp);
   }
 
@@ -1333,7 +1722,9 @@ export class GameState {
     this.inventory.splice(idx, 1);
     if (prev) this.inventory.splice(idx, 0, prev);
     this.equipment[slot] = itm;
+    if ((itm.plus || 0) > (this.records.maxPlus || 0)) this.records.maxPlus = itm.plus;
     this.recalcStats(false);
+    this.checkAchievements();
     sound.playClick();
     this.save(true);
     return { ok: true, item: itm, slot, msg: `¡Equipaste ${getItemDisplayName(itm)}!` };
@@ -1404,8 +1795,10 @@ export class GameState {
       if (item.plus >= 6) return { ok: false, msg: 'Bless funciona hasta +6. Usa Jewel of Soul para +7 a +9.' };
       this.jewels.bless--;
       item.plus++;
+      if (item.plus > (this.records.maxPlus || 0)) this.records.maxPlus = item.plus;
       this.recalcStats(false);
       this.notifyQuestChaos();
+      this.checkAchievements();
       sound.playForge(true);
       this.save(true);
       return { ok: true, msg: `¡Éxito 100%! ${item.name} ahora es +${item.plus}.` };
@@ -1416,8 +1809,10 @@ export class GameState {
       const chance = item.luck ? 90 : 75;
       if (Math.random() * 100 < chance) {
         item.plus++;
+        if (item.plus > (this.records.maxPlus || 0)) this.records.maxPlus = item.plus;
         this.recalcStats(false);
         this.notifyQuestChaos();
+        this.checkAchievements();
         sound.playForge(true);
         this.save(true);
         return { ok: true, msg: `¡Éxito! ${item.name} brilla en +${item.plus}.` };
@@ -1463,7 +1858,9 @@ export class GameState {
     this.notifyQuestChaos();
     if (Math.random() * 100 < baseRate) {
       item.plus++;
+      if (item.plus > (this.records.maxPlus || 0)) this.records.maxPlus = item.plus;
       this.recalcStats(false);
+      this.checkAchievements();
       sound.playForge(true);
       this.pushBanner(`¡CHAOS MACHINE +${item.plus}!`, getItemDisplayName(item), '#facc15');
       this.save(true);
@@ -1480,7 +1877,7 @@ export class GameState {
   chaosCraftRecipe(recipeId) {
     const rec = CHAOS_RECIPES.find(r => r.id === recipeId);
     if (!rec) return { ok: false, msg: 'Receta inválida.' };
-    if (this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32). Libera un espacio antes de forjar.' };
+    if (!rec.special && this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32). Libera un espacio antes de forjar.' };
     for (const [k, qty] of Object.entries(rec.cost)) {
       if (k === 'zen') { if (this.zen < qty) return { ok: false, msg: `Necesitas ${qty} Zen.` }; }
       else if ((this.jewels[k] || 0) < qty) return { ok: false, msg: `Necesitas ${qty}x ${JEWEL_INFO[k].name}.` };
@@ -1490,6 +1887,13 @@ export class GameState {
     }
     this.notifyQuestChaos();
     if (Math.random() * 100 < rec.chance) {
+      if (rec.special === 'stat_points') {
+        this.statPoints = (this.statPoints || 0) + (rec.amount || 5);
+        sound.playForge(true);
+        this.pushBanner('¡FRUTA DEL CAOS FORJADA!', `+${rec.amount || 5} Puntos de Atributo MU [C]`, '#34d399');
+        this.save(true);
+        return { ok: true, msg: `¡Forjaste la Fruta del Caos! Ganaste +${rec.amount || 5} Puntos de Atributo MU [C].` };
+      }
       const created = rec.make(this.classId, this.level);
       this.addItemToInventory(created);
       sound.playForge(true);
@@ -1501,6 +1905,218 @@ export class GameState {
       this.save(true);
       return { ok: false, msg: 'La Chaos Machine falló la combinación. ¡Inténtalo de nuevo!' };
     }
+  }
+
+  applyHarmonyOption(item) {
+    if (!item || item.isBox || item.slot === 'box') return { ok: false, msg: 'Selecciona un arma o pieza de armadura.' };
+    if (item.slot === 'ring' || item.slot === 'wings') return { ok: false, msg: 'Las opciones Harmony se imbuyen en armas, escudos y armaduras.' };
+    if ((this.jewels.harmony || 0) < 1) return { ok: false, msg: 'Necesitas 1x Jewel of Harmony.' };
+    if (this.zen < 400) return { ok: false, msg: 'Necesitas 400 Zen para refinar Harmony.' };
+    this.jewels.harmony--;
+    this.zen -= 400;
+    const opt = rollHarmonyOption(item);
+    item.harmonyOpt = opt;
+    this.recalcStats(false);
+    this.notifyQuestChaos();
+    sound.playForge(true);
+    this.save(true);
+    return { ok: true, opt, msg: `¡Opción Amarilla imbuida en ${item.name}: ${opt.label}!` };
+  }
+
+  fuseKundunBoxes(tier) {
+    const t = Math.max(1, Math.min(4, Number(tier) || 1));
+    const matches = this.inventory.filter(i => i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t);
+    if (matches.length < 3) return { ok: false, msg: `Necesitas 3x Box of Kundun +${t} para fusionar en +${t + 1}.` };
+    const cost = t * 400;
+    if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen.` };
+    this.zen -= cost;
+    let removed = 0;
+    this.inventory = this.inventory.filter(i => {
+      if (removed < 3 && i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t) { removed++; return false; }
+      return true;
+    });
+    const nextBox = createKundunBox(t + 1);
+    this.addItemToInventory(nextBox);
+    this.notifyQuestChaos();
+    sound.playForge(true);
+    this.pushBanner(`¡FUSIÓN EXITOSA!`, nextBox.name, '#facc15');
+    this.save(true);
+    return { ok: true, box: nextBox, msg: `¡Fusionaste 3x Box +${t} en [${nextBox.name}]!` };
+  }
+
+  buyShopItem(shopId) {
+    const entry = SHOP_CATALOG.find(x => x.id === shopId);
+    if (!entry) return { ok: false, msg: 'Artículo no disponible.' };
+    if (this.zen < entry.cost) return { ok: false, msg: `Necesitas ${entry.cost.toLocaleString()} Zen.` };
+    if (entry.kind === 'box' && this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32).' };
+    this.zen -= entry.cost;
+    if (entry.kind === 'hpPots') this.hpPots += entry.qty;
+    else if (entry.kind === 'mpPots') this.mpPots += entry.qty;
+    else if (entry.kind === 'sdPots') this.sdPots = (this.sdPots || 0) + entry.qty;
+    else if (entry.kind === 'box') this.addItemToInventory(createKundunBox(entry.tier || 1));
+    else if (entry.kind === 'buff' && entry.buff) {
+      this.player.buffs[entry.buff.id] = { ...entry.buff, remain: entry.buff.dur };
+      this.recalcStats(false);
+      this.broadcastVfx('ring', this.player.x, this.player.y, this.player.z, entry.color || '#fb923c', { radius: 4.0, life: 0.6 });
+    }
+    sound.playClick();
+    this.addChat('loot', `[Tienda] Compraste ${entry.name} (-${entry.cost.toLocaleString()} Zen).`);
+    this.save(true);
+    return { ok: true, msg: `¡Compraste ${entry.name}!` };
+  }
+
+  buyRepReward(rewardId) {
+    const rew = REP_REWARDS.find(r => r.id === rewardId);
+    if (!rew) return { ok: false, msg: 'Recompensa inválida.' };
+    const curPts = this.reputations[rew.repId] || 0;
+    if (curPts < rew.reqPts) return { ok: false, msg: `Requiere rango ${rew.reqTier} (${rew.reqPts} pts) con ${REPUTATIONS[rew.repId]?.name}.` };
+    if (this.zen < rew.cost) return { ok: false, msg: `Necesitas ${rew.cost.toLocaleString()} Zen.` };
+    if (rew.kind !== 'jewels' && this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32).' };
+
+    this.zen -= rew.cost;
+    if (rew.kind === 'jewels' && rew.jewels) {
+      for (const [jk, qty] of Object.entries(rew.jewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
+    } else if (rew.kind === 'box') {
+      this.addItemToInventory(createKundunBox(rew.tier || 2));
+    } else if (rew.kind === 'wings') {
+      this.addItemToInventory(createWingsItem(rew.tier || 2, this.classId));
+    } else if (rew.kind === 'item') {
+      const itm = generateItem({ level: Math.max(this.level, rew.level || 20), classId: this.classId, slot: rew.slot, rarity: rew.rarity, plus: rew.plus || 7, bind: 'BoP' });
+      this.addItemToInventory(itm);
+    }
+    sound.playQuestComplete();
+    this.addChat('loot', `[Intendente] Adquiriste [${rew.name}] por ${rew.cost.toLocaleString()} Zen.`);
+    this.save(true);
+    return { ok: true, msg: `¡Recompensa adquirida: ${rew.name}!` };
+  }
+
+  checkAchievements(silent = false) {
+    let unlocked = 0;
+    for (const ach of ACHIEVEMENTS) {
+      if (this.achievements[ach.id]) continue;
+      if (ach.check(this)) {
+        this.achievements[ach.id] = Date.now();
+        unlocked++;
+        if (!silent) {
+          if (ach.rewardZen) this.zen += ach.rewardZen;
+          if (ach.rewardJewels) {
+            for (const [jk, qty] of Object.entries(ach.rewardJewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
+          }
+          if (!this.heroTitle && ach.title) this.heroTitle = ach.title;
+          sound.playQuestComplete();
+          this.pushBanner(`🏆 ¡LOGRO: ${ach.name.toUpperCase()}!`, `Título <${ach.title}> • +${ach.rewardZen} Zen`, '#facc15');
+          this.addChat('system', `🏆 ¡Logro desbloqueado: [${ach.name}]! Título <${ach.title}> y +${ach.rewardZen} Zen.`);
+        }
+      }
+    }
+    if (unlocked > 0 && !silent) this.save(true);
+    return unlocked;
+  }
+
+  equipTitle(title) {
+    if (!title) {
+      this.heroTitle = '';
+      this.save(true);
+      return { ok: true, msg: 'Título ocultado.' };
+    }
+    const match = ACHIEVEMENTS.find(a => a.title === title && this.achievements[a.id]);
+    if (!match) return { ok: false, msg: 'Aún no has desbloqueado ese título.' };
+    this.heroTitle = title;
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: `Título equipado: «${title}».` };
+  }
+
+  toggleHelper(forceState = null) {
+    this.helper.enabled = forceState === null ? !this.helper.enabled : !!forceState;
+    sound.playClick();
+    this.addChat('system', this.helper.enabled
+      ? '⚙ [MU Helper S6] ACTIVADO — Auto-Caza, Combos, Interrupciones, Pociones y Auto-Loot.'
+      : '⚙ [MU Helper S6] DESACTIVADO.');
+    return this.helper.enabled;
+  }
+
+  stepMuHelper(dt, input) {
+    if (!this.helper.enabled || !this.started) return;
+    const p = this.player;
+    const cls = this.classData;
+
+    // Auto-Potions (always active even in combat!)
+    if (p.hp / p.maxHp < this.helper.autoPotHp && this.hpPots > 0) this.usePotion('hp');
+    if (p.mp / p.maxMp < this.helper.autoPotMp && this.mpPots > 0) this.usePotion('mp');
+    if (p.sd / (p.maxSd || 1) < this.helper.autoPotSd && (this.sdPots || 0) > 0) this.usePotion('sd');
+
+    if (p.inSafeZone || p.stunTimer > 0) return;
+
+    // Pause movement override while player holds manual WASD
+    const manualMove = !!(input.w || input.a || input.s || input.d || Math.abs(input.joyX || 0) > 0.1 || Math.abs(input.joyY || 0) > 0.1);
+    if (manualMove) return;
+
+    // Auto-Loot nearby drops within 12m
+    if (this.drops.length) this.pickupNearestDrop(12.0);
+
+    // Keep self-buffs active
+    this.helper.tickCd = Math.max(0, (this.helper.tickCd || 0) - dt);
+    if (this.helper.tickCd <= 0 && !p.casting) {
+      for (let i = 0; i < cls.skills.length; i++) {
+        const sk = cls.skills[i];
+        if (sk.type === 'buff' && sk.buff && !p.buffs[sk.buff.id] && (p.cooldowns[sk.id] || 0) <= 0 && p.mp >= sk.mp) {
+          this.useSkill(i);
+          this.helper.tickCd = 0.45;
+          return;
+        }
+        if (sk.type === 'heal' && p.hp / p.maxHp < 0.62 && (p.cooldowns[sk.id] || 0) <= 0 && p.mp >= sk.mp) {
+          this.useSkill(i);
+          this.helper.tickCd = 0.45;
+          return;
+        }
+      }
+    }
+
+    // Pick or validate nearest alive target in range
+    let target = this.getTarget();
+    if (!target || Math.hypot(target.x - p.x, target.z - p.z) > this.helper.range) {
+      const alive = this.getTargetableEntities()
+        .filter(m => Math.hypot(m.x - p.x, m.z - p.z) <= this.helper.range)
+        .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+      target = alive[0] || null;
+      this.targetId = target ? target.uid : null;
+    }
+    if (!target) return;
+
+    const dx = target.x - p.x, dz = target.z - p.z;
+    const dist = Math.hypot(dx, dz);
+    p.yaw = Math.atan2(dx, dz);
+
+    // Move closer if out of primary skill range
+    const primaryRange = (cls.skills[0]?.range || 5.5) + (target.scale || 1) - 0.6;
+    if (dist > primaryRange) {
+      const spd = 10.2 * this.computed.moveSpd;
+      const nx = p.x + (dx / (dist || 1)) * spd * dt;
+      const nz = p.z + (dz / (dist || 1)) * spd * dt;
+      const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.65, p.x, p.z);
+      p.x = res.x; p.z = res.z;
+      p.y = terrainHeight(this.zoneId, p.x, p.z);
+      p.isMoving = true;
+      p.walkPhase += dt * 10.5;
+      return;
+    }
+
+    if (this.helper.tickCd > 0 || p.casting) return;
+    this.helper.tickCd = 0.35;
+
+    // 1. Auto-Interrupt enemy cast!
+    if (target.casting && target.casting.interruptible) {
+      const intIdx = cls.skills.findIndex(sk => sk.interrupt);
+      if (intIdx >= 0 && this.useSkill(intIdx)) return;
+    }
+    // 2. Consume WoW Proc immediately!
+    if (p.activeProc && this.useSkill(p.activeProc.slot)) return;
+    // 3. Advance MU 3-skill Combo!
+    const nextComboSlot = cls.combo?.seq?.[p.combo.step];
+    if (nextComboSlot !== undefined && this.useSkill(nextComboSlot)) return;
+    // 4. Fallback basic attack
+    this.useSkill(0);
   }
 
   // Talents
@@ -1596,9 +2212,11 @@ export class GameState {
       this.zen += 2000;
       this.gainReputation('pvp', 320);
       const reward = generateItem({ level: Math.max(10, this.level), classId: this.classId, rarity: 'epic', plus: 7, bind: 'BoP' });
-      this.inventory.push(reward);
+      this.addItemToInventory(reward);
       this.pushBanner(`¡VICTORIA DE ${this.factionData.name.toUpperCase()}!`, '+300 Honor, +2000 Zen y Botín PvP Épico', '#4ea8ff');
       sound.playLevelUp();
+      this.checkAchievements();
+      this.save(true);
     }
   }
 
@@ -1614,6 +2232,17 @@ export class GameState {
     if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 2.8);
     if (p.camShake > 0) p.camShake = Math.max(0, p.camShake - dt * 3.2);
     if (p.inCombat > 0) p.inCombat = Math.max(0, p.inCombat - dt);
+    if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
+    if (p.townPortalCd > 0) p.townPortalCd = Math.max(0, p.townPortalCd - dt);
+
+    if (p.combo && p.combo.step > 0) {
+      p.combo.timer -= dt;
+      if (p.combo.timer <= 0) { p.combo.step = 0; p.combo.timer = 0; }
+    }
+    if (p.activeProc) {
+      p.activeProc.remain -= dt;
+      if (p.activeProc.remain <= 0) p.activeProc = null;
+    }
 
     for (const k of Object.keys(p.cooldowns)) {
       if (p.cooldowns[k] > 0) p.cooldowns[k] = Math.max(0, p.cooldowns[k] - dt);
@@ -1626,9 +2255,9 @@ export class GameState {
     }
     if (buffExpired) this.recalcStats(false);
 
-    // Player Movement (True First-Person WASD + Jump + Sprint)
-    let moveF = (input.w ? 1 : 0) - (input.s ? 1 : 0) + (input.joyY || 0);
-    let moveS = (input.d ? 1 : 0) - (input.a ? 1 : 0) + (input.joyX || 0);
+    // Player Movement (True First-Person WASD + Jump + Sprint; locked while stunned)
+    let moveF = p.stunTimer > 0 ? 0 : ((input.w ? 1 : 0) - (input.s ? 1 : 0) + (input.joyY || 0));
+    let moveS = p.stunTimer > 0 ? 0 : ((input.d ? 1 : 0) - (input.a ? 1 : 0) + (input.joyX || 0));
     if (input.turnLeft) p.yaw += dt * 2.1;
     if (input.turnRight) p.yaw -= dt * 2.1;
 
@@ -1654,7 +2283,7 @@ export class GameState {
 
     // Jump & Gravity
     const groundY = terrainHeight(this.zoneId, p.x, p.z);
-    if (input.jump && p.grounded) {
+    if (input.jump && p.grounded && p.stunTimer <= 0) {
       p.vy = 9.2;
       p.grounded = false;
     }
@@ -1670,25 +2299,35 @@ export class GameState {
     if (p.casting) {
       p.casting.elapsed += dt;
       if (p.casting.elapsed >= p.casting.duration) {
-        const { skill, targetId } = p.casting;
+        const { skill, index, targetId } = p.casting;
         p.casting = null;
         const prevT = this.targetId;
         if (targetId) this.targetId = targetId;
         const t = this.getTarget();
         this.targetId = prevT;
-        this.executeSkill(skill, t);
+        this.executeSkill(skill, t, index ?? -1, false);
       }
     }
 
-    // Natural Regen (faster out of combat like WoW)
+    // Natural Regen (HP, MP & MU Shield Defense SD — faster out of combat)
     this.regenTimer += dt;
     if (this.regenTimer >= 1.0) {
       this.regenTimer = 0;
       const hpReg = p.inCombat > 0 ? p.maxHp * 0.015 : p.maxHp * 0.075;
       const mpReg = p.inCombat > 0 ? p.maxMp * 0.05 : p.maxMp * 0.14;
+      const sdReg = p.inCombat > 0 ? p.maxSd * (c.sdRegen || 0.015) : p.maxSd * (0.14 + (c.sdRegen || 0));
       p.hp = Math.min(p.maxHp, p.hp + Math.round(hpReg));
       p.mp = Math.min(p.maxMp, p.mp + Math.round(mpReg));
+      p.sd = Math.min(p.maxSd, (p.sd || 0) + Math.round(sdReg));
+      // Decay live DPS meter cleanly after 10s of inactivity
+      if (this.combatLogDps.length && (performance.now() - this.combatLogDps[this.combatLogDps.length - 1].t > 10000)) {
+        this.combatLogDps = [];
+        this.liveDps = 0;
+      }
     }
+
+    // MU Helper S6 Auto-Combat, Auto-Combo, Auto-Interrupt, Auto-Potion & Auto-Loot
+    this.stepMuHelper(dt, input);
 
     // Auto-pickup nearby 3D Drops (brief 0.45s pop on ground so players see drops, plus manual [F]/[Z]/Click anytime!)
     for (let i = this.drops.length - 1; i >= 0; i--) {
@@ -1716,6 +2355,11 @@ export class GameState {
     }
 
     if (this.onlineMode) {
+      // Golden Event client countdown mirror
+      if (this.goldenEvent.active && this.goldenEvent.remain > 0) {
+        this.goldenEvent.remain = Math.max(0, this.goldenEvent.remain - dt);
+        if (this.goldenEvent.remain <= 0) this.goldenEvent.active = false;
+      }
       // Online Mode: Smoothly interpolate authoritative server mobs & Raid Bosses
       for (const m of this.mobs) {
         if (m.dead) continue;
@@ -1732,12 +2376,30 @@ export class GameState {
       }
       if (this.net) this.net.tick(dt);
     } else {
+      // Offline Golden Invasion Event Scheduler
+      if (this.goldenEvent.active) {
+        this.goldenEvent.remain -= dt;
+        const stillAlive = this.mobs.some(m => m.golden && !m.dead);
+        if (!stillAlive || this.goldenEvent.remain <= 0) {
+          this.goldenEvent.active = false;
+          this.goldenEvent.remain = 0;
+          this.mobs = this.mobs.filter(m => !(m.golden && m.noRespawn));
+        }
+      } else if (zone.type === 'open') {
+        this.goldenEvent.nextIn = (this.goldenEvent.nextIn ?? 180) - dt;
+        if (this.goldenEvent.nextIn <= 0) {
+          this.triggerGoldenInvasion(false);
+        }
+      }
+
       // Offline Single-Player Fallback Simulation
       for (const m of this.mobs) {
         if (m.dead) {
+          if (m.noRespawn) continue;
           m.respawnTimer -= dt;
           if (m.respawnTimer <= 0) {
             m.dead = false; m.hp = m.maxHp; m.aggro = false; m.casting = null;
+            m.phaseIdx = 0; m.dmg = m.baseDmg || m.dmg;
             const safeSp = findNearestMuWalkable(
               this.zoneId,
               m.homeX + (Math.random() - 0.5) * m.homeR,
@@ -1751,6 +2413,20 @@ export class GameState {
         }
         if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
         if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 1.45);
+
+        // WoW Multi-Phase Raid Boss Transitions (65% & 30% HP)!
+        if (m.phases && m.phaseIdx < m.phases.length) {
+          const ph = m.phases[m.phaseIdx];
+          if (ph && m.hp / m.maxHp <= ph.hpPct) {
+            m.phaseIdx++;
+            m.dmg = Math.round((m.baseDmg || m.dmg) * (ph.dmgMult || 1.2));
+            this.spawnVfx('ring', m.x, m.y, m.z, '#ef4444', { radius: 8.5, life: 0.75 });
+            sound.playBossWarn();
+            this.pushBanner(`⚠ FASE ${m.phaseIdx + 1}: ${m.name.toUpperCase()}`, ph.yell, '#ef4444');
+            this.addChat('combat', `⚠ [${m.name}] ${ph.yell} (Daño x${ph.dmgMult})`);
+          }
+        }
+
         if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
         if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
         if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);
@@ -1911,8 +2587,8 @@ export class GameState {
         const chatter = [
           '[Mundo] ArthasDK: LFM Kalima Raid (Lord of Kundun) — falta 1 Fairy Elf Healer y 1 DPS!',
           '[Mundo] SylvanasElf: Vendo Wings of Dragon +7 en Casa de Subastas [H]!',
-          '[Invasión] ¡Los Dragones Dorados patrullan Lorencia y Noria! Caza élites para Joyas de Chaos.',
-          '[Mundo] JainaDW: Consejo: usa tu habilidad [4] para interrumpir la Regeneración de Kundun en Kalima.',
+          '[Invasión] ¡Los Dragones Dorados patrullan Lorencia y Noria! Usa /invasion o cázalos para Box of Kundun.',
+          '[Mundo] JainaDW: Consejo: encadena tu Combo MU de 3 habilidades y usa [4] para interrumpir a Kundun.',
           '[PvP] Mariscal de Loren: ¡La batalla por el Trono de Loren está activa en el Buscador [I]!'
         ];
         this.addChat('world', chatter[Math.floor(Math.random() * chatter.length)]);
@@ -1923,16 +2599,37 @@ export class GameState {
     if (this.saveTimer <= 0) { this.saveTimer = 10; this.save(false); }
   }
 
-  damagePlayer(rawDmg, sourceName) {
+  damagePlayer(rawDmg, sourceName, opts = {}) {
     const p = this.player;
     const c = this.computed;
+
+    // AGI / Harmony / Talent Dodge check
+    const dodgeChance = Math.min(45, c.dodge || 0);
+    if (!opts.noDodge && Math.random() * 100 < dodgeChance) {
+      this.spawnFloatingText(p.x, p.y, p.z, '¡ESQUIVADO!', '#38bdf8');
+      return 0;
+    }
+
     const armorMit = c.armor / (c.armor + 160 + this.level * 12);
     const finalDmg = Math.max(2, Math.round(rawDmg * (1 - armorMit) * (1 - c.dmgRed) * c.dmgTakenMult));
-    p.hp -= finalDmg;
+
+    // MU Online SD (Shield Defense) absorbs 45% PvE / 70% PvP unless bypassed by Harmony/IgnoreDef
+    let hpDmg = finalDmg;
+    if (!opts.bypassSd && (p.sd || 0) > 0) {
+      const sdRatio = opts.pvp ? 0.70 : 0.45;
+      const sdAbsorb = Math.min(p.sd, Math.round(finalDmg * sdRatio));
+      if (sdAbsorb > 0) {
+        p.sd -= sdAbsorb;
+        hpDmg = Math.max(1, finalDmg - sdAbsorb);
+        this.spawnFloatingText(p.x, p.y + 0.55, p.z, `-${sdAbsorb} SD`, '#facc15');
+      }
+    }
+
+    p.hp -= hpDmg;
     p.inCombat = 6;
     p.hitFlash = 0.85;
     p.camShake = Math.max(p.camShake, 0.35);
-    this.spawnFloatingText(p.x, p.y, p.z, `-${finalDmg}`, '#ff5252');
+    this.spawnFloatingText(p.x, p.y, p.z, `-${hpDmg}`, '#ff5252');
 
     if (p.hp <= 0) {
       if (this.onlineMode && this.net && this.zoneId === 'loren_pvp' && this.lastPvpAttackerId) {
@@ -1941,6 +2638,11 @@ export class GameState {
       }
       p.hp = p.maxHp;
       p.mp = p.maxMp;
+      p.sd = p.maxSd;
+      p.stunTimer = 0;
+      p.combo.step = 0;
+      p.combo.timer = 0;
+      p.activeProc = null;
       p.casting = null;
       const z = ZONES[this.zoneId];
       p.x = z.spawn.x; p.z = z.spawn.z; p.y = terrainHeight(this.zoneId, p.x, p.z);
@@ -1949,5 +2651,6 @@ export class GameState {
       this.pushBanner('Has Caído en Combate', 'El Ángel de la Resurrección te restauró en el punto seguro', '#f87171');
       this.addChat('combat', `Fuiste derrotado por ${sourceName} y resucitado en la zona segura.`);
     }
+    return finalDmg;
   }
 }

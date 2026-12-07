@@ -587,7 +587,7 @@ export class GameRenderer {
           if (this._lowFpsSec >= 3.5) {
             this._autoDowngraded = true;
             this.setQuality('medium');
-            state.addLog('Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes reactivar ULTRA en el botón Gráficos.', 'system');
+            state.addChat('system', 'Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes reactivar ULTRA en el botón Gráficos.');
           }
         } else {
           this._lowFpsSec = 0;
@@ -1895,6 +1895,37 @@ export class GameRenderer {
       rig = createCharacterRig(opts, this.textures);
       rig.group.scale.setScalar(opts.scale || 1.0);
     }
+    if (opts.golden) {
+      rig.group.traverse(obj => {
+        if (!obj.isMesh || !obj.material) return;
+        const applyGold = mat => {
+          const cloned = mat.clone();
+          if (cloned.color) cloned.color.lerp(new THREE.Color(0xffd54f), 0.72);
+          if (cloned.emissive) {
+            cloned.emissive.setHex(0xb47800);
+            cloned.emissiveIntensity = 0.62;
+          }
+          if ('metalness' in cloned) cloned.metalness = Math.max(0.65, cloned.metalness || 0);
+          if ('roughness' in cloned) cloned.roughness = Math.min(0.36, cloned.roughness ?? 0.45);
+          return cloned;
+        };
+        obj.material = Array.isArray(obj.material) ? obj.material.map(applyGold) : applyGold(obj.material);
+      });
+      const haloGeo = new THREE.RingGeometry(0.95, 1.48, 32);
+      haloGeo.rotateX(-Math.PI / 2);
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.position.y = 0.08;
+      rig.group.add(halo);
+      rig.goldenHalo = halo;
+    }
     rig.sig = opts.sig;
     this.entityGroup.add(rig.group);
     map.set(id, rig);
@@ -2336,8 +2367,8 @@ export class GameRenderer {
     // 2. Sync NPCs
     for (const npc of (zone.npcs || [])) {
       const ny = terrainHeight(state.zoneId, npc.x, npc.z);
-      const rig = this.getOrCreateRig(this.npcRigs, npc.id, npc.id, {
-        sig: npc.id,
+      const rig = this.getOrCreateRig(this.npcRigs, npc.id, npc.modelKey || npc.id, {
+        sig: `${npc.id}_${npc.modelKey || npc.id}`,
         scale: 1.08,
         bodyRgb: [0.24, 0.30, 0.42],
         accentRgb: hexToRgb(npc.color),
@@ -2442,24 +2473,30 @@ export class GameRenderer {
       const dx = m.x - p.x, dz = m.z - p.z;
       const d2 = dx * dx + dz * dz;
       const my = terrainHeight(state.zoneId, m.x, m.z);
-      const rig = this.getOrCreateRig(this.mobRigs, m.uid, m.tplId, {
-        sig: `${m.tplId}_${m.wings ? 1 : 0}`,
+      const rig = this.getOrCreateRig(this.mobRigs, m.uid, m.modelTpl || m.tplId, {
+        sig: `${m.tplId}_${m.wings ? 1 : 0}_${m.golden ? 'g' : ''}`,
         scale: m.scale,
         shape: m.shape,
         bodyRgb: m.bodyRgb,
         accentRgb: m.accentRgb,
-        wings: !!m.wings
+        wings: !!m.wings,
+        golden: !!m.golden
       });
       rig.group.position.set(m.x, my, m.z);
       rig.group.rotation.y = m.yaw;
+      if (rig.goldenHalo) {
+        rig.goldenHalo.rotation.z = timeSec * 1.4;
+        const pulse = 1 + Math.sin(timeSec * 4.5) * 0.1;
+        rig.goldenHalo.scale.set(pulse, pulse, 1);
+      }
 
       const isTarget = state.targetId === m.uid;
-      if (d2 > 98 * 98 && !isTarget) {
+      if (d2 > 98 * 98 && !isTarget && !m.golden) {
         rig.group.visible = false;
       } else {
         rig.group.visible = true;
-        if (d2 <= 52 * 52 || isTarget || ((this.mobLodFrame + mobIdx) & 1) === 0) {
-          const stepDt = (d2 > 52 * 52 && !isTarget) ? dt * 2 : dt;
+        if (d2 <= 52 * 52 || isTarget || m.golden || ((this.mobLodFrame + mobIdx) & 1) === 0) {
+          const stepDt = (d2 > 52 * 52 && !isTarget && !m.golden) ? dt * 2 : dt;
           rig.update(stepDt, m.walkPhase || 0, m.swingAnim || 0, m.hitFlash || 0, timeSec);
         }
       }

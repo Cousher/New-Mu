@@ -37,12 +37,16 @@ export const CLASS_DATA = {
     description: 'Guerrero de vanguardia de Lorencia. Domina espada y escudo para tanquear jefes de banda o desata tornados de acero con Twisting Slash.',
     baseStats: { hp: 220, mp: 90, ap: 22, sp: 6, armor: 38, crit: 9, haste: 4 },
     perLevel: { hp: 26, mp: 6, ap: 4.5, sp: 1, armor: 5.2, crit: 0.2 },
+    baseMuStats: { str: 28, agi: 20, vit: 25, ene: 10, cmd: 0 },
+    autoStatPlan: { str: 0.45, agi: 0.25, vit: 0.25, ene: 0.05 },
+    combo: { seq: [0, 1, 2], name: 'Combo Blade Master', color: '#38bdf8' },
+    proc: { slot: 2, name: 'Muerte Súbita', desc: 'Death Stab gratis, sin cooldown y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
-      { id: 'cyclone', name: 'Cyclone Slash', key: '1', icon: 'sword', desc: 'Tajo giratorio rápido que inflige daño físico y genera amenaza.', dmgMult: 1.35, cd: 1.5, mp: 8, range: 5.5, type: 'melee', vfx: 'slash', color: '#ff944d' },
-      { id: 'twisting', name: 'Twisting Slash', key: '2', icon: 'whirl', desc: 'Gira tu espada en 360° dañando a todos los enemigos cercanos.', dmgMult: 1.65, cd: 4.5, mp: 18, range: 6.5, aoe: 6.5, type: 'aoe', vfx: 'twisting', color: '#ff6622' },
+      { id: 'cyclone', name: 'Cyclone Slash', key: '1', icon: 'sword', desc: 'Tajo giratorio rápido que inflige daño físico y genera amenaza (Taunt).', dmgMult: 1.35, cd: 1.5, mp: 8, range: 5.5, taunt: true, threatMult: 2.2, type: 'melee', vfx: 'slash', color: '#ff944d' },
+      { id: 'twisting', name: 'Twisting Slash', key: '2', icon: 'whirl', desc: 'Gira tu espada en 360° dañando a todos los enemigos cercanos.', dmgMult: 1.65, cd: 4.5, mp: 18, range: 6.5, aoe: 6.5, threatMult: 1.8, type: 'aoe', vfx: 'twisting', color: '#ff6622' },
       { id: 'deathstab', name: 'Death Stab', key: '3', icon: 'pierce', desc: 'Estocada concentrada con alta probabilidad de Golpe Crítico y Daño Excelente.', dmgMult: 2.35, cd: 6.0, mp: 22, range: 6.0, bonusCrit: 25, type: 'melee', vfx: 'stab', color: '#ff3333' },
-      { id: 'rageful', name: 'Rageful Blow', key: '4', icon: 'slam', desc: 'Golpe sísmico que aturde 2.5s e INTERRUMPE el casteo enemigo.', dmgMult: 1.5, cd: 10.0, mp: 20, range: 6.0, aoe: 5.5, stun: 2.5, interrupt: true, type: 'aoe', vfx: 'quake', color: '#ffaa22' },
-      { id: 'swell', name: 'Swell Life', key: '5', icon: 'heart', desc: 'Aumenta tu Vida Máxima un 30% y restaura 25% de HP durante 25s.', cd: 20.0, mp: 25, range: 0, type: 'buff', healPct: 0.25, buff: { id: 'swell', name: 'Swell Life', dur: 25, hpMult: 1.3 }, vfx: 'aura_gold', color: '#ffd24d' },
+      { id: 'rageful', name: 'Rageful Blow', key: '4', icon: 'slam', desc: 'Golpe sísmico que aturde 2.5s, provoca (Taunt) e INTERRUMPE el casteo enemigo.', dmgMult: 1.5, cd: 10.0, mp: 20, range: 6.0, aoe: 5.5, stun: 2.5, interrupt: true, taunt: true, threatMult: 2.8, type: 'aoe', vfx: 'quake', color: '#ffaa22' },
+      { id: 'swell', name: 'Swell Life', key: '5', icon: 'heart', desc: 'Aumenta tu Vida Máxima un 30% y restaura 25% de HP durante 25s (compartido en Party).', cd: 20.0, mp: 25, range: 0, type: 'buff', healPct: 0.25, buff: { id: 'swell', name: 'Swell Life', dur: 25, hpMult: 1.3 }, vfx: 'aura_gold', color: '#ffd24d' },
       { id: 'fortress', name: 'Escudo del Dragón', key: '6', icon: 'shield', desc: 'Mitigación de Tanque: reduce el daño recibido un 45% durante 8s.', cd: 28.0, mp: 15, range: 0, type: 'buff', buff: { id: 'fortress', name: 'Escudo Dragón', dur: 8, dmgTakenMult: 0.55 }, vfx: 'shield', color: '#4da6ff' }
     ],
     trees: [
@@ -52,16 +56,16 @@ export const CLASS_DATA = {
           { id: 'dk_p1', name: 'Placas de Dragón', max: 3, desc: '+12% Armadura por rango.', stat: 'armorPct', val: 0.12 },
           { id: 'dk_p2', name: 'Corazón de Lorencia', max: 3, desc: '+10% Vida máxima por rango.', stat: 'hpPct', val: 0.10 },
           { id: 'dk_p3', name: 'Bloqueo Impenetrable', max: 2, desc: '-6% daño recibido por rango.', stat: 'dmgRed', val: 0.06 },
-          { id: 'dk_p4', name: 'Aegis del Blade Master', max: 1, req: 4, desc: 'Capstone: Swell Life también otorga +20% Armadura y cura 10% adicional.', stat: 'capstone_tank', val: 1 }
+          { id: 'dk_p4', name: 'Aegis del Blade Master', max: 1, req: 4, desc: 'Capstone: Swell Life otorga +20% Armadura extra y +10% curación adicional.', stat: 'capstone_tank', val: 1 }
         ]
       },
       {
         id: 'fury', name: 'Furia (DPS)', role: 'DPS',
         nodes: [
           { id: 'dk_f1', name: 'Filo Implacable', max: 3, desc: '+8% Poder de Ataque por rango.', stat: 'apPct', val: 0.08 },
-          { id: 'dk_f2', name: 'Torbellino Maestro', max: 3, desc: '+12% daño a Twisting Slash y Cyclone por rango.', stat: 'skillDmg', val: 0.12 },
+          { id: 'dk_f2', name: 'Torbellino Maestro', max: 3, desc: '+12% daño a habilidades de espada por rango.', stat: 'skillDmg', val: 0.12 },
           { id: 'dk_f3', name: 'Combo Maestro DK', max: 2, desc: '+6% Golpe Crítico por rango.', stat: 'critFlat', val: 6 },
-          { id: 'dk_f4', name: 'Espada Carmesí', max: 1, req: 4, desc: 'Capstone: +15% probabilidad de Daño Excelente (+45% daño).', stat: 'excRate', val: 15 }
+          { id: 'dk_f4', name: 'Espada Carmesí', max: 1, req: 4, desc: 'Capstone: +15% probabilidad de Daño Excelente (+85% daño).', stat: 'excRate', val: 15 }
         ]
       },
       {
@@ -70,7 +74,7 @@ export const CLASS_DATA = {
           { id: 'dk_b1', name: 'Sed de Batalla', max: 3, desc: 'Robas 4% de vida del daño infligido por rango.', stat: 'leech', val: 0.04 },
           { id: 'dk_b2', name: 'Celeridad Marcial', max: 3, desc: '+6% Velocidad/Celeridad por rango.', stat: 'hasteFlat', val: 6 },
           { id: 'dk_b3', name: 'Furia Inagotable', max: 2, desc: '-12% enfriamiento de habilidades por rango.', stat: 'cdr', val: 0.12 },
-          { id: 'dk_b4', name: 'Voluntad Inmortal', max: 1, req: 4, desc: 'Capstone: +12% daño cuando tu salud está bajo 50%.', stat: 'execute', val: 0.12 }
+          { id: 'dk_b4', name: 'Voluntad Inmortal', max: 1, req: 4, desc: 'Capstone: +18% daño cuando tu salud está bajo 50%.', stat: 'lowHpDmg', val: 0.18 }
         ]
       }
     ]
@@ -89,6 +93,10 @@ export const CLASS_DATA = {
     description: 'Archimago de los antiguos pergaminos de MU. Invoca Espíritus Malignos, tormentas de escarcha y teletransporte táctico al estilo mago de Azeroth.',
     baseStats: { hp: 145, mp: 185, ap: 8, sp: 27, armor: 18, crit: 12, haste: 8 },
     perLevel: { hp: 16, mp: 15, ap: 1, sp: 5.3, armor: 2.2, crit: 0.25 },
+    baseMuStats: { str: 14, agi: 18, vit: 15, ene: 35, cmd: 0 },
+    autoStatPlan: { str: 0.05, agi: 0.20, vit: 0.15, ene: 0.60 },
+    combo: { seq: [0, 2, 3], name: 'Combo del Gran Maestro', color: '#60a5fa' },
+    proc: { slot: 3, name: 'Buena Racha', desc: 'Meteorite instantáneo, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
       { id: 'energyball', name: 'Energy Ball', key: '1', icon: 'orb', desc: 'Proyectil arcano rápido que atraviesa la defensa mágica.', dmgMult: 1.35, cd: 1.2, mp: 12, range: 24, cast: 0.4, type: 'ranged', vfx: 'arcane', color: '#4da6ff' },
       { id: 'evilspirit', name: 'Evil Spirit', key: '2', icon: 'spirits', desc: 'Desata dragones espectrales oscuros alrededor de ti en área masiva.', dmgMult: 1.75, cd: 4.0, mp: 26, range: 18, aoe: 10.5, cast: 0.6, type: 'aoe', vfx: 'evilspirit', color: '#7a5cff' },
@@ -111,9 +119,9 @@ export const CLASS_DATA = {
         id: 'frost', name: 'Escarcha (Control)', role: 'Control',
         nodes: [
           { id: 'dw_f1', name: 'Corazón de Devias', max: 3, desc: '+6% Crítico mágico por rango.', stat: 'critFlat', val: 6 },
-          { id: 'dw_f2', name: 'Armadura Glacial', max: 3, desc: '+12% Armadura y +6% HP por rango.', stat: 'hpPct', val: 0.06 },
-          { id: 'dw_f3', name: 'Frio Penetrante', max: 2, desc: '-12% enfriamiento de hechizos por rango.', stat: 'cdr', val: 0.12 },
-          { id: 'dw_f4', name: 'Cero Absoluto', max: 1, req: 4, desc: 'Capstone: +15% daño contra enemigos lentos o aturdidos.', stat: 'execute', val: 0.15 }
+          { id: 'dw_f2', name: 'Armadura Glacial', max: 3, desc: '+12% Armadura y +6% HP por rango.', stat: 'hpPct', val: 0.06, stat2: 'armorPct', val2: 0.12 },
+          { id: 'dw_f3', name: 'Frío Penetrante', max: 2, desc: '-12% enfriamiento de hechizos por rango.', stat: 'cdr', val: 0.12 },
+          { id: 'dw_f4', name: 'Cero Absoluto', max: 1, req: 4, desc: 'Capstone: +22% daño contra enemigos ralentizados o aturdidos.', stat: 'ccBonus', val: 0.22 }
         ]
       },
       {
@@ -141,11 +149,15 @@ export const CLASS_DATA = {
     description: 'Centinela de Noria. Combina disparos precisos de arco a distancia con el arsenal de curación y auras más valioso para mazmorras y bandas.',
     baseStats: { hp: 165, mp: 160, ap: 22, sp: 22, armor: 24, crit: 14, haste: 10 },
     perLevel: { hp: 18, mp: 12, ap: 4.2, sp: 4.2, armor: 3.1, crit: 0.3 },
+    baseMuStats: { str: 18, agi: 30, vit: 18, ene: 22, cmd: 0 },
+    autoStatPlan: { str: 0.10, agi: 0.45, vit: 0.15, ene: 0.30 },
+    combo: { seq: [0, 1, 5], name: 'Combo de la Alta Elfa', color: '#4ade80' },
+    proc: { slot: 5, name: 'Tiro Preciso', desc: 'Penetration instantáneo, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
       { id: 'tripleshot', name: 'Triple Shot', key: '1', icon: 'arrow', desc: 'Dispara tres flechas rápidas de luz.', dmgMult: 1.35, cd: 1.2, mp: 10, range: 26, type: 'ranged', vfx: 'arrow', color: '#7dffb3' },
       { id: 'multishot', name: 'Multi-Shot', key: '2', icon: 'volley', desc: 'Abanico de flechas luminosas que golpea a todos frente a ti.', dmgMult: 1.7, cd: 4.5, mp: 20, range: 22, aoe: 8.0, type: 'ranged_aoe', vfx: 'arrow', color: '#45f59c' },
       { id: 'icearrow', name: 'Ice Arrow', key: '3', icon: 'frost', desc: 'Flecha congelante que aturde 3s e INTERRUMPE el casteo.', dmgMult: 2.0, cd: 8.5, mp: 22, range: 26, stun: 3.0, interrupt: true, type: 'ranged', vfx: 'ice', color: '#7eeeff' },
-      { id: 'heal', name: 'Greater Heal', key: '4', icon: 'heal', desc: 'Sanación de Noria: restaura 42% de tu salud instantáneamente.', cd: 5.5, mp: 24, range: 0, type: 'heal', healPct: 0.42, vfx: 'heal', color: '#55ff99' },
+      { id: 'heal', name: 'Greater Heal', key: '4', icon: 'heal', desc: 'Sanación de Noria: restaura 42% de tu salud (y aliados cercanos).', cd: 5.5, mp: 24, range: 0, type: 'heal', healPct: 0.42, vfx: 'heal', color: '#55ff99' },
       { id: 'elvenbuff', name: 'Aura de Noria', key: '5', icon: 'wings', desc: 'Greater Damage + Defense: +25% daño y +25% armadura por 30s.', cd: 22.0, mp: 28, range: 0, type: 'buff', buff: { id: 'elvenbuff', name: 'Aura de Noria', dur: 30, dmgMult: 1.25, armorMult: 1.25 }, vfx: 'aura_green', color: '#a8ff60' },
       { id: 'penetration', name: 'Penetration', key: '6', icon: 'pierce', desc: 'Flecha perforante cargada que ignora parte de la armadura.', dmgMult: 2.75, cd: 10.0, mp: 28, range: 28, cast: 0.8, bonusCrit: 20, type: 'ranged', vfx: 'pierce', color: '#ffe066' }
     ],
@@ -156,7 +168,7 @@ export const CLASS_DATA = {
           { id: 'fe_g1', name: 'Bendición del Bosque', max: 3, desc: '+15% poder de curación y +8% SP por rango.', stat: 'healPct', val: 0.15 },
           { id: 'fe_g2', name: 'Fuente de Noria', max: 3, desc: '+16% Maná y regeneración por rango.', stat: 'mpPct', val: 0.16 },
           { id: 'fe_g3', name: 'Pureza Élfica', max: 2, desc: '-12% enfriamiento de curas y auras por rango.', stat: 'cdr', val: 0.12 },
-          { id: 'fe_g4', name: 'Luz de la Alta Elfa', max: 1, req: 4, desc: 'Capstone: -12% daño recibido y +15% curación.', stat: 'dmgRed', val: 0.12 }
+          { id: 'fe_g4', name: 'Luz de la Alta Elfa', max: 1, req: 4, desc: 'Capstone: -12% daño recibido y +15% curación.', stat: 'dmgRed', val: 0.12, stat2: 'healPct', val2: 0.15 }
         ]
       },
       {
@@ -174,7 +186,7 @@ export const CLASS_DATA = {
           { id: 'fe_w1', name: 'Paso del Viento', max: 3, desc: '+7% Velocidad de movimiento por rango.', stat: 'moveSpd', val: 0.07 },
           { id: 'fe_w2', name: 'Vigor Silvestre', max: 3, desc: '+9% Vida máxima por rango.', stat: 'hpPct', val: 0.09 },
           { id: 'fe_w3', name: 'Vampirismo de Savia', max: 2, desc: '4% robo de vida en cada disparo por rango.', stat: 'leech', val: 0.04 },
-          { id: 'fe_w4', name: 'Cazadora de Jefes', max: 1, req: 4, desc: 'Capstone: +16% daño a habilidades contra élites y jefes.', stat: 'skillDmg', val: 0.16 }
+          { id: 'fe_w4', name: 'Cazadora de Jefes', max: 1, req: 4, desc: 'Capstone: +20% daño contra Élites, Dragones Dorados y Jefes.', stat: 'bossDmg', val: 0.20 }
         ]
       }
     ]
@@ -193,6 +205,10 @@ export const CLASS_DATA = {
     description: 'Maestro híbrido que fusiona la ferocidad del Dark Knight con la destrucción arcana del Dark Wizard. Letal en cuerpo a cuerpo y media distancia.',
     baseStats: { hp: 195, mp: 145, ap: 23, sp: 23, armor: 30, crit: 13, haste: 9 },
     perLevel: { hp: 22, mp: 10, ap: 4.5, sp: 4.5, armor: 3.9, crit: 0.25 },
+    baseMuStats: { str: 26, agi: 24, vit: 22, ene: 26, cmd: 0 },
+    autoStatPlan: { str: 0.35, agi: 0.20, vit: 0.15, ene: 0.30 },
+    combo: { seq: [0, 2, 1], name: 'Combo Duel Master', color: '#c084fc' },
+    proc: { slot: 1, name: 'Máquina Rúnica', desc: 'Flame Strike sin cooldown, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
       { id: 'powerslash', name: 'Power Slash', key: '1', icon: 'slash', desc: 'Lanza una onda rúnica con tu espada a media distancia.', dmgMult: 1.45, cd: 1.4, mp: 12, range: 16, type: 'ranged', vfx: 'runeslash', color: '#b47aff' },
       { id: 'flamestrike', name: 'Flame Strike', key: '2', icon: 'fire', desc: 'Tajo infernal en cono que quema a todos los enemigos cercanos.', dmgMult: 1.85, cd: 4.5, mp: 20, range: 8.0, aoe: 7.5, type: 'aoe', vfx: 'fire', color: '#ff5533' },
@@ -226,7 +242,7 @@ export const CLASS_DATA = {
           { id: 'mg_w1', name: 'Cuerpo Templado', max: 3, desc: '+10% Vida máxima por rango.', stat: 'hpPct', val: 0.10 },
           { id: 'mg_w2', name: 'Armadura Sin Yelmo', max: 3, desc: '+12% Armadura por rango.', stat: 'armorPct', val: 0.12 },
           { id: 'mg_w3', name: 'Voluntad Férrea', max: 2, desc: '-6% daño recibido por rango.', stat: 'dmgRed', val: 0.06 },
-          { id: 'mg_w4', name: 'Ejecutor Rúnico', max: 1, req: 4, desc: 'Capstone: +18% daño a objetivos bajo 40% HP.', stat: 'execute', val: 0.18 }
+          { id: 'mg_w4', name: 'Ejecutor Rúnico', max: 1, req: 4, desc: 'Capstone: +18% daño a objetivos bajo 45% HP.', stat: 'execute', val: 0.18 }
         ]
       }
     ]
@@ -245,10 +261,14 @@ export const CLASS_DATA = {
     description: 'Emperador del campo de batalla y señor de los clanes. Empuña cetro real, comanda su Cuervo Oscuro y potencia el daño crítico de toda la batalla.',
     baseStats: { hp: 205, mp: 155, ap: 24, sp: 18, armor: 34, crit: 15, haste: 7 },
     perLevel: { hp: 23, mp: 11, ap: 4.8, sp: 3.6, armor: 4.5, crit: 0.3 },
+    baseMuStats: { str: 24, agi: 20, vit: 20, ene: 18, cmd: 25 },
+    autoStatPlan: { str: 0.30, agi: 0.20, vit: 0.15, ene: 0.15, cmd: 0.20 },
+    combo: { seq: [0, 1, 3], name: 'Combo Lord Emperor', color: '#facc15' },
+    proc: { slot: 3, name: 'Furia del Cuervo', desc: 'Dark Raven sin cooldown, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
       { id: 'fireburst', name: 'Fire Burst', key: '1', icon: 'fire', desc: 'Cadenas de fuego imperial caen del cielo sobre tu objetivo.', dmgMult: 1.5, cd: 1.4, mp: 12, range: 22, type: 'ranged', vfx: 'fire', color: '#ffae33' },
       { id: 'chaotic', name: 'Chaotic Diseier', key: '2', icon: 'volley', desc: 'Ráfaga frenética de proyectiles oscuros en área.', dmgMult: 1.9, cd: 4.5, mp: 24, range: 20, aoe: 7.5, type: 'ranged_aoe', vfx: 'darkfire', color: '#ff6e2b' },
-      { id: 'earthshake', name: 'Earthshake', key: '3', icon: 'slam', desc: 'Golpe del Corcel Oscuro: onda expansiva que aturde 2.5s e INTERRUMPE.', dmgMult: 1.8, cd: 9.0, mp: 24, range: 8.5, aoe: 8.5, stun: 2.5, interrupt: true, type: 'aoe', vfx: 'quake', color: '#e6b800' },
+      { id: 'earthshake', name: 'Earthshake', key: '3', icon: 'slam', desc: 'Golpe del Corcel Oscuro: onda expansiva que aturde 2.5s e INTERRUMPE.', dmgMult: 1.8, cd: 9.0, mp: 24, range: 8.5, aoe: 8.5, stun: 2.5, interrupt: true, taunt: true, type: 'aoe', vfx: 'quake', color: '#e6b800' },
       { id: 'raven', name: 'Dark Raven', key: '4', icon: 'wings', desc: 'Tu Cuervo Oscuro ataca con furia ignorando defensa y robando vida.', dmgMult: 2.3, cd: 7.0, mp: 20, range: 25, bonusCrit: 25, leechBonus: 0.35, type: 'ranged', vfx: 'dark', color: '#a366ff' },
       { id: 'critaura', name: 'Critical Damage', key: '5', icon: 'crown', desc: 'Aura Imperial: +35% Probabilidad Crítica y +20% Daño durante 24s.', cd: 25.0, mp: 30, range: 0, type: 'buff', buff: { id: 'critaura', name: 'Aura Imperial', dur: 24, critFlat: 35, dmgMult: 1.20 }, vfx: 'aura_gold', color: '#ffd700' },
       { id: 'decreed', name: 'Decreto Real', key: '6', icon: 'shield', desc: 'Restaura 28% HP y reduce daño recibido 35% por 10s.', cd: 22.0, mp: 24, range: 0, type: 'buff', healPct: 0.28, buff: { id: 'decreed', name: 'Decreto Real', dur: 10, dmgTakenMult: 0.65 }, vfx: 'aura_gold', color: '#ffcb47' }
@@ -266,10 +286,10 @@ export const CLASS_DATA = {
       {
         id: 'command', name: 'Comando (Cuervo/Banda)', role: 'Soporte',
         nodes: [
-          { id: 'dl_c1', name: 'Vínculo del Cuervo', max: 3, desc: '+8% Celeridad y +5% robo de vida por rango.', stat: 'leech', val: 0.05 },
+          { id: 'dl_c1', name: 'Vínculo del Cuervo', max: 3, desc: '+8% Celeridad y +5% robo de vida por rango.', stat: 'leech', val: 0.05, stat2: 'hasteFlat', val2: 8 },
           { id: 'dl_c2', name: 'Mando Supremo', max: 3, desc: '-10% enfriamientos por rango.', stat: 'cdr', val: 0.10 },
           { id: 'dl_c3', name: 'Presencia Imperial', max: 2, desc: '+10% Vida máxima por rango.', stat: 'hpPct', val: 0.10 },
-          { id: 'dl_c4', name: 'Señor de Loren', max: 1, req: 4, desc: 'Capstone: +15% velocidad de movimiento y +15% Armadura.', stat: 'moveSpd', val: 0.15 }
+          { id: 'dl_c4', name: 'Señor de Loren', max: 1, req: 4, desc: 'Capstone: +15% velocidad de movimiento y +15% Armadura.', stat: 'moveSpd', val: 0.15, stat2: 'armorPct', val2: 0.15 }
         ]
       },
       {
@@ -297,13 +317,17 @@ export const CLASS_DATA = {
     description: 'Hechicera de Elbeland con libro antiguo de invocación. Drena la vitalidad enemiga, desata Cadenas de Rayos y debilita jefes con maldiciones.',
     baseStats: { hp: 155, mp: 180, ap: 10, sp: 26, armor: 20, crit: 13, haste: 9 },
     perLevel: { hp: 17, mp: 14, ap: 1.2, sp: 5.2, armor: 2.5, crit: 0.25 },
+    baseMuStats: { str: 14, agi: 20, vit: 18, ene: 34, cmd: 0 },
+    autoStatPlan: { str: 0.05, agi: 0.20, vit: 0.15, ene: 0.60 },
+    combo: { seq: [0, 1, 2], name: 'Combo Dimensional', color: '#e879f9' },
+    proc: { slot: 2, name: 'Trance Abisal', desc: 'Red Storm sin cooldown, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
       { id: 'drainlife', name: 'Drain Life', key: '1', icon: 'heart', desc: 'Drena la esencia del objetivo infligiendo daño y curándote 40% del daño.', dmgMult: 1.35, cd: 1.5, mp: 14, range: 23, leechBonus: 0.4, type: 'ranged', vfx: 'crimson', color: '#ff4d94' },
       { id: 'chain', name: 'Chain Lightning', key: '2', icon: 'storm', desc: 'Rayo carmesí que salta entre varios enemigos cercanos.', dmgMult: 1.85, cd: 4.0, mp: 24, range: 24, aoe: 8.5, type: 'ranged_aoe', vfx: 'lightning', color: '#ff55cc' },
       { id: 'redstorm', name: 'Red Storm', key: '3', icon: 'spirits', desc: 'Tormenta dimensional sangrienta alrededor de tu posición.', dmgMult: 2.0, cd: 6.5, mp: 28, range: 16, aoe: 9.0, type: 'aoe', vfx: 'crimson', color: '#ff2a55' },
       { id: 'sleep', name: 'Sleep / Curse', key: '4', icon: 'orb', desc: 'Maldice al enemigo aturdiéndolo 3s, INTERRUMPIENDO y reduciendo su ataque.', dmgMult: 1.4, cd: 9.0, mp: 20, range: 24, stun: 3.0, interrupt: true, debuff: 'weakness', type: 'ranged', vfx: 'purple', color: '#c066ff' },
       { id: 'berserker', name: 'Berserker', key: '5', icon: 'aura', desc: 'Frenesí de Elbeland: +38% Daño Mágico durante 20s.', cd: 24.0, mp: 30, range: 0, type: 'buff', buff: { id: 'berserker', name: 'Berserker', dur: 20, dmgMult: 1.38 }, vfx: 'aura_purple', color: '#ff44aa' },
-      { id: 'reflect', name: 'Damage Reflection', key: '6', icon: 'shield', desc: 'Escudo místico que reduce daño recibido 35% y refleja daño 15s.', cd: 20.0, mp: 24, range: 0, type: 'buff', buff: { id: 'reflect', name: 'Reflejo', dur: 15, dmgTakenMult: 0.65, reflect: 0.35 }, vfx: 'aura_purple', color: '#d966ff' }
+      { id: 'reflect', name: 'Damage Reflection', key: '6', icon: 'shield', desc: 'Escudo místico que reduce daño recibido 35% y refleja 35% del daño por 15s.', cd: 20.0, mp: 24, range: 0, type: 'buff', buff: { id: 'reflect', name: 'Reflejo', dur: 15, dmgTakenMult: 0.65, reflect: 0.35 }, vfx: 'aura_purple', color: '#d966ff' }
     ],
     trees: [
       {
@@ -321,7 +345,7 @@ export const CLASS_DATA = {
           { id: 'su_l1', name: 'Chispa Abisal', max: 3, desc: '+6% Crítico por rango.', stat: 'critFlat', val: 6 },
           { id: 'su_l2', name: 'Canto Acelerado', max: 3, desc: '+8% Celeridad por rango.', stat: 'hasteFlat', val: 8 },
           { id: 'su_l3', name: 'Eco de Rayos', max: 2, desc: '-12% enfriamientos por rango.', stat: 'cdr', val: 0.12 },
-          { id: 'su_l4', name: 'Sobrecarga Carmesí', max: 1, req: 4, desc: 'Capstone: +18% daño a objetivos bajo 40% HP.', stat: 'execute', val: 0.18 }
+          { id: 'su_l4', name: 'Sobrecarga Carmesí', max: 1, req: 4, desc: 'Capstone: +18% daño a objetivos bajo 45% HP.', stat: 'execute', val: 0.18 }
         ]
       },
       {
@@ -349,12 +373,16 @@ export const CLASS_DATA = {
     description: 'Caballero real de Kalrutan. Pelea cuerpo a cuerpo con garras sagradas, ignora armadura enemiga y escala brutalmente en PvP y duelos contra jefes.',
     baseStats: { hp: 235, mp: 100, ap: 25, sp: 10, armor: 32, crit: 14, haste: 12 },
     perLevel: { hp: 28, mp: 7, ap: 4.9, sp: 1.5, armor: 4.2, crit: 0.3 },
+    baseMuStats: { str: 28, agi: 22, vit: 32, ene: 12, cmd: 0 },
+    autoStatPlan: { str: 0.35, agi: 0.25, vit: 0.35, ene: 0.05 },
+    combo: { seq: [0, 1, 2], name: 'Combo Fist Master', color: '#fb923c' },
+    proc: { slot: 2, name: 'Chi Desatado', desc: 'Dragon Roar sin cooldown, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
     skills: [
-      { id: 'killingblow', name: 'Killing Blow', key: '1', icon: 'fist', desc: 'Puñetazo fulminante cargado de energía Chi.', dmgMult: 1.4, cd: 1.1, mp: 8, range: 5.5, type: 'melee', vfx: 'punch', color: '#ff8533' },
+      { id: 'killingblow', name: 'Killing Blow', key: '1', icon: 'fist', desc: 'Puñetazo fulminante cargado de energía Chi.', dmgMult: 1.4, cd: 1.1, mp: 8, range: 5.5, threatMult: 1.9, type: 'melee', vfx: 'punch', color: '#ff8533' },
       { id: 'darkside', name: 'Dark Side', key: '2', icon: 'spirits', desc: 'Ráfaga fantasma que golpea múltiples objetivos cercanos a media distancia.', dmgMult: 1.9, cd: 4.0, mp: 18, range: 14, aoe: 7.0, type: 'ranged_aoe', vfx: 'darkfire', color: '#ff4d22' },
       { id: 'dragonroar', name: 'Dragon Roar', key: '3', icon: 'fire', desc: 'Rugido del dragón que libera una explosión de Chi en área.', dmgMult: 2.1, cd: 6.0, mp: 22, range: 12, aoe: 8.5, type: 'aoe', vfx: 'fire', color: '#ffaa00' },
-      { id: 'uppercut', name: 'Beast Uppercut', key: '4', icon: 'slam', desc: 'Gancho brutal que aturde 2.5s e INTERRUMPE el casteo.', dmgMult: 1.8, cd: 8.5, mp: 18, range: 6.0, stun: 2.5, interrupt: true, type: 'melee', vfx: 'quake', color: '#ffcc33' },
-      { id: 'ignoredef', name: 'Ignore Defense', key: '5', icon: 'pierce', desc: 'Postura de Maestro: +30% Daño e ignora defensa enemiga por 16s.', cd: 22.0, mp: 22, range: 0, type: 'buff', buff: { id: 'ignoredef', name: 'Ignorar Defensa', dur: 16, dmgMult: 1.30, ignoreDef: true }, vfx: 'aura_gold', color: '#ff9933' },
+      { id: 'uppercut', name: 'Beast Uppercut', key: '4', icon: 'slam', desc: 'Gancho brutal que aturde 2.5s, provoca (Taunt) e INTERRUMPE el casteo.', dmgMult: 1.8, cd: 8.5, mp: 18, range: 6.0, stun: 2.5, interrupt: true, taunt: true, threatMult: 2.5, type: 'melee', vfx: 'quake', color: '#ffcc33' },
+      { id: 'ignoredef', name: 'Ignore Defense', key: '5', icon: 'pierce', desc: 'Postura de Maestro: +30% Daño e ignora defensa y SD enemigo por 16s.', cd: 22.0, mp: 22, range: 0, type: 'buff', buff: { id: 'ignoredef', name: 'Ignorar Defensa', dur: 16, dmgMult: 1.30, ignoreDef: true }, vfx: 'aura_gold', color: '#ff9933' },
       { id: 'vitality', name: 'Aumento de Vitalidad', key: '6', icon: 'heart', desc: '+35% Vida Máxima y cura instantánea de 30% HP por 25s.', cd: 24.0, mp: 20, range: 0, type: 'buff', healPct: 0.30, buff: { id: 'vitality', name: 'Vitalidad Real', dur: 25, hpMult: 1.35 }, vfx: 'heal', color: '#ff5e5e' }
     ],
     trees: [
@@ -382,7 +410,7 @@ export const CLASS_DATA = {
           { id: 'rf_d1', name: 'Instinto Letal', max: 3, desc: '+6% Crítico por rango.', stat: 'critFlat', val: 6 },
           { id: 'rf_d2', name: 'Paso de Bestia', max: 3, desc: '+6% Velocidad de movimiento por rango.', stat: 'moveSpd', val: 0.06 },
           { id: 'rf_d3', name: 'Flujo de Chi', max: 2, desc: '-12% enfriamientos por rango.', stat: 'cdr', val: 0.12 },
-          { id: 'rf_d4', name: 'Golpe Final', max: 1, req: 4, desc: 'Capstone: +20% daño a objetivos bajo 40% HP.', stat: 'execute', val: 0.20 }
+          { id: 'rf_d4', name: 'Golpe Final', max: 1, req: 4, desc: 'Capstone: +20% daño a objetivos bajo 45% HP.', stat: 'execute', val: 0.20 }
         ]
       }
     ]

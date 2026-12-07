@@ -54,9 +54,22 @@ export class HudManager {
       });
     }
 
-    // Potions
+    // Potions (HP [Q], MP [E], SD [R])
     document.getElementById('btnHpPot')?.addEventListener('click', () => this.state.usePotion('hp'));
     document.getElementById('btnMpPot')?.addEventListener('click', () => this.state.usePotion('mp'));
+    document.getElementById('btnSdPot')?.addEventListener('click', () => this.state.usePotion('sd'));
+
+    // MU Helper & Town Portal
+    document.getElementById('btnMuHelper')?.addEventListener('click', () => this.state.toggleHelper());
+    document.getElementById('btnTownPortal')?.addEventListener('click', () => this.state.useTownPortal());
+    document.getElementById('goldenEventPill')?.addEventListener('click', () => {
+      const ev = this.state.goldenEvent;
+      if (ev?.active && ev.zoneId && ev.zoneId !== this.state.zoneId) {
+        this.state.enterZone(ev.zoneId);
+      } else {
+        this.state.addChat('world', `★ [Invasión Dorada] Busca la estrella dorada en el minimapa de ${ev?.label || 'esta zona'}!`);
+      }
+    });
 
     // Micro menu buttons
     document.querySelectorAll('[data-panel]').forEach(btn => {
@@ -81,19 +94,42 @@ export class HudManager {
 
   handleChatCommand(val) {
     const s = this.state;
-    if (val === '/help') {
-      s.addChat('system', 'Comandos: /unstuck (regresa a Lorencia), /clear, /leveltest (+1000 XP demo), o escribe para chatear con todo el reino.');
-    } else if (val === '/unstuck') {
+    const lower = val.toLowerCase();
+    if (lower === '/help') {
+      s.addChat('system', 'Comandos: /invasion (invoca Dragón Dorado), /helper (MU Helper), /portal (Hogar), /invite <nombre>, /party, /stats, /respec, /unstuck, /clear.');
+    } else if (lower === '/unstuck') {
       s.enterZone('lorencia');
-    } else if (val === '/clear') {
+    } else if (lower === '/clear') {
       s.chatLog = [];
       this.lastChatLen = -1;
-    } else if (val === '/leveltest') {
+    } else if (lower === '/leveltest') {
       s.gainXp(1000);
+    } else if (lower === '/invasion') {
+      s.triggerGoldenInvasion(true);
+    } else if (lower === '/helper') {
+      s.toggleHelper();
+    } else if (lower === '/portal') {
+      s.useTownPortal();
+    } else if (lower === '/stats') {
+      this.cb.openPanel('character');
+    } else if (lower === '/respec') {
+      const r = s.respecTalents();
+      s.addChat('system', r.msg);
+    } else if (lower === '/party') {
+      if (s.onlineMode && s.net) s.net.send({ t: 'party_create' });
+      else s.addChat('system', '[Grupo] Los grupos cooperativos requieren conexión multijugador.');
+    } else if (lower.startsWith('/invite ')) {
+      const targetName = val.slice(8).trim();
+      if (targetName && s.onlineMode && s.net) {
+        s.net.send({ t: 'party_invite', targetName });
+      } else {
+        s.addChat('system', '[Grupo] Uso: /invite <NombreDelJugador>');
+      }
     } else if (s.onlineMode && s.net) {
       s.net.send({ t: 'chat', text: val });
     } else {
-      s.addChat('world', `[${s.factionData.short}] ${s.playerName}: ${val}`);
+      const titleTag = s.heroTitle ? ` <${s.heroTitle}>` : '';
+      s.addChat('world', `[${s.factionData.short}] ${s.playerName}${titleTag}: ${val}`);
     }
     this.renderChat();
   }
@@ -103,7 +139,7 @@ export class HudManager {
     this.lastClassId = cls.id;
     const bar = document.getElementById('skillSlots');
     bar.innerHTML = cls.skills.map((sk, i) => `
-      <button class="skill-btn" data-skill="${i}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
+      <button class="skill-btn" id="skBtn_${i}" data-skill="${i}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
         <span class="sk-key">${sk.key}</span>
         <span class="sk-ico">${svgIcon(sk.icon, 24, sk.color)}</span>
         <span class="sk-mp">${sk.mp}</span>
@@ -176,7 +212,7 @@ export class HudManager {
 
     ctx.textAlign = 'center';
 
-    // NPC Nameplates + Iconic WoW Floating ! / ? Quest Markers! (drawn first so distant portals never overlap closer NPCs)
+    // NPC Nameplates + Iconic WoW Floating ! / ? Quest Markers!
     const npcScreenRects = [];
     for (const npc of (z.npcs || [])) {
       const ny = terrainHeight(s.zoneId, npc.x, npc.z) + 3.1;
@@ -197,7 +233,7 @@ export class HudManager {
       ctx.font = '700 12px Georgia, serif';
       ctx.fillStyle = '#000';
       ctx.fillText(npc.name, sc.x + 1, sc.y + 1);
-      ctx.fillStyle = '#7dffb3';
+      ctx.fillStyle = npc.role === 'shop' ? '#fde047' : '#7dffb3';
       ctx.fillText(npc.name, sc.x, sc.y);
       ctx.font = '600 11px system-ui, sans-serif';
       ctx.fillStyle = '#d6c7a1';
@@ -235,35 +271,35 @@ export class HudManager {
       ctx.fillText(`${cp.name} (${Math.round(cp.progress)}%)`, sc.x, sc.y);
     }
 
-    // Mob & Boss WoW Nameplates in 3D space
+    // Mob, Golden Invasion & Raid Boss WoW Nameplates in 3D space
     for (const m of s.mobs) {
       if (m.dead) continue;
       const my = m.y + 2.85 * m.scale;
       const sc = projectToScreen(m.x, my, m.z, vp, w, h);
-      const maxD = m.rank === 'boss' ? 52 : 30;
+      const maxD = (m.rank === 'boss' || m.golden) ? 62 : 30;
       if (!sc || !sc.visible || sc.depth > maxD) continue;
 
       const isTarget = s.targetId === m.uid;
-      const bw = m.rank === 'boss' ? 128 : m.rank === 'elite' || m.pvp ? 98 : 78;
-      const bh = m.rank === 'boss' ? 9 : 7;
+      const bw = m.rank === 'boss' ? 128 : m.golden ? 114 : (m.rank === 'elite' || m.pvp) ? 98 : 78;
+      const bh = (m.rank === 'boss' || m.golden) ? 9 : 7;
 
-      ctx.font = (m.rank === 'boss' || isTarget ? '700 12px' : '600 11px') + ' system-ui, sans-serif';
-      const tag = m.rank === 'boss' ? '★ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : '';
+      ctx.font = ((m.rank === 'boss' || m.golden || isTarget) ? '700 12px' : '600 11px') + ' system-ui, sans-serif';
+      const tag = m.golden ? '★ DORADO ' : m.rank === 'boss' ? '★ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : '';
       const title = `${tag}[${m.level}] ${m.name}`;
       ctx.fillStyle = 'rgba(0,0,0,0.85)';
       ctx.fillText(title, sc.x + 1, sc.y - 7);
-      ctx.fillStyle = m.rank === 'boss' ? '#fbbf24' : m.pvp ? '#ff7b7b' : isTarget ? '#fff1b8' : '#f1d9b5';
+      ctx.fillStyle = m.golden ? '#fde047' : m.rank === 'boss' ? '#fbbf24' : m.pvp ? '#ff7b7b' : isTarget ? '#fff1b8' : '#f1d9b5';
       ctx.fillText(title, sc.x, sc.y - 8);
 
       // Health bar
       ctx.fillStyle = 'rgba(10, 10, 14, 0.85)';
       ctx.fillRect(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2);
       const pct = Math.max(0, m.hp / m.maxHp);
-      ctx.fillStyle = m.rank === 'boss' ? '#dc2626' : m.pvp ? '#ef4444' : '#c93434';
+      ctx.fillStyle = m.golden ? '#eab308' : m.rank === 'boss' ? '#dc2626' : m.pvp ? '#ef4444' : '#c93434';
       ctx.fillRect(sc.x - bw / 2, sc.y, bw * pct, bh);
-      if (isTarget) {
-        ctx.strokeStyle = '#fde047';
-        ctx.lineWidth = 1.4;
+      if (isTarget || m.golden) {
+        ctx.strokeStyle = isTarget ? '#fde047' : '#f59e0b';
+        ctx.lineWidth = isTarget ? 1.5 : 1.1;
         ctx.strokeRect(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3);
       }
 
@@ -286,18 +322,24 @@ export class HudManager {
       if (!sc || !sc.visible || sc.depth > 50) continue;
       const isEnemyPvp = s.zoneId === 'loren_pvp' && rp.factionId !== s.factionId;
       const isTarget = s.targetId === 'player:' + rp.id;
+      const inMyParty = !!(s.party && rp.partyId && s.party.id === rp.partyId);
       const facTag = rp.factionId === 'alliance' ? 'Luz' : 'Legión';
       const title = `[${rp.masterLevel ? 'M' + rp.masterLevel : rp.level}] ${rp.name} <${facTag}>`;
       ctx.font = '700 12px Georgia, serif';
       ctx.fillStyle = '#000';
       ctx.fillText(title, sc.x + 1, sc.y - 7);
-      ctx.fillStyle = isEnemyPvp ? '#ff6b6b' : '#5eead4';
+      ctx.fillStyle = isEnemyPvp ? '#ff6b6b' : inMyParty ? '#93c5fd' : '#5eead4';
       ctx.fillText(title, sc.x, sc.y - 8);
+      if (rp.heroTitle) {
+        ctx.font = '600 10px system-ui, sans-serif';
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText(`<${rp.heroTitle}>`, sc.x, sc.y - 21);
+      }
 
       const bw = 88, bh = 6;
       ctx.fillStyle = 'rgba(10,12,18,0.85)';
       ctx.fillRect(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2);
-      ctx.fillStyle = isEnemyPvp ? '#ef4444' : '#22c55e';
+      ctx.fillStyle = isEnemyPvp ? '#ef4444' : inMyParty ? '#38bdf8' : '#22c55e';
       ctx.fillRect(sc.x - bw / 2, sc.y, bw * Math.max(0, Math.min(1, rp.hp / (rp.maxHp || 1))), bh);
       if (isTarget) {
         ctx.strokeStyle = '#fde047';
@@ -372,11 +414,9 @@ export class HudManager {
     const muMini = this.renderer?.muWorld?.getMinimapCanvas(s.zoneId);
     if (muMini) {
       const pTile = worldToMuTile(s.zoneId, p.x, p.z);
-      // 1 MU tile = MU_TILE_SCALE world units = (MU_TILE_SCALE * scale) minimap pixels
       const pxPerTile = MU_TILE_SCALE * scale;
       const drawW = 256 * pxPerTile;
       const drawH = 256 * pxPerTile;
-      // On muMini canvas: x = tx, y = 255 - ty (North is UP!)
       const pMiniX = pTile.tx * pxPerTile;
       const pMiniY = (255 - pTile.ty) * pxPerTile;
       ctx.imageSmoothingEnabled = true;
@@ -408,15 +448,26 @@ export class HudManager {
     for (const npc of (z.npcs || [])) {
       const [mx, my] = toMini(npc.x, npc.z);
       const marker = s.getNpcMarker(npc);
-      ctx.fillStyle = marker && marker !== '?_grey' ? '#facc15' : '#4ade80';
+      ctx.fillStyle = npc.role === 'shop' ? '#fde047' : (marker && marker !== '?_grey') ? '#facc15' : '#4ade80';
       ctx.beginPath(); ctx.arc(mx, my, marker ? 4.2 : 3.2, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Mobs, Elites & Raid Bosses
+    // Mobs, Golden Invasions, Elites & Raid Bosses
     for (const m of s.mobs) {
       if (m.dead) continue;
       const [mx, my] = toMini(m.x, m.z);
-      if (m.rank === 'boss' || m.rank === 'elite') {
+      if (m.golden) {
+        // Golden Invasion Pulsing Star!
+        const pulse = 5.5 + Math.sin(performance.now() * 0.01) * 1.4;
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(mx, my - pulse); ctx.lineTo(mx + pulse * 0.85, my); ctx.lineTo(mx, my + pulse); ctx.lineTo(mx - pulse * 0.85, my);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (m.rank === 'boss' || m.rank === 'elite') {
         const d = m.rank === 'boss' ? 5.4 : 4.0;
         ctx.fillStyle = m.rank === 'boss' ? '#fbbf24' : '#c084fc';
         ctx.beginPath();
@@ -433,7 +484,8 @@ export class HudManager {
     for (const rp of (s.remotePlayers?.values() || [])) {
       const [mx, my] = toMini(rp.x, rp.z);
       const isEnemy = s.zoneId === 'loren_pvp' && rp.factionId !== s.factionId;
-      ctx.fillStyle = isEnemy ? '#ff3b3b' : '#2dd4bf';
+      const inParty = !!(s.party && rp.partyId && s.party.id === rp.partyId);
+      ctx.fillStyle = isEnemy ? '#ff3b3b' : inParty ? '#60a5fa' : '#2dd4bf';
       ctx.beginPath();
       ctx.moveTo(mx, my - 4.5); ctx.lineTo(mx + 4, my); ctx.lineTo(mx, my + 4.5); ctx.lineTo(mx - 4, my);
       ctx.closePath();
@@ -442,7 +494,6 @@ export class HudManager {
 
     // Player Directional Arrow in Center (fixed north-up WoW minimap)
     ctx.translate(r, r);
-    // In our world +X is right, +Z is down on map; yaw=0 looks +Z, yaw=PI looks -Z (North)
     ctx.rotate(Math.PI - p.yaw);
     ctx.fillStyle = '#fde68a';
     ctx.beginPath();
@@ -464,8 +515,12 @@ export class HudManager {
     const filtered = this.chatFilter === 'all'
       ? s.chatLog
       : s.chatLog.filter(m => m.channel === this.chatFilter || m.channel === 'system');
+    const esc = (str) => String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
     box.innerHTML = filtered.slice(-26).map(m =>
-      `<div class="chat-line ch-${m.channel}"><span class="ch-ts">[${m.ts}]</span> ${m.text}</div>`
+      `<div class="chat-line ch-${m.channel}"><span class="ch-ts">[${esc(m.ts)}]</span> ${esc(m.text)}</div>`
     ).join('');
     box.scrollTop = box.scrollHeight;
   }
@@ -488,8 +543,13 @@ export class HudManager {
     const cls = s.classData;
     const z = ZONES[s.zoneId];
 
-    // Player Unit Frame
+    // Player Unit Frame + Hero Title + MU SD Shield Bar
     document.getElementById('ufName').textContent = s.playerName;
+    const titleEl = document.getElementById('ufTitle');
+    if (titleEl) {
+      titleEl.textContent = s.heroTitle ? `<${s.heroTitle}>` : '';
+      titleEl.classList.toggle('hidden', !s.heroTitle);
+    }
     document.getElementById('ufClass').textContent = `${cls.name} • ${s.factionData.short}`;
     document.getElementById('ufLevel').textContent = s.masterLevel > 0 ? `M${s.masterLevel}` : s.level;
     document.getElementById('ufCrest').innerHTML = svgIcon(cls.skills[0].icon, 22, cls.color);
@@ -498,12 +558,38 @@ export class HudManager {
     document.getElementById('ufMpBar').style.width = `${Math.max(0, (p.mp / p.maxMp) * 100)}%`;
     document.getElementById('ufMpBar').style.background = cls.resourceColor;
     document.getElementById('ufMpText').textContent = `${Math.round(p.mp)} / ${p.maxMp}`;
+
+    const sdBar = document.getElementById('ufSdBar');
+    const sdTxt = document.getElementById('ufSdText');
+    if (sdBar && sdTxt) {
+      const maxSd = Math.max(1, p.maxSd || 100);
+      const curSd = Math.max(0, Math.round(p.sd ?? maxSd));
+      sdBar.style.width = `${Math.min(100, (curSd / maxSd) * 100)}%`;
+      sdTxt.textContent = `SD ${curSd} / ${maxSd}`;
+    }
+
     document.getElementById('ufZen').textContent = `${s.zen.toLocaleString()} Zen`;
     document.getElementById('ufIlvl').textContent = `iLvl ${s.computed.iLvl}`;
+    const dpsEl = document.getElementById('dpsMeterPill');
+    if (dpsEl) {
+      dpsEl.textContent = `DPS ${s.liveDps || 0}`;
+      dpsEl.classList.toggle('active', (s.liveDps || 0) > 0);
+    }
+
     const onlineBtn = document.getElementById('btnOnlineRoster');
     if (onlineBtn) {
       onlineBtn.textContent = s.onlineMode ? `● Online: ${Math.max(1, s.roster.length)}` : '○ Local';
       onlineBtn.style.borderColor = s.onlineMode ? '#22c55e' : '#64748b';
+    }
+    const helperBtn = document.getElementById('btnMuHelper');
+    if (helperBtn) {
+      helperBtn.textContent = s.helper?.enabled ? '⚙ Helper: ON' : '⚙ Helper: OFF';
+      helperBtn.classList.toggle('helper-on', !!s.helper?.enabled);
+    }
+    const portalBtn = document.getElementById('btnTownPortal');
+    if (portalBtn) {
+      const cd = Math.ceil(p.townPortalCd || 0);
+      portalBtn.textContent = cd > 0 ? `✦ Portal (${cd}s)` : '✦ Portal [T]';
     }
     const camLabels = ['Vista: 1ª Persona [V]', 'Vista: 3ª Persona [V]', 'Vista: MU Clásica [V]'];
     document.getElementById('btnCamMode').textContent = camLabels[p.cameraMode || (p.thirdPerson ? 1 : 0)];
@@ -518,17 +604,111 @@ export class HudManager {
     const buffs = Object.values(p.buffs);
     buffEl.innerHTML = buffs.map(b => `<span class="buff-pill">${b.name} ${Math.ceil(b.remain)}s</span>`).join('');
 
-    // Target Unit Frame
+    // WoW Party Unit Frames & Pending Party Invite Toast
+    const pfEl = document.getElementById('partyFrames');
+    if (pfEl) {
+      if (s.party && Array.isArray(s.party.members) && s.party.members.length > 0) {
+        pfEl.classList.remove('hidden');
+        pfEl.innerHTML = `<div class="pf-head">Grupo (${s.party.members.length}/5) • +25% XP</div>` +
+          s.party.members.map(m => {
+            const hpPct = Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100));
+            const sdPct = Math.max(0, Math.min(100, ((m.sd || 0) / Math.max(1, m.maxSd || 100)) * 100));
+            const zn = ZONES[m.zoneId]?.name || m.zoneId;
+            return `
+              <div class="pf-card ${m.id === s.myNetId ? 'pf-me' : ''}">
+                <div class="pf-row">
+                  <span class="pf-name">${m.isLeader ? '👑 ' : ''}${m.name}</span>
+                  <span class="pf-lv">Nv.${m.level}</span>
+                </div>
+                <div class="pf-bar"><div class="pf-hp" style="width:${hpPct}%"></div></div>
+                <div class="pf-bar pf-bar-sd"><div class="pf-sd" style="width:${sdPct}%"></div></div>
+                <div class="pf-zone">${zn}</div>
+              </div>
+            `;
+          }).join('');
+      } else {
+        pfEl.classList.add('hidden');
+      }
+    }
+
+    const invEl = document.getElementById('partyInviteToast');
+    if (invEl) {
+      if (s.pendingPartyInvite) {
+        const inv = s.pendingPartyInvite;
+        if (invEl.dataset.pid !== inv.partyId) {
+          invEl.dataset.pid = inv.partyId;
+          invEl.innerHTML = `
+            <div class="pi-text">✦ <b>${inv.fromName}</b> (Niv.${inv.fromLevel}) te invita a su Grupo (+25% XP)</div>
+            <div class="pi-btns">
+              <button id="btnAcceptParty" class="btn-mini btn-gold">Aceptar</button>
+              <button id="btnDeclineParty" class="btn-mini">Rechazar</button>
+            </div>
+          `;
+          invEl.querySelector('#btnAcceptParty')?.addEventListener('click', () => {
+            s.net?.send({ t: 'party_accept', partyId: inv.partyId });
+            s.pendingPartyInvite = null;
+          });
+          invEl.querySelector('#btnDeclineParty')?.addEventListener('click', () => {
+            s.pendingPartyInvite = null;
+          });
+        }
+        invEl.classList.remove('hidden');
+      } else {
+        invEl.dataset.pid = '';
+        invEl.classList.add('hidden');
+      }
+    }
+
+    // Golden Invasion HUD Pill
+    const goldPill = document.getElementById('goldenEventPill');
+    if (goldPill) {
+      if (s.goldenEvent?.active) {
+        const sec = Math.max(0, Math.ceil(s.goldenEvent.remain || 0));
+        const mm = Math.floor(sec / 60), ss = String(sec % 60).padStart(2, '0');
+        goldPill.innerHTML = `★ INVASIÓN DORADA: <b>${s.goldenEvent.mobName}</b> en ${s.goldenEvent.label} (${mm}:${ss})`;
+        goldPill.classList.remove('hidden');
+      } else {
+        goldPill.classList.add('hidden');
+      }
+    }
+
+    // Target Unit Frame (with Boss Phase markers, Debuffs & Threat Aggro Target!)
     const target = s.getTarget();
     const tf = document.getElementById('targetFrame');
     if (target) {
       tf.classList.remove('hidden');
       tf.classList.toggle('rank-boss', target.rank === 'boss');
-      tf.classList.toggle('rank-elite', target.rank === 'elite' || target.pvp);
-      document.getElementById('tfName').textContent = target.name;
-      document.getElementById('tfMeta').textContent = `Niv. ${target.level} • ${target.rank === 'boss' ? 'JEFE DE BANDA' : target.rank === 'elite' ? 'ÉLITE' : (target.pvp || target.rank === 'pvp') ? 'CAMPEÓN PvP' : 'Normal'}`;
+      tf.classList.toggle('rank-elite', target.rank === 'elite' || target.pvp || target.golden);
+      tf.classList.toggle('rank-golden', !!target.golden);
+      document.getElementById('tfName').textContent = (target.golden ? '★ ' : '') + target.name;
+      const phaseTxt = (target.phases?.length && (target.phaseIdx || 0) > 0) ? ` • Fase ${(target.phaseIdx || 0) + 1}` : '';
+      const rankLabel = target.golden ? 'INVASOR DORADO' : target.rank === 'boss' ? 'JEFE DE BANDA' : target.rank === 'elite' ? 'ÉLITE' : (target.pvp || target.rank === 'pvp') ? 'CAMPEÓN PvP' : 'Normal';
+      document.getElementById('tfMeta').textContent = `Niv. ${target.level} • ${rankLabel}${phaseTxt}`;
       document.getElementById('tfHpBar').style.width = `${Math.max(0, (target.hp / target.maxHp) * 100)}%`;
       document.getElementById('tfHpText').textContent = `${Math.max(0, Math.round(target.hp))} / ${target.maxHp}`;
+
+      const ticksEl = document.getElementById('tfPhaseTicks');
+      if (ticksEl) ticksEl.classList.toggle('hidden', !(target.phases && target.phases.length));
+
+      const debEl = document.getElementById('tfDebuffs');
+      if (debEl) {
+        const dbBadges = [];
+        if (target.stunTimer > 0) dbBadges.push('<span class="tf-db db-stun">ATURDIDO</span>');
+        if (target.slowTimer > 0) dbBadges.push('<span class="tf-db db-slow">LENTO</span>');
+        if (target.sunderTimer > 0) dbBadges.push('<span class="tf-db db-sunder">ARMADURA ROTA</span>');
+        if (target.weakTimer > 0) dbBadges.push('<span class="tf-db db-weak">DEBILITADO</span>');
+        debEl.innerHTML = dbBadges.join('');
+      }
+      const aggEl = document.getElementById('tfAggro');
+      if (aggEl) {
+        if (target.aggroName) {
+          const isMe = target.aggroName === s.playerName;
+          aggEl.innerHTML = `<span class="${isMe ? 'aggro-me' : 'aggro-other'}">🎯 ${target.aggroName}</span>`;
+        } else {
+          aggEl.innerHTML = '';
+        }
+      }
+
       const tCast = document.getElementById('tfCastWrap');
       if (target.casting) {
         tCast.classList.remove('hidden');
@@ -551,12 +731,31 @@ export class HudManager {
       pCast.classList.add('hidden');
     }
 
-    // Skill Cooldowns & Potions
+    // MU 3-Skill COMBO Track + WoW Reactive Proc Pill
+    const comboEl = document.getElementById('comboTrack');
+    if (comboEl && cls.combo) {
+      const seq = cls.combo.seq || [0, 1, 2];
+      const step = p.combo?.step || 0;
+      const orbs = seq.map((skIdx, i) => {
+        const key = cls.skills[skIdx]?.key || (skIdx + 1);
+        const stateCls = i < step ? 'done' : i === step ? 'next' : '';
+        return `<span class="combo-orb ${stateCls}" title="${cls.skills[skIdx]?.name || ''}">[${key}]</span>`;
+      }).join('<span class="combo-arrow">→</span>');
+      const procHtml = p.activeProc
+        ? `<span class="proc-banner">✦ PROC: ${p.activeProc.name} [${cls.skills[p.activeProc.slot]?.key}] (${p.activeProc.remain.toFixed(1)}s)</span>`
+        : '';
+      comboEl.innerHTML = `<span class="combo-lbl">COMBO MU</span>${orbs}${procHtml}`;
+    }
+
+    // Skill Cooldowns, WoW Proc Glow & Potions
     cls.skills.forEach((sk, i) => {
       const cd = p.cooldowns[sk.id] || 0;
       const el = document.getElementById(`skCd_${i}`);
+      const btn = document.getElementById(`skBtn_${i}`);
+      const isProc = !!(p.activeProc && p.activeProc.slot === i && p.activeProc.remain > 0);
+      if (btn) btn.classList.toggle('proc-ready', isProc);
       if (!el) return;
-      if (cd > 0.05) {
+      if (!isProc && cd > 0.05) {
         el.textContent = cd.toFixed(1);
         el.classList.add('active');
       } else {
@@ -566,6 +765,8 @@ export class HudManager {
     });
     document.getElementById('hpPotQty').textContent = s.hpPots;
     document.getElementById('mpPotQty').textContent = s.mpPots;
+    const sdQtyEl = document.getElementById('sdPotQty');
+    if (sdQtyEl) sdQtyEl.textContent = s.sdPots ?? 0;
 
     // XP / Master XP Bar (No Resets!)
     const isMaster = s.level >= 60;
@@ -584,7 +785,14 @@ export class HudManager {
     document.getElementById('miniZoneName').textContent = z.name;
     document.getElementById('miniCoords').textContent = `${Math.round(muCoord.tx)}, ${Math.round(muCoord.ty)}`;
 
-    // Micro-menu badges (Unopened Boxes, Talent Points & Ready Quests)
+    // Micro-menu badges (Stat Points, Unopened Boxes, Talent Points & Ready Quests)
+    const statBadge = document.getElementById('badgeCharStats');
+    if (statBadge) {
+      const sp = s.statPoints || 0;
+      statBadge.textContent = sp > 0 ? `+${sp}` : '';
+      statBadge.classList.toggle('hidden', sp <= 0);
+    }
+
     const boxBadge = document.getElementById('badgeBoxes');
     if (boxBadge) {
       const boxCount = s.inventory.filter(i => i && (i.isBox || i.slot === 'box')).length;
@@ -648,13 +856,18 @@ export class HudManager {
       promptEl.classList.add('hidden');
     }
 
-    // Center Banners (Zone arrival, Level up, Boss warnings)
+    // Center Banners (Zone arrival, Level up, Boss warnings, Achievements, Golden Invasion)
     const bannerEl = document.getElementById('centerBanner');
     const activeBanner = s.banners[s.banners.length - 1];
     if (activeBanner) {
       bannerEl.classList.remove('hidden');
       bannerEl.style.borderColor = activeBanner.color;
-      bannerEl.innerHTML = `<div class="cb-title" style="color:${activeBanner.color}">${activeBanner.title}</div><div class="cb-sub">${activeBanner.sub}</div>`;
+      bannerEl.innerHTML = `<div class="cb-title"></div><div class="cb-sub"></div>`;
+      const tEl = bannerEl.querySelector('.cb-title');
+      const sEl = bannerEl.querySelector('.cb-sub');
+      tEl.style.color = activeBanner.color;
+      tEl.textContent = activeBanner.title;
+      sEl.textContent = activeBanner.sub || '';
     } else {
       bannerEl.classList.add('hidden');
     }
