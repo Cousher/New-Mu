@@ -12,6 +12,16 @@ import { hexToRgb, terrainHeight, lerpAngle } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
 import { sound } from '../engine/audio.js';
+import {
+  calcUpgradeSuccessRate,
+  calcChaosUpgradeCost,
+  calcBoxFusionCost,
+  HELPER_RATES,
+  VAULT_TRACKS,
+  getVaultCycleKey,
+  createDefaultVault,
+  PARTY_SUPPORT_BY_CLASS
+} from '../../shared/rules.js';
 
 export const PVP_RANKS = [
   { name: 'Recluta', min: 0 },
@@ -79,6 +89,7 @@ export class GameState {
     this.talkingNpcId = null;
     this.achievements = {}; // achId -> timestamp
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
+    this.vault = createDefaultVault();
     this.guild = null;
     this.pendingGuildInvite = null;
     this.pendingTradeInvite = null;
@@ -88,6 +99,7 @@ export class GameState {
     this.tutorial = { step: 0, done: false };
 
     this.auctionListings = [];
+    this.auctionHistory = [];
     this.myListings = [];
     this.chatLog = [];
     this.floatingTexts = [];
@@ -111,11 +123,13 @@ export class GameState {
       inCombat: 0
     };
 
-    // MU Season 6 Helper (Auto-Hunt / Auto-Pot / Auto-Loot Assistant)
-    this.helper = { enabled: false, range: 28, autoPotHp: 0.55, autoPotMp: 0.28, autoPotSd: 0.35, tickCd: 0 };
+    // MU Season 6 Helper (Auto-Hunt / Auto-Pot / Auto-Loot Assistant — balanced 75% XP / 80% Zen + maintenance Zen)
+    this.helper = { enabled: false, range: 28, autoPotHp: 0.55, autoPotMp: 0.28, autoPotSd: 0.35, tickCd: 0, costAccum: 0 };
     this.combatLogDps = [];
     this.liveDps = 0;
     this.goldenEvent = { active: false, zoneId: null, mobName: '', label: '', remain: 0, nextIn: 140 };
+    this.crywolfEvent = { active: false, zoneId: 'lorencia', wave: 0, maxWaves: 3, scale: 1, remain: 0, nextIn: 300, altars: [], blessingActive: false, blessingUntil: 0, blessingRemainSec: 0 };
+    this.siegeState = null;
 
     this.targetId = null;
     this.mobs = [];
@@ -214,10 +228,27 @@ export class GameState {
       talkedNpcs: this.talkedNpcs || {},
       achievements: this.achievements || {},
       records: this.records || { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} },
+      vault: this.ensureLocalVault(),
       tutorial: this.tutorial || { step: 0, done: false },
       px: +this.player.x.toFixed(2), pz: +this.player.z.toFixed(2), pyaw: +this.player.yaw.toFixed(3),
       savedAt: Date.now()
     };
+  }
+
+  isCrywolfBlessingActive() {
+    const ev = this.crywolfEvent;
+    if (!ev) return false;
+    return !!(ev.blessingActive || (ev.blessingUntil && ev.blessingUntil > Date.now()));
+  }
+
+  ensureLocalVault() {
+    const cycle = getVaultCycleKey();
+    if (!this.vault || typeof this.vault !== 'object' || this.vault.cycleKey !== cycle) {
+      this.vault = createDefaultVault(cycle);
+    }
+    if (!this.vault.progress) this.vault.progress = { hunt: 0, boss: 0, events: 0 };
+    if (!Array.isArray(this.vault.options)) this.vault.options = [];
+    return this.vault;
   }
 
   // Non-economic preferences & position snapshot sent to server save_char / /api/save
@@ -268,6 +299,7 @@ export class GameState {
     if (d.talkedNpcs && typeof d.talkedNpcs === 'object') this.talkedNpcs = { ...d.talkedNpcs };
     if (d.achievements && typeof d.achievements === 'object') this.achievements = { ...d.achievements };
     if (d.records && typeof d.records === 'object') this.records = { ...this.records, ...d.records };
+    if (d.vault && typeof d.vault === 'object') this.vault = { ...createDefaultVault(), ...d.vault };
     if (d.tutorial && typeof d.tutorial === 'object') this.tutorial = { step: Number(d.tutorial.step) || 0, done: !!d.tutorial.done };
     if (typeof d.heroTitle === 'string') this.heroTitle = d.heroTitle;
 
@@ -391,6 +423,7 @@ export class GameState {
         kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {},
         ...(d.records && typeof d.records === 'object' ? d.records : {})
       },
+      vault: d.vault && typeof d.vault === 'object' ? { ...createDefaultVault(), ...d.vault } : createDefaultVault(),
       tutorial: d.tutorial && typeof d.tutorial === 'object' ? { step: Number(d.tutorial.step) || 0, done: !!d.tutorial.done } : { step: 5, done: (d.level || 1) >= 4 }
     });
     this.sanitizeItems();
@@ -778,6 +811,7 @@ export class GameState {
       if (bf.dmgMult) dmgMult *= bf.dmgMult;
       if (bf.dmgTakenMult) dmgTakenMult *= bf.dmgTakenMult;
       if (bf.critFlat) crit += bf.critFlat;
+      if (bf.hasteFlat) haste += bf.hasteFlat;
       if (bf.spdMult) moveSpd *= bf.spdMult;
       if (bf.reflect) reflect = Math.max(reflect, bf.reflect);
       if (bf.ignoreDef) ignoreDef = true;
@@ -1257,14 +1291,15 @@ export class GameState {
       return;
     }
 
+    const supportSpec = PARTY_SUPPORT_BY_CLASS[this.classId] || null;
     if (skill.healPct) {
       const extraHeal = (skill.id === 'swell' && c.swellBonus) ? 0.10 : 0;
       const amt = Math.round(p.maxHp * (skill.healPct + extraHeal) * c.healBonus);
       p.hp = Math.min(p.maxHp, p.hp + amt);
       this.spawnFloatingText(p.x, p.y, p.z, `+${amt} HP`, '#4ade80', true);
       this.broadcastVfx('pillar', p.x, p.y, p.z, '#4ade80', { ...vfxMeta, radius: 3.0, life: 0.85 });
-      if (this.onlineMode && this.net && this.classId === 'fe') {
-        this.net.send({ t: 'ally_support', healPct: skill.healPct * 0.75 });
+      if (this.onlineMode && this.net && skill.partyShare && !skill.buff && supportSpec?.maxHealPct > 0) {
+        this.net.send({ t: 'ally_support', healPct: Math.min(supportSpec.maxHealPct, skill.healPct * 0.8) });
       }
     }
 
@@ -1277,8 +1312,9 @@ export class GameState {
       this.recalcStats(false);
       this.broadcastVfx('pillar', p.x, p.y, p.z, skill.color, { ...vfxMeta, radius: 4.2, life: 0.9 });
       this.addChat('combat', `Activas [${appliedBuff.name}] (${appliedBuff.dur}s).`);
-      if (this.onlineMode && this.net && (appliedBuff.id === 'elvenbuff' || appliedBuff.id === 'critaura' || appliedBuff.id === 'swell')) {
-        this.net.send({ t: 'ally_support', buff: appliedBuff });
+      if (this.onlineMode && this.net && skill.partyShare && supportSpec?.buffs?.[appliedBuff.id]) {
+        const sharedHeal = (skill.healPct && supportSpec.maxHealPct > 0) ? Math.min(supportSpec.maxHealPct, skill.healPct * 0.8) : 0;
+        this.net.send({ t: 'ally_support', healPct: sharedHeal, buff: { id: appliedBuff.id, ...supportSpec.buffs[appliedBuff.id] } });
       }
       if (skill.type === 'buff') return;
     }
@@ -1374,6 +1410,7 @@ export class GameState {
           skillIdx: idx,
           castSeq: p.attackSeq || (++this.castSeq),
           isCombo: false,
+          helperActive: !!this.helper.enabled,
           interrupt: !!skill.interrupt,
           taunt: !!skill.taunt,
           threatMult,
@@ -1433,7 +1470,7 @@ export class GameState {
             if (cm.isRemotePlayer && this.onlineMode && this.net) {
               this.net.send({ t: 'pvp_hit', targetPlayerId: cm.playerId, skillIdx: idx, isCombo: true, skillName: comboDef.name, bypassSd: true });
             } else if (this.onlineMode && this.net) {
-              this.net.send({ t: 'mob_hit', mobUid: cm.uid, skillIdx: idx, castSeq: comboSeq, isCombo: true, threatMult: threatMult * 1.4 });
+              this.net.send({ t: 'mob_hit', mobUid: cm.uid, skillIdx: idx, castSeq: comboSeq, isCombo: true, helperActive: !!this.helper.enabled, threatMult: threatMult * 1.4 });
             } else if (!cm.dead) {
               cm.hp -= comboDmg;
               cm.hitFlash = 0.25;
@@ -1543,10 +1580,18 @@ export class GameState {
       sound.playQuestComplete();
     }
 
-    // XP & Master XP (No-Reset WoW progression!)
-    this.gainXp(mob.xp);
-    const zenGain = Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12));
+    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active!)
+    const helperOn = !!this.helper?.enabled;
+    const xpGain = Math.max(1, Math.round(mob.xp * (helperOn ? HELPER_RATES.xpMult : 1)));
+    const zenGain = Math.max(1, Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12) * (helperOn ? HELPER_RATES.zenMult : 1)));
+    this.gainXp(xpGain);
     this.zen += zenGain;
+
+    if (!helperOn) {
+      this.advanceLocalVault('hunt', 1);
+      if (mob.rank === 'boss' || mob.rank === 'elite' || mob.golden) this.advanceLocalVault('boss', 1);
+      if (mob.golden) this.advanceLocalVault('events', 1);
+    }
 
     // Zone Reputation
     const repId = ZONES[this.zoneId].repId;
@@ -1564,7 +1609,8 @@ export class GameState {
       this.addChat('combat', `¡Derrotaste a ${mob.name}! +${honorGain} Honor, +180 pts para ${this.factionData.name}.`);
       this.checkPvpVictory();
     } else {
-      this.addChat('combat', `Derrotaste a ${mob.name} (+${mob.xp} XP, +${zenGain} Zen).`);
+      const hTag = helperOn ? ' [Helper 75%]' : '';
+      this.addChat('combat', `Derrotaste a ${mob.name} (+${xpGain} XP${hTag}, +${zenGain} Zen).`);
     }
 
     // Spawn 3D Drops (Box of Kundun + Equipment + Jewels/Orbs!)
@@ -2094,6 +2140,7 @@ export class GameState {
       this.addItemToInventory(rewardItem);
       this.addChat('loot', `Recompensa de misión: [${getItemDisplayName(rewardItem)}]`);
     }
+    this.advanceLocalVault('events', 1);
     sound.playQuestComplete();
     this.pushBanner(`¡Misión Completada!`, `${q.title} (+${r.xp} XP, +${r.zen} Zen)`, '#4ade80');
     this.save(true);
@@ -2266,11 +2313,9 @@ export class GameState {
   chaosUpgradeHigh(item, useHarmony = false) {
     if (!item) return { ok: false, msg: 'Selecciona un objeto.' };
     if (item.plus < 9 || item.plus >= 15) return { ok: false, msg: 'Requiere equipo entre +9 y +14.' };
-    const needBless = item.plus - 8;
-    const needSoul = item.plus - 8;
-    const zenCost = 400 * (item.plus - 8);
-    if ((this.jewels.chaos || 0) < 1 || (this.jewels.bless || 0) < needBless || (this.jewels.soul || 0) < needSoul || this.zen < zenCost) {
-      return { ok: false, msg: `Faltan materiales: 1 Chaos, ${needBless} Bless, ${needSoul} Soul y ${zenCost} Zen.` };
+    const cost = calcChaosUpgradeCost(item.plus);
+    if ((this.jewels.chaos || 0) < cost.chaos || (this.jewels.bless || 0) < cost.bless || (this.jewels.soul || 0) < cost.soul || this.zen < cost.zen) {
+      return { ok: false, msg: `Faltan materiales: ${cost.chaos} Chaos, ${cost.bless} Bless, ${cost.soul} Soul y ${cost.zen.toLocaleString()} Zen.` };
     }
     if (useHarmony && (this.jewels.harmony || 0) < 1) return { ok: false, msg: 'No tienes Jewel of Harmony.' };
     if (this.onlineMode && this.net) {
@@ -2278,15 +2323,16 @@ export class GameState {
       return { ok: true, msg: 'Forjando en la Chaos Machine del servidor...' };
     }
 
-    this.jewels.chaos--;
-    this.jewels.bless -= needBless;
-    this.jewels.soul -= needSoul;
-    this.zen -= zenCost;
+    this.jewels.chaos -= cost.chaos;
+    this.jewels.bless -= cost.bless;
+    this.jewels.soul -= cost.soul;
+    this.zen -= cost.zen;
     if (useHarmony) this.jewels.harmony--;
 
-    const baseRate = Math.max(52, 85 - (item.plus - 9) * 6) + (item.luck ? 12 : 0);
+    const bonusPct = this.isCrywolfBlessingActive() ? 10 : 0;
+    const rate = calcUpgradeSuccessRate(item.plus, !!item.luck, 'chaos', bonusPct);
     this.notifyQuestChaos();
-    if (Math.random() * 100 < baseRate) {
+    if (Math.random() * 100 < rate) {
       item.plus++;
       if (item.plus > (this.records.maxPlus || 0)) this.records.maxPlus = item.plus;
       this.recalcStats(false);
@@ -2294,13 +2340,13 @@ export class GameState {
       sound.playForge(true);
       this.pushBanner(`¡CHAOS MACHINE +${item.plus}!`, getItemDisplayName(item), '#facc15');
       this.save(true);
-      return { ok: true, msg: `¡FORJA EXITOSA! ${getItemDisplayName(item)} ahora brilla con aura Season 6!` };
+      return { ok: true, msg: `¡FORJA EXITOSA (${rate}%)! ${getItemDisplayName(item)} ahora brilla con aura Season 6!` };
     } else {
       if (!useHarmony) item.plus = Math.max(9, item.plus - 1);
       this.recalcStats(false);
       sound.playForge(false);
       this.save(true);
-      return { ok: false, msg: useHarmony ? 'La mezcla falló, ¡pero Harmony protegió tu objeto sin perder nivel!' : `La mezcla falló. Bajó a +${item.plus}.` };
+      return { ok: false, msg: useHarmony ? 'La mezcla falló, ¡pero Harmony protegió tu objeto sin perder nivel!' : `La mezcla falló (${rate}%). Bajó a +${item.plus}.` };
     }
   }
 
@@ -2363,18 +2409,20 @@ export class GameState {
 
   fuseKundunBoxes(tier) {
     const t = Math.max(1, Math.min(4, Number(tier) || 1));
+    const cost = calcBoxFusionCost(t);
     const matches = this.inventory.filter(i => i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t);
-    if (matches.length < 3) return { ok: false, msg: `Necesitas 3x Box of Kundun +${t} para fusionar en +${t + 1}.` };
-    const cost = t * 400;
-    if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen.` };
+    if (matches.length < cost.boxes) return { ok: false, msg: `Necesitas ${cost.boxes}x Box of Kundun +${t} para fusionar en +${t + 1}.` };
+    if ((this.jewels.chaos || 0) < cost.chaos) return { ok: false, msg: `Necesitas ${cost.chaos}x Jewel of Chaos para fusionar cajas.` };
+    if (this.zen < cost.zen) return { ok: false, msg: `Necesitas ${cost.zen.toLocaleString()} Zen.` };
     if (this.onlineMode && this.net) {
       this.net.sendEcoAction('fuse_boxes', { tier: t });
       return { ok: true, msg: 'Fusionando Cajas de Kundun en el servidor...' };
     }
-    this.zen -= cost;
+    this.jewels.chaos -= cost.chaos;
+    this.zen -= cost.zen;
     let removed = 0;
     this.inventory = this.inventory.filter(i => {
-      if (removed < 3 && i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t) { removed++; return false; }
+      if (removed < cost.boxes && i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t) { removed++; return false; }
       return true;
     });
     const nextBox = createKundunBox(t + 1);
@@ -2383,7 +2431,7 @@ export class GameState {
     sound.playForge(true);
     this.pushBanner(`¡FUSIÓN EXITOSA!`, nextBox.name, '#facc15');
     this.save(true);
-    return { ok: true, box: nextBox, msg: `¡Fusionaste 3x Box +${t} en [${nextBox.name}]!` };
+    return { ok: true, box: nextBox, msg: `¡Fusionaste ${cost.boxes}x Box +${t} en [${nextBox.name}]!` };
   }
 
   buyShopItem(shopId) {
@@ -2487,17 +2535,111 @@ export class GameState {
 
   toggleHelper(forceState = null) {
     this.helper.enabled = forceState === null ? !this.helper.enabled : !!forceState;
+    if (this.helper.enabled) this.helper.costAccum = 0;
+    const costPerMin = HELPER_RATES.zenCostPerMin(this.level);
     sound.playClick();
     this.addChat('system', this.helper.enabled
-      ? '⚙ [MU Helper S6] ACTIVADO — Auto-Caza, Combos, Interrupciones, Pociones y Auto-Loot.'
-      : '⚙ [MU Helper S6] DESACTIVADO.');
+      ? `⚙ [MU Helper S6] ACTIVADO — 75% XP / 80% Zen · Mantenimiento: ${costPerMin} Zen/min · Sin crédito de Bóveda (juega activo para 100%).`
+      : '⚙ [MU Helper S6] DESACTIVADO — Recompensas al 100% y progreso de Bóveda del Reino activo.');
     return this.helper.enabled;
+  }
+
+  triggerCrywolf() {
+    if (this.onlineMode && this.net) {
+      this.net.send({ t: 'trigger_crywolf' });
+      return true;
+    }
+    this.addChat('system', '🐺 [Crywolf] La Defensa Cooperativa de Crywolf está disponible en modo Multijugador conectado.');
+    return false;
+  }
+
+  advanceLocalVault(trackId, amount = 1) {
+    const tr = VAULT_TRACKS[trackId];
+    if (!tr) return false;
+    const v = this.ensureLocalVault();
+    if (v.claimed) return false;
+    v.progress[trackId] = (v.progress[trackId] || 0) + Math.max(1, Math.floor(amount));
+    let tier = 0;
+    for (const m of tr.milestones) if (v.progress[trackId] >= m) tier++;
+    if (tier <= 0) return false;
+    const existIdx = v.options.findIndex(o => o && o.trackId === trackId);
+    if (existIdx >= 0 && v.options[existIdx].tier >= tier) return false;
+
+    let opt;
+    const lv = Math.max(4, Math.min(60, this.level + 2));
+    if (trackId === 'hunt') {
+      const slots = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'ring'];
+      const slot = slots[(this.level + tier) % slots.length];
+      const item = generateItem({ level: lv, classId: this.classId, slot, rarity: tier >= 2 ? 'epic' : 'rare', plus: tier >= 3 ? 8 : tier === 2 ? 6 : 4, bind: 'BoP' });
+      const zen = tier * 650;
+      opt = { slotIndex: 0, trackId: 'hunt', tier, kind: 'item', title: getItemDisplayName(item), subtitle: `Equipo de Caza (Rango ${tier}/3) + ${zen.toLocaleString()} Zen`, item, zen };
+    } else if (trackId === 'boss') {
+      const jewels = tier >= 3 ? { bless: 4, soul: 3, chaos: 3, harmony: 2 } : tier === 2 ? { bless: 3, soul: 2, chaos: 2, harmony: 1 } : { bless: 2, soul: 1, chaos: 1 };
+      const zen = tier >= 3 ? 1500 : tier === 2 ? 900 : 400;
+      opt = { slotIndex: 1, trackId: 'boss', tier, kind: 'jewels', title: `Cofre de Joyas de Banda (Rango ${tier}/3)`, subtitle: Object.entries(jewels).map(([k, q]) => `${q}x ${JEWEL_INFO[k]?.short || k}`).join(' · ') + ` + ${zen.toLocaleString()} Zen`, jewels, zen };
+    } else {
+      const boxTier = Math.min(5, tier + 1);
+      const zen = tier >= 3 ? 4000 : tier === 2 ? 2400 : 1200;
+      const jewels = tier >= 3 ? { harmony: 1, chaos: 1 } : tier === 2 ? { chaos: 1 } : {};
+      opt = { slotIndex: 2, trackId: 'events', tier, kind: 'box', boxTier, title: `Box of Kundun +${boxTier} del Reino`, subtitle: `Recompensa de Eventos (Rango ${tier}/3) + ${zen.toLocaleString()} Zen`, jewels, zen };
+    }
+    if (existIdx >= 0) v.options[existIdx] = opt;
+    else v.options.push(opt);
+    v.options.sort((a, b) => a.slotIndex - b.slotIndex);
+    sound.playQuestComplete();
+    this.addChat('system', `🏛 [Bóveda del Reino] ¡Nueva opción desbloqueada: ${opt.title}! Abre [L] → Bóveda.`);
+    return true;
+  }
+
+  claimVaultReward(slotIndex) {
+    const v = this.ensureLocalVault();
+    if (v.claimed) return { ok: false, msg: 'Ya reclamaste tu recompensa de la Bóveda del Reino hoy.' };
+    const idx = Math.max(0, Math.min(2, Math.floor(Number(slotIndex) || 0)));
+    const opt = v.options.find(o => o && o.slotIndex === idx);
+    if (!opt) return { ok: false, msg: 'Aún no has desbloqueado esa ranura de la Bóveda.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('claim_vault', { slotIndex: idx });
+      return { ok: true, msg: 'Reclamando recompensa en la Bóveda del Reino...' };
+    }
+    if ((opt.kind === 'item' || opt.kind === 'box') && this.inventory.length >= 32) {
+      return { ok: false, msg: 'Tu mochila está llena (32/32). Libera espacio primero.' };
+    }
+    if (opt.zen) this.zen += opt.zen;
+    if (opt.jewels) {
+      for (const [jk, qty] of Object.entries(opt.jewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
+    }
+    if (opt.kind === 'item' && opt.item) this.addItemToInventory(opt.item);
+    else if (opt.kind === 'box') this.addItemToInventory(createKundunBox(opt.boxTier || 2));
+    v.claimed = true;
+    v.claimedSlot = idx;
+    sound.playLevelUp();
+    this.pushBanner('🏛 ¡BÓVEDA DEL REINO!', opt.title, '#facc15');
+    this.addChat('loot', `🏛 Reclamaste de la Bóveda del Reino: [${opt.title}].`);
+    this.save(true);
+    return { ok: true, msg: `¡Reclamaste ${opt.title}!` };
   }
 
   stepMuHelper(dt, input) {
     if (!this.helper.enabled || !this.started) return;
     const p = this.player;
     const cls = this.classData;
+
+    // Authoritative Zen maintenance fee every 60s while MU Helper is active!
+    this.helper.costAccum = (this.helper.costAccum || 0) + dt;
+    if (this.helper.costAccum >= 60) {
+      this.helper.costAccum = 0;
+      if (this.onlineMode && this.net) {
+        this.net.sendEcoAction('helper_tick');
+      } else {
+        const fee = HELPER_RATES.zenCostPerMin(this.level);
+        if (this.zen < fee) {
+          this.helper.enabled = false;
+          this.addChat('system', `⚙ [MU Helper] Sin Zen suficiente (${fee} Zen/min). Desactivado automáticamente.`);
+          return;
+        }
+        this.zen -= fee;
+      }
+    }
 
     // Auto-Potions (always active even in combat!)
     if (p.hp / p.maxHp < this.helper.autoPotHp && this.hpPots > 0) this.usePotion('hp');
@@ -2621,7 +2763,7 @@ export class GameState {
     return true;
   }
 
-  // Auction House (Shared Multiplayer Server OR Local Fallback)
+  // Auction House 2.0 (Shared Multiplayer Server OR Local Fallback: Items + Jewels + Cancel + History)
   buyAuction(id) {
     const idx = this.auctionListings.findIndex(a => a.id === id);
     if (idx < 0) return { ok: false, msg: 'Subasta ya expirada.' };
@@ -2636,13 +2778,20 @@ export class GameState {
 
     this.zen -= a.buyout;
     this.auctionListings.splice(idx, 1);
+    const label = a.type === 'item' && a.item ? getItemDisplayName(a.item) : `${a.qty || 1}x ${a.name || JEWEL_INFO[a.jewel]?.name || a.jewel}`;
     if (a.type === 'item') {
       this.addItemToInventory(a.item);
-      this.addChat('loot', `Compraste [${getItemDisplayName(a.item)}] en la Subasta por ${a.buyout} Zen.`);
+      this.addChat('loot', `Compraste [${label}] en la Subasta por ${a.buyout.toLocaleString()} Zen.`);
     } else {
-      this.jewels[a.jewel] = (this.jewels[a.jewel] || 0) + a.qty;
-      this.addChat('loot', `Compraste [${a.name}] en la Subasta por ${a.buyout} Zen.`);
+      this.jewels[a.jewel] = (this.jewels[a.jewel] || 0) + (a.qty || 1);
+      this.addChat('loot', `Compraste [${label}] en la Subasta por ${a.buyout.toLocaleString()} Zen.`);
     }
+    this.auctionHistory.unshift({
+      id: Date.now(), type: a.type, label, jewel: a.jewel, qty: a.qty || 1,
+      rarity: a.item?.rarity || 'rare', seller: a.seller || 'Mercader', buyer: this.playerName,
+      buyout: a.buyout, soldAt: Date.now()
+    });
+    if (this.auctionHistory.length > 30) this.auctionHistory.length = 30;
     sound.playForge(true);
     this.save(true);
     return { ok: true, msg: '¡Compra exitosa!' };
@@ -2653,25 +2802,69 @@ export class GameState {
     if (idx < 0) return { ok: false, msg: 'Objeto no encontrado.' };
     const itm = this.inventory[idx];
     if (itm.bind === 'BoP') return { ok: false, msg: 'Los objetos Ligados al Recoger (BoP) no pueden subastarse.' };
-    const cleanPrice = Math.max(50, Math.round(Number(price) || itm.value * 1.4));
+    const cleanPrice = Math.max(50, Math.min(5000000, Math.round(Number(price) || itm.value * 1.4)));
 
     if (this.onlineMode && this.net) {
       if (!this.accountKey) {
         return { ok: false, msg: 'Inicia sesión con una cuenta registrada para publicar en la Casa de Subastas.' };
       }
-      // Ensure latest inventory is saved on server before atomic post
-      this.save(true);
-      this.net.send({ t: 'ah_post', itemUid: itm.uid, buyout: cleanPrice });
+      this.net.send({ t: 'ah_post', type: 'item', itemUid: itm.uid, buyout: cleanPrice });
       sound.playClick();
       return { ok: true, msg: 'Publicando en la Casa de Subastas del Servidor...' };
     }
 
     this.inventory.splice(idx, 1);
-    this.myListings.push({ id: 'myah_' + (++this.uidCounter), item: itm, buyout: cleanPrice, timer: 12 + Math.random() * 14 });
-    this.addChat('system', `Publicaste [${getItemDisplayName(itm)}] en la Casa de Subastas por ${cleanPrice} Zen.`);
+    const id = 'myah_' + (++this.uidCounter);
+    this.myListings.push({ id, type: 'item', item: itm, buyout: cleanPrice, timer: 18 + Math.random() * 14 });
+    this.addChat('system', `Publicaste [${getItemDisplayName(itm)}] en la Casa de Subastas por ${cleanPrice.toLocaleString()} Zen.`);
     sound.playClick();
     this.save(true);
     return { ok: true, msg: '¡Publicado en Subasta!' };
+  }
+
+  postJewelAuction(jewelKey, qty, price) {
+    const info = JEWEL_INFO[jewelKey];
+    if (!info) return { ok: false, msg: 'Joya inválida.' };
+    const q = Math.max(1, Math.min(20, Math.round(Number(qty) || 1)));
+    if ((this.jewels[jewelKey] || 0) < q) return { ok: false, msg: `No tienes suficientes ${info.name}.` };
+    const cleanPrice = Math.max(50, Math.min(5000000, Math.round(Number(price) || q * 250)));
+
+    if (this.onlineMode && this.net) {
+      if (!this.accountKey) {
+        return { ok: false, msg: 'Inicia sesión con una cuenta registrada para subastar Joyas.' };
+      }
+      this.net.send({ t: 'ah_post', type: 'jewel', jewelKey, qty: q, buyout: cleanPrice });
+      sound.playClick();
+      return { ok: true, msg: `Publicando ${q}x ${info.name} en la Subasta...` };
+    }
+
+    this.jewels[jewelKey] -= q;
+    const id = 'myah_j_' + (++this.uidCounter);
+    this.myListings.push({ id, type: 'jewel', jewel: jewelKey, qty: q, name: info.name, buyout: cleanPrice, timer: 18 + Math.random() * 14 });
+    this.addChat('system', `Publicaste [${q}x ${info.name}] en la Subasta por ${cleanPrice.toLocaleString()} Zen.`);
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: `¡${q}x ${info.name} publicado en Subasta!` };
+  }
+
+  cancelAuction(listingId) {
+    if (this.onlineMode && this.net) {
+      if (!this.accountKey) return { ok: false, msg: 'Inicia sesión para cancelar subastas.' };
+      this.net.send({ t: 'ah_cancel', id: listingId });
+      sound.playClick();
+      return { ok: true, msg: 'Cancelando oferta en el servidor...' };
+    }
+    const idx = this.myListings.findIndex(m => m.id === listingId);
+    if (idx < 0) return { ok: false, msg: 'Oferta no encontrada.' };
+    const l = this.myListings.splice(idx, 1)[0];
+    if (l.type === 'jewel' && l.jewel) {
+      this.jewels[l.jewel] = (this.jewels[l.jewel] || 0) + (l.qty || 1);
+    } else if (l.item) {
+      this.addItemToInventory(l.item);
+    }
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: 'Subasta cancelada y devuelta a tu inventario.' };
   }
 
   checkPvpVictory() {
@@ -3073,7 +3266,14 @@ export class GameState {
       if (ml.timer <= 0) {
         this.myListings.splice(i, 1);
         this.zen += ml.buyout;
-        this.addChat('loot', `[Casa de Subastas] ¡Vendiste [${getItemDisplayName(ml.item)}] por ${ml.buyout} Zen!`);
+        const lbl = ml.type === 'jewel' ? `${ml.qty || 1}x ${ml.name || JEWEL_INFO[ml.jewel]?.name || ml.jewel}` : getItemDisplayName(ml.item);
+        this.addChat('loot', `[Casa de Subastas] ¡Vendiste [${lbl}] por ${ml.buyout.toLocaleString()} Zen!`);
+        this.auctionHistory.unshift({
+          id: Date.now(), type: ml.type || 'item', label: lbl, jewel: ml.jewel, qty: ml.qty || 1,
+          rarity: ml.item?.rarity || 'rare', seller: this.playerName, buyer: 'Mercader de Lorencia',
+          buyout: ml.buyout, soldAt: Date.now()
+        });
+        if (this.auctionHistory.length > 30) this.auctionHistory.length = 30;
         sound.playJewelDrop();
       }
     }

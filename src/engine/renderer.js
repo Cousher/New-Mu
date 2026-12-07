@@ -707,6 +707,7 @@ export class GameRenderer {
     this.captureVisuals = new Map();
     this.dropVisuals = new Map();
     this.telegraphPool = [];
+    this.crywolfAltarPool = [];
     this.vfxPool = [];
     this.muSkillVfx = new MuSkillVfxRenderer(this.vfxGroup);
     this.mapAmbientFx = null;
@@ -1055,6 +1056,7 @@ export class GameRenderer {
     this.captureVisuals.clear();
     this.dropVisuals.clear();
     this.telegraphPool = [];
+    this.crywolfAltarPool = [];
     this.vfxPool = [];
     this.animatedShaderUniforms = [];
     this.animatedProps = [];
@@ -3516,34 +3518,97 @@ export class GameRenderer {
       }
     }
 
-    // Clear & redraw lightweight Boss Telegraphs + Active Spell VFX meshes
+    // High-Legibility 3-Camera Boss Telegraphs (ground ring + fill disc + 2.4m vertical warning wall drawn above allied VFX)
     for (const m of this.telegraphPool) m.grp.visible = false;
     state.telegraphs.forEach((tg, i) => {
       let item = this.telegraphPool[i];
       if (!item) {
         const grp = new THREE.Group();
-        const rGeo = new THREE.RingGeometry(0.88, 1.0, 48); rGeo.rotateX(-Math.PI / 2);
+        const rGeo = new THREE.RingGeometry(0.86, 1.0, 48); rGeo.rotateX(-Math.PI / 2);
         const dGeo = new THREE.CircleGeometry(1.0, 40);    dGeo.rotateX(-Math.PI / 2);
-        const rMat = new THREE.MeshBasicMaterial({ color: 0xff5511, transparent: true, opacity: 0.95, side: THREE.DoubleSide });
-        const dMat = new THREE.MeshBasicMaterial({ color: 0xff5511, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+        const wGeo = new THREE.CylinderGeometry(1.0, 1.0, 2.4, 36, 1, true);
+        const tGeo = new THREE.RingGeometry(0.95, 1.0, 36); tGeo.rotateX(-Math.PI / 2);
+
+        const rMat = new THREE.MeshBasicMaterial({ color: 0xff5511, transparent: true, opacity: 0.96, side: THREE.DoubleSide, depthWrite: false });
+        const dMat = new THREE.MeshBasicMaterial({ color: 0xff5511, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false });
+        const wMat = new THREE.MeshBasicMaterial({ color: 0xff5511, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+        const tMat = new THREE.MeshBasicMaterial({ color: 0xffdd55, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+
         const ring = new THREE.Mesh(rGeo, rMat);
         const disc = new THREE.Mesh(dGeo, dMat);
+        const wall = new THREE.Mesh(wGeo, wMat);
+        const topRim = new THREE.Mesh(tGeo, tMat);
+        ring.renderOrder = 50;
+        disc.renderOrder = 49;
+        wall.renderOrder = 51;
+        topRim.renderOrder = 52;
         disc.position.y = -0.02;
-        grp.add(ring, disc);
+        wall.position.y = 1.2;
+        topRim.position.y = 2.38;
+
+        grp.add(ring, disc, wall, topRim);
         markSubtreeZoneOwned(grp);
         this.vfxGroup.add(grp);
-        item = { grp, ring, disc, rMat, dMat };
+        item = { grp, ring, disc, wall, topRim, rMat, dMat, wMat, tMat };
         this.telegraphPool[i] = item;
       }
       item.grp.visible = true;
-      const ty = terrainHeight(state.zoneId, tg.x, tg.z) + 0.16;
-      const pct = Math.min(1, tg.elapsed / tg.duration);
+      const ty = terrainHeight(state.zoneId, tg.x, tg.z) + 0.18;
+      const pct = Math.min(1, tg.elapsed / Math.max(0.05, tg.duration));
+      const pulse = 0.78 + 0.22 * Math.sin(timeSec * (8 + pct * 10));
       item.grp.position.set(tg.x, ty, tg.z);
       item.ring.scale.setScalar(tg.radius);
-      item.disc.scale.setScalar(Math.max(0.05, tg.radius * pct));
-      item.rMat.color.setRGB(tg.rgb[0] * 1.4, tg.rgb[1] * 1.4, tg.rgb[2] * 1.4);
-      item.dMat.color.setRGB(tg.rgb[0], tg.rgb[1], tg.rgb[2]);
+      item.disc.scale.setScalar(Math.max(0.08, tg.radius * pct));
+      item.wall.scale.set(tg.radius, 0.7 + pct * 0.45, tg.radius);
+      item.topRim.scale.setScalar(tg.radius);
+      const rgb = (Array.isArray(tg.rgb) && tg.rgb.length >= 3 && tg.rgb[0] <= 1.05 && tg.rgb[1] <= 1.05 && tg.rgb[2] <= 1.05)
+        ? tg.rgb
+        : hexToRgb(tg.color || '#ef4444');
+      item.rMat.color.setRGB(rgb[0] * 1.45, rgb[1] * 1.45, rgb[2] * 1.45);
+      item.dMat.color.setRGB(rgb[0], rgb[1], rgb[2]);
+      item.dMat.opacity = 0.24 + pct * 0.28;
+      item.wMat.color.setRGB(rgb[0] * 1.25, rgb[1] * 1.05, rgb[2] * 1.05);
+      item.wMat.opacity = (0.16 + pct * 0.22) * pulse;
+      item.tMat.opacity = (0.55 + pct * 0.40) * pulse;
     });
+
+    // Crywolf Cooperative Defense: 2 Wolf Altar 3D Beacons in Lorencia
+    for (const a of this.crywolfAltarPool) a.grp.visible = false;
+    const cw = state.crywolfEvent;
+    if (state.zoneId === 'lorencia' && cw?.active && Array.isArray(cw.altars)) {
+      cw.altars.forEach((altar, i) => {
+        let vis = this.crywolfAltarPool[i];
+        if (!vis) {
+          const grp = new THREE.Group();
+          const baseGeo = new THREE.CylinderGeometry(1.15, 1.45, 0.65, 8);
+          const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b3346, roughness: 0.7, metalness: 0.35 });
+          const base = new THREE.Mesh(baseGeo, baseMat);
+          base.position.y = 0.32;
+          const beamGeo = new THREE.CylinderGeometry(0.42, 0.72, 6.2, 16, 1, true);
+          const beamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+          const beam = new THREE.Mesh(beamGeo, beamMat);
+          beam.position.y = 3.2;
+          const ringGeo = new THREE.RingGeometry(2.6, 3.1, 32); ringGeo.rotateX(-Math.PI / 2);
+          const ringMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false });
+          const ring = new THREE.Mesh(ringGeo, ringMat);
+          ring.position.y = 0.12;
+          grp.add(base, beam, ring);
+          markSubtreeZoneOwned(grp);
+          this.vfxGroup.add(grp);
+          vis = { grp, beam, beamMat, ring, ringMat };
+          this.crywolfAltarPool[i] = vis;
+        }
+        vis.grp.visible = true;
+        const ay = terrainHeight('lorencia', altar.x, altar.z);
+        vis.grp.position.set(altar.x, ay, altar.z);
+        const hpRatio = altar.maxHp > 0 ? Math.max(0, altar.hp / altar.maxHp) : 0;
+        vis.beam.visible = hpRatio > 0;
+        vis.beam.scale.set(1, Math.max(0.25, hpRatio), 1);
+        vis.beamMat.color.setHex(hpRatio > 0.45 ? 0x38bdf8 : hpRatio > 0 ? 0xf97316 : 0xef4444);
+        vis.ringMat.color.setHex(hpRatio > 0.45 ? 0xfacc15 : hpRatio > 0 ? 0xf97316 : 0x52525b);
+        vis.ring.rotation.z = timeSec * 0.7;
+      });
+    }
 
     // Authentic OpenMU Season 6 Skill Effects (Evil Spirit, Twisting Slash, Death Stab, Ice Storm, Meteorite, Multi-Shot, etc.)
     if (this.muSkillVfx) {

@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import {
   xpForLevel,
   calcUpgradeSuccessRate,
+  calcChaosUpgradeCost,
+  calcBoxFusionCost,
+  compareItemStats,
+  HELPER_RATES,
+  VAULT_TRACKS,
+  PARTY_SUPPORT_BY_CLASS,
   computeHeroStats,
   computeServerHit,
   getMaxSkillReach,
@@ -21,6 +27,39 @@ test('XP curve & Chaos Machine probabilities are monotonic and bounded', () => {
   assert.equal(calcUpgradeSuccessRate(6, false, 'bless'), 0);
   assert.ok(calcUpgradeSuccessRate(10, true, 'chaos') > calcUpgradeSuccessRate(10, false, 'chaos'));
   assert.equal(calcUpgradeSuccessRate(15, true, 'chaos'), 0);
+
+  // Crywolf +10% blessing adds cleanly and respects 98% cap
+  assert.equal(calcUpgradeSuccessRate(10, false, 'chaos', 10), calcUpgradeSuccessRate(10, false, 'chaos', 0) + 10);
+  assert.equal(calcUpgradeSuccessRate(9, true, 'chaos', 10), 98);
+});
+
+test('Chaos +9->+15 cost, Box Fusion cost, stat comparator, MU Helper & 7-class support rules', () => {
+  assert.deepEqual(calcChaosUpgradeCost(9),  { chaos: 1, bless: 1, soul: 1, zen: 400 });
+  assert.deepEqual(calcChaosUpgradeCost(14), { chaos: 1, bless: 6, soul: 6, zen: 2400 });
+
+  assert.deepEqual(calcBoxFusionCost(1), { boxes: 3, chaos: 1, zen: 400 });
+  assert.deepEqual(calcBoxFusionCost(4), { boxes: 3, chaos: 1, zen: 1600 });
+
+  const weak = { slot: 'weapon', iLvl: 10, plus: 2, stats: { ap: 25, crit: 2 }, luck: false, excOptions: [] };
+  const strong = { slot: 'weapon', iLvl: 22, plus: 6, stats: { ap: 50, crit: 5 }, luck: true, excOptions: [{ id: 'e1' }], harmonyOpt: { id: 'h1' } };
+  const cmp = compareItemStats(strong, weak);
+  assert.equal(cmp.hasEquipped, true);
+  assert.equal(cmp.iLvl, 12);
+  assert.ok(cmp.ap > 0);
+  assert.equal(cmp.luckDelta, 1);
+  assert.equal(cmp.excDelta, 1);
+  assert.equal(cmp.harmonyDelta, 1);
+
+  assert.equal(HELPER_RATES.xpMult, 0.75);
+  assert.equal(HELPER_RATES.zenMult, 0.80);
+  assert.equal(HELPER_RATES.boxChanceMult, 0.45);
+  assert.ok(HELPER_RATES.zenCostPerMin(30) > HELPER_RATES.zenCostPerMin(1));
+
+  assert.deepEqual(Object.keys(VAULT_TRACKS).sort(), ['boss', 'events', 'hunt']);
+  for (const cls of ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf']) {
+    assert.ok(PARTY_SUPPORT_BY_CLASS[cls], `Missing party support definition for ${cls}`);
+    assert.ok(Object.keys(PARTY_SUPPORT_BY_CLASS[cls].buffs).length >= 1, `Class ${cls} must have at least 1 party buff`);
+  }
 });
 
 test('Server damage calculation scales by level/gear and ignores hacked client values', () => {
@@ -86,12 +125,13 @@ test('Zero-trust save sanitizer blocks 20x repeated save_char exploit, item fabr
   assert.equal(cur.inventory.some(i => String(i.uid).startsWith('hack_sw_')), false, 'Fabricated items must never enter inventory');
 });
 
-test('Protocol schema rejects spoofable pvp_killed/announce, strips guest character stats & validates eco_action', () => {
+test('Protocol schema rejects spoofable pvp_killed/announce, strips guest character stats & validates eco_action + AH 2.0', () => {
   assert.equal(validateClientMessage({ t: 'pvp_killed', killerId: 'abc' }).ok, false);
   assert.equal(validateClientMessage({ t: 'announce', text: 'FAKE ADMIN' }).ok, false);
-  const cleanHit = validateClientMessage({ t: 'mob_hit', mobUid: 'smob_1', dmg: 35000, skillIdx: 1 });
+  const cleanHit = validateClientMessage({ t: 'mob_hit', mobUid: 'smob_1', dmg: 35000, skillIdx: 1, helperActive: true });
   assert.equal(cleanHit.ok, true);
   assert.equal(cleanHit.msg.dmg, undefined);
+  assert.equal(cleanHit.msg.helperActive, true);
 
   const guestMsg = validateClientMessage({
     t: 'auth_guest', name: 'Hacker', classId: 'dk', factionId: 'legion',
@@ -101,7 +141,15 @@ test('Protocol schema rejects spoofable pvp_killed/announce, strips guest charac
   assert.equal(guestMsg.msg.character, undefined, 'Guest message must strip client character stats');
 
   assert.equal(validateClientMessage({ t: 'eco_action', action: 'apply_jewel', itemUid: 'abc', jewelKey: 'bless' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'claim_vault', slotIndex: 1 }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'helper_tick' }).ok, true);
   assert.equal(validateClientMessage({ t: 'eco_action', action: 'give_infinite_zen' }).ok, false);
+
+  assert.equal(validateClientMessage({ t: 'ah_post', type: 'jewel', jewelKey: 'bless', qty: 5, buyout: 1200 }).ok, true);
+  assert.equal(validateClientMessage({ t: 'ah_post', type: 'jewel', jewelKey: 'hackjewel', qty: 5, buyout: 1200 }).ok, false);
+  assert.equal(validateClientMessage({ t: 'ah_cancel', id: 'ah_101' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'ah_history' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'trigger_crywolf' }).ok, true);
 });
 
 test('Static path whitelist blocks secrets & requires version token for immutable caching', () => {

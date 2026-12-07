@@ -85,6 +85,11 @@ export const ZONES = {
       { id: 'npc_archangel',   name: 'Mensajero del Arcángel',title: 'Buscador de Bandas & Raids',  ...P('lorencia', 145, 123), role: 'dungeon', modelKey: 'npc_archangel',    color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
       { id: 'npc_battlemaster',name: 'Mariscal de Loren',     title: 'Campo de Batalla PvP',        ...P('lorencia', 130, 121), role: 'pvp',     modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1'] }
     ],
+    spotHints: [
+      { name: 'Pradera Este & Sur (Budge / Bull)', bonus: '+25% Zen y Pociones', color: '#facc15' },
+      { name: 'Cementerio Norte (Skeletons)', bonus: '+16% Drop de Joyas', color: '#38bdf8' },
+      { name: 'Santuario Noroeste (Lich Élite)', bonus: '+Equipo Raro y Box of Kundun', color: '#c084fc' }
+    ],
     spawns: [
       S('lorencia', 181, 131, 11, 'budge_dragon', 7),
       S('lorencia', 176, 103, 12, 'budge_dragon', 7),
@@ -615,9 +620,9 @@ export const ZONES = {
       { id: 'exit_pvp', target: 'lorencia', label: 'Abandonar Campo de Batalla', ...P('loren_pvp', 95, 26), color: '#f5b041' }
     ],
     capturePoints: [
-      { id: 'cp_south',  name: 'Puente de Loren',     ...P('loren_pvp', 95, 62),  owner: 'ally',    progress: 100 },
-      { id: 'cp_center', name: 'Patio Real de Loren', ...P('loren_pvp', 95, 98),  owner: 'neutral', progress: 0 },
-      { id: 'cp_north',  name: 'Puerta del Dragón',   ...P('loren_pvp', 95, 146), owner: 'enemy',   progress: 0 }
+      { id: 'cp_south',  role: 'switch', name: 'Switch Sur (Puente de Loren)', ...P('loren_pvp', 95, 62),  owner: 'neutral', progress: 0 },
+      { id: 'cp_center', role: 'seal',   name: 'Altar del Sello Real',         ...P('loren_pvp', 95, 98),  owner: 'neutral', progress: 0 },
+      { id: 'cp_north',  role: 'switch', name: 'Switch Norte (Puerta Dragón)', ...P('loren_pvp', 95, 146), owner: 'neutral', progress: 0 }
     ],
     npcs: [
       { id: 'npc_loren_herald', name: 'Heraldo del Asedio', title: 'Cronista de Loren', ...P('loren_pvp', 91, 35), role: 'shop', modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1', 'q_pvp_2'] }
@@ -639,6 +644,11 @@ export const GOLDEN_INVASION_SPOTS = [
   { zoneId: 'devias',   tplId: 'golden_titan',     ...P('devias', 214, 72),    label: 'Llanura Helada de Devias' },
   { zoneId: 'atlans',   tplId: 'golden_lizard',    ...P('atlans', 40, 25),     label: 'Arrecife Luminoso de Atlans' },
   { zoneId: 'tarkan',   tplId: 'golden_tantallos', ...P('tarkan', 151, 55),    label: 'Dunas Ardientes de Tarkan' }
+];
+
+export const CRYWOLF_ALTARS = [
+  { id: 'altar_east',  name: 'Altar del Lobo Este',  zoneId: 'lorencia', ...P('lorencia', 166, 131), spawnX: P('lorencia', 184, 131).x, spawnZ: P('lorencia', 184, 131).z },
+  { id: 'altar_south', name: 'Altar del Lobo Sur',   zoneId: 'lorencia', ...P('lorencia', 135, 100), spawnX: P('lorencia', 135, 80).x,  spawnZ: P('lorencia', 135, 80).z }
 ];
 
 export const MOB_TEMPLATES = {
@@ -818,7 +828,18 @@ export const MOB_TEMPLATES = {
   pvp_elf: { id: 'pvp_elf', name: 'Centinela Rival [High Elf]', level: 10, pvp: true, rank: 'pvp', hp: 1050, dmg: 50, xp: 450, zen: 500, speed: 5.8, range: 19, scale: 1.1, bodyColor: '#15803d', accentColor: '#86efac', shape: 'caster', wings: true,
     mechanics: [{ name: 'Greater Heal PvP', type: 'heal_interrupt', cd: 11, cast: 2.4, healPct: 0.25, color: '#4ade80' }] },
   pvp_rf:  { id: 'pvp_rf',  name: 'Luchador Rival [Fist Master]', level: 10, pvp: true, rank: 'pvp', hp: 1320, dmg: 68, xp: 480, zen: 540, speed: 6.0, range: 5.0, scale: 1.2, bodyColor: '#c2410c', accentColor: '#fde047', shape: 'humanoid', wings: true,
-    mechanics: [{ name: 'Dragon Roar PvP', type: 'aoe_ground', cd: 8.5, cast: 1.5, radius: 7.0, dmgMult: 2.0, color: '#f97316' }] }
+    mechanics: [{ name: 'Dragon Roar PvP', type: 'aoe_ground', cd: 8.5, cast: 1.5, radius: 7.0, dmgMult: 2.0, color: '#f97316' }] },
+
+  // === DEFENSA COOPERATIVA DE CRYWOLF ===
+  crywolf_balram:  { id: 'crywolf_balram',  modelTpl: 'dark_knight_mob', name: 'Balram Asaltante de Crywolf', level: 12, rank: 'normal', hp: 560,  dmg: 28, xp: 240, zen: 240, speed: 5.0, range: 4.2, scale: 1.12, bodyColor: '#7f1d1d', accentColor: '#f59e0b', shape: 'humanoid' },
+  crywolf_darkelf: { id: 'crywolf_darkelf', modelTpl: 'death_knight',    name: 'Dark Elf de Crywolf (Élite)', level: 18, rank: 'elite',  hp: 1180, dmg: 46, xp: 580, zen: 520, speed: 4.8, range: 6.5, scale: 1.28, bodyColor: '#4c1d95', accentColor: '#f43f5e', shape: 'humanoid',
+    mechanics: [{ name: 'Lluvia Oscura de Crywolf', type: 'aoe_ground', cd: 8.5, cast: 2.0, radius: 6.8, dmgMult: 1.9, color: '#f43f5e' }] },
+  balgass_boss:    { id: 'balgass_boss',    modelTpl: 'balrog_boss',     name: 'Balgass, General de Crywolf (Jefe)', level: 24, rank: 'boss', hp: 2900, dmg: 66, xp: 1800, zen: 1650, speed: 4.6, range: 5.6, scale: 1.95, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss', wings: true,
+    phases: [{ hpPct: 0.45, yell: '¡FASE 2: Los Altares del Lobo caerán ante la Legión de Balgass!', dmgMult: 1.20, color: '#ef4444' }],
+    mechanics: [
+      { name: 'Mandoble de Balgass', type: 'aoe_ground', cd: 7.5, cast: 2.0, radius: 8.5, dmgMult: 2.1, color: '#ef4444' },
+      { name: 'Grito de Guerra de Crywolf', type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.2, color: '#facc15' }
+    ] }
 };
 
 // =========================================================================
@@ -828,20 +849,20 @@ export const QUESTS = {
   // === ACTO I: SOMBRAS SOBRE LORENCIA ===
   q_lor_1: {
     id: 'q_lor_1', campaign: true, act: 'Acto I', title: 'Bautismo en Lorencia', giver: 'npc_commander', zone: 'lorencia', reqLv: 1,
-    desc: 'Los Budge Dragons y Bull Fighters asedian las puertas de Lorencia desde el despertar de Kundun. Demuestra tu valía defendiendo la capital.',
-    objective: { type: 'kill_any', targets: ['budge_dragon', 'bull_fighter'], count: 4, label: 'Derrota Budge Dragons o Bull Fighters' },
+    desc: 'Sal por la puerta Este o Sur hacia la Pradera (+25% Zen y pociones). Derrota 4 Budge Dragons o Bull Fighters, luego regresa con Liam y prueba la Chaos Machine [G].',
+    objective: { type: 'kill_any', targets: ['budge_dragon', 'bull_fighter'], count: 4, label: 'Derrota Budge Dragons o Bull Fighters (Pradera Este/Sur)' },
     rewards: { xp: 420, zen: 450, repId: 'lorencia', rep: 180, jewels: { bless: 2, chaos: 1 }, item: { slot: 'weapon', rarity: 'uncommon', plus: 3 } }
   },
   q_lor_2: {
     id: 'q_lor_2', title: 'Los Huesos del Puente Norte', giver: 'npc_commander', zone: 'lorencia', reqLv: 3, pre: 'q_lor_1',
-    desc: 'Guerreros Esqueleto se alzan al norte de Lorencia bajo la influencia oscura de un Lich. Purga el viejo cementerio.',
-    objective: { type: 'kill_any', targets: ['skeleton_war'], count: 4, label: 'Derrota Skeleton Warriors' },
+    desc: 'Guerreros Esqueleto rondan el Cementerio Norte (+16% probabilidad de Joyas Bless/Soul/Chaos). Purga el sector y equipa tus mejoras.',
+    objective: { type: 'kill_any', targets: ['skeleton_war'], count: 4, label: 'Derrota Skeleton Warriors (Cementerio Norte)' },
     rewards: { xp: 780, zen: 750, repId: 'lorencia', rep: 260, jewels: { bless: 2, soul: 1 }, item: { slot: 'armor', rarity: 'rare', plus: 4 } }
   },
   q_lor_3: {
     id: 'q_lor_3', title: '¡Se Busca: Lich de Lorencia!', giver: 'npc_commander', zone: 'lorencia', reqLv: 6, pre: 'q_lor_2',
-    desc: 'Un Lich Élite canaliza magia oscura al noroeste. ¡Usa tu habilidad [4] para INTERRUMPIR su Rayo Necrótico y acaba con él!',
-    objective: { type: 'kill_any', targets: ['lich_elite'], count: 1, label: 'Derrota al Lich de Lorencia (Élite)' },
+    desc: 'Un Lich Élite domina el Santuario Noroeste (+Equipo Raro y Box of Kundun). Usa tu habilidad [4] para INTERRUMPIR su Rayo Necrótico y derrota al jefe local.',
+    objective: { type: 'kill_any', targets: ['lich_elite'], count: 1, label: 'Derrota al Lich de Lorencia (Santuario Noroeste)' },
     rewards: { xp: 1450, zen: 1300, repId: 'lorencia', rep: 420, jewels: { bless: 2, soul: 2, chaos: 1 }, item: { slot: 'offhand', rarity: 'rare', plus: 6 } }
   },
   q_side_hanzo: {

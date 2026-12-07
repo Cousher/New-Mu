@@ -121,6 +121,44 @@ test('SQLite WAL DB: async register/login, atomic auctions (anti-duplication), a
     assert.match(bannedLogin.error, /suspendida/i);
     assert.equal(db.unbanAccount('admin', 'buyer1').ok, true);
     assert.equal((await db.login('buyer1', 'pass5678')).ok, true);
+
+    // 6. Auction House 2.0: Jewel stacks, Cancel own listing (atomic restore), & Persistent auction_history
+    const sChar = db.getAccount('seller1').character;
+    sChar.jewels = { bless: 6, soul: 4, chaos: 2, life: 1, harmony: 1 };
+    db.setCharacterTrusted('seller1', sChar);
+
+    // Post 3x Bless for 450 Zen -> deducts atomically
+    const jPost = db.postAuctionAuthoritative({
+      accountKey: 'seller1', type: 'jewel', jewelKey: 'bless', qty: 3, sellerName: 'SellerOne', buyout: 450
+    });
+    assert.equal(jPost.ok, true);
+    assert.equal(db.getAccount('seller1').character.jewels.bless, 3);
+
+    // Non-owner CANNOT cancel seller1's listing
+    const hijackCancel = db.cancelAuctionAuthoritative({ listingId: jPost.listing.id, accountKey: 'buyer1' });
+    assert.equal(hijackCancel.ok, false, 'Non-owner must not be able to cancel another player listing');
+
+    // Owner cancels -> 3x Bless restored atomically!
+    const okCancel = db.cancelAuctionAuthoritative({ listingId: jPost.listing.id, accountKey: 'seller1' });
+    assert.equal(okCancel.ok, true);
+    assert.equal(db.getAccount('seller1').character.jewels.bless, 6, 'Cancelled jewel stack must be restored to seller');
+
+    // Re-post 2x Soul & buy by buyer1 -> buyer receives 2x Soul & persistent auction_history logs both sales!
+    const jPost2 = db.postAuctionAuthoritative({
+      accountKey: 'seller1', type: 'jewel', jewelKey: 'soul', qty: 2, sellerName: 'SellerOne', buyout: 300
+    });
+    assert.equal(jPost2.ok, true);
+    const buyerSoulBefore = db.getAccount('buyer1').character.jewels?.soul || 0;
+    const jBuy = db.buyAuctionAuthoritative({ listingId: jPost2.listing.id, buyerAccountKey: 'buyer1', buyerName: 'BuyerOne' });
+    assert.equal(jBuy.ok, true);
+    assert.equal(db.getAccount('buyer1').character.jewels.soul, buyerSoulBefore + 2);
+
+    const hist = db.getAuctionHistory(20);
+    assert.ok(hist.length >= 2, `Expected at least 2 auction_history entries, got ${hist.length}`);
+    assert.equal(hist[0].type, 'jewel');
+    assert.equal(hist[0].buyout, 300);
+    assert.equal(hist[0].buyer, 'BuyerOne');
+    assert.match(hist[0].label, /2x.*Soul/i);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

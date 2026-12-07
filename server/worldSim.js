@@ -5,7 +5,8 @@ import { CLASS_DATA } from '../src/data/classes.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
-import { computeHeroStats, computeServerHit, getMaxSkillReach } from '../shared/rules.js';
+import { computeHeroStats, computeServerHit, getMaxSkillReach, PARTY_SUPPORT_BY_CLASS } from '../shared/rules.js';
+import { WorldEventsManager } from './worldEvents.js';
 
 const AOI_RADIUS = 104;
 
@@ -19,7 +20,14 @@ export class WorldSim {
     for (const zId of Object.keys(ZONES)) {
       this.initZone(zId);
     }
+
+    this.events = new WorldEventsManager(this, callbacks);
   }
+
+  getCrywolfState() { return this.events.getCrywolfState(); }
+  isCrywolfBlessingActive() { return this.events.isCrywolfBlessingActive(); }
+  triggerCrywolf() { return this.events.triggerCrywolf(); }
+  getSiegeState() { return this.events.getSiegeState(); }
 
   initZone(zoneId) {
     const def = ZONES[zoneId];
@@ -253,6 +261,9 @@ export class WorldSim {
       elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
     }));
 
+    const crywolf = zoneId === 'lorencia' ? this.events.getCrywolfState() : null;
+    const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
+
     const snap = {
       t: 'zone_snap',
       zoneId,
@@ -260,7 +271,9 @@ export class WorldSim {
       mobs,
       telegraphs,
       capturePoints: z.capturePoints,
-      pvpScore: z.pvpScore
+      pvpScore: z.pvpScore,
+      ...(crywolf ? { crywolf } : {}),
+      ...(siege ? { siege } : {})
     };
 
     if (viewer) {
@@ -269,7 +282,8 @@ export class WorldSim {
         players: pMap,
         mobs: mMap,
         teleSig: JSON.stringify(telegraphs),
-        pvpSig: JSON.stringify({ c: z.capturePoints, s: z.pvpScore })
+        pvpSig: JSON.stringify({ c: z.capturePoints, s: z.pvpScore, siege }),
+        crySig: crywolf ? JSON.stringify({ a: crywolf.active, w: crywolf.wave, r: crywolf.remain, al: crywolf.altars, bl: crywolf.blessingActive }) : ''
       };
     }
     return snap;
@@ -302,7 +316,7 @@ export class WorldSim {
     const nextMobs = new Map();
     const mobsUpsert = [];
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden;
+      const always = m.rank === 'boss' || m.golden || m.crywolfEvent;
       if (!m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       const sig = JSON.stringify(sm);
@@ -318,18 +332,24 @@ export class WorldSim {
       name: tg.name, x: +tg.x.toFixed(2), z: +tg.z.toFixed(2), radius: tg.radius,
       elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
     }));
+    const crywolf = zoneId === 'lorencia' ? this.events.getCrywolfState() : null;
+    const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
+
     const teleSig = JSON.stringify(telegraphs);
-    const pvpSig = JSON.stringify({ c: z.capturePoints, s: z.pvpScore });
+    const pvpSig = JSON.stringify({ c: z.capturePoints, s: z.pvpScore, siege });
+    const crySig = crywolf ? JSON.stringify({ a: crywolf.active, w: crywolf.wave, r: crywolf.remain, al: crywolf.altars, bl: crywolf.blessingActive }) : '';
 
     const teleChanged = teleSig !== cache.teleSig;
     const pvpChanged = pvpSig !== cache.pvpSig;
+    const cryChanged = crySig !== (cache.crySig || '');
 
     cache.players = nextPlayers;
     cache.mobs = nextMobs;
     cache.teleSig = teleSig;
     cache.pvpSig = pvpSig;
+    cache.crySig = crySig;
 
-    if (!playersUpsert.length && !playersRemove.length && !mobsUpsert.length && !mobsRemove.length && !teleChanged && !pvpChanged) {
+    if (!playersUpsert.length && !playersRemove.length && !mobsUpsert.length && !mobsRemove.length && !teleChanged && !pvpChanged && !cryChanged) {
       return null; // Nothing changed -> send 0 bytes!
     }
 
@@ -342,6 +362,10 @@ export class WorldSim {
     if (pvpChanged) {
       delta.capturePoints = z.capturePoints;
       delta.pvpScore = z.pvpScore;
+      if (siege) delta.siege = siege;
+    }
+    if (cryChanged && crywolf) {
+      delta.crywolf = crywolf;
     }
     return delta;
   }
@@ -418,6 +442,9 @@ export class WorldSim {
     mob.hp -= dmg;
     mob.hitFlash = 0.22;
     mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + dmg);
+    if (!mob.helperContributors) mob.helperContributors = new Map();
+    mob.helperContributors.set(player.id, !!msg.helperActive);
+    if (mob.crywolfEvent) this.events.registerCrywolfParticipant(player.id);
 
     // WoW Real Threat Table & Tank Taunt (only if skill actually has taunt!)
     const skillDef = hit.skill;
@@ -470,6 +497,7 @@ export class WorldSim {
       mob.casting = null;
       z.telegraphs = z.telegraphs.filter(t => t.mobUid !== mob.uid);
       this.cb.onInterruptCredit?.(player);
+      this.events.creditSiegeMerit(player, 'interrupt', 1);
       this.cb.broadcastZone(player.zoneId, {
         t: 'combat_event',
         kind: 'interrupt',
@@ -525,17 +553,25 @@ export class WorldSim {
       }
       if (inZoneCount > 1) hasPartyBoost = true;
     }
+    const helperMap = mob.helperContributors || new Map();
     mob.contributors.clear();
+    mob.helperContributors = new Map();
 
     const recList = [...recipients];
     const baseCoopBonus = recList.length > 1 ? Math.min(0.35, (recList.length - 1) * 0.15) : 0;
     const partyBonus = Math.min(0.55, baseCoopBonus + (hasPartyBoost ? 0.25 : 0));
+    const crywolfBlessing = this.events.isCrywolfBlessingActive();
 
     for (const pid of recList) {
       const p = this.cb.getPlayerById(pid);
       if (!p || p.zoneId !== z.id) continue;
       // Authoritative server reward & server-rolled personal drops!
-      const ecoRes = this.cb.onMobKillReward ? this.cb.onMobKillReward(p, mob, zoneDef, partyBonus) : null;
+      const ecoRes = this.cb.onMobKillReward
+        ? this.cb.onMobKillReward(p, mob, zoneDef, partyBonus, {
+            helperActive: !!helperMap.get(pid),
+            crywolfBlessing
+          })
+        : null;
       this.cb.sendToPlayer(pid, {
         t: 'mob_reward',
         tplId: mob.tplId,
@@ -547,6 +583,8 @@ export class WorldSim {
         level: mob.level,
         xp: ecoRes ? ecoRes.xpGain : mob.xp,
         zen: ecoRes ? ecoRes.zenGain : mob.zen,
+        helperActive: !!ecoRes?.helperActive,
+        vaultUnlocked: !!ecoRes?.vaultUnlocked,
         repId: zoneDef.repId,
         x: mob.x, z: mob.z,
         partyBonus,
@@ -557,9 +595,14 @@ export class WorldSim {
       });
     }
 
+    if (mob.crywolfEvent) {
+      this.events.onCrywolfMobKilled(mob, recList);
+    }
+
     if (z.id === 'loren_pvp' && mob.pvp && killer) {
       if (killer.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
       else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
+      this.events.creditSiegeMerit(killer, 'kill', 1);
       this.cb.broadcastZone('loren_pvp', {
         t: 'chat', channel: 'combat',
         text: `⚔ [Valle de Loren] ¡${killer.name} abatió a ${mob.name}! (+150 pts de Facción)`
@@ -683,6 +726,7 @@ export class WorldSim {
       const z = this.zones.loren_pvp;
       if (attacker.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
       else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
+      this.events.creditSiegeMerit(attacker, 'kill', 1);
 
       const updatedChar = this.cb.onPvpKillReward?.(attacker, victim) || null;
       // Reset victim HP/SD to respawn state on server
@@ -701,21 +745,55 @@ export class WorldSim {
     return { ok: true, dmg: hit.dmg, killed };
   }
 
+  /**
+   * Authoritative 7-Class Party Support Handler:
+   * Strictly validates caster.classId against PARTY_SUPPORT_BY_CLASS and applies server-owned buff values & cooldown.
+   */
   handleAllySupport(caster, msg) {
+    const allow = PARTY_SUPPORT_BY_CLASS[caster.classId];
+    if (!allow) return { ok: false, reason: 'class' };
+
+    const now = Date.now();
+    if (caster._lastSupportAt && (now - caster._lastSupportAt) < 3500) {
+      return { ok: false, reason: 'cooldown' };
+    }
+
+    const reqHeal = Math.max(0, Number(msg.healPct) || 0);
+    const healPct = allow.maxHealPct > 0 ? Math.min(allow.maxHealPct, reqHeal) : 0;
+
+    let validatedBuff = null;
+    const reqBuffId = msg.buff?.id ? String(msg.buff.id) : '';
+    if (reqBuffId && allow.buffs?.[reqBuffId]) {
+      validatedBuff = { id: reqBuffId, ...allow.buffs[reqBuffId] };
+    }
+
+    if (healPct <= 0 && !validatedBuff) {
+      this.cb.onAntiCheat?.(caster, 'spoof_support', `class=${caster.classId} buff=${reqBuffId} heal=${reqHeal}`);
+      return { ok: false, reason: 'unauthorized' };
+    }
+
+    caster._lastSupportAt = now;
     const partySet = new Set(this.cb.getPartyMemberIds?.(caster.id) || []);
     const allies = this.cb.getPlayersInZone(caster.zoneId)
       .filter(p => p.id !== caster.id && (partySet.has(p.id) || p.factionId === caster.factionId) && Math.hypot(p.x - caster.x, p.z - caster.z) <= 26);
+
     for (const ally of allies) {
-      if (msg.healPct > 0) {
-        ally.hp = Math.min(ally.maxHp || 200, (ally.hp || 100) + Math.round((ally.maxHp || 200) * msg.healPct));
+      if (healPct > 0) {
+        ally.hp = Math.min(ally.maxHp || 200, (ally.hp || 100) + Math.round((ally.maxHp || 200) * healPct));
       }
       this.cb.sendToPlayer(ally.id, {
         t: 'ally_support_rx',
         fromName: caster.name,
-        healPct: msg.healPct || 0,
-        buff: msg.buff || null
+        fromClass: caster.classId,
+        healPct,
+        buff: validatedBuff
       });
     }
+
+    if (allies.length > 0 && caster.zoneId === 'loren_pvp') {
+      this.events.creditSiegeMerit(caster, 'allyHeal', 1);
+    }
+    return { ok: true, count: allies.length, healPct, buff: validatedBuff };
   }
 
   step(dt) {
@@ -799,7 +877,7 @@ export class WorldSim {
         }
         if (target) {
           m.aggroTarget = target.id;
-        } else {
+        } else if (!m.crywolfEvent) {
           let bestDist = m.rank === 'boss' ? 28 : 16;
           for (const p of players) {
             if (isMuSafeZone(zId, p.x, p.z)) continue;
@@ -810,11 +888,11 @@ export class WorldSim {
         }
 
         const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
-        if (!target || (distHome > 46 && m.rank !== 'boss' && !m.golden)) {
+        if (!target || (distHome > 46 && m.rank !== 'boss' && !m.golden && !m.crywolfEvent)) {
           m.aggroTarget = null;
           m.threatMap.clear();
           m.casting = null;
-          if (distHome > m.homeR + 3 && m.speed > 0) {
+          if (!m.crywolfEvent && distHome > m.homeR + 3 && m.speed > 0) {
             const wp = findNextWaypoint(zId, m.x, m.z, m.homeX, m.homeZ);
             const hx = wp.x - m.x, hz = wp.z - m.z;
             const hd = Math.hypot(hx, hz) || 1;
@@ -907,51 +985,9 @@ export class WorldSim {
           }
         }
       }
-
-      if (zId === 'loren_pvp' && z.capturePoints.length) {
-        let al = 0, lg = 0;
-        for (const cp of z.capturePoints) {
-          let nearAl = 0, nearLg = 0;
-          for (const p of players) {
-            if (Math.hypot(p.x - cp.x, p.z - cp.z) < 6.8) {
-              if (p.factionId === 'alliance') nearAl++; else nearLg++;
-            }
-          }
-          if (nearAl > nearLg && cp.owner !== 'alliance') {
-            cp.progress = Math.min(100, cp.progress + dt * 26 * (nearAl - nearLg));
-            if (cp.progress >= 100) {
-              cp.owner = 'alliance';
-              this.cb.broadcastZone(zId, { t: 'chat', channel: 'world', text: `⚔ [Valle de Loren] ¡La Alianza de la Luz capturó ${cp.name}!` });
-            }
-          } else if (nearLg > nearAl && cp.owner !== 'legion') {
-            cp.progress = Math.min(100, cp.progress + dt * 26 * (nearLg - nearAl));
-            if (cp.progress >= 100) {
-              cp.owner = 'legion';
-              this.cb.broadcastZone(zId, { t: 'chat', channel: 'world', text: `⚔ [Valle de Loren] ¡La Legión de Kundun capturó ${cp.name}!` });
-            }
-          }
-          if (cp.owner === 'alliance') al++;
-          else if (cp.owner === 'legion') lg++;
-        }
-        z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + al * dt * 9);
-        z.pvpScore.legion   = Math.min(1000, z.pvpScore.legion   + lg * dt * 9);
-
-        if (z.pvpScore.alliance >= 1000 || z.pvpScore.legion >= 1000) {
-          const winner = z.pvpScore.alliance >= 1000 ? 'alliance' : 'legion';
-          z.pvpScore.alliance = 0;
-          z.pvpScore.legion = 0;
-          for (const p of players) {
-            if (p.factionId === winner && !p.isGuest && p.accountKey) {
-              const updatedChar = this.cb.onPvpVictoryReward?.(p) || null;
-              this.cb.sendToPlayer(p.id, { t: 'pvp_victory', winner, character: updatedChar });
-            }
-          }
-          this.cb.broadcastAll({
-            t: 'chat', channel: 'system',
-            text: `⚔ ¡${winner === 'alliance' ? 'La Alianza de la Luz' : 'La Legión de Kundun'} ganó la batalla en el Valle de Loren!`
-          });
-        }
-      }
     }
+
+    // Step Collective Events (Crywolf Cooperative Defense + Compact Loren Valley Siege)
+    this.events.step(dt, anyOnline);
   }
 }

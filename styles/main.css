@@ -1762,6 +1762,425 @@ html, body {
 }
 .trade-bag-btn.added { background: rgba(74, 222, 128, 0.16); color: #86efac; }
 
+/* =========================================================================
+   MU × WoW Blocks A–E UI: Danger Alert, Crywolf, Stat Delta, Vault, Chaos, AH 2.0
+   ========================================================================= */
+
+/* High-Contrast Boss Telegraph Dodge Alert (All 3 Cameras & Audio-Muted Accessible) */
+.danger-alert {
+  position: absolute;
+  top: 108px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  pointer-events: none;
+  padding: 7px 16px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.95), rgba(180, 42, 14, 0.94));
+  border: 2px solid #fca5a5;
+  color: #fff7ed;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 22px rgba(239, 68, 68, 0.72), 0 4px 16px rgba(0, 0, 0, 0.65);
+  animation: dangerPulse 0.6s ease-in-out infinite alternate;
+  white-space: nowrap;
+}
+.danger-alert span {
+  font-family: var(--font-mono);
+  color: #fde047;
+  font-size: 14px;
+}
+@keyframes dangerPulse {
+  from { transform: translateX(-50%) scale(1); box-shadow: 0 0 16px rgba(239, 68, 68, 0.65); }
+  to   { transform: translateX(-50%) scale(1.045); box-shadow: 0 0 28px rgba(251, 146, 60, 0.92); }
+}
+
+/* Crywolf Cooperative Defense & Blessing Pill */
+.crywolf-pill {
+  width: 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.32;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.62);
+  transition: filter 0.15s;
+}
+.crywolf-pill:hover { filter: brightness(1.14); }
+.crywolf-pill.active {
+  color: #ffedd5;
+  background: linear-gradient(90deg, rgba(124, 45, 18, 0.94), rgba(69, 10, 10, 0.94));
+  border: 1.5px solid #fb923c;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65), 0 0 14px rgba(249, 115, 22, 0.35);
+}
+.crywolf-pill.blessed {
+  color: #e0f2fe;
+  background: linear-gradient(90deg, rgba(14, 64, 92, 0.92), rgba(22, 42, 68, 0.94));
+  border: 1.5px solid #38bdf8;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65), 0 0 14px rgba(56, 189, 248, 0.3);
+}
+.tracker-crywolf { border-color: rgba(251, 146, 60, 0.6) !important; }
+
+/* Side-by-Side Item Stat Delta Comparator Chips (Bag [B] & AH [H]) */
+.wt-cmp-box {
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(15, 20, 32, 0.85);
+  border: 1px solid rgba(114, 92, 52, 0.45);
+}
+.wt-cmp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.cmp-chip {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.cmp-chip.up {
+  background: rgba(22, 101, 52, 0.45);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+.cmp-chip.down {
+  background: rgba(127, 29, 29, 0.45);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fca5a5;
+}
+
+/* Bóveda del Reino (Kingdom Vault) */
+.vault-ready-tab {
+  border-color: #facc15 !important;
+  color: #fde047 !important;
+  box-shadow: inset 0 0 10px rgba(250, 204, 21, 0.2);
+}
+.vault-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(46, 35, 16, 0.88), rgba(18, 22, 34, 0.92));
+  border: 1px solid rgba(212, 168, 72, 0.58);
+}
+.vb-title { font-family: var(--font-display); font-size: 14.5px; font-weight: 700; color: #fde68a; margin-bottom: 2px; }
+.vb-sub { font-size: 11.5px; color: #d6ccb8; line-height: 1.38; }
+.vb-status {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: #171b27;
+  border: 1px solid #475569;
+  color: #cbd5e1;
+}
+.vb-status.ready { background: rgba(113, 63, 18, 0.55); border-color: #facc15; color: #fde047; }
+.vb-status.claimed { background: rgba(20, 83, 45, 0.45); border-color: #4ade80; color: #86efac; }
+
+.vault-tracks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.vault-track {
+  padding: 9px 11px;
+  background: var(--surf-card);
+  border: 1px solid rgba(114, 92, 52, 0.45);
+  border-radius: 6px;
+}
+.vt-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; margin-bottom: 3px; }
+.vt-prog { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: #fde68a; }
+.vt-pips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.vt-pip {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #121622;
+  border: 1px solid #334155;
+  color: #94a3b8;
+}
+.vt-pip.done {
+  background: rgba(20, 83, 45, 0.45);
+  border-color: #4ade80;
+  color: #bbf7d0;
+}
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+.vault-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  background: var(--surf-card);
+  border: 1.5px solid rgba(90, 96, 114, 0.45);
+  border-radius: 7px;
+}
+.vault-card.locked { opacity: 0.68; border-style: dashed; }
+.vault-card.unlocked { background: linear-gradient(180deg, rgba(28, 25, 18, 0.92), rgba(14, 17, 26, 0.95)); }
+.vault-card.claimed { box-shadow: inset 0 0 18px rgba(74, 222, 128, 0.16); }
+.vc-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #cbd5e1; font-weight: 700; }
+.vc-tier { margin-left: auto; flex-shrink: 0; white-space: nowrap; font-family: var(--font-mono); font-size: 10px; padding: 1px 6px; border-radius: 99px; background: rgba(250, 204, 21, 0.14); color: #fde047; }
+.vc-title { font-family: var(--font-display); font-size: 14px; font-weight: 700; }
+.vc-sub { font-size: 11.5px; color: #d6ccb8; line-height: 1.35; }
+.vc-meta { font-size: 11.5px; color: #93c5fd; }
+.vc-foot { margin-top: auto; padding-top: 6px; }
+.vc-foot button { width: 100%; }
+
+/* Dungeon Finder Live Status Pill */
+.df-status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(20, 28, 44, 0.85);
+  border: 1px solid rgba(212, 168, 72, 0.42);
+  border-radius: 5px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+}
+
+/* Chaos Machine +9 -> +15 Transparency Box */
+.crywolf-chaos-note {
+  margin-bottom: 9px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #e0f2fe;
+  background: linear-gradient(90deg, rgba(14, 64, 92, 0.78), rgba(28, 35, 58, 0.88));
+  border: 1px solid #38bdf8;
+}
+.chaos-sel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chaos-rate-badge {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid #64748b;
+  background: #0f1420;
+}
+.chaos-rate-badge.high { border-color: #4ade80; color: #86efac; }
+.chaos-rate-badge.mid  { border-color: #facc15; color: #fde047; }
+.chaos-rate-badge.low  { border-color: #f87171; color: #fca5a5; }
+.chaos-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  background: rgba(9, 12, 20, 0.85);
+  border: 1px solid rgba(114, 92, 52, 0.45);
+}
+.cp-row { display: flex; flex-direction: column; gap: 4px; }
+.cp-lbl { font-size: 11px; color: #cbbba0; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
+.cp-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.cp-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #171b27;
+  border: 1px solid #3c4356;
+  color: #cbd5e1;
+}
+.cp-chip.ok, .cp-chip.mat-ok {
+  background: rgba(20, 83, 45, 0.42);
+  border-color: rgba(74, 222, 128, 0.58);
+  color: #86efac;
+}
+.cp-chip.mat-miss {
+  background: rgba(127, 29, 29, 0.45);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+.chaos-risk {
+  font-size: 11.5px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  line-height: 1.38;
+}
+.chaos-risk.safe {
+  background: rgba(16, 68, 48, 0.42);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+.chaos-risk.warn {
+  background: rgba(127, 29, 29, 0.42);
+  border: 1px solid rgba(248, 113, 113, 0.62);
+  color: #fecaca;
+}
+
+/* Auction House 2.0 */
+.ah-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ah-search {
+  flex: 1 1 200px;
+  min-width: 160px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: #0d111b;
+  border: 1px solid rgba(138, 108, 52, 0.52);
+  color: #f8fafc;
+  font-size: 12px;
+}
+.ah-search:focus { outline: none; border-color: #facc15; }
+.ah-sort {
+  padding: 6px 9px;
+  border-radius: 5px;
+  background: #141925;
+  border: 1px solid rgba(114, 92, 52, 0.52);
+  color: #f3e4c3;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ah-entry {
+  display: flex;
+  flex-direction: column;
+  border-radius: 5px;
+}
+.ah-entry.expanded .ah-row {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-color: rgba(212, 168, 72, 0.65);
+}
+.ah-info { min-width: 0; }
+.ah-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ah-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: #1e293b;
+  color: #cbd5e1;
+}
+.ah-tag.luck  { background: rgba(37, 99, 235, 0.35); color: #93c5fd; }
+.ah-tag.exc   { background: rgba(22, 163, 74, 0.32); color: #86efac; }
+.ah-tag.harm  { background: rgba(202, 138, 4, 0.32); color: #fde047; }
+.ah-tag.anc   { background: rgba(14, 165, 233, 0.32); color: #7dd3fc; }
+.ah-tag.jewel { background: rgba(147, 51, 234, 0.35); color: #e9d5ff; }
+.ah-tag.own   { background: rgba(217, 119, 6, 0.38); color: #fde68a; border: 1px solid rgba(250, 204, 21, 0.5); }
+.ah-insp-btn { padding: 5px 8px; font-size: 11px; }
+.ah-insp-btn.active { border-color: #facc15; color: #fde047; }
+.ah-cancel-btn { border-color: rgba(248, 113, 113, 0.55) !important; color: #fca5a5 !important; }
+.ah-inspect-box {
+  padding: 8px 10px;
+  background: rgba(10, 13, 22, 0.96);
+  border: 1px solid rgba(212, 168, 72, 0.55);
+  border-top: none;
+  border-bottom-left-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+.ah-price-input {
+  width: 102px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: #0d111b;
+  border: 1px solid rgba(173, 134, 58, 0.55);
+  color: #fde047;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+}
+.ah-price-input.small { width: 64px; }
+.ah-jewel-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surf-card);
+  border: 1px solid rgba(114, 92, 52, 0.48);
+  border-radius: 7px;
+}
+.ah-jewel-picker {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+.ah-jbtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 6px;
+  border-radius: 6px;
+  background: #141824;
+  border: 1.5px solid rgba(84, 92, 114, 0.5);
+  color: #e2e8f0;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ah-jbtn.active { background: #221d12; box-shadow: 0 0 10px rgba(250, 204, 21, 0.22); }
+.ah-jbtn.empty { opacity: 0.48; }
+.ah-jewel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.ah-jewel-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #d6ccb8;
+}
+.ah-hist-row { opacity: 0.92; }
+
+/* World Map Differentiated Spot Hints */
+.spot-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+.spot-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(12, 16, 26, 0.85);
+  font-size: 10.5px;
+}
+.spot-chip b { color: #f1f5f9; }
+.spot-chip span { color: #fde68a; font-weight: 700; text-align: right; }
+
+@media (max-width: 880px) {
+  .vault-tracks, .vault-grid { grid-template-columns: 1fr; }
+  .vault-banner { flex-direction: column; align-items: flex-start; }
+  .ah-jewel-picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ah-row { flex-direction: column; align-items: flex-start; }
+  .ah-buy { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .danger-alert { top: 248px; font-size: 11.5px; padding: 5px 12px; max-width: 92vw; white-space: normal; text-align: center; }
+}
+
 /* Final Cascade-Safe Responsive Overrides (placed after .tutorial-card) */
 @media (max-width: 560px) {
   .tutorial-card {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { generateAuctionListings, getItemDisplayName } from '../src/data/items.js';
+import { JEWEL_INFO, generateAuctionListings, getItemDisplayName } from '../src/data/items.js';
 import { sanitizeCharacterSave } from '../shared/rules.js';
 import { isEnvAdmin } from './security.js';
 
@@ -46,6 +46,14 @@ function safeJsonParse(raw, fallback) {
   try { return JSON.parse(raw); } catch { return fallback; }
 }
 
+export function formatAuctionLabel(listing) {
+  if (!listing) return 'Objeto';
+  if (listing.type === 'item' && listing.item) return getItemDisplayName(listing.item);
+  const qty = Math.max(1, Number(listing.qty) || 1);
+  const jName = listing.name || JEWEL_INFO[listing.jewel]?.name || listing.jewel || 'Joya';
+  return qty > 1 ? `${qty}x ${jName}` : jName;
+}
+
 export class RealmDB {
   constructor({ dataDir = DEFAULT_DATA_DIR, dbFileName = 'realm.sqlite', legacyJsonName = 'realm_db.json' } = {}) {
     this.dataDir = dataDir;
@@ -61,7 +69,7 @@ export class RealmDB {
       if (this.countAuctions() === 0) this.seedNpcAuctions();
     } else {
       // Graceful fallback for older Node runtimes without node:sqlite (compact JSON, no indentation!)
-      this.mem = { accounts: {}, auctions: [], guilds: {}, adminLogs: [], nextAuctionId: 100 };
+      this.mem = { accounts: {}, auctions: [], auctionHistory: [], guilds: {}, adminLogs: [], nextAuctionId: 100 };
       this.dirty = false;
       this.loadLegacyJsonIntoMem();
       if (!this.mem.auctions.length) this.seedNpcAuctions();
@@ -107,6 +115,22 @@ export class RealmDB {
         buyout INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS auction_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        listing_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        label TEXT NOT NULL,
+        jewel TEXT,
+        qty INTEGER NOT NULL DEFAULT 1,
+        rarity TEXT,
+        seller_name TEXT NOT NULL,
+        buyer_name TEXT NOT NULL,
+        buyout INTEGER NOT NULL,
+        sold_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_auction_history_sold_at ON auction_history(sold_at DESC);
 
       CREATE TABLE IF NOT EXISTS guilds (
         id TEXT PRIMARY KEY,
@@ -193,6 +217,7 @@ export class RealmDB {
       const p = JSON.parse(fs.readFileSync(this.legacyJsonPath, 'utf8'));
       this.mem.accounts = p.accounts || {};
       this.mem.auctions = Array.isArray(p.auctions) ? p.auctions : [];
+      this.mem.auctionHistory = Array.isArray(p.auctionHistory) ? p.auctionHistory : [];
       this.mem.guilds = p.guilds || {};
       this.mem.adminLogs = Array.isArray(p.adminLogs) ? p.adminLogs : [];
       this.mem.nextAuctionId = p.nextAuctionId || 100;
@@ -451,35 +476,99 @@ export class RealmDB {
   getAuctions() {
     if (this.countAuctions() < 8) this.seedNpcAuctions();
     if (this.engine === 'sqlite') {
-      return this.sql.prepare('SELECT * FROM auctions ORDER BY created_at DESC LIMIT 60').all().map(r => this.rowToAuction(r));
+      return this.sql.prepare('SELECT * FROM auctions ORDER BY created_at DESC LIMIT 80').all().map(r => this.rowToAuction(r));
     }
-    return this.mem.auctions.slice(0, 60);
+    return this.mem.auctions.slice(0, 80);
+  }
+
+  getAuctionHistory(limit = 30) {
+    const lim = Math.max(1, Math.min(80, Math.floor(Number(limit) || 30)));
+    if (this.engine === 'sqlite') {
+      return this.sql.prepare('SELECT * FROM auction_history ORDER BY sold_at DESC LIMIT ?').all(lim).map(r => ({
+        id: r.id,
+        listingId: r.listing_id,
+        type: r.type,
+        label: r.label,
+        jewel: r.jewel || undefined,
+        qty: r.qty || 1,
+        rarity: r.rarity || 'rare',
+        seller: r.seller_name,
+        buyer: r.buyer_name,
+        buyout: r.buyout,
+        soldAt: r.sold_at
+      }));
+    }
+    return (this.mem.auctionHistory || []).slice(0, lim);
   }
 
   /**
-   * Authoritative Auction Post: verifies item exists in seller's server-saved inventory, rejects BoP, and removes it atomically!
+   * Authoritative Auction Post: supports both BoE equipment items AND player Jewel stacks (1..20).
    */
-  postAuctionAuthoritative({ accountKey, itemUid, sellerName, buyout }) {
+  postAuctionAuthoritative({ accountKey, type = 'item', itemUid, jewelKey, qty = 1, sellerName, buyout }) {
     if (!accountKey) {
       return { ok: false, error: 'Inicia sesión con una cuenta registrada para publicar en la Casa de Subastas.' };
     }
     const acc = this.getAccount(accountKey);
-    if (!acc || !acc.character || !Array.isArray(acc.character.inventory)) {
+    if (!acc || !acc.character) {
       return { ok: false, error: 'Guarda tu personaje antes de publicar en la subasta.' };
-    }
-    const idx = acc.character.inventory.findIndex(it => it && it.uid === itemUid);
-    if (idx < 0) {
-      return { ok: false, error: 'El objeto no existe en tu inventario verificado del servidor.' };
-    }
-    const realItem = acc.character.inventory[idx];
-    if (realItem.bind === 'BoP' || realItem.bound) {
-      return { ok: false, error: 'Los objetos Ligados al Recoger (BoP) no se pueden subastar.' };
     }
     const price = Math.max(50, Math.min(5000000, Math.round(Number(buyout) || 100)));
     const listingId = 'srv_ah_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex');
     const now = Date.now();
+    const postType = type === 'jewel' ? 'jewel' : 'item';
 
-    acc.character.inventory.splice(idx, 1);
+    let listing = null;
+    if (postType === 'jewel') {
+      const jk = String(jewelKey || '');
+      const jInfo = JEWEL_INFO[jk];
+      if (!jInfo) return { ok: false, error: 'Joya inválida para subastar.' };
+      const q = Math.max(1, Math.min(20, Math.round(Number(qty) || 1)));
+      acc.character.jewels = acc.character.jewels || { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 };
+      const have = Math.max(0, Math.floor(Number(acc.character.jewels[jk]) || 0));
+      if (have < q) {
+        return { ok: false, error: `No tienes suficientes ${jInfo.name} (${have}/${q}).` };
+      }
+      acc.character.jewels[jk] = have - q;
+      listing = {
+        id: listingId,
+        type: 'jewel',
+        item: null,
+        jewel: jk,
+        qty: q,
+        name: jInfo.name,
+        seller: sellerName,
+        sellerAccount: acc.username,
+        isNpc: false,
+        buyout: price,
+        createdAt: now
+      };
+    } else {
+      if (!Array.isArray(acc.character.inventory)) {
+        return { ok: false, error: 'Guarda tu personaje antes de publicar en la subasta.' };
+      }
+      const idx = acc.character.inventory.findIndex(it => it && it.uid === itemUid);
+      if (idx < 0) {
+        return { ok: false, error: 'El objeto no existe en tu inventario verificado del servidor.' };
+      }
+      const realItem = acc.character.inventory[idx];
+      if (realItem.bind === 'BoP' || realItem.bound) {
+        return { ok: false, error: 'Los objetos Ligados al Recoger (BoP) no se pueden subastar.' };
+      }
+      acc.character.inventory.splice(idx, 1);
+      listing = {
+        id: listingId,
+        type: 'item',
+        item: realItem,
+        jewel: undefined,
+        qty: 1,
+        name: undefined,
+        seller: sellerName,
+        sellerAccount: acc.username,
+        isNpc: false,
+        buyout: price,
+        createdAt: now
+      };
+    }
 
     if (this.engine === 'sqlite') {
       this.sql.exec('BEGIN IMMEDIATE');
@@ -488,36 +577,102 @@ export class RealmDB {
           .run(JSON.stringify(acc.character), now, acc.username);
         this.sql.prepare(`
           INSERT INTO auctions (id, type, item_json, jewel, qty, name, seller_name, seller_account, is_npc, buyout, created_at)
-          VALUES (?, 'item', ?, NULL, 1, NULL, ?, ?, 0, ?, ?)
-        `).run(listingId, JSON.stringify(realItem), sellerName, acc.username, price, now);
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        `).run(
+          listing.id,
+          listing.type,
+          listing.item ? JSON.stringify(listing.item) : null,
+          listing.jewel || null,
+          listing.qty || 1,
+          listing.name || null,
+          listing.seller,
+          acc.username,
+          price,
+          now
+        );
         this.sql.exec('COMMIT');
-      } catch (err) {
+      } catch {
         this.sql.exec('ROLLBACK');
         return { ok: false, error: 'Error al registrar subasta.' };
       }
     } else {
       this.setCharacterTrusted(acc.username, acc.character);
-      this.mem.auctions.unshift({
-        id: listingId, type: 'item', item: realItem, seller: sellerName,
-        sellerAccount: acc.username, isNpc: false, buyout: price, createdAt: now
-      });
+      this.mem.auctions.unshift(listing);
       this.dirty = true;
     }
 
     return {
       ok: true,
-      listing: {
-        id: listingId, type: 'item', item: realItem, seller: sellerName,
-        sellerAccount: acc.username, isNpc: false, buyout: price, createdAt: now
-      },
-      updatedInventory: acc.character.inventory
+      listing,
+      updatedInventory: acc.character.inventory,
+      updatedJewels: acc.character.jewels,
+      character: acc.character
     };
   }
 
   /**
-   * Authoritative Atomic Auction Purchase: checks buyer Zen on server, deducts Zen, grants item/jewel, removes listing!
+   * Authoritative Cancel Own Listing: removes seller's listing and restores item/jewels atomically.
    */
-  buyAuctionAuthoritative({ listingId, buyerAccountKey, guestZen = null }) {
+  cancelAuctionAuthoritative({ listingId, accountKey }) {
+    if (!accountKey) {
+      return { ok: false, error: 'Debes iniciar sesión para cancelar tus subastas.' };
+    }
+    const cleanKey = this.cleanUsername(accountKey);
+    let listing = null;
+    if (this.engine === 'sqlite') {
+      const r = this.sql.prepare('SELECT * FROM auctions WHERE id = ?').get(listingId);
+      if (r) listing = this.rowToAuction(r);
+    } else {
+      listing = this.mem.auctions.find(a => a.id === listingId) || null;
+    }
+    if (!listing) return { ok: false, error: 'La subasta ya no existe o fue vendida.' };
+    if (listing.isNpc || !listing.sellerAccount || listing.sellerAccount !== cleanKey) {
+      return { ok: false, error: 'Solo el vendedor puede cancelar su propia oferta.' };
+    }
+
+    const acc = this.getAccount(cleanKey);
+    if (!acc || !acc.character) return { ok: false, error: 'Cuenta inválida.' };
+    if (listing.type === 'item' && listing.item) {
+      acc.character.inventory = acc.character.inventory || [];
+      if (acc.character.inventory.length >= 64) {
+        return { ok: false, error: 'Tu mochila está llena (máx. 64 espacios). Libera espacio para cancelar.' };
+      }
+      acc.character.inventory.push(listing.item);
+    } else if (listing.jewel) {
+      acc.character.jewels = acc.character.jewels || { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 };
+      acc.character.jewels[listing.jewel] = (acc.character.jewels[listing.jewel] || 0) + (listing.qty || 1);
+    }
+
+    const now = Date.now();
+    if (this.engine === 'sqlite') {
+      this.sql.exec('BEGIN IMMEDIATE');
+      try {
+        const del = this.sql.prepare('DELETE FROM auctions WHERE id = ? AND seller_account = ?').run(listingId, cleanKey);
+        if (!del.changes) {
+          this.sql.exec('ROLLBACK');
+          return { ok: false, error: 'La subasta ya fue vendida o cancelada.' };
+        }
+        this.sql.prepare('UPDATE accounts SET character_json = ?, updated_at = ? WHERE username = ?')
+          .run(JSON.stringify(acc.character), now, acc.username);
+        this.sql.exec('COMMIT');
+      } catch {
+        this.sql.exec('ROLLBACK');
+        return { ok: false, error: 'Error al cancelar la subasta.' };
+      }
+    } else {
+      const idx = this.mem.auctions.findIndex(a => a.id === listingId && a.sellerAccount === cleanKey);
+      if (idx < 0) return { ok: false, error: 'La subasta ya fue vendida o cancelada.' };
+      this.mem.auctions.splice(idx, 1);
+      this.setCharacterTrusted(acc.username, acc.character);
+    }
+
+    return { ok: true, listing, character: acc.character };
+  }
+
+  /**
+   * Authoritative Atomic Auction Purchase: checks buyer Zen on server, deducts Zen, grants item/jewel, removes listing & logs history!
+   */
+  buyAuctionAuthoritative({ listingId, buyerAccountKey, buyerName = '', guestZen = null }) {
     let listing = null;
     if (this.engine === 'sqlite') {
       const r = this.sql.prepare('SELECT * FROM auctions WHERE id = ?').get(listingId);
@@ -526,7 +681,7 @@ export class RealmDB {
       listing = this.mem.auctions.find(a => a.id === listingId) || null;
     }
     if (!listing) return { ok: false, error: 'Subasta ya comprada por otro jugador.' };
-    if (buyerAccountKey && listing.sellerAccount && listing.sellerAccount === buyerAccountKey) {
+    if (buyerAccountKey && listing.sellerAccount && listing.sellerAccount === this.cleanUsername(buyerAccountKey)) {
       return { ok: false, error: 'No puedes comprar tu propia subasta.' };
     }
 
@@ -550,6 +705,11 @@ export class RealmDB {
         buyer.character.jewels[listing.jewel] = (buyer.character.jewels[listing.jewel] || 0) + (listing.qty || 1);
       }
 
+      const soldAt = Date.now();
+      const histLabel = formatAuctionLabel(listing);
+      const histRarity = listing.item?.rarity || 'rare';
+      const safeBuyerName = String(buyerName || buyer.character.playerName || buyer.username).slice(0, 24);
+
       if (this.engine === 'sqlite') {
         this.sql.exec('BEGIN IMMEDIATE');
         try {
@@ -559,7 +719,22 @@ export class RealmDB {
             return { ok: false, error: 'Subasta ya comprada por otro jugador.' };
           }
           this.sql.prepare('UPDATE accounts SET character_json = ?, updated_at = ? WHERE username = ?')
-            .run(JSON.stringify(buyer.character), Date.now(), buyer.username);
+            .run(JSON.stringify(buyer.character), soldAt, buyer.username);
+          this.sql.prepare(`
+            INSERT INTO auction_history (listing_id, type, label, jewel, qty, rarity, seller_name, buyer_name, buyout, sold_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            listing.id,
+            listing.type || 'item',
+            histLabel,
+            listing.jewel || null,
+            listing.qty || 1,
+            histRarity,
+            listing.seller || 'Mercader',
+            safeBuyerName,
+            listing.buyout,
+            soldAt
+          );
           this.sql.exec('COMMIT');
         } catch {
           this.sql.exec('ROLLBACK');
@@ -569,9 +744,24 @@ export class RealmDB {
         const idx = this.mem.auctions.findIndex(a => a.id === listingId);
         if (idx < 0) return { ok: false, error: 'Subasta ya comprada por otro jugador.' };
         this.mem.auctions.splice(idx, 1);
+        this.mem.auctionHistory = this.mem.auctionHistory || [];
+        this.mem.auctionHistory.unshift({
+          id: soldAt,
+          listingId: listing.id,
+          type: listing.type || 'item',
+          label: histLabel,
+          jewel: listing.jewel || undefined,
+          qty: listing.qty || 1,
+          rarity: histRarity,
+          seller: listing.seller || 'Mercader',
+          buyer: safeBuyerName,
+          buyout: listing.buyout,
+          soldAt
+        });
+        if (this.mem.auctionHistory.length > 100) this.mem.auctionHistory.length = 100;
         this.setCharacterTrusted(buyer.username, buyer.character);
       }
-      return { ok: true, listing, buyerZen: buyer.character.zen };
+      return { ok: true, listing, buyerZen: buyer.character.zen, character: buyer.character };
     }
 
     // Guests cannot participate in realm Auction House economy

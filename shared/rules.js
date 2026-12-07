@@ -29,18 +29,135 @@ export function masterXpForLevel(masterLv) {
 /**
  * Pure Chaos Machine / Jewel upgrade probability formula shared by server and client.
  */
-export function calcUpgradeSuccessRate(currentPlus, hasLuck = false, mode = 'chaos') {
+export function calcUpgradeSuccessRate(currentPlus, hasLuck = false, mode = 'chaos', bonusPct = 0) {
   const p = Math.max(0, Math.min(MAX_PLUS_LEVEL, Math.floor(Number(currentPlus) || 0)));
   if (p >= MAX_PLUS_LEVEL) return 0;
+  const extra = Math.max(0, Math.min(20, Number(bonusPct) || 0));
   if (mode === 'bless') return p < 6 ? 100 : 0;
   if (mode === 'soul') {
     const base = p < 6 ? 70 : p < 9 ? 75 : 40;
-    return Math.min(95, base + (hasLuck ? 15 : 0));
+    return Math.min(98, base + (hasLuck ? 15 : 0) + extra);
   }
   // Chaos Machine (+9..+14 -> +10..+15)
   const base = Math.max(52, 85 - Math.max(0, p - 9) * 6);
-  return Math.min(97, base + (hasLuck ? 12 : 0));
+  return Math.min(98, base + (hasLuck ? 12 : 0) + extra);
 }
+
+/**
+ * Single source of truth for Chaos Machine +9 -> +15 upgrade costs.
+ */
+export function calcChaosUpgradeCost(currentPlus) {
+  const p = Math.max(9, Math.min(MAX_PLUS_LEVEL - 1, Math.floor(Number(currentPlus) || 9)));
+  const step = p - 8;
+  return {
+    chaos: 1,
+    bless: step,
+    soul: step,
+    zen: 400 * step
+  };
+}
+
+/**
+ * Single source of truth for 3x Box of Kundun fusion costs (UI + Server).
+ */
+export function calcBoxFusionCost(tier) {
+  const t = Math.max(1, Math.min(4, Math.floor(Number(tier) || 1)));
+  return {
+    boxes: 3,
+    chaos: 1,
+    zen: t * 400
+  };
+}
+
+/**
+ * Computes stat deltas between a candidate item and the currently equipped item in the same slot.
+ */
+export function compareItemStats(candidate, equipped) {
+  if (!candidate || candidate.isBox || candidate.slot === 'box') return null;
+  const c = getItemEffectiveStats(candidate);
+  const e = equipped ? getItemEffectiveStats(equipped) : {};
+  const delta = k => Math.round(((c[k] || 0) - (e[k] || 0)) * 100) / 100;
+  return {
+    hasEquipped: !!equipped,
+    iLvl: (candidate.iLvl || 0) - (equipped?.iLvl || 0),
+    ap: delta('ap'),
+    sp: delta('sp'),
+    armor: delta('armor'),
+    hp: delta('hp'),
+    sd: Math.round(((c.sd || c.sdMax || 0) - (e.sd || e.sdMax || 0))),
+    crit: delta('crit'),
+    haste: delta('haste'),
+    dmgRed: delta('dmgRed'),
+    moveSpd: delta('moveSpd'),
+    luckDelta: (candidate.luck ? 1 : 0) - (equipped?.luck ? 1 : 0),
+    excDelta: (candidate.excOptions?.length || 0) - (equipped?.excOptions?.length || 0),
+    harmonyDelta: (candidate.harmonyOpt ? 1 : 0) - (equipped?.harmonyOpt ? 1 : 0)
+  };
+}
+
+/**
+ * MU Helper AFK vs Active Play balance constants.
+ * Keeps MU Helper useful for relaxed farming without outclassing active play, dungeons, or events.
+ */
+export const HELPER_RATES = {
+  xpMult: 0.75,
+  zenMult: 0.80,
+  boxChanceMult: 0.45,
+  zenCostPerMin(level = 1) {
+    const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.floor(Number(level) || 1)));
+    return 15 + lv * 4;
+  }
+};
+
+/**
+ * Bóveda del Reino (WoW Great Vault inspired daily cycle — rewards varying activities!).
+ */
+export const VAULT_TRACKS = {
+  hunt: {
+    id: 'hunt',
+    name: 'Caza Activa & Mundo',
+    desc: 'Derrota monstruos jugando activamente (sin MU Helper).',
+    milestones: [12, 30, 60]
+  },
+  boss: {
+    id: 'boss',
+    name: 'Mazmorras & Jefes',
+    desc: 'Derrota Élites, Jefes de Mapa o Jefes de Mazmorra/Raid.',
+    milestones: [1, 3, 6]
+  },
+  events: {
+    id: 'events',
+    name: 'Misiones & Eventos Públicos',
+    desc: 'Completa misiones o participa en Invasión Dorada, Crywolf o Valle de Loren.',
+    milestones: [1, 2, 4]
+  }
+};
+
+export function getVaultCycleKey(nowMs = Date.now()) {
+  return new Date(nowMs).toISOString().slice(0, 10); // Daily UTC cycle YYYY-MM-DD
+}
+
+export function createDefaultVault(cycleKey = getVaultCycleKey()) {
+  return {
+    cycleKey,
+    progress: { hunt: 0, boss: 0, events: 0 },
+    claimed: false,
+    options: []
+  };
+}
+
+/**
+ * Authoritative 7-Class Party Support Allowlist (server validates classId & caps every buff/heal).
+ */
+export const PARTY_SUPPORT_BY_CLASS = {
+  dk:  { maxHealPct: 0.22, buffs: { swell:       { name: 'Swell Life (Grupo)',     dur: 25, hpMult: 1.25 } } },
+  dw:  { maxHealPct: 0,    buffs: { soulbarrier: { name: 'Soul Barrier (Grupo)',   dur: 16, dmgTakenMult: 0.78 } } },
+  fe:  { maxHealPct: 0.35, buffs: { elvenbuff:   { name: 'Aura de Noria',          dur: 30, dmgMult: 1.22, armorMult: 1.22 } } },
+  mg:  { maxHealPct: 0,    buffs: { runicsurge:  { name: 'Pulso Rúnico (Grupo)',   dur: 12, spdMult: 1.12, hasteFlat: 10 } } },
+  dl:  { maxHealPct: 0,    buffs: { critaura:    { name: 'Aura Imperial',          dur: 24, critFlat: 25, dmgMult: 1.16 } } },
+  sum: { maxHealPct: 0,    buffs: { reflect:     { name: 'Reflejo Místico (Grupo)',dur: 14, dmgTakenMult: 0.85, reflect: 0.22 } } },
+  rf:  { maxHealPct: 0.20, buffs: { vitality:    { name: 'Vitalidad Real (Grupo)', dur: 22, hpMult: 1.25 } } }
+};
 
 export function createDefaultReputations() {
   const r = {};
@@ -118,6 +235,7 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
       kills: 0, bossKills: 0, goldenKills: 0, combos: 0,
       interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {}
     },
+    vault: createDefaultVault(),
     tutorial: { step: 0, done: false },
     px: spawn.x,
     pz: spawn.z,

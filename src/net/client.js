@@ -180,7 +180,9 @@ export class NetClient {
       s.guild = msg.guild || null;
       s.roster = msg.roster || [];
       if (msg.goldenEvent) s.goldenEvent = { ...s.goldenEvent, ...msg.goldenEvent };
+      if (msg.crywolfEvent) s.crywolfEvent = { ...s.crywolfEvent, ...msg.crywolfEvent };
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
+      if (Array.isArray(msg.auctionHistory)) s.auctionHistory = msg.auctionHistory;
       if (msg.pendingZen > 0) {
         s.zen += msg.pendingZen;
         s.addChat('loot', `[Subasta] Recibiste ${msg.pendingZen} Zen por ventas mientras estabas desconectado.`);
@@ -218,6 +220,9 @@ export class NetClient {
     if (msg.t === 'eco_res') {
       if (msg.character && s.applyAuthoritativeSync) {
         s.applyAuthoritativeSync(msg.character);
+      }
+      if (msg.stopHelper && s.helper) {
+        s.helper.enabled = false;
       }
       if (msg.dropUid) {
         const dIdx = s.drops.findIndex(d => d && (d.uid === msg.dropUid || d.id === msg.dropUid));
@@ -300,6 +305,13 @@ export class NetClient {
         remain: msg.remain || 0
       };
       if (msg.active && msg.announce) sound.playGoldenHorn();
+      return;
+    }
+
+    if (msg.t === 'crywolf_event') {
+      s.crywolfEvent = { ...s.crywolfEvent, ...msg };
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('chaos');
       return;
     }
 
@@ -512,12 +524,32 @@ export class NetClient {
 
     if (msg.t === 'ah_sync') {
       s.auctionListings = msg.auctions || [];
+      if (Array.isArray(msg.history)) s.auctionHistory = msg.history;
+      if (s.onUiNotify) s.onUiNotify('auction');
+      return;
+    }
+
+    if (msg.t === 'ah_cancel_res') {
+      if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
+      if (Array.isArray(msg.history)) s.auctionHistory = msg.history;
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+      }
+      if (msg.ok && msg.listing) {
+        const label = msg.listing.type === 'item' && msg.listing.item
+          ? getItemDisplayName(msg.listing.item)
+          : `${msg.listing.qty || 1}x ${msg.listing.name || msg.listing.jewel}`;
+        s.addChat('loot', `[Subasta] Cancelaste [${label}]. Devuelto a tu inventario/joyas.`);
+        sound.playClick();
+      }
+      this.onAhResponse?.(msg);
       if (s.onUiNotify) s.onUiNotify('auction');
       return;
     }
 
     if (msg.t === 'ah_buy_res') {
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
+      if (Array.isArray(msg.history)) s.auctionHistory = msg.history;
       if (msg.ok && msg.listing) {
         const l = msg.listing;
         if (msg.character && s.applyAuthoritativeSync) {
@@ -529,9 +561,9 @@ export class NetClient {
           else s.jewels[l.jewel] = (s.jewels[l.jewel] || 0) + (l.qty || 1);
         }
         if (l.type === 'item') {
-          s.addChat('loot', `[Subasta] Compraste [${getItemDisplayName(l.item)}] por ${l.buyout} Zen.`);
+          s.addChat('loot', `[Subasta] Compraste [${getItemDisplayName(l.item)}] por ${l.buyout.toLocaleString()} Zen.`);
         } else {
-          s.addChat('loot', `[Subasta] Compraste [${l.name}] por ${l.buyout} Zen.`);
+          s.addChat('loot', `[Subasta] Compraste [${l.qty || 1}x ${l.name || l.jewel}] por ${l.buyout.toLocaleString()} Zen.`);
         }
         sound.playForge(true);
       }
@@ -689,17 +721,29 @@ export class NetClient {
         enemy: s.factionId === 'alliance' ? pkt.pvpScore.legion : pkt.pvpScore.alliance
       };
     }
+    if (pkt.siege) {
+      s.siegeState = pkt.siege;
+    }
+    if (pkt.crywolf) {
+      s.crywolfEvent = { ...s.crywolfEvent, ...pkt.crywolf };
+    }
   }
 
   applyMobReward(msg) {
     const s = this.state;
     const pTag = msg.partyBonus > 0 ? ` (+${Math.round(msg.partyBonus * 100)}% Co-op!)` : '';
+    const hTag = msg.helperActive ? ' [Helper 75%]' : '';
 
     if (msg.character && s.applyAuthoritativeSync) {
       const prevLv = s.level;
       const prevMaster = s.masterLevel;
       s.applyAuthoritativeSync(msg.character);
-      s.addChat('combat', `Derrotaste a ${msg.mobName} (+${msg.xp} XP${pTag}, +${msg.zen} Zen).`);
+      s.addChat('combat', `Derrotaste a ${msg.mobName} (+${msg.xp} XP${pTag}${hTag}, +${msg.zen} Zen).`);
+
+      if (msg.vaultUnlocked) {
+        sound.playQuestComplete();
+        s.addChat('system', '🏛 [Bóveda del Reino] ¡Desbloqueaste o mejoraste una recompensa diaria! Abre [L] → Bóveda.');
+      }
 
       if (s.level > prevLv) {
         sound.playLevelUp();

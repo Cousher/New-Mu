@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.bundle.css?v=dfb683017c" />
+  <link rel="stylesheet" href="./styles.bundle.css?v=167d701997" />
 </head>
 <body>
   <!-- 3D WebGL2 Canvas + 2D Projected Nameplates Overlay -->
@@ -143,8 +143,9 @@
         <div id="ufBuffs" class="uf-buffs"></div>
       </div>
 
-      <!-- Golden Invasion Active Pill -->
+      <!-- Golden Invasion & Crywolf Cooperative Defense Pills -->
       <div id="goldenEventPill" class="golden-pill hidden" title="¡Evento Invasión de Dragones Dorados activo! Clic para viajar"></div>
+      <div id="crywolfPill" class="crywolf-pill hidden" title="Defensa de Crywolf y Bendición del Reino (+10% Chaos Machine)"></div>
 
       <!-- WoW Party / Raid Group Frames -->
       <div id="partyFrames" class="party-frames hidden"></div>
@@ -188,6 +189,9 @@
 
     <!-- Center Zone / Boss / Level-Up Cinematic Banner -->
     <div id="centerBanner" class="hidden"></div>
+
+    <!-- High-Contrast Telegraph Dodge Alert (Accessible with Audio Muted & All 3 Cameras!) -->
+    <div id="dangerAlert" class="danger-alert hidden" role="alert"></div>
 
     <!-- Nearby NPC / Portal / Loot Interact Prompt (Clickable/Tappable Button!) -->
     <button id="interactPrompt" type="button" class="hidden" aria-label="Interactuar">[F] Interactuar</button>
@@ -320,6 +324,6 @@
     </div>
   </div>
 
-  <script defer src="./app.bundle.js?v=212de7e0c0"></script>
+  <script defer src="./app.bundle.js?v=905f1aec1b"></script>
 </body>
 </html>

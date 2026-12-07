@@ -46,7 +46,7 @@ export const CLASS_DATA = {
       { id: 'twisting', name: 'Twisting Slash', key: '2', icon: 'whirl', desc: 'Gira tu espada en 360° dañando a todos los enemigos cercanos.', dmgMult: 1.65, cd: 4.5, mp: 18, range: 6.5, aoe: 6.5, threatMult: 1.8, type: 'aoe', vfx: 'twisting', color: '#ff6622' },
       { id: 'deathstab', name: 'Death Stab', key: '3', icon: 'pierce', desc: 'Estocada concentrada con alta probabilidad de Golpe Crítico y Daño Excelente.', dmgMult: 2.35, cd: 6.0, mp: 22, range: 6.0, bonusCrit: 25, type: 'melee', vfx: 'stab', color: '#ff3333' },
       { id: 'rageful', name: 'Rageful Blow', key: '4', icon: 'slam', desc: 'Golpe sísmico que aturde 2.5s, provoca (Taunt) e INTERRUMPE el casteo enemigo.', dmgMult: 1.5, cd: 10.0, mp: 20, range: 6.0, aoe: 5.5, stun: 2.5, interrupt: true, taunt: true, threatMult: 2.8, type: 'aoe', vfx: 'quake', color: '#ffaa22' },
-      { id: 'swell', name: 'Swell Life', key: '5', icon: 'heart', desc: 'Aumenta tu Vida Máxima un 30% y restaura 25% de HP durante 25s (compartido en Party).', cd: 20.0, mp: 25, range: 0, type: 'buff', healPct: 0.25, buff: { id: 'swell', name: 'Swell Life', dur: 25, hpMult: 1.3 }, vfx: 'aura_gold', color: '#ffd24d' },
+      { id: 'swell', name: 'Swell Life', key: '5', icon: 'heart', desc: 'Aumenta tu Vida Máxima un 30% y restaura 25% de HP durante 25s (compartido en Grupo).', cd: 20.0, mp: 25, range: 0, type: 'buff', partyShare: true, healPct: 0.25, buff: { id: 'swell', name: 'Swell Life', dur: 25, hpMult: 1.3 }, vfx: 'aura_gold', color: '#ffd24d' },
       { id: 'fortress', name: 'Escudo del Dragón', key: '6', icon: 'shield', desc: 'Mitigación de Tanque: reduce el daño recibido un 45% durante 8s.', cd: 28.0, mp: 15, range: 0, type: 'buff', buff: { id: 'fortress', name: 'Escudo Dragón', dur: 8, dmgTakenMult: 0.55 }, vfx: 'shield', color: '#4da6ff' }
     ],
     trees: [
@@ -102,7 +102,7 @@ export const CLASS_DATA = {
       { id: 'evilspirit', name: 'Evil Spirit', key: '2', icon: 'spirits', desc: 'Desata dragones espectrales oscuros alrededor de ti en área masiva.', dmgMult: 1.75, cd: 4.0, mp: 26, range: 18, aoe: 10.5, cast: 0.6, type: 'aoe', vfx: 'evilspirit', color: '#7a5cff' },
       { id: 'icestorm', name: 'Ice Storm', key: '3', icon: 'frost', desc: 'Lluvia de témpanos sobre el objetivo que ralentiza 50% por 5s.', dmgMult: 1.9, cd: 7.0, mp: 30, range: 24, aoe: 7.5, slow: 5, cast: 0.7, type: 'ranged_aoe', vfx: 'ice', color: '#70e4ff' },
       { id: 'meteor', name: 'Meteorite', key: '4', icon: 'meteor', desc: 'Invoca un meteorito devastador que INTERRUMPE y aturde 2s.', dmgMult: 2.5, cd: 9.0, mp: 36, range: 25, cast: 1.1, stun: 2.0, interrupt: true, type: 'ranged', vfx: 'fire', color: '#ff6a2b' },
-      { id: 'soulbarrier', name: 'Soul Barrier', key: '5', icon: 'barrier', desc: 'Escudo de maná legendario: reduce el daño recibido 40% durante 20s.', cd: 22.0, mp: 35, range: 0, type: 'buff', buff: { id: 'soulbarrier', name: 'Soul Barrier', dur: 20, dmgTakenMult: 0.60 }, vfx: 'aura_blue', color: '#5ce1ff' },
+      { id: 'soulbarrier', name: 'Soul Barrier', key: '5', icon: 'barrier', desc: 'Escudo de maná legendario: reduce el daño recibido 40% por 20s (otorga Barrera -22% daño al Grupo).', cd: 22.0, mp: 35, range: 0, type: 'buff', partyShare: true, buff: { id: 'soulbarrier', name: 'Soul Barrier', dur: 20, dmgTakenMult: 0.60 }, vfx: 'aura_blue', color: '#5ce1ff' },
       { id: 'teleport', name: 'Teleport', key: '6', icon: 'blink', desc: 'Teletransporte instantáneo 12 metros hacia adelante para esquivar mecánicas.', cd: 9.0, mp: 18, range: 0, type: 'blink', dist: 12, vfx: 'blink', color: '#a8d8ff' }
     ],
     trees: [
@@ -157,8 +157,8 @@ export const CLASS_DATA = {
       { id: 'tripleshot', name: 'Triple Shot', key: '1', icon: 'arrow', desc: 'Dispara tres flechas rápidas de luz.', dmgMult: 1.35, cd: 1.2, mp: 10, range: 26, type: 'ranged', vfx: 'arrow', color: '#7dffb3' },
       { id: 'multishot', name: 'Multi-Shot', key: '2', icon: 'volley', desc: 'Abanico de flechas luminosas que golpea a todos frente a ti.', dmgMult: 1.7, cd: 4.5, mp: 20, range: 22, aoe: 8.0, type: 'ranged_aoe', vfx: 'arrow', color: '#45f59c' },
       { id: 'icearrow', name: 'Ice Arrow', key: '3', icon: 'frost', desc: 'Flecha congelante que aturde 3s e INTERRUMPE el casteo.', dmgMult: 2.0, cd: 8.5, mp: 22, range: 26, stun: 3.0, interrupt: true, type: 'ranged', vfx: 'ice', color: '#7eeeff' },
-      { id: 'heal', name: 'Greater Heal', key: '4', icon: 'heal', desc: 'Sanación de Noria: restaura 42% de tu salud (y aliados cercanos).', cd: 5.5, mp: 24, range: 0, type: 'heal', healPct: 0.42, vfx: 'heal', color: '#55ff99' },
-      { id: 'elvenbuff', name: 'Aura de Noria', key: '5', icon: 'wings', desc: 'Greater Damage + Defense: +25% daño y +25% armadura por 30s.', cd: 22.0, mp: 28, range: 0, type: 'buff', buff: { id: 'elvenbuff', name: 'Aura de Noria', dur: 30, dmgMult: 1.25, armorMult: 1.25 }, vfx: 'aura_green', color: '#a8ff60' },
+      { id: 'heal', name: 'Greater Heal', key: '4', icon: 'heal', desc: 'Sanación de Noria: restaura 42% de tu salud y 35% a aliados del Grupo.', cd: 5.5, mp: 24, range: 0, type: 'heal', partyShare: true, healPct: 0.42, vfx: 'heal', color: '#55ff99' },
+      { id: 'elvenbuff', name: 'Aura de Noria', key: '5', icon: 'wings', desc: 'Greater Damage + Defense: +25% daño y +25% armadura por 30s (compartido en Grupo).', cd: 22.0, mp: 28, range: 0, type: 'buff', partyShare: true, buff: { id: 'elvenbuff', name: 'Aura de Noria', dur: 30, dmgMult: 1.25, armorMult: 1.25 }, vfx: 'aura_green', color: '#a8ff60' },
       { id: 'penetration', name: 'Penetration', key: '6', icon: 'pierce', desc: 'Flecha perforante cargada que ignora parte de la armadura.', dmgMult: 2.75, cd: 10.0, mp: 28, range: 28, cast: 0.8, bonusCrit: 20, type: 'ranged', vfx: 'pierce', color: '#ffe066' }
     ],
     trees: [
@@ -212,9 +212,9 @@ export const CLASS_DATA = {
     skills: [
       { id: 'powerslash', name: 'Power Slash', key: '1', icon: 'slash', desc: 'Lanza una onda rúnica con tu espada a media distancia.', dmgMult: 1.45, cd: 1.4, mp: 12, range: 16, type: 'ranged', vfx: 'runeslash', color: '#b47aff' },
       { id: 'flamestrike', name: 'Flame Strike', key: '2', icon: 'fire', desc: 'Tajo infernal en cono que quema a todos los enemigos cercanos.', dmgMult: 1.85, cd: 4.5, mp: 20, range: 8.0, aoe: 7.5, type: 'aoe', vfx: 'fire', color: '#ff5533' },
-      { id: 'fireslash', name: 'Fire Slash', key: '3', icon: 'pierce', desc: 'Rompe la armadura del objetivo (-25% defensa) e inflige gran daño.', dmgMult: 2.1, cd: 6.5, mp: 22, range: 7.0, debuff: 'sunder', type: 'melee', vfx: 'fire', color: '#ff8833' },
+      { id: 'fireslash', name: 'Fire Slash', key: '3', icon: 'pierce', desc: 'Rompe la armadura del objetivo (-25% defensa para todo el grupo) e inflige gran daño.', dmgMult: 2.1, cd: 6.5, mp: 22, range: 7.0, debuff: 'sunder', type: 'melee', vfx: 'fire', color: '#ff8833' },
       { id: 'gigantic', name: 'Gigantic Storm', key: '4', icon: 'storm', desc: 'Tormenta eléctrica alrededor de ti que aturde 2s e INTERRUMPE.', dmgMult: 2.0, cd: 9.0, mp: 30, range: 14, aoe: 9.5, stun: 2.0, interrupt: true, type: 'aoe', vfx: 'lightning', color: '#6ee7ff' },
-      { id: 'runicsurge', name: 'Sobrecarga Rúnica', key: '5', icon: 'aura', desc: '+30% Daño Físico y Mágico + 15% Velocidad durante 14s.', cd: 22.0, mp: 25, range: 0, type: 'buff', buff: { id: 'runicsurge', name: 'Sobrecarga Rúnica', dur: 14, dmgMult: 1.30, spdMult: 1.15 }, vfx: 'aura_purple', color: '#c084fc' },
+      { id: 'runicsurge', name: 'Sobrecarga Rúnica', key: '5', icon: 'aura', desc: '+30% Daño Físico/Mágico + 15% Velocidad por 14s (otorga Pulso Rúnico +12% Vel/+10% Cel al Grupo).', cd: 22.0, mp: 25, range: 0, type: 'buff', partyShare: true, buff: { id: 'runicsurge', name: 'Sobrecarga Rúnica', dur: 14, dmgMult: 1.30, spdMult: 1.15 }, vfx: 'aura_purple', color: '#c084fc' },
       { id: 'darkflash', name: 'Paso Relámpago', key: '6', icon: 'blink', desc: 'Avanza como un rayo 11m golpeando al llegar.', cd: 10.0, mp: 18, range: 0, type: 'blink', dist: 11, vfx: 'lightning', color: '#8be9fd' }
     ],
     trees: [
@@ -270,7 +270,7 @@ export const CLASS_DATA = {
       { id: 'chaotic', name: 'Chaotic Diseier', key: '2', icon: 'volley', desc: 'Ráfaga frenética de proyectiles oscuros en área.', dmgMult: 1.9, cd: 4.5, mp: 24, range: 20, aoe: 7.5, type: 'ranged_aoe', vfx: 'darkfire', color: '#ff6e2b' },
       { id: 'earthshake', name: 'Earthshake', key: '3', icon: 'slam', desc: 'Golpe del Corcel Oscuro: onda expansiva que aturde 2.5s e INTERRUMPE.', dmgMult: 1.8, cd: 9.0, mp: 24, range: 8.5, aoe: 8.5, stun: 2.5, interrupt: true, taunt: true, type: 'aoe', vfx: 'quake', color: '#e6b800' },
       { id: 'raven', name: 'Dark Raven', key: '4', icon: 'wings', desc: 'Tu Cuervo Oscuro ataca con furia ignorando defensa y robando vida.', dmgMult: 2.3, cd: 7.0, mp: 20, range: 25, bonusCrit: 25, leechBonus: 0.35, type: 'ranged', vfx: 'dark', color: '#a366ff' },
-      { id: 'critaura', name: 'Critical Damage', key: '5', icon: 'crown', desc: 'Aura Imperial: +35% Probabilidad Crítica y +20% Daño durante 24s.', cd: 25.0, mp: 30, range: 0, type: 'buff', buff: { id: 'critaura', name: 'Aura Imperial', dur: 24, critFlat: 35, dmgMult: 1.20 }, vfx: 'aura_gold', color: '#ffd700' },
+      { id: 'critaura', name: 'Critical Damage', key: '5', icon: 'crown', desc: 'Aura Imperial: +35% Crítico y +20% Daño por 24s (compartido en Grupo).', cd: 25.0, mp: 30, range: 0, type: 'buff', partyShare: true, buff: { id: 'critaura', name: 'Aura Imperial', dur: 24, critFlat: 35, dmgMult: 1.20 }, vfx: 'aura_gold', color: '#ffd700' },
       { id: 'decreed', name: 'Decreto Real', key: '6', icon: 'shield', desc: 'Restaura 28% HP y reduce daño recibido 35% por 10s.', cd: 22.0, mp: 24, range: 0, type: 'buff', healPct: 0.28, buff: { id: 'decreed', name: 'Decreto Real', dur: 10, dmgTakenMult: 0.65 }, vfx: 'aura_gold', color: '#ffcb47' }
     ],
     trees: [
@@ -325,9 +325,9 @@ export const CLASS_DATA = {
       { id: 'drainlife', name: 'Drain Life', key: '1', icon: 'heart', desc: 'Drena la esencia del objetivo infligiendo daño y curándote 40% del daño.', dmgMult: 1.35, cd: 1.5, mp: 14, range: 23, leechBonus: 0.4, type: 'ranged', vfx: 'crimson', color: '#ff4d94' },
       { id: 'chain', name: 'Chain Lightning', key: '2', icon: 'storm', desc: 'Rayo carmesí que salta entre varios enemigos cercanos.', dmgMult: 1.85, cd: 4.0, mp: 24, range: 24, aoe: 8.5, type: 'ranged_aoe', vfx: 'lightning', color: '#ff55cc' },
       { id: 'redstorm', name: 'Red Storm', key: '3', icon: 'spirits', desc: 'Tormenta dimensional sangrienta alrededor de tu posición.', dmgMult: 2.0, cd: 6.5, mp: 28, range: 16, aoe: 9.0, type: 'aoe', vfx: 'crimson', color: '#ff2a55' },
-      { id: 'sleep', name: 'Sleep / Curse', key: '4', icon: 'orb', desc: 'Maldice al enemigo aturdiéndolo 3s, INTERRUMPIENDO y reduciendo su ataque.', dmgMult: 1.4, cd: 9.0, mp: 20, range: 24, stun: 3.0, interrupt: true, debuff: 'weakness', type: 'ranged', vfx: 'purple', color: '#c066ff' },
+      { id: 'sleep', name: 'Sleep / Curse', key: '4', icon: 'orb', desc: 'Maldice al enemigo aturdiéndolo 3s, INTERRUMPIENDO y reduciendo su ataque (-28% para todo el grupo).', dmgMult: 1.4, cd: 9.0, mp: 20, range: 24, stun: 3.0, interrupt: true, debuff: 'weakness', type: 'ranged', vfx: 'purple', color: '#c066ff' },
       { id: 'berserker', name: 'Berserker', key: '5', icon: 'aura', desc: 'Frenesí de Elbeland: +38% Daño Mágico durante 20s.', cd: 24.0, mp: 30, range: 0, type: 'buff', buff: { id: 'berserker', name: 'Berserker', dur: 20, dmgMult: 1.38 }, vfx: 'aura_purple', color: '#ff44aa' },
-      { id: 'reflect', name: 'Damage Reflection', key: '6', icon: 'shield', desc: 'Escudo místico que reduce daño recibido 35% y refleja 35% del daño por 15s.', cd: 20.0, mp: 24, range: 0, type: 'buff', buff: { id: 'reflect', name: 'Reflejo', dur: 15, dmgTakenMult: 0.65, reflect: 0.35 }, vfx: 'aura_purple', color: '#d966ff' }
+      { id: 'reflect', name: 'Damage Reflection', key: '6', icon: 'shield', desc: 'Escudo místico: reduce daño 35% y refleja 35% por 15s (compartido en Grupo como Reflejo Místico).', cd: 20.0, mp: 24, range: 0, type: 'buff', partyShare: true, buff: { id: 'reflect', name: 'Reflejo', dur: 15, dmgTakenMult: 0.65, reflect: 0.35 }, vfx: 'aura_purple', color: '#d966ff' }
     ],
     trees: [
       {
@@ -383,7 +383,7 @@ export const CLASS_DATA = {
       { id: 'dragonroar', name: 'Dragon Roar', key: '3', icon: 'fire', desc: 'Rugido del dragón que libera una explosión de Chi en área.', dmgMult: 2.1, cd: 6.0, mp: 22, range: 12, aoe: 8.5, type: 'aoe', vfx: 'fire', color: '#ffaa00' },
       { id: 'uppercut', name: 'Beast Uppercut', key: '4', icon: 'slam', desc: 'Gancho brutal que aturde 2.5s, provoca (Taunt) e INTERRUMPE el casteo.', dmgMult: 1.8, cd: 8.5, mp: 18, range: 6.0, stun: 2.5, interrupt: true, taunt: true, threatMult: 2.5, type: 'melee', vfx: 'quake', color: '#ffcc33' },
       { id: 'ignoredef', name: 'Ignore Defense', key: '5', icon: 'pierce', desc: 'Postura de Maestro: +30% Daño e ignora defensa y SD enemigo por 16s.', cd: 22.0, mp: 22, range: 0, type: 'buff', buff: { id: 'ignoredef', name: 'Ignorar Defensa', dur: 16, dmgMult: 1.30, ignoreDef: true }, vfx: 'aura_gold', color: '#ff9933' },
-      { id: 'vitality', name: 'Aumento de Vitalidad', key: '6', icon: 'heart', desc: '+35% Vida Máxima y cura instantánea de 30% HP por 25s.', cd: 24.0, mp: 20, range: 0, type: 'buff', healPct: 0.30, buff: { id: 'vitality', name: 'Vitalidad Real', dur: 25, hpMult: 1.35 }, vfx: 'heal', color: '#ff5e5e' }
+      { id: 'vitality', name: 'Aumento de Vitalidad', key: '6', icon: 'heart', desc: '+35% Vida Máxima y cura instantánea de 30% HP por 25s (compartido en Grupo).', cd: 24.0, mp: 20, range: 0, type: 'buff', partyShare: true, healPct: 0.30, buff: { id: 'vitality', name: 'Vitalidad Real', dur: 25, hpMult: 1.35 }, vfx: 'heal', color: '#ff5e5e' }
     ],
     trees: [
       {

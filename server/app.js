@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { attachWebSocketServer } from './ws.js';
-import { RealmDB } from './db.js';
+import { RealmDB, formatAuctionLabel } from './db.js';
 import { WorldSim } from './worldSim.js';
 import { TradeManager } from './trade.js';
 import { AuthRateLimiter, WsRateLimiter, resolveSafeStaticPath } from './security.js';
@@ -16,14 +16,17 @@ import { validateMoveStep, createAuthoritativeStarterCharacter } from '../shared
 import {
   applyServerMobReward,
   applyServerPvpReward,
+  creditVaultProgress,
   executeEconomyAction,
+  loadLiveChar,
   onServerZoneVisited,
   onServerInterruptCredit,
+  persistChar,
   syncSessionFromChar
 } from './economy.js';
 import { ZONES } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
-import { getItemDisplayName } from '../src/data/items.js';
+import { createKundunBox, getItemDisplayName, makeItemUid } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
@@ -294,10 +297,54 @@ export function createGameServer({
     getPlayerById,
     getPartyMemberIds,
     onAntiCheat: recordAntiCheat,
-    onMobKillReward: (player, mob, zoneDef, partyBonus) => applyServerMobReward(player, mob, zoneDef, partyBonus, db),
+    onMobKillReward: (player, mob, zoneDef, partyBonus, opts) => applyServerMobReward(player, mob, zoneDef, partyBonus, db, Math.random, opts),
     onPvpKillReward: (attacker) => applyServerPvpReward(attacker, 'kill', db),
     onPvpVictoryReward: (player) => applyServerPvpReward(player, 'victory', db),
-    onInterruptCredit: (player) => onServerInterruptCredit(player, db)
+    onInterruptCredit: (player) => onServerInterruptCredit(player, db),
+    onCrywolfReward: (player, { victory, intactAltars }) => {
+      const char = loadLiveChar(player, db);
+      if (!char) return;
+      if (victory) {
+        const zenBonus = 1500 + intactAltars * 500;
+        char.zen += zenBonus;
+        char.jewels.bless = (char.jewels.bless || 0) + 2;
+        char.jewels.chaos = (char.jewels.chaos || 0) + 1;
+        char.jewels.harmony = (char.jewels.harmony || 0) + 1;
+        char.reputations.lorencia = (char.reputations.lorencia || 0) + 320;
+        if ((char.inventory || []).length < 32) {
+          const box = createKundunBox(intactAltars >= 2 ? 3 : 2);
+          box.uid = 'srv_cry_' + makeItemUid();
+          char.inventory.push(box);
+        }
+        persistChar(player, char, db);
+        const updated = creditVaultProgress(player, 'events', 1, db) || char;
+        sendToPlayer(player.id, { t: 'char_sync', character: updated });
+        sendToPlayer(player.id, {
+          t: 'chat', channel: 'loot',
+          text: `🐺 [Crywolf] ¡Recompensa de Victoria: +${zenBonus.toLocaleString()} Zen, +2 Bless, +1 Chaos, +1 Harmony, Box of Kundun +${intactAltars >= 2 ? 3 : 2} y progreso en la Bóveda del Reino!`
+        });
+      } else {
+        char.zen += 450;
+        char.reputations.lorencia = (char.reputations.lorencia || 0) + 80;
+        persistChar(player, char, db);
+        sendToPlayer(player.id, { t: 'char_sync', character: char });
+        sendToPlayer(player.id, { t: 'chat', channel: 'loot', text: '🐺 [Crywolf] Recibiste +450 Zen y reputación por defender los Altares del Lobo.' });
+      }
+    },
+    onSiegeMeritReward: (player, meritRow) => {
+      const char = loadLiveChar(player, db);
+      if (!char) return;
+      char.zen += 450;
+      char.honor += 110;
+      char.reputations.pvp = (char.reputations.pvp || 0) + 120;
+      persistChar(player, char, db);
+      const updated = creditVaultProgress(player, 'events', 1, db) || char;
+      sendToPlayer(player.id, { t: 'char_sync', character: updated });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: `⚔ [Mérito de Rol Loren] ¡Desempeño destacado (${meritRow.score} pts)! +450 Zen, +110 Honor y progreso en la Bóveda del Reino.`
+      });
+    }
   });
 
   const trades = new TradeManager({ db, getPlayerById, sendToPlayer });
@@ -635,8 +682,10 @@ export function createGameServer({
           pendingZen: claimed.zen,
           salesLog: claimed.logs,
           auctions: db.getAuctions(),
+          auctionHistory: db.getAuctionHistory(30),
           roster: getRosterSummary(),
-          goldenEvent: world.getGoldenState()
+          goldenEvent: world.getGoldenState(),
+          crywolfEvent: world.getCrywolfState()
         });
 
         ws.send(world.getZoneSnapshot(session.zoneId, session));
@@ -704,7 +753,7 @@ export function createGameServer({
         return;
       }
 
-      // 3. GOLDEN INVASION TRIGGER (ADMIN ONLY!)
+      // 3. GOLDEN INVASION & CRYWOLF DEFENSE TRIGGERS (ADMIN ONLY!)
       if (msg.t === 'trigger_invasion') {
         if (!session.isAdmin) {
           ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden invocar una Invasión Dorada manualmente (ocurren automáticamente cada 4 minutos).' });
@@ -719,6 +768,23 @@ export function createGameServer({
           }
         } else if (res.active) {
           ws.send({ t: 'chat', channel: 'world', text: `★ [INVASIÓN DORADA] Ya está activa: ${res.event.mobName} en ${res.event.label}.` });
+        }
+        return;
+      }
+
+      if (msg.t === 'trigger_crywolf') {
+        if (!session.isAdmin) {
+          ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden iniciar Crywolf manualmente (ocurre automáticamente cada 8 minutos en Lorencia).' });
+          return;
+        }
+        const res = world.triggerCrywolf();
+        if (res.ok) {
+          db.logAdminAction(session.accountKey || session.name, 'trigger_crywolf', 'lorencia', `scale=${res.state.scale}`);
+          for (const p of getPlayersInZone('lorencia')) {
+            p.ws.send(world.getZoneSnapshot('lorencia', p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `🐺 [CRYWOLF] Ya está en curso (Oleada ${res.state.wave}/3, ${res.state.remain}s restantes).` });
         }
         return;
       }
@@ -1022,60 +1088,97 @@ export function createGameServer({
 
       // 10B. AUTHORITATIVE SERVER ECONOMY, INVENTORY, CHAOS MACHINE, QUESTS & PROGRESSION ACTIONS
       if (msg.t === 'eco_action') {
-        const res = executeEconomyAction(session, msg, db);
+        const res = executeEconomyAction(session, msg, db, Math.random, {
+          crywolfBlessing: world.isCrywolfBlessingActive()
+        });
         ws.send({ t: 'eco_res', ...res });
         return;
       }
 
-      // 11. AUTHORITATIVE ATOMIC AUCTION HOUSE
-      if (msg.t === 'ah_list') {
-        ws.send({ t: 'ah_sync', auctions: db.getAuctions() });
+      // 11. AUTHORITATIVE ATOMIC AUCTION HOUSE 2.0 (Items + Jewels + Cancel + Persistent History)
+      if (msg.t === 'ah_list' || msg.t === 'ah_history') {
+        ws.send({ t: 'ah_sync', auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
         return;
       }
 
       if (msg.t === 'ah_post') {
         const res = db.postAuctionAuthoritative({
           accountKey: session.accountKey,
+          type: msg.type === 'jewel' ? 'jewel' : 'item',
           itemUid: msg.itemUid,
+          jewelKey: msg.jewelKey,
+          qty: msg.qty,
           sellerName: session.name,
           buyout: msg.buyout
         });
         if (!res.ok) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
+          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
           return;
         }
         const refreshed = db.getAccount(session.accountKey);
         if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
+        ws.send({ t: 'char_sync', character: refreshed?.character || res.character });
         ws.send({ t: 'inv_sync', inventory: res.updatedInventory });
-        broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() });
+        const auctions = db.getAuctions();
+        const history = db.getAuctionHistory(30);
+        broadcastAll({ t: 'ah_sync', auctions, history });
         broadcastAll({
           t: 'chat', channel: 'loot',
-          text: `[Subasta] ${session.name} publicó [${getItemDisplayName(res.listing.item)}] por ${res.listing.buyout} Zen.`
+          text: `[Subasta] ${session.name} publicó [${formatAuctionLabel(res.listing)}] por ${res.listing.buyout.toLocaleString()} Zen.`
         });
+        return;
+      }
+
+      if (msg.t === 'ah_cancel') {
+        const res = db.cancelAuctionAuthoritative({
+          listingId: msg.id,
+          accountKey: session.accountKey
+        });
+        if (!res.ok) {
+          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
+          return;
+        }
+        const refreshed = db.getAccount(session.accountKey);
+        if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
+        const auctions = db.getAuctions();
+        const history = db.getAuctionHistory(30);
+        ws.send({
+          t: 'ah_cancel_res',
+          ok: true,
+          listing: res.listing,
+          character: refreshed?.character || res.character,
+          auctions,
+          history
+        });
+        broadcastAll({ t: 'ah_sync', auctions, history }, session.id);
         return;
       }
 
       if (msg.t === 'ah_buy') {
         if (session.isGuest || !session.accountKey) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: 'Inicia sesión con una cuenta registrada para comprar en la Casa de Subastas.', auctions: db.getAuctions() });
+          ws.send({ t: 'ah_buy_res', ok: false, error: 'Inicia sesión con una cuenta registrada para comprar en la Casa de Subastas.', auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
           return;
         }
         const res = db.buyAuctionAuthoritative({
           listingId: msg.id,
-          buyerAccountKey: session.accountKey
+          buyerAccountKey: session.accountKey,
+          buyerName: session.name
         });
         if (!res.ok) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
+          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
           return;
         }
         const l = res.listing;
         const refreshed = db.getAccount(session.accountKey);
         if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
-        ws.send({ t: 'ah_buy_res', ok: true, listing: l, buyerZen: res.buyerZen, character: refreshed?.character || null, auctions: db.getAuctions() });
-        broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() }, session.id);
+        const auctions = db.getAuctions();
+        const history = db.getAuctionHistory(30);
+        ws.send({ t: 'ah_buy_res', ok: true, listing: l, buyerZen: res.buyerZen, character: refreshed?.character || null, auctions, history });
+        broadcastAll({ t: 'ah_sync', auctions, history }, session.id);
 
         if (!l.isNpc) {
-          const msgTxt = `[Subasta] ¡${session.name} compró tu [${getItemDisplayName(l.item)}] por ${l.buyout} Zen!`;
+          const itemLabel = formatAuctionLabel(l);
+          const msgTxt = `[Subasta] ¡${session.name} compró tu [${itemLabel}] por ${l.buyout.toLocaleString()} Zen!`;
           const onlineSeller = [...onlinePlayers.values()].find(p =>
             (l.sellerAccount && p.accountKey === l.sellerAccount) || (!l.sellerAccount && p.name === l.seller)
           );

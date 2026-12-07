@@ -71,6 +71,14 @@ export class HudManager {
         this.state.addChat('world', `★ [Invasión Dorada] Busca la estrella dorada en el minimapa de ${ev?.label || 'esta zona'}!`);
       }
     });
+    document.getElementById('crywolfPill')?.addEventListener('click', () => {
+      const cw = this.state.crywolfEvent;
+      if (cw?.active && this.state.zoneId !== 'lorencia') {
+        this.state.enterZone('lorencia');
+      } else {
+        this.cb.openPanel('dungeon');
+      }
+    });
 
     // Micro menu buttons
     document.querySelectorAll('[data-panel]').forEach(btn => {
@@ -131,7 +139,7 @@ export class HudManager {
     const lower = val.toLowerCase();
     if (lower === '/help') {
       s.addChat('system', 'Comandos: /g <msg> (Gremio), /trade <nombre> (Comercio), /invite <nombre> (Grupo), /party, /helper, /portal, /stats, /respec, /perf [F3], /unstuck, /clear.');
-      if (s.isAdmin) s.addChat('system', '[Admin] /kick <nombre>, /ban <cuenta> <motivo>, /unban <cuenta>, /announce <msg>, /invasion, /metrics.');
+      if (s.isAdmin) s.addChat('system', '[Admin] /kick <nombre>, /ban <cuenta> <motivo>, /unban <cuenta>, /announce <msg>, /invasion, /crywolf, /metrics.');
     } else if (lower === '/unstuck') {
       s.enterZone('lorencia');
     } else if (lower === '/clear') {
@@ -142,6 +150,8 @@ export class HudManager {
       s.addChat('system', `Panel de rendimiento [F3]: ${on ? 'ACTIVADO' : 'OCULTO'}.`);
     } else if (lower === '/invasion') {
       s.triggerGoldenInvasion(true);
+    } else if (lower === '/crywolf') {
+      s.triggerCrywolf();
     } else if (lower === '/helper') {
       s.toggleHelper();
     } else if (lower === '/portal') {
@@ -372,10 +382,32 @@ export class HudManager {
       if (!sc || !sc.visible) continue;
       const col = cp.owner === 'ally' ? '#60a5fa' : cp.owner === 'enemy' ? '#f87171' : '#fde047';
       ctx.font = '700 12px Georgia, serif';
-      ctx.fillStyle = 'rgba(12,14,20,0.82)';
-      ctx.fillRect(sc.x - 62, sc.y - 15, 124, 22);
+      const lbl = `${cp.name} (${Math.round(cp.progress || 0)}%)`;
+      const tw = ctx.measureText(lbl).width + 16;
+      ctx.fillStyle = 'rgba(12,14,20,0.84)';
+      ctx.fillRect(sc.x - tw / 2, sc.y - 15, tw, 22);
       ctx.fillStyle = col;
-      ctx.fillText(`${cp.name} (${Math.round(cp.progress)}%)`, sc.x, sc.y);
+      ctx.fillText(lbl, sc.x, sc.y);
+    }
+
+    // Crywolf Wolf Altar 3D Labels
+    if (s.zoneId === 'lorencia' && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
+      for (const a of s.crywolfEvent.altars) {
+        const ay = terrainHeight('lorencia', a.x, a.z) + 6.8;
+        const sc = projectToScreen(a.x, ay, a.z, vp, w, h);
+        if (!sc || !sc.visible) continue;
+        const hpPct = a.maxHp > 0 ? Math.max(0, Math.round((a.hp / a.maxHp) * 100)) : 0;
+        const lbl = `🐺 ${a.name} (${hpPct}%)`;
+        ctx.font = '700 12px Georgia, serif';
+        const tw = ctx.measureText(lbl).width + 16;
+        ctx.fillStyle = 'rgba(12,14,20,0.85)';
+        ctx.fillRect(sc.x - tw / 2, sc.y - 15, tw, 22);
+        ctx.strokeStyle = hpPct > 0 ? '#38bdf8' : '#ef4444';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sc.x - tw / 2, sc.y - 15, tw, 22);
+        ctx.fillStyle = hpPct > 45 ? '#fde047' : hpPct > 0 ? '#fb923c' : '#f87171';
+        ctx.fillText(lbl, sc.x, sc.y);
+      }
     }
 
     // Helper for crisp rounded nameplate frames
@@ -770,7 +802,7 @@ export class HudManager {
     }
     const helperBtn = document.getElementById('btnMuHelper');
     if (helperBtn) {
-      helperBtn.textContent = s.helper?.enabled ? '⚙ Helper: ON' : '⚙ Helper: OFF';
+      helperBtn.textContent = s.helper?.enabled ? '⚙ Helper: ON (75%)' : '⚙ Helper: OFF';
       helperBtn.classList.toggle('helper-on', !!s.helper?.enabled);
     }
     const portalBtn = document.getElementById('btnTownPortal');
@@ -946,7 +978,7 @@ export class HudManager {
       }
     }
 
-    // Golden Invasion HUD Pill
+    // Golden Invasion & Crywolf Cooperative Defense HUD Pills
     const goldPill = document.getElementById('goldenEventPill');
     if (goldPill) {
       if (s.goldenEvent?.active) {
@@ -956,6 +988,25 @@ export class HudManager {
         goldPill.classList.remove('hidden');
       } else {
         goldPill.classList.add('hidden');
+      }
+    }
+
+    const cwPill = document.getElementById('crywolfPill');
+    if (cwPill) {
+      const cw = s.crywolfEvent;
+      if (cw?.active) {
+        const aliveAlt = (cw.altars || []).filter(a => a.hp > 0).length;
+        const sec = Math.max(0, Math.ceil(cw.remain || 0));
+        const mm = Math.floor(sec / 60), ss = String(sec % 60).padStart(2, '0');
+        cwPill.className = 'crywolf-pill active';
+        cwPill.innerHTML = `🐺 CRYWOLF Oleada <b>${cw.wave}/${cw.maxWaves || 3}</b> · Altares ${aliveAlt}/2 (${mm}:${ss})`;
+      } else if (s.isCrywolfBlessingActive?.()) {
+        const rem = Math.max(0, Math.ceil(((cw.blessingUntil || 0) - Date.now()) / 1000) || (cw.blessingRemainSec || 0));
+        const mm = Math.floor(rem / 60), ss = String(rem % 60).padStart(2, '0');
+        cwPill.className = 'crywolf-pill blessed';
+        cwPill.innerHTML = `★ Bendición Crywolf: <b>+10% Chaos & Joyas</b> (${mm}:${ss})`;
+      } else {
+        cwPill.className = 'crywolf-pill hidden';
       }
     }
 
@@ -1074,7 +1125,7 @@ export class HudManager {
     document.getElementById('miniZoneName').textContent = z.name;
     document.getElementById('miniCoords').textContent = `${Math.round(muCoord.tx)}, ${Math.round(muCoord.ty)}`;
 
-    // Micro-menu badges (Stat Points, Unopened Boxes, Talent Points & Ready Quests)
+    // Micro-menu badges (Stat Points, Unopened Boxes, Talent Points & Ready Quests / Kingdom Vault)
     const statBadge = document.getElementById('badgeCharStats');
     if (statBadge) {
       const sp = s.statPoints || 0;
@@ -1095,20 +1146,47 @@ export class HudManager {
     talBadge.classList.toggle('hidden', totalTP <= 0);
 
     const readyQuests = Object.keys(s.activeQuests).filter(id => s.isQuestReady(id)).length;
+    const vaultReady = !!(s.vault && !s.vault.claimed && Array.isArray(s.vault.options) && s.vault.options.length > 0);
     const qBadge = document.getElementById('badgeQuests');
-    qBadge.textContent = readyQuests > 0 ? '!' : '';
-    qBadge.classList.toggle('hidden', readyQuests <= 0);
+    qBadge.textContent = (readyQuests > 0 || vaultReady) ? '!' : '';
+    qBadge.classList.toggle('hidden', readyQuests <= 0 && !vaultReady);
 
-    // Quest Tracker & PvP Scoreboard
+    // Quest Tracker, Crywolf Altars & Compact Loren Siege Scoreboard
     const tracker = document.getElementById('questTracker');
     let html = '';
+    if (s.zoneId === 'lorencia' && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
+      const cw = s.crywolfEvent;
+      html += `
+        <div class="tracker-pvp tracker-crywolf">
+          <div class="tp-title">🐺 Crywolf · Oleada ${cw.wave}/${cw.maxWaves || 3}</div>
+          ${cw.altars.map(a => {
+            const pct = a.maxHp > 0 ? Math.max(0, Math.round((a.hp / a.maxHp) * 100)) : 0;
+            return `<div class="tp-row"><span>${a.name.replace('Altar del Lobo ', 'Altar ')}:</span> <b style="color:${pct > 40 ? '#4ade80' : pct > 0 ? '#fb923c' : '#f87171'}">${pct}%</b></div>`;
+          }).join('')}
+          <div class="tp-sub">Defiende al menos 1 altar → +10% Chaos Machine</div>
+        </div>
+      `;
+    }
     if (s.zoneId === 'loren_pvp') {
+      const sg = s.siegeState;
+      const sealAlly = sg ? (s.factionId === 'alliance' ? sg.sealProgress?.alliance || 0 : sg.sealProgress?.legion || 0) : 0;
+      const sealEnemy = sg ? (s.factionId === 'alliance' ? sg.sealProgress?.legion || 0 : sg.sealProgress?.alliance || 0) : 0;
+      const swHtml = sg?.switches?.length
+        ? sg.switches.map(sw => {
+            const c = sw.owner === s.factionId ? '#60a5fa' : sw.owner === 'neutral' ? '#fde047' : '#f87171';
+            return `<div class="tp-row"><span>${sw.name.split(' ')[0]} ${sw.name.split(' ')[1] || ''}:</span> <b style="color:${c}">${sw.owner === s.factionId ? s.factionData.short : sw.owner === 'neutral' ? 'Neutral' : 'Rival'}</b></div>`;
+          }).join('')
+        : '';
+      const meritHtml = sg?.topMerits?.length
+        ? `<div class="tp-sub">Méritos: ${sg.topMerits.slice(0, 2).map(m => `${m.name} (${m.score})`).join(' · ')}</div>`
+        : '';
       html += `
         <div class="tracker-pvp">
-          <div class="tp-title">⚔ Valle de Loren (PvP)</div>
-          <div class="tp-row"><span style="color:#60a5fa">${s.factionData.short}:</span> <b>${Math.floor(s.pvpScore.ally)}/1000</b></div>
-          <div class="tp-row"><span style="color:#f87171">Rival:</span> <b>${Math.floor(s.pvpScore.enemy)}/1000</b></div>
-          <div class="tp-sub">Acércate a los altares para capturarlos</div>
+          <div class="tp-title">⚔ Asedio de Loren (Sw req: ${sg?.requiredSwitches || 1})</div>
+          ${swHtml}
+          <div class="tp-row"><span style="color:#60a5fa">Sello ${s.factionData.short}:</span> <b>${sealAlly}% · ${Math.floor(s.pvpScore.ally)}/1000</b></div>
+          <div class="tp-row"><span style="color:#f87171">Sello Rival:</span> <b>${sealEnemy}% · ${Math.floor(s.pvpScore.enemy)}/1000</b></div>
+          ${meritHtml || '<div class="tp-sub">Asegura Switches y canaliza el Sello Real</div>'}
         </div>
       `;
     }
@@ -1130,9 +1208,12 @@ export class HudManager {
     } else {
       html += `<div class="qt-empty">Habla con NPCs con <b>!</b> o abre [L] Misiones</div>`;
     }
+    if (vaultReady) {
+      html += `<div class="qt-item done" data-open-quest="vault"><div class="qt-title">🏛 Bóveda del Reino lista</div><div class="qt-ready">Abre [L] → Bóveda para elegir recompensa</div></div>`;
+    }
     tracker.innerHTML = html;
     tracker.querySelectorAll('[data-open-quest]').forEach(el => {
-      el.addEventListener('click', () => this.cb.openPanel('quests'));
+      el.addEventListener('click', () => this.cb.openPanel('quests', el.dataset.openQuest === 'vault' ? { tab: 'vault' } : null));
     });
 
     // Nearby Interact Prompt
@@ -1146,6 +1227,25 @@ export class HudManager {
       } else {
         delete promptEl.dataset.interactType;
         promptEl.classList.add('hidden');
+      }
+    }
+
+    // High-Contrast Telegraph Dodge Alert (Accessible with Audio Muted & All 3 Cameras!)
+    const dangerEl = document.getElementById('dangerAlert');
+    if (dangerEl) {
+      let threatTg = null;
+      let minRemain = Infinity;
+      for (const tg of (s.telegraphs || [])) {
+        if (Math.hypot(p.x - tg.x, p.z - tg.z) <= (tg.radius || 5) + 0.5) {
+          const rem = Math.max(0, (tg.duration || 1.8) - (tg.elapsed || 0));
+          if (rem < minRemain) { minRemain = rem; threatTg = tg; }
+        }
+      }
+      if (threatTg) {
+        dangerEl.classList.remove('hidden');
+        dangerEl.innerHTML = `⚠ ¡ESQUIVA! <b>${threatTg.name}</b> — <span>${minRemain.toFixed(1)}s</span>`;
+      } else {
+        dangerEl.classList.add('hidden');
       }
     }
 

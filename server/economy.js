@@ -28,6 +28,12 @@ import {
   xpForLevel,
   masterXpForLevel,
   calcUpgradeSuccessRate,
+  calcChaosUpgradeCost,
+  calcBoxFusionCost,
+  HELPER_RATES,
+  VAULT_TRACKS,
+  getVaultCycleKey,
+  createDefaultVault,
   computeHeroStats,
   createDefaultReputations,
   createStarterLore
@@ -45,7 +51,121 @@ const BOSS_LORE_MAP = {
   selupan_boss: 'lore_boss_kundun_selupan'
 };
 
+// Differentiated hunting spot reward profiles (gives each sector a distinct farming role)
+const SPOT_REWARD_PROFILES = {
+  budge_dragon: { zenMult: 1.25, potBonus: 0.20, jewelBonus: 0,    boxBonus: 0,    gearBonus: 0 },
+  bull_fighter: { zenMult: 1.25, potBonus: 0.18, jewelBonus: 0,    boxBonus: 0,    gearBonus: 0 },
+  skeleton_war: { zenMult: 1.0,  potBonus: 0,    jewelBonus: 0.16, boxBonus: 0.04, gearBonus: 0 },
+  lich_elite:   { zenMult: 1.05, potBonus: 0,    jewelBonus: 0.08, boxBonus: 0.14, gearBonus: 0.18 }
+};
+
 const TUTORIAL_STEP_IDS = ['move', 'npc', 'kill', 'bag', 'lore'];
+
+function ensureVaultCurrent(char, nowMs = Date.now()) {
+  const cycle = getVaultCycleKey(nowMs);
+  if (!char.vault || typeof char.vault !== 'object' || char.vault.cycleKey !== cycle) {
+    char.vault = createDefaultVault(cycle);
+  }
+  if (!char.vault.progress || typeof char.vault.progress !== 'object') {
+    char.vault.progress = { hunt: 0, boss: 0, events: 0 };
+  }
+  char.vault.progress.hunt = Math.max(0, Math.floor(Number(char.vault.progress.hunt) || 0));
+  char.vault.progress.boss = Math.max(0, Math.floor(Number(char.vault.progress.boss) || 0));
+  char.vault.progress.events = Math.max(0, Math.floor(Number(char.vault.progress.events) || 0));
+  if (!Array.isArray(char.vault.options)) char.vault.options = [];
+  char.vault.claimed = !!char.vault.claimed;
+  return char.vault;
+}
+
+function getTrackUnlockedTier(trackId, progressVal) {
+  const tr = VAULT_TRACKS[trackId];
+  if (!tr) return 0;
+  let tier = 0;
+  for (const m of tr.milestones) {
+    if (progressVal >= m) tier++;
+  }
+  return tier;
+}
+
+function buildVaultOptionForTrack(char, trackId, tier) {
+  const lv = Math.max(4, Math.min(MAX_HERO_LEVEL, (char.level || 1) + 2));
+  if (trackId === 'hunt') {
+    const slots = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'ring'];
+    const slot = slots[(char.level + tier) % slots.length];
+    const rarity = tier >= 2 ? 'epic' : 'rare';
+    const plus = tier >= 3 ? 8 : tier === 2 ? 6 : 4;
+    const item = generateItem({ level: lv, classId: char.classId, slot, rarity, plus, bind: 'BoP' });
+    item.uid = 'srv_vault_' + makeItemUid();
+    const zen = tier * 650;
+    return {
+      slotIndex: 0,
+      trackId: 'hunt',
+      tier,
+      kind: 'item',
+      title: getItemDisplayName(item),
+      subtitle: `Equipo de Caza (Rango ${tier}/3) + ${zen.toLocaleString()} Zen`,
+      item,
+      zen
+    };
+  }
+  if (trackId === 'boss') {
+    const jewels = tier >= 3
+      ? { bless: 4, soul: 3, chaos: 3, harmony: 2 }
+      : tier === 2
+        ? { bless: 3, soul: 2, chaos: 2, harmony: 1 }
+        : { bless: 2, soul: 1, chaos: 1 };
+    const zen = tier >= 3 ? 1500 : tier === 2 ? 900 : 400;
+    return {
+      slotIndex: 1,
+      trackId: 'boss',
+      tier,
+      kind: 'jewels',
+      title: `Cofre de Joyas de Banda (Rango ${tier}/3)`,
+      subtitle: Object.entries(jewels).map(([k, q]) => `${q}x ${JEWEL_INFO[k]?.short || k}`).join(' · ') + ` + ${zen.toLocaleString()} Zen`,
+      jewels,
+      zen
+    };
+  }
+  // events track
+  const boxTier = Math.min(5, tier + 1);
+  const zen = tier >= 3 ? 4000 : tier === 2 ? 2400 : 1200;
+  const jewels = tier >= 3 ? { harmony: 1, chaos: 1 } : tier === 2 ? { chaos: 1 } : {};
+  return {
+    slotIndex: 2,
+    trackId: 'events',
+    tier,
+    kind: 'box',
+    boxTier,
+    title: `Box of Kundun +${boxTier} del Reino`,
+    subtitle: `Recompensa de Eventos (Rango ${tier}/3) + ${zen.toLocaleString()} Zen${jewels.harmony ? ' + 1x Harmony' : ''}`,
+    jewels,
+    zen
+  };
+}
+
+export function advanceVaultProgress(char, trackId, amount = 1, nowMs = Date.now()) {
+  if (!VAULT_TRACKS[trackId]) return false;
+  const v = ensureVaultCurrent(char, nowMs);
+  if (v.claimed) return false;
+  v.progress[trackId] = (v.progress[trackId] || 0) + Math.max(1, Math.floor(amount));
+  const tier = getTrackUnlockedTier(trackId, v.progress[trackId]);
+  if (tier <= 0) return false;
+  const existingIdx = v.options.findIndex(o => o && o.trackId === trackId);
+  if (existingIdx >= 0 && v.options[existingIdx].tier >= tier) return false;
+  const opt = buildVaultOptionForTrack(char, trackId, tier);
+  if (existingIdx >= 0) v.options[existingIdx] = opt;
+  else v.options.push(opt);
+  v.options.sort((a, b) => a.slotIndex - b.slotIndex);
+  return true;
+}
+
+export function creditVaultProgress(session, trackId, amount = 1, db = null) {
+  const char = loadLiveChar(session, db);
+  if (!char) return null;
+  advanceVaultProgress(char, trackId, amount);
+  persistChar(session, char, db);
+  return char;
+}
 
 function ensureCharContainers(char) {
   if (!char.muStats || typeof char.muStats !== 'object') char.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
@@ -67,6 +187,7 @@ function ensureCharContainers(char) {
   }
   if (!char.records.bossIds || typeof char.records.bossIds !== 'object') char.records.bossIds = {};
   if (!char.tutorial || typeof char.tutorial !== 'object') char.tutorial = { step: 0, done: false };
+  ensureVaultCurrent(char);
   char.zen = Math.max(0, Math.floor(Number(char.zen) || 0));
   char.honor = Math.max(0, Math.floor(Number(char.honor) || 0));
   char.pvpKills = Math.max(0, Math.floor(Number(char.pvpKills) || 0));
@@ -222,15 +343,19 @@ export function onServerInterruptCredit(session, db) {
 
 /**
  * Authoritative Mob Kill Reward + Server-Rolled Personal Loot Drops.
- * Drops are registered in session.pendingDrops and can ONLY be claimed via eco_action:pickup_drop!
+ * Applies differentiated hunting spot profiles, MU Helper AFK balance, Crywolf Realm Blessing, and Kingdom Vault progression!
  */
-export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng = Math.random) {
+export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng = Math.random, opts = {}) {
   const char = loadLiveChar(session, db);
   if (!char) return null;
 
+  const helperActive = !!opts.helperActive;
+  const crywolfBlessing = !!opts.crywolfBlessing;
+  const spot = SPOT_REWARD_PROFILES[mob.tplId] || { zenMult: 1, potBonus: 0, jewelBonus: 0, boxBonus: 0, gearBonus: 0 };
+
   const bonus = 1 + (partyBonus || 0);
-  const xpGain = Math.round(mob.xp * bonus);
-  const zenGain = Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12));
+  const xpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
+  const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
 
   const lvlInfo = applyXpToChar(char, xpGain);
   char.zen += zenGain;
@@ -254,7 +379,19 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     char.discoveredLore[BOSS_LORE_MAP[mob.tplId]] = Date.now();
   }
 
-  if (rng() < 0.45) { char.hpPots++; char.mpPots++; }
+  // Active play advances Bóveda del Reino; MU Helper AFK kills do NOT credit Vault tracks!
+  let vaultUnlocked = false;
+  if (!helperActive) {
+    if (advanceVaultProgress(char, 'hunt', 1)) vaultUnlocked = true;
+    if (mob.rank === 'boss' || mob.rank === 'elite' || mob.golden) {
+      if (advanceVaultProgress(char, 'boss', 1)) vaultUnlocked = true;
+    }
+    if (mob.golden) {
+      if (advanceVaultProgress(char, 'events', 1)) vaultUnlocked = true;
+    }
+  }
+
+  if (rng() < (0.45 + spot.potBonus)) { char.hpPots++; char.mpPots++; }
   if (rng() < 0.25) { char.sdPots++; }
 
   advanceQuestType(char, 'kill_any', (q, aq) => (q.objective.targets?.includes(mob.tplId) ? aq.progress + 1 : aq.progress));
@@ -278,8 +415,9 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   };
   const makeDropUid = () => 'sdrop_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex');
 
-  // 1. Box of Kundun drop
-  const boxChance = (mob.rank === 'boss' || mob.golden) ? 1.0 : mob.rank === 'elite' ? 0.34 : mob.pvp ? 0.25 : 0.07;
+  // 1. Box of Kundun drop (scaled down if MU Helper is active)
+  const baseBoxChance = (mob.rank === 'boss' || mob.golden) ? 1.0 : Math.min(0.85, (mob.rank === 'elite' ? 0.34 : mob.pvp ? 0.25 : 0.07) + spot.boxBonus);
+  const boxChance = (mob.rank === 'boss' || mob.golden) ? baseBoxChance : baseBoxChance * (helperActive ? HELPER_RATES.boxChanceMult : 1);
   if (rng() < boxChance) {
     const boxTier = mob.golden
       ? (mob.boxTier || 1)
@@ -296,7 +434,7 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   }
 
   // 2. Direct gear drop
-  const gearChance = (mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.62 : 0.30;
+  const gearChance = Math.min(0.95, ((mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.62 : 0.30) + spot.gearBonus);
   if (rng() < gearChance) {
     const forcedRar = mob.rank === 'boss'
       ? (rng() < 0.38 ? 'legendary' : 'epic')
@@ -323,8 +461,11 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     drops.push(drop);
   }
 
-  // 3. MU Jewel drop
-  const jewelChance = ((mob.rank === 'boss' || mob.golden) ? 1.0 : mob.rank === 'elite' ? 0.65 : 0.28) + (char.masterTalents?.m_zen || 0) * 0.04;
+  // 3. MU Jewel drop (+10% when Crywolf Blessing is active, +spot bonus in Graveyard)
+  const jewelChance = ((mob.rank === 'boss' || mob.golden) ? 1.0 : mob.rank === 'elite' ? 0.65 : 0.28)
+    + (char.masterTalents?.m_zen || 0) * 0.04
+    + spot.jewelBonus
+    + (crywolfBlessing ? 0.10 : 0);
   if (rng() < jewelChance) {
     const pool = (mob.rank === 'boss' || mob.golden) ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
     const jKey = pool[Math.floor(rng() * pool.length)];
@@ -342,6 +483,8 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   return {
     xpGain,
     zenGain,
+    helperActive,
+    vaultUnlocked,
     lvlInfo,
     drops,
     unlockedAch,
@@ -364,6 +507,7 @@ export function applyServerPvpReward(session, kind, db) {
     const reward = generateItem({ level: Math.max(10, char.level), classId: char.classId, rarity: 'epic', plus: 7, bind: 'BoP' });
     reward.uid = 'srv_' + makeItemUid();
     addItemToCharBag(char, reward);
+    advanceVaultProgress(char, 'events', 1);
   }
   checkAchievementsServer(char);
   persistChar(session, char, db);
@@ -374,7 +518,7 @@ export function applyServerPvpReward(session, kind, db) {
  * Executes a single authoritative client economy/progression action on the server.
  * Every mutation validates ownership, balances, caps, and prerequisites against server state.
  */
-export function executeEconomyAction(session, msg, db, rng = Math.random) {
+export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = {}) {
   const char = loadLiveChar(session, db);
   if (!char) return { ok: false, action: msg.action, msg: 'Personaje no inicializado.' };
 
@@ -569,26 +713,25 @@ export function executeEconomyAction(session, msg, db, rng = Math.random) {
       if (item.isBox || item.slot === 'box') return fail('Las cajas no se mejoran en Chaos Machine.', 'chaos');
       if ((item.plus || 0) < 9 || (item.plus || 0) >= MAX_PLUS_LEVEL) return fail('Requiere equipo entre +9 y +14.', 'chaos');
 
-      const needBless = item.plus - 8;
-      const needSoul = item.plus - 8;
-      const zenCost = 400 * (item.plus - 8);
-      if ((char.jewels.chaos || 0) < 1 || (char.jewels.bless || 0) < needBless || (char.jewels.soul || 0) < needSoul || char.zen < zenCost) {
-        return fail(`Faltan materiales: 1 Chaos, ${needBless} Bless, ${needSoul} Soul y ${zenCost} Zen.`, 'chaos');
+      const cost = calcChaosUpgradeCost(item.plus);
+      if ((char.jewels.chaos || 0) < cost.chaos || (char.jewels.bless || 0) < cost.bless || (char.jewels.soul || 0) < cost.soul || char.zen < cost.zen) {
+        return fail(`Faltan materiales: ${cost.chaos} Chaos, ${cost.bless} Bless, ${cost.soul} Soul y ${cost.zen.toLocaleString()} Zen.`, 'chaos');
       }
       if (msg.useHarmony && (char.jewels.harmony || 0) < 1) return fail('No tienes Jewel of Harmony.', 'chaos');
 
-      char.jewels.chaos--;
-      char.jewels.bless -= needBless;
-      char.jewels.soul -= needSoul;
-      char.zen -= zenCost;
+      char.jewels.chaos -= cost.chaos;
+      char.jewels.bless -= cost.bless;
+      char.jewels.soul -= cost.soul;
+      char.zen -= cost.zen;
       if (msg.useHarmony) char.jewels.harmony--;
       advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
 
-      const rate = calcUpgradeSuccessRate(item.plus, !!item.luck, 'chaos');
+      const bonusPct = ctx?.crywolfBlessing ? 10 : 0;
+      const rate = calcUpgradeSuccessRate(item.plus, !!item.luck, 'chaos', bonusPct);
       if (rng() * 100 < rate) {
         item.plus++;
         if (item.plus > (char.records.maxPlus || 0)) char.records.maxPlus = item.plus;
-        return ok(`¡FORJA EXITOSA! ${getItemDisplayName(item)} ahora brilla con aura Season 6!`, {
+        return ok(`¡FORJA EXITOSA (${rate}%)! ${getItemDisplayName(item)} ahora brilla con aura Season 6!`, {
           topic: 'chaos',
           sound: 'forge_ok',
           banner: { title: `¡CHAOS MACHINE +${item.plus}!`, sub: getItemDisplayName(item), color: '#facc15' }
@@ -599,7 +742,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random) {
       return {
         ok: false,
         action: msg.action,
-        msg: msg.useHarmony ? 'La mezcla falló, ¡pero Harmony protegió tu objeto sin perder nivel!' : `La mezcla falló. Bajó a +${item.plus}.`,
+        msg: msg.useHarmony ? 'La mezcla falló, ¡pero Harmony protegió tu objeto sin perder nivel!' : `La mezcla falló (${rate}%). Bajó a +${item.plus}.`,
         topic: 'chaos',
         sound: 'forge_fail',
         character: char
@@ -662,21 +805,23 @@ export function executeEconomyAction(session, msg, db, rng = Math.random) {
 
     case 'fuse_boxes': {
       const t = Math.max(1, Math.min(4, msg.tier || 1));
+      const cost = calcBoxFusionCost(t);
       const matches = char.inventory.filter(i => i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t);
-      if (matches.length < 3) return fail(`Necesitas 3x Box of Kundun +${t} para fusionar en +${t + 1}.`, 'chaos');
-      const cost = t * 400;
-      if (char.zen < cost) return fail(`Necesitas ${cost.toLocaleString()} Zen.`, 'chaos');
-      char.zen -= cost;
+      if (matches.length < cost.boxes) return fail(`Necesitas ${cost.boxes}x Box of Kundun +${t} para fusionar en +${t + 1}.`, 'chaos');
+      if ((char.jewels.chaos || 0) < cost.chaos) return fail(`Necesitas ${cost.chaos}x Jewel of Chaos para fusionar cajas.`, 'chaos');
+      if (char.zen < cost.zen) return fail(`Necesitas ${cost.zen.toLocaleString()} Zen.`, 'chaos');
+      char.jewels.chaos -= cost.chaos;
+      char.zen -= cost.zen;
       let removed = 0;
       char.inventory = char.inventory.filter(i => {
-        if (removed < 3 && i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t) { removed++; return false; }
+        if (removed < cost.boxes && i && (i.isBox || i.slot === 'box') && (i.boxTier || 1) === t) { removed++; return false; }
         return true;
       });
       const nextBox = createKundunBox(t + 1);
       nextBox.uid = 'srv_' + makeItemUid();
       addItemToCharBag(char, nextBox);
       advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
-      return ok(`¡Fusionaste 3x Box +${t} en [${nextBox.name}]!`, {
+      return ok(`¡Fusionaste ${cost.boxes}x Box +${t} en [${nextBox.name}]!`, {
         topic: 'chaos',
         sound: 'forge_ok',
         banner: { title: '¡FUSIÓN EXITOSA!', sub: nextBox.name, color: '#facc15' }
@@ -867,6 +1012,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random) {
         rewardItem.uid = 'srv_' + makeItemUid();
         addItemToCharBag(char, rewardItem);
       }
+      advanceVaultProgress(char, 'events', 1);
       return ok(`¡Misión Completada: ${q.title}! (+${r.xp || 0} XP, +${r.zen || 0} Zen)`, {
         topic: 'quests',
         sound: lvlInfo?.leveledUp ? 'levelup' : 'quest',
@@ -943,6 +1089,62 @@ export function executeEconomyAction(session, msg, db, rng = Math.random) {
       if (!match) return fail('Aún no has desbloqueado ese título.', 'achievements');
       char.heroTitle = match.title;
       return ok(`Título equipado: «${match.title}».`, { topic: 'achievements', sound: 'click' });
+    }
+
+    case 'helper_tick': {
+      const now = Date.now();
+      if (session.lastHelperTickAt && (now - session.lastHelperTickAt) < 40000) {
+        return ok('', { silent: true });
+      }
+      session.lastHelperTickAt = now;
+      const cost = HELPER_RATES.zenCostPerMin(char.level);
+      if (char.zen < cost) {
+        return {
+          ok: false,
+          action: 'helper_tick',
+          stopHelper: true,
+          msg: `Sin Zen suficiente (${cost.toLocaleString()} Zen/min) para mantener MU Helper. Desactivado automáticamente.`,
+          character: char
+        };
+      }
+      char.zen -= cost;
+      return ok('', { silent: true, helperCost: cost });
+    }
+
+    case 'claim_vault': {
+      const v = ensureVaultCurrent(char);
+      if (v.claimed) return fail('Ya reclamaste tu recompensa de la Bóveda del Reino en este ciclo diario.', 'quests');
+      const idx = Math.max(0, Math.min(2, Math.floor(Number(msg.slotIndex) || 0)));
+      const opt = v.options.find(o => o && o.slotIndex === idx);
+      if (!opt) return fail('Aún no has desbloqueado esa ranura de la Bóveda. Completa su objetivo primero.', 'quests');
+
+      if ((opt.kind === 'item' || opt.kind === 'box') && char.inventory.length >= MAX_INVENTORY_SLOTS) {
+        return fail('Tu mochila está llena (32/32). Libera un espacio antes de reclamar la Bóveda.', 'quests');
+      }
+
+      if (opt.zen) char.zen += opt.zen;
+      if (opt.jewels) {
+        for (const [jk, qty] of Object.entries(opt.jewels)) {
+          char.jewels[jk] = (char.jewels[jk] || 0) + qty;
+        }
+      }
+      if (opt.kind === 'item' && opt.item) {
+        const grant = { ...opt.item, uid: 'srv_vclaim_' + makeItemUid() };
+        addItemToCharBag(char, grant);
+        if ((grant.plus || 0) > (char.records.maxPlus || 0)) char.records.maxPlus = grant.plus;
+      } else if (opt.kind === 'box') {
+        const box = createKundunBox(opt.boxTier || 2);
+        box.uid = 'srv_vbox_' + makeItemUid();
+        addItemToCharBag(char, box);
+      }
+
+      v.claimed = true;
+      v.claimedSlot = idx;
+      return ok(`🏛 ¡Bóveda del Reino reclamada: ${opt.title}!`, {
+        topic: 'quests',
+        sound: 'levelup',
+        banner: { title: '🏛 ¡BÓVEDA DEL REINO!', sub: opt.title, color: '#facc15' }
+      });
     }
 
     default:

@@ -4,6 +4,13 @@ import { ZONES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
 import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, getItemEffectiveStats, getItemDisplayName, getSlotLabel } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
+import {
+  calcUpgradeSuccessRate,
+  calcChaosUpgradeCost,
+  calcBoxFusionCost,
+  compareItemStats,
+  VAULT_TRACKS
+} from '../../shared/rules.js';
 import { svgIcon } from './icons.js';
 import { sound } from '../engine/audio.js';
 
@@ -24,6 +31,11 @@ export class PanelManager {
     this.chaosUseHarmony = true;
     this.ahTab = 'browse';
     this.ahFilter = 'all';
+    this.ahSearch = '';
+    this.ahSort = 'newest';
+    this.ahInspectId = null;
+    this.ahSellJewel = 'bless';
+    this.ahSellQty = 1;
     this.questTab = 'quests';
     this.questFilter = 'all'; // 'all' | 'campaign' | 'zone'
     this.talentTab = 'class';
@@ -161,7 +173,11 @@ export class PanelManager {
       };
 
       this.state.net.onAhResponse = res => {
-        this.feedbackMsg = res.ok ? '¡Compra confirmada por el servidor!' : (res.error || 'No se pudo completar la compra.');
+        if (res.t === 'ah_cancel_res') {
+          this.feedbackMsg = res.ok ? '¡Oferta cancelada y devuelta a tu inventario!' : (res.error || 'No se pudo cancelar la oferta.');
+        } else {
+          this.feedbackMsg = res.ok ? '¡Operación confirmada por el servidor!' : (res.error || 'No se pudo completar la operación.');
+        }
         if (this.activePanel === 'auction') this.render();
       };
     }
@@ -284,13 +300,14 @@ export class PanelManager {
     renderClassDetail();
   }
 
-  open(panelName) {
+  open(panelName, opts = null) {
     if (!this.state.started) return;
-    if (this.activePanel === panelName) { this.close(); return; }
+    if (this.activePanel === panelName && !opts?.tab) { this.close(); return; }
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.state.talkingNpcId = null;
     this.activeNpc = null;
     this.activePanel = panelName;
+    if (panelName === 'quests' && opts?.tab) this.questTab = opts.tab;
     this.feedbackMsg = '';
     this.modalEl.classList.remove('hidden');
     sound.playClick();
@@ -385,10 +402,33 @@ export class PanelManager {
       if (!eq) {
         cmpHtml = `<div class="wt-cmp" style="color:#facc15">★ Ranura [${getSlotLabel(item)}] vacía — ¡equipar ahora!</div>`;
       } else {
-        const diff = (item.iLvl || 0) - (eq.iLvl || 0);
+        const cmp = compareItemStats(item, eq);
+        const diff = cmp.iLvl;
         const col = diff > 0 ? '#4ade80' : diff < 0 ? '#f87171' : '#94a3b8';
         const sym = diff > 0 ? `▲ +${diff}` : diff < 0 ? `▼ ${diff}` : '= 0';
-        cmpHtml = `<div class="wt-cmp" style="color:${col}">${sym} iLvl vs equipado (${getItemDisplayName(eq)}, iLvl ${eq.iLvl})</div>`;
+        const fmtChip = (val, label, suffix = '') => {
+          if (!val) return '';
+          const up = val > 0;
+          return `<span class="cmp-chip ${up ? 'up' : 'down'}">${up ? '▲ +' : '▼ '}${val}${suffix} ${label}</span>`;
+        };
+        const deltaChips = [
+          fmtChip(Math.round(cmp.ap), 'AP'),
+          fmtChip(Math.round(cmp.sp), 'SP'),
+          fmtChip(Math.round(cmp.armor), 'DEF'),
+          fmtChip(Math.round(cmp.hp), 'HP'),
+          fmtChip(Math.round(cmp.sd), 'SD'),
+          fmtChip(Math.round(cmp.crit * 10) / 10, 'Crít', '%'),
+          fmtChip(Math.round(cmp.haste), 'Cel', '%'),
+          cmp.luckDelta ? `<span class="cmp-chip ${cmp.luckDelta > 0 ? 'up' : 'down'}">${cmp.luckDelta > 0 ? '✦ +Luck' : '✦ -Luck'}</span>` : '',
+          cmp.excDelta ? `<span class="cmp-chip ${cmp.excDelta > 0 ? 'up' : 'down'}">◆ ${cmp.excDelta > 0 ? '+' : ''}${cmp.excDelta} Exc</span>` : '',
+          cmp.harmonyDelta ? `<span class="cmp-chip ${cmp.harmonyDelta > 0 ? 'up' : 'down'}">★ ${cmp.harmonyDelta > 0 ? '+Harmony' : '-Harmony'}</span>` : ''
+        ].filter(Boolean).join('');
+        cmpHtml = `
+          <div class="wt-cmp-box">
+            <div class="wt-cmp" style="color:${col}">${sym} iLvl vs equipado: <b>${getItemDisplayName(eq)}</b> (iLvl ${eq.iLvl})</div>
+            ${deltaChips ? `<div class="wt-cmp-chips">${deltaChips}</div>` : '<div class="muted" style="font-size:11px">Estadísticas base equivalentes</div>'}
+          </div>
+        `;
       }
     }
 
@@ -429,15 +469,15 @@ export class PanelManager {
   render() {
     if (!this.activePanel) return;
     const prevScroll = this.bodyEl.scrollTop;
-    this.modalWinEl?.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map'].includes(this.activePanel));
+    this.modalWinEl?.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction'].includes(this.activePanel));
     const titles = {
       character:  'Personaje, Atributos MU & Bonos de Set (S6 × WoW)',
       inventory:  'Arsenal & Bóveda de MU (Equipo, Cajas de Kundun y Joyas)',
       talents:    'Árbol de Talentos WoW & Master Skill Tree S6',
-      quests:     'Campaña, Misiones, Reputaciones (8 Facciones) y Logros',
-      dungeon:    'Buscador de Mazmorras, Bandas y PvP',
-      chaos:      'Chaos Machine — Forja, Harmony y Fusión',
-      auction:    'Casa de Subastas del Reino',
+      quests:     'Campaña, Misiones, Bóveda del Reino, Reputaciones y Logros',
+      dungeon:    'Buscador de Mazmorras, Bandas, Crywolf y Valle de Loren',
+      chaos:      'Chaos Machine — Forja Transparente, Harmony y Fusión',
+      auction:    'Casa de Subastas del Reino 2.0 — Equipo, Joyas e Historial',
       shop:       'Tienda del Reino — Pociones HP/MP/SD y Frascos WoW',
       map:        'Atlas del Continente de MU — 13 Reinos (Viaje Rápido)',
       lore:       'Códice de Lore — Crónicas del Continente de MU',
@@ -1105,6 +1145,10 @@ export class PanelManager {
     const loreCount = Object.keys(s.discoveredLore || {}).length;
     const totalLore = Object.keys(LORE_ENTRIES).length;
 
+    const vault = s.ensureLocalVault ? s.ensureLocalVault() : (s.vault || { cycleKey: '', progress: { hunt: 0, boss: 0, events: 0 }, claimed: false, options: [] });
+    const vaultUnlocked = (vault.options || []).filter(Boolean).length;
+    const vaultBadge = !vault.claimed && vaultUnlocked > 0 ? ` (${vaultUnlocked} lista${vaultUnlocked === 1 ? '' : 's'})` : (vault.claimed ? ' ✓' : '');
+
     const filterFn = id => {
       const q = QUESTS[id];
       if (!q) return false;
@@ -1147,9 +1191,91 @@ export class PanelManager {
       `;
     };
 
+    const vaultTracksOrder = ['hunt', 'boss', 'events'];
+    const vaultTrackColors = { hunt: '#4ade80', boss: '#c084fc', events: '#facc15' };
+    const vaultSlotMeta = [
+      { idx: 0, trackId: 'hunt', icon: 'sword', label: 'Ranura 1 · Equipo de Caza Activa' },
+      { idx: 1, trackId: 'boss', icon: 'gem', label: 'Ranura 2 · Cofre de Joyas de Jefes' },
+      { idx: 2, trackId: 'events', icon: 'box', label: 'Ranura 3 · Box of Kundun de Eventos' }
+    ];
+
+    const renderVaultHtml = () => `
+      <div class="vault-banner">
+        <div>
+          <div class="vb-title">🏛 Bóveda del Reino — Ciclo Diario (${vault.cycleKey || 'Hoy'})</div>
+          <div class="vb-sub">Progresa en <b>Caza Activa</b> (sin MU Helper), <b>Jefes/Mazmorras</b> y <b>Misiones/Eventos</b> para desbloquear hasta 3 opciones de recompensa y elegir <b>1 cada día</b>.</div>
+        </div>
+        <div class="vb-status ${vault.claimed ? 'claimed' : vaultUnlocked > 0 ? 'ready' : ''}">
+          ${vault.claimed ? '✓ Reclamada Hoy' : vaultUnlocked > 0 ? `★ ${vaultUnlocked}/3 Desbloqueadas` : '0/3 Desbloqueadas'}
+        </div>
+      </div>
+
+      <div class="vault-tracks">
+        ${vaultTracksOrder.map(tId => {
+          const tr = VAULT_TRACKS[tId];
+          const cur = vault.progress?.[tId] || 0;
+          const maxM = tr.milestones[tr.milestones.length - 1];
+          const pct = Math.min(100, Math.round((cur / maxM) * 100));
+          const col = vaultTrackColors[tId];
+          return `
+            <div class="vault-track">
+              <div class="vt-head">
+                <b style="color:${col}">${tr.name}</b>
+                <span class="vt-prog">${cur} / ${maxM}</span>
+              </div>
+              <div class="muted" style="font-size:11.5px">${tr.desc}</div>
+              <div class="rep-bar"><div style="width:${pct}%;background:${col}"></div></div>
+              <div class="vt-pips">
+                ${tr.milestones.map((m, i) => `
+                  <span class="vt-pip ${cur >= m ? 'done' : ''}">Rango ${i + 1}: <b>${m}</b></span>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="sec-label" style="margin-top:12px">Recompensas Disponibles — Elige 1 al completar al menos un hito</div>
+      <div class="vault-grid">
+        ${vaultSlotMeta.map(meta => {
+          const opt = (vault.options || []).find(o => o && o.slotIndex === meta.idx);
+          const tr = VAULT_TRACKS[meta.trackId];
+          const isClaimedSlot = vault.claimed && vault.claimedSlot === meta.idx;
+          if (!opt) {
+            return `
+              <div class="vault-card locked">
+                <div class="vc-head">${svgIcon(meta.icon, 18, '#64748b')} <span>${meta.label}</span></div>
+                <div class="vc-title" style="color:#94a3b8">🔒 Ranura Bloqueada</div>
+                <div class="muted" style="font-size:11.5px">Alcanza <b>${tr.milestones[0]}</b> en <b>${tr.name}</b> para revelar esta recompensa.</div>
+                <div class="vc-foot"><span class="muted">Progreso: ${vault.progress?.[meta.trackId] || 0}/${tr.milestones[0]}</span></div>
+              </div>
+            `;
+          }
+          const col = vaultTrackColors[meta.trackId];
+          const rarCol = opt.item ? (RARITIES[opt.item.rarity]?.color || col) : col;
+          const jList = opt.jewels ? Object.entries(opt.jewels).filter(([, q]) => q > 0).map(([k, q]) => `${q}x ${JEWEL_INFO[k]?.short || k}`).join(' · ') : '';
+          return `
+            <div class="vault-card unlocked ${isClaimedSlot ? 'claimed' : ''}" style="border-color:${rarCol}">
+              <div class="vc-head">${svgIcon(meta.icon, 18, rarCol)} <span>${meta.label}</span> <span class="vc-tier">Rango ${opt.tier}/3</span></div>
+              <div class="vc-title" style="color:${rarCol}">${opt.title}</div>
+              <div class="vc-sub">${opt.subtitle || ''}</div>
+              ${jList ? `<div class="vc-meta">✦ Joyas: <b>${jList}</b></div>` : ''}
+              ${opt.zen ? `<div class="vc-meta">🪙 Bonus: <b>+${opt.zen.toLocaleString()} Zen</b></div>` : ''}
+              <div class="vc-foot">
+                ${vault.claimed
+                  ? `<button class="btn-sub" disabled>${isClaimedSlot ? '✓ Reclamada Hoy' : 'Bóveda ya reclamada'}</button>`
+                  : `<button class="btn-gold" data-claimvault="${meta.idx}">Reclamar Esta Recompensa</button>`}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
     this.bodyEl.innerHTML = `
       <div class="tab-strip">
         <button class="tab-btn ${this.questTab === 'quests' ? 'active' : ''}" data-qt="quests">Misiones (${allActive.length} activas / ${allAvail.length} disp.)</button>
+        <button class="tab-btn ${this.questTab === 'vault' ? 'active' : ''} ${!vault.claimed && vaultUnlocked > 0 ? 'vault-ready-tab' : ''}" data-qt="vault">🏛 Bóveda del Reino${vaultBadge}</button>
         <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones & Intendente (8)</button>
         <button class="tab-btn ${this.questTab === 'achievements' ? 'active' : ''}" data-qt="achievements">🏆 Logros & Títulos (${unlockedCount}/${ACHIEVEMENTS.length})</button>
         <button class="tab-btn" id="btnJumpLoreTab">📜 Códice de Lore (${loreCount}/${totalLore}) [J]</button>
@@ -1167,7 +1293,7 @@ export class PanelManager {
           ${(!active.length && !available.length) ? '<div class="empty-tip">No hay misiones en este filtro. Cambia a "Todas" o viaja a otro reino en el Atlas [M].</div>' : ''}
           ${completed.length ? `<div class="sec-label" style="margin-top:8px">Completadas (${completed.length}/${Object.keys(QUESTS).length})</div><div class="muted">${completed.map(id => QUESTS[id]?.title).join(' • ')}</div>` : ''}
         </div>
-      ` : this.questTab === 'rep' ? `
+      ` : this.questTab === 'vault' ? renderVaultHtml() : this.questTab === 'rep' ? `
         <div class="rep-list">
           ${Object.values(REPUTATIONS).map(rep => {
             const pts = s.reputations[rep.id] || 0;
@@ -1244,6 +1370,10 @@ export class PanelManager {
     this.bodyEl.querySelectorAll('[data-accept]').forEach(b => b.addEventListener('click', () => { s.acceptQuest(b.dataset.accept); this.render(); }));
     this.bodyEl.querySelectorAll('[data-complete]').forEach(b => b.addEventListener('click', () => { s.completeQuest(b.dataset.complete); this.render(); }));
     this.bodyEl.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => { s.enterZone(b.dataset.goto); this.close(); }));
+    this.bodyEl.querySelectorAll('[data-claimvault]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.claimVaultReward(Number(b.dataset.claimvault)).msg;
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-buyrep]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.buyRepReward(b.dataset.buyrep).msg;
       this.render();
@@ -1256,7 +1386,39 @@ export class PanelManager {
 
   renderDungeonFinder() {
     const s = this.state;
+    const cw = s.crywolfEvent;
+    const cwBlessed = s.isCrywolfBlessingActive ? s.isCrywolfBlessingActive() : false;
+    const cwStatus = cw?.active
+      ? `🔥 EN CURSO — Oleada ${cw.wave || 1}/3 (${cw.remain || 0}s) • Altares vivos: ${(cw.altars || []).filter(a => a.hp > 0).length}/2`
+      : cwBlessed
+        ? `✦ Bendición de Crywolf ACTIVA (+10% éxito en Chaos Machine y +10% drop de Joyas)`
+        : 'Evento periódico automático en Lorencia (escala de 1 a 5+ defensores).';
+
+    const sg = s.siegeState;
+    const sealAl = sg?.sealProgress?.alliance ?? 0;
+    const sealLg = sg?.sealProgress?.legion ?? 0;
+    const siegeLine = sg
+      ? `Switches req.: ${sg.requiredSwitches || 1} • Sello Real: Luz ${sealAl}% / Legión ${sealLg}%${sg.sealUnlockedBy ? ` (Desbloq. ${sg.sealUnlockedBy === 'alliance' ? 'Alianza' : 'Legión'})` : ''}`
+      : 'Escala automáticamente: 1 Switch si hay < 4 jugadores, 2 Switches en asedio completo.';
+
     const instances = [
+      {
+        id: 'lorencia', tag: 'EVENTO COOPERATIVO DEL REINO (1–5+ JUG.)', color: '#38bdf8',
+        title: '🐺 Defensa Cooperativa de Crywolf',
+        boss: '3 Oleadas (Balram, Dark Elf) + Balgass (Jefe de Guerra)',
+        mech: 'Defiende los 2 Altares del Lobo en Lorencia. Victoria otorga 30 min de Bendición del Reino (+10% Chaos Machine +10% Drop Joyas) y progreso de Bóveda.',
+        loot: 'Joyas Bless/Soul/Chaos, Box of Kundun +2, Zen y Bendición Global de Crywolf.',
+        status: cwStatus,
+        btnLabel: 'Viajar a Lorencia (Altares)',
+        isCrywolf: true
+      },
+      {
+        id: 'loren_pvp', tag: 'ASEDIO COMPACTO PvP & MÉRITOS POR ROL', color: '#f59e0b',
+        boss: 'Alianza de la Luz vs Legión de Kundun (Switch → Sello Real)',
+        mech: 'Captura Switch Norte y Switch Sur (o solo 1 si hay < 4 jugadores) para desbloquear el Altar del Sello Real (0→100%). Recompensa Méritos por Switches, Sello, Interrupciones, Curas y Bajas.',
+        loot: 'Puntos de Honor, Zen por Mérito de Rol, Progreso de Bóveda y Equipo PvP Épico.',
+        status: siegeLine
+      },
       {
         id: 'bloodcastle', tag: 'MAZMORRA (5-MAN REIMAGINADA)', color: '#ef4444',
         boss: 'Puerta de Cristal & Guardián del Puente (2 Fases)',
@@ -1266,7 +1428,7 @@ export class PanelManager {
       {
         id: 'kalima', tag: 'BANDA / RAID (NIV. 35–60)', color: '#a855f7',
         boss: 'Lord of Kundun (3 Fases: 65% & 30% HP)',
-        mech: 'Esquiva Meteoro del Abismo y Nova de Sombras en 1ª persona. ¡INTERRUMPE [4] la Regeneración de Kundun o se curará!',
+        mech: 'Esquiva Meteoro del Abismo y Nova de Sombras (telegraphs visibles en las 3 cámaras). ¡INTERRUMPE [4] la Regeneración de Kundun!',
         loot: 'Conjuntos Ancient, Anillo Legendario, Joyas de Harmony & Chaos.'
       },
       {
@@ -1274,28 +1436,27 @@ export class PanelManager {
         boss: 'Nightmare (Maya) & Selupan de LaCleon (3 Fases)',
         mech: 'Refinería helada con láseres AoE de Maya, tormenta venenosa de Selupan y regeneración glacial interrumpible.',
         loot: 'Botín Legendario Endgame, Master XP masiva y Materiales de Alas Nivel 3.'
-      },
-      {
-        id: 'loren_pvp', tag: 'CAMPO DE BATALLA PvP & ARENA', color: '#f59e0b',
-        boss: 'Alianza de la Luz vs Legión de Kundun (Escala a tu nivel)',
-        mech: 'Captura los 3 altares (Puente Norte, Trono, Bastión) y vence Campeones PvP (Escudo SD absorbe 70% daño PvP).',
-        loot: 'Puntos de Honor, Rango PvP (hasta Gran Mariscal) y Equipo PvP Épico.'
       }
     ];
 
     this.bodyEl.innerHTML = `
-      <div class="df-intro">Selecciona una Mazmorra, Banda de Raid o Campo de Batalla PvP para teletransportarte de inmediato.</div>
+      <div class="df-intro">Selecciona un Evento Cooperativo, Mazmorra, Banda de Raid o el Asedio Compacto del Valle de Loren para teletransportarte al instante.</div>
+      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       <div class="df-grid">
         ${instances.map(inst => {
           const z = ZONES[inst.id];
           return `
             <div class="df-card" style="border-left:4px solid ${inst.color}">
               <div class="df-tag" style="color:${inst.color}">${inst.tag}</div>
-              <h4>${z.name}</h4>
+              <h4>${inst.title || z.name}</h4>
+              ${inst.status ? `<div class="df-status-pill">${inst.status}</div>` : ''}
               <div class="df-row"><b>Jefes / Encuentro:</b> ${inst.boss}</div>
-              <div class="df-row"><b>Mecánicas WoW:</b> ${inst.mech}</div>
+              <div class="df-row"><b>Mecánicas:</b> ${inst.mech}</div>
               <div class="df-row"><b>Recompensas:</b> ${inst.loot}</div>
-              <button class="btn-gold" data-enter="${inst.id}" style="margin-top:8px">Entrar Ahora (Teletransporte)</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                <button class="btn-gold" data-enter="${inst.id}">${inst.btnLabel || 'Entrar Ahora (Teletransporte)'}</button>
+                ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">🐺 Iniciar Crywolf (Admin)</button>` : ''}
+              </div>
             </div>
           `;
         }).join('')}
@@ -1306,6 +1467,11 @@ export class PanelManager {
       s.enterZone(b.dataset.enter);
       this.close();
     }));
+    this.bodyEl.querySelector('#btnTriggerCrywolf')?.addEventListener('click', () => {
+      s.triggerCrywolf();
+      this.feedbackMsg = '🐺 Señal de Defensa de Crywolf enviada al servidor.';
+      this.render();
+    });
   }
 
   renderChaosMachine() {
@@ -1318,6 +1484,8 @@ export class PanelManager {
     let harmTarget = allGear.find(i => i.uid === this.harmonyTargetUid) || allGear[0] || null;
     if (harmTarget) this.harmonyTargetUid = harmTarget.uid;
 
+    const crywolfBonus = s.isCrywolfBlessingActive && s.isCrywolfBlessingActive() ? 10 : 0;
+
     const boxCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     for (const it of s.inventory) {
       if (it && (it.isBox || it.slot === 'box')) {
@@ -1326,11 +1494,65 @@ export class PanelManager {
       }
     }
 
+    let upgradePreviewHtml = '';
+    let canForgeUp = false;
+    if (target) {
+      const cost = calcChaosUpgradeCost(target.plus);
+      const baseRate = calcUpgradeSuccessRate(target.plus, false, 'chaos', 0);
+      const totalRate = calcUpgradeSuccessRate(target.plus, !!target.luck, 'chaos', crywolfBonus);
+      const hasChaos = (s.jewels.chaos || 0) >= cost.chaos;
+      const hasBless = (s.jewels.bless || 0) >= cost.bless;
+      const hasSoul  = (s.jewels.soul || 0) >= cost.soul;
+      const hasZen   = s.zen >= cost.zen;
+      const hasHarm  = !this.chaosUseHarmony || (s.jewels.harmony || 0) >= 1;
+      canForgeUp = hasChaos && hasBless && hasSoul && hasZen && hasHarm;
+      const failPlus = Math.max(9, target.plus - 1);
+
+      upgradePreviewHtml = `
+        <div class="chaos-sel">
+          <div class="chaos-sel-head">
+            <div>Seleccionado: <b style="color:${RARITIES[target.rarity].color}">${getItemDisplayName(target)}</b> → <b style="color:#fde047">+${target.plus + 1}</b></div>
+            <div class="chaos-rate-badge ${totalRate >= 80 ? 'high' : totalRate >= 65 ? 'mid' : 'low'}">Éxito Real: <b>${totalRate}%</b></div>
+          </div>
+
+          <div class="chaos-preview-box">
+            <div class="cp-row">
+              <span class="cp-lbl">Desglose de Probabilidad:</span>
+              <div class="cp-chips">
+                <span class="cp-chip">Base +${target.plus}→+${target.plus + 1}: <b>${baseRate}%</b></span>
+                <span class="cp-chip ${target.luck ? 'ok' : ''}">${target.luck ? '✦ Luck: +12%' : 'Sin Luck (+0%)'}</span>
+                ${crywolfBonus > 0 ? `<span class="cp-chip ok">🐺 Crywolf: +${crywolfBonus}%</span>` : ''}
+              </div>
+            </div>
+            <div class="cp-row">
+              <span class="cp-lbl">Materiales Requeridos:</span>
+              <div class="cp-chips">
+                <span class="cp-chip ${hasChaos ? 'mat-ok' : 'mat-miss'}">${hasChaos ? '✓' : '✕'} ${s.jewels.chaos || 0}/${cost.chaos} Chaos</span>
+                <span class="cp-chip ${hasBless ? 'mat-ok' : 'mat-miss'}">${hasBless ? '✓' : '✕'} ${s.jewels.bless || 0}/${cost.bless} Bless</span>
+                <span class="cp-chip ${hasSoul ? 'mat-ok' : 'mat-miss'}">${hasSoul ? '✓' : '✕'} ${s.jewels.soul || 0}/${cost.soul} Soul</span>
+                <span class="cp-chip ${hasZen ? 'mat-ok' : 'mat-miss'}">${hasZen ? '✓' : '✕'} ${s.zen.toLocaleString()}/${cost.zen.toLocaleString()} Zen</span>
+                ${this.chaosUseHarmony ? `<span class="cp-chip ${hasHarm ? 'mat-ok' : 'mat-miss'}">${hasHarm ? '✓' : '✕'} ${s.jewels.harmony || 0}/1 Harmony</span>` : ''}
+              </div>
+            </div>
+            <div class="chaos-risk ${this.chaosUseHarmony ? 'safe' : 'warn'}">
+              ${this.chaosUseHarmony
+                ? `🛡 <b>Protección Harmony ACTIVA:</b> Si la mezcla falla, el objeto <b>CONSERVA su +${target.plus}</b> (solo se consumen los materiales).`
+                : `⚠ <b>SIN protección Harmony:</b> Si falla, el objeto <b>desciende a +${failPlus}</b> (nunca se destruye ni baja de +9).`}
+            </div>
+          </div>
+
+          <label class="harm-check"><input type="checkbox" id="chkHarmony" ${this.chaosUseHarmony ? 'checked' : ''}/> Usar 1x Jewel of Harmony (protege el nivel +${target.plus} si falla)</label>
+          <button class="btn-gold" id="btnChaosUp" ${canForgeUp ? '' : 'disabled'}>${canForgeUp ? `¡FORJAR +${target.plus + 1} (${totalRate}% ÉXITO)!` : 'Faltan Materiales para Forjar'}</button>
+        </div>
+      `;
+    }
+
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
         <div class="zen-pill">${svgIcon('coins', 15, '#facc15')} <b>${s.zen.toLocaleString()} Zen</b></div>
         ${Object.values(JEWEL_INFO).map(j => `<div class="jewel-pill" style="border-color:${j.color}">${svgIcon('gem', 13, j.color)} ${j.short}: <b>${s.jewels[j.id] || 0}</b></div>`).join('')}
       </div>
+      ${crywolfBonus > 0 ? `<div class="crywolf-chaos-note">🐺 <b>Bendición de Crywolf Activa:</b> +10% de éxito en mejoras +9→+15 en Chaos Machine y +10% drop de Joyas en todo el reino.</div>` : ''}
       <div class="tab-strip">
         <button class="tab-btn ${this.chaosTab === 'recipes' ? 'active' : ''}" data-ct="recipes">Alas Lv.1–Lv.3, Arcángel & Fruta</button>
         <button class="tab-btn ${this.chaosTab === 'upgrade' ? 'active' : ''}" data-ct="upgrade">Subir Equipo +9 → +15</button>
@@ -1350,7 +1572,7 @@ export class PanelManager {
         </div>
       ` : this.chaosTab === 'upgrade' ? `
         <div class="chaos-up-box">
-          <p class="muted">Primero sube cualquier objeto a <b>+9</b> usando Bless (+0→+6) y Soul (+6→+9) desde tu Mochila [B]. Luego tráelo aquí para alcanzar el brillo dorado <b>+10 a +15</b> en 1ª Persona.</p>
+          <p class="muted">Primero sube cualquier objeto a <b>+9</b> usando Bless (+0→+6) y Soul (+6→+9) desde tu Mochila [B]. Luego tráelo aquí para alcanzar el brillo dorado <b>+10 a +15</b> con desglose transparente de probabilidad y materiales.</p>
           ${eligible.length ? `
             <div class="bag-grid small-grid">
               ${eligible.map(itm => {
@@ -1362,13 +1584,7 @@ export class PanelManager {
                 </button>`;
               }).join('')}
             </div>
-            ${target ? `
-              <div class="chaos-sel">
-                <div>Seleccionado: <b style="color:${RARITIES[target.rarity].color}">${getItemDisplayName(target)}</b> → <b>+${target.plus + 1}</b></div>
-                <label class="harm-check"><input type="checkbox" id="chkHarmony" ${this.chaosUseHarmony ? 'checked' : ''}/> Usar 1x Jewel of Harmony (protege el objeto si falla)</label>
-                <button class="btn-gold" id="btnChaosUp">¡FORJAR +${target.plus + 1}!</button>
-              </div>
-            ` : ''}
+            ${upgradePreviewHtml}
           ` : `<div class="empty-tip">Aún no tienes objetos +9 a +14. ¡Usa Jewel of Bless y Soul en tu Mochila [B] para subir tu arma!</div>`}
         </div>
       ` : `
@@ -1403,13 +1619,13 @@ export class PanelManager {
             <div class="fusion-list">
               ${[1, 2, 3, 4].map(t => {
                 const cnt = boxCounts[t] || 0;
-                const costZen = t * 350;
-                const ready = cnt >= 3 && (s.jewels.chaos || 0) >= 1 && s.zen >= costZen;
+                const fCost = calcBoxFusionCost(t);
+                const ready = cnt >= fCost.boxes && (s.jewels.chaos || 0) >= fCost.chaos && s.zen >= fCost.zen;
                 return `
                   <div class="fusion-card ${ready ? 'ready' : ''}">
                     <div>
-                      <b style="color:#fde047">3x Box +${t} → Box of Kundun +${t + 1}</b>
-                      <div class="muted">Tienes: <b style="color:${cnt >= 3 ? '#4ade80' : '#cbd5e1'}">${cnt}/3</b> • Coste: 1 Chaos + ${costZen} Zen</div>
+                      <b style="color:#fde047">${fCost.boxes}x Box +${t} → Box of Kundun +${t + 1}</b>
+                      <div class="muted">Tienes: <b style="color:${cnt >= fCost.boxes ? '#4ade80' : '#cbd5e1'}">${cnt}/${fCost.boxes}</b> • Coste: ${fCost.chaos} Chaos + ${fCost.zen.toLocaleString()} Zen</div>
                     </div>
                     <button class="${ready ? 'btn-gold' : 'btn-sub'}" data-fuse="${t}" ${ready ? '' : 'disabled'}>Fusionar</button>
                   </div>
@@ -1428,7 +1644,10 @@ export class PanelManager {
     }));
     this.bodyEl.querySelectorAll('[data-ctgt]').forEach(b => b.addEventListener('click', () => { this.chaosTargetUid = b.dataset.ctgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-htgt]').forEach(b => b.addEventListener('click', () => { this.harmonyTargetUid = b.dataset.htgt; this.render(); }));
-    this.bodyEl.querySelector('#chkHarmony')?.addEventListener('change', e => { this.chaosUseHarmony = e.target.checked; });
+    this.bodyEl.querySelector('#chkHarmony')?.addEventListener('change', e => {
+      this.chaosUseHarmony = e.target.checked;
+      this.render();
+    });
     this.bodyEl.querySelector('#btnChaosUp')?.addEventListener('click', () => {
       this.feedbackMsg = s.chaosUpgradeHigh(target, this.chaosUseHarmony).msg;
       this.render();
@@ -1483,80 +1702,268 @@ export class PanelManager {
 
   renderAuctionHouse() {
     const s = this.state;
-    const list = s.auctionListings.filter(a => {
-      if (this.ahFilter === 'all') return true;
-      if (this.ahFilter === 'jewels') return a.type === 'jewel';
-      if (this.ahFilter === 'epic') return a.type === 'item' && (a.item.rarity === 'epic' || a.item.rarity === 'legendary');
-      return true;
+    const escAttr = str => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const qLower = String(this.ahSearch || '').trim().toLowerCase();
+
+    const matchesQuery = a => {
+      if (!qLower) return true;
+      const name = (a.type === 'item' && a.item ? getItemDisplayName(a.item) : (a.name || JEWEL_INFO[a.jewel]?.name || '')).toLowerCase();
+      const seller = String(a.seller || '').toLowerCase();
+      const slot = a.type === 'item' && a.item ? getSlotLabel(a.item).toLowerCase() : 'joya jewel';
+      return name.includes(qLower) || seller.includes(qLower) || slot.includes(qLower);
+    };
+
+    const filtered = (s.auctionListings || []).filter(a => {
+      if (this.ahFilter === 'jewels' && a.type !== 'jewel') return false;
+      if (this.ahFilter === 'gear' && a.type !== 'item') return false;
+      if (this.ahFilter === 'epic' && !(a.type === 'item' && a.item && (a.item.rarity === 'epic' || a.item.rarity === 'legendary'))) return false;
+      return matchesQuery(a);
     });
+
+    const list = [...filtered].sort((a, b) => {
+      if (this.ahSort === 'price_asc') return (a.buyout || 0) - (b.buyout || 0);
+      if (this.ahSort === 'price_desc') return (b.buyout || 0) - (a.buyout || 0);
+      if (this.ahSort === 'ilvl_desc') return (b.item?.iLvl || 0) - (a.item?.iLvl || 0) || (b.buyout || 0) - (a.buyout || 0);
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+
     const boeBag = s.inventory.filter(i => i && !i.isBox && i.slot !== 'box' && i.bind !== 'BoP');
+    const isOwnListing = a => !!(s.accountKey && a.sellerAccount && a.sellerAccount === s.accountKey);
+    const serverOwn = (s.auctionListings || []).filter(isOwnListing);
+    const ownActive = s.onlineMode ? serverOwn : (s.myListings || []);
+    const history = s.auctionHistory || [];
+
+    const jewelKeys = Object.keys(JEWEL_INFO);
+    if (!JEWEL_INFO[this.ahSellJewel]) this.ahSellJewel = jewelKeys[0];
+    const selJewelInfo = JEWEL_INFO[this.ahSellJewel];
+    const selJewelStock = s.jewels[this.ahSellJewel] || 0;
+    const maxQty = Math.max(1, Math.min(20, selJewelStock));
+    const sellQty = Math.max(1, Math.min(maxQty, Number(this.ahSellQty) || 1));
+    this.ahSellQty = sellQty;
+    const unitSuggest = this.ahSellJewel === 'harmony' ? 520 : this.ahSellJewel === 'chaos' ? 320 : this.ahSellJewel === 'soul' ? 280 : 240;
+    const suggestedJewelPrice = sellQty * unitSuggest;
+
+    const fmtTime = ts => {
+      if (!ts) return '—';
+      const d = new Date(ts);
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    };
+
+    const renderBrowseRows = () => list.map(a => {
+      const isItem = a.type === 'item' && a.item;
+      const name = isItem ? getItemDisplayName(a.item) : `${a.qty && a.qty > 1 ? `${a.qty}x ` : ''}${a.name || JEWEL_INFO[a.jewel]?.name || 'Joya'}`;
+      const col = isItem ? (RARITIES[a.item.rarity]?.color || '#e2e8f0') : (JEWEL_INFO[a.jewel]?.color || '#60a5fa');
+      const badges = isItem
+        ? [
+            a.item.luck ? '<span class="ah-tag luck">Luck</span>' : '',
+            a.item.excOptions?.length ? `<span class="ah-tag exc">${a.item.excOptions.length} Exc</span>` : '',
+            a.item.harmonyOpt ? '<span class="ah-tag harm">★ Harmony</span>' : '',
+            a.item.ancientSet ? `<span class="ah-tag anc">Ancient</span>` : ''
+          ].filter(Boolean).join('')
+        : `<span class="ah-tag jewel">Pack x${a.qty || 1}</span>`;
+      const meta = isItem ? `iLvl ${a.item.iLvl} • ${getSlotLabel(a.item)}` : 'Joya de Mejora MU';
+      const own = isOwnListing(a);
+      const inspected = isItem && this.ahInspectId === a.id;
+      const canAfford = s.zen >= (a.buyout || 0);
+
+      return `
+        <div class="ah-entry ${inspected ? 'expanded' : ''}">
+          <div class="ah-row">
+            <div class="ah-info">
+              <div class="ah-title-line">
+                <span style="color:${col};font-weight:700">${name}</span>
+                ${badges}
+                ${own ? '<span class="ah-tag own">Tu Oferta</span>' : ''}
+              </div>
+              <div class="muted">${meta} • Vendedor: ${a.seller}</div>
+            </div>
+            <div class="ah-buy">
+              ${isItem ? `<button class="btn-sub ah-insp-btn ${inspected ? 'active' : ''}" data-inspect="${a.id}" title="Inspeccionar y comparar vs tu equipo">🔍 ${inspected ? 'Ocultar' : 'Comparar'}</button>` : ''}
+              <span class="ah-price">${(a.buyout || 0).toLocaleString()} Zen</span>
+              ${own
+                ? `<button class="btn-sub ah-cancel-btn" data-cancel="${a.id}">Cancelar</button>`
+                : `<button class="${canAfford ? 'btn-gold' : 'btn-sub'}" data-buy="${a.id}" ${canAfford ? '' : 'disabled'}>Comprar Ya</button>`}
+            </div>
+          </div>
+          ${inspected ? `<div class="ah-inspect-box">${this.renderItemTooltipHtml(a.item, false)}</div>` : ''}
+        </div>
+      `;
+    }).join('') || '<div class="empty-tip">No hay subastas que coincidan con tu búsqueda o filtro.</div>';
 
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
         <div class="zen-pill">${svgIcon('coins', 15, '#facc15')} Tu Zen: <b>${s.zen.toLocaleString()} Zen</b></div>
         <div class="tab-strip" style="margin:0">
-          <button class="tab-btn ${this.ahTab === 'browse' ? 'active' : ''}" data-aht="browse">Comprar (${s.auctionListings.length})</button>
+          <button class="tab-btn ${this.ahTab === 'browse' ? 'active' : ''}" data-aht="browse">Comprar (${(s.auctionListings || []).length})</button>
           <button class="tab-btn ${this.ahTab === 'sell' ? 'active' : ''}" data-aht="sell">Vender BoE (${boeBag.length})</button>
+          <button class="tab-btn ${this.ahTab === 'jewels' ? 'active' : ''}" data-aht="jewels">💎 Vender Joyas</button>
+          <button class="tab-btn ${this.ahTab === 'mine' ? 'active' : ''}" data-aht="mine">Mis Ofertas & Historial (${ownActive.length})</button>
         </div>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${this.ahTab === 'browse' ? `
-        <div class="ah-filters">
-          <button class="pill-btn ${this.ahFilter === 'all' ? 'active' : ''}" data-ahf="all">Todo</button>
-          <button class="pill-btn ${this.ahFilter === 'epic' ? 'active' : ''}" data-ahf="epic">Épico / Legendario</button>
-          <button class="pill-btn ${this.ahFilter === 'jewels' ? 'active' : ''}" data-ahf="jewels">Joyas de MU</button>
+        <div class="ah-toolbar">
+          <input type="text" id="ahSearchInput" class="ah-search" value="${escAttr(this.ahSearch)}" placeholder="Buscar arma, set, joya o vendedor..." />
+          <div class="ah-filters" style="margin:0">
+            <button class="pill-btn ${this.ahFilter === 'all' ? 'active' : ''}" data-ahf="all">Todo</button>
+            <button class="pill-btn ${this.ahFilter === 'gear' ? 'active' : ''}" data-ahf="gear">Equipo</button>
+            <button class="pill-btn ${this.ahFilter === 'epic' ? 'active' : ''}" data-ahf="epic">Épico / Leg.</button>
+            <button class="pill-btn ${this.ahFilter === 'jewels' ? 'active' : ''}" data-ahf="jewels">Joyas</button>
+          </div>
+          <select id="ahSortSelect" class="ah-sort" aria-label="Ordenar subastas">
+            <option value="newest" ${this.ahSort === 'newest' ? 'selected' : ''}>Más recientes</option>
+            <option value="price_asc" ${this.ahSort === 'price_asc' ? 'selected' : ''}>Precio: Menor → Mayor</option>
+            <option value="price_desc" ${this.ahSort === 'price_desc' ? 'selected' : ''}>Precio: Mayor → Menor</option>
+            <option value="ilvl_desc" ${this.ahSort === 'ilvl_desc' ? 'selected' : ''}>Mayor iLvl</option>
+          </select>
         </div>
-        <div class="ah-table">
-          ${list.map(a => {
-            const name = a.type === 'item' ? getItemDisplayName(a.item) : a.name;
-            const col = a.type === 'item' ? RARITIES[a.item.rarity].color : JEWEL_INFO[a.jewel].color;
-            const meta = a.type === 'item' ? `iLvl ${a.item.iLvl} • ${getSlotLabel(a.item)}` : 'Joya de Mejora';
-            return `
-              <div class="ah-row">
-                <div>
-                  <div style="color:${col};font-weight:700">${name}</div>
-                  <div class="muted">${meta} • Vendedor: ${a.seller}</div>
-                </div>
-                <div class="ah-buy">
-                  <span class="ah-price">${a.buyout.toLocaleString()} Zen</span>
-                  <button class="btn-gold" data-buy="${a.id}">Comprar Ya</button>
-                </div>
-              </div>
-            `;
-          }).join('')}
+        <div class="ah-table" id="ahBrowseTable">
+          ${renderBrowseRows()}
         </div>
-      ` : `
-        <div class="muted" style="margin-bottom:8px">Publica tus objetos Ligados al Equipar (BoE). Otros aventureros los comprarán en segundos y recibirás el Zen directo.</div>
+      ` : this.ahTab === 'sell' ? `
+        <div class="muted" style="margin-bottom:8px">Publica tus objetos <b>Ligados al Equipar (BoE)</b> fijando el precio libre de Compra Directa (50 – 5,000,000 Zen). Puedes cancelar en cualquier momento desde "Mis Ofertas".</div>
         <div class="ah-table">
           ${boeBag.map(itm => {
-            const suggested = Math.round(itm.value * 1.45);
+            const suggested = Math.max(50, Math.round((itm.value || 100) * 1.45));
             return `
               <div class="ah-row">
                 <div>
                   <div style="color:${RARITIES[itm.rarity].color};font-weight:700">${getItemDisplayName(itm)}</div>
-                  <div class="muted">iLvl ${itm.iLvl} • Valor base ${itm.value} Zen</div>
+                  <div class="muted">iLvl ${itm.iLvl} • ${getSlotLabel(itm)} • Valor base ${(itm.value || 50).toLocaleString()} Zen</div>
                 </div>
                 <div class="ah-buy">
-                  <button class="btn-gold" data-post="${itm.uid}" data-price="${suggested}">Subastar por ${suggested} Zen</button>
+                  <input type="number" class="ah-price-input" min="50" max="5000000" step="50" value="${suggested}" data-price-for="${itm.uid}" aria-label="Precio en Zen" />
+                  <span class="muted" style="font-size:11px">Zen</span>
+                  <button class="btn-gold" data-post="${itm.uid}">Subastar</button>
                 </div>
               </div>
             `;
           }).join('') || '<div class="empty-tip">No tienes objetos BoE vendibles en tu mochila.</div>'}
         </div>
-        ${s.myListings.length ? `<div class="sec-label" style="margin-top:10px">Tus Subastas Activas (${s.myListings.length})</div>` + s.myListings.map(m => `<div class="muted">• ${getItemDisplayName(m.item)} — ${m.buyout} Zen (esperando comprador...)</div>`).join('') : ''}
+      ` : this.ahTab === 'jewels' ? `
+        <div class="muted" style="margin-bottom:10px">Comercia packs de <b>Joyas de MU (1 a 20 unidades)</b> directamente con otros jugadores fijando tu propio precio en Zen.</div>
+        <div class="ah-jewel-form">
+          <div class="ah-jewel-picker">
+            ${jewelKeys.map(k => {
+              const j = JEWEL_INFO[k];
+              const stk = s.jewels[k] || 0;
+              return `
+                <button class="ah-jbtn ${this.ahSellJewel === k ? 'active' : ''} ${stk <= 0 ? 'empty' : ''}" data-pickj="${k}" style="border-color:${this.ahSellJewel === k ? j.color : ''}">
+                  ${svgIcon('gem', 15, j.color)}
+                  <span style="color:${j.color};font-weight:700">${j.short}</span>
+                  <span class="muted">Stock: <b>${stk}</b></span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="ah-jewel-controls">
+            <label>
+              <span>Cantidad (1–${Math.min(20, Math.max(1, selJewelStock))}):</span>
+              <input type="number" id="ahJewelQty" class="ah-price-input small" min="1" max="${maxQty}" value="${sellQty}" ${selJewelStock <= 0 ? 'disabled' : ''} />
+            </label>
+            <label>
+              <span>Precio Total (Zen):</span>
+              <input type="number" id="ahJewelPrice" class="ah-price-input" min="50" max="5000000" step="50" value="${suggestedJewelPrice}" ${selJewelStock <= 0 ? 'disabled' : ''} />
+            </label>
+            <button class="btn-gold" id="btnPostJewel" ${selJewelStock <= 0 ? 'disabled' : ''}>
+              ${selJewelStock > 0 ? `Publicar ${sellQty}x ${selJewelInfo.short}` : `Sin Stock de ${selJewelInfo.short}`}
+            </button>
+          </div>
+        </div>
+      ` : `
+        <div class="sec-label">Tus Subastas Activas (${ownActive.length}) — Cancela para recuperar tu objeto o joyas</div>
+        <div class="ah-table" style="margin-bottom:14px">
+          ${ownActive.map(m => {
+            const isItem = m.type === 'item' && m.item;
+            const label = isItem ? getItemDisplayName(m.item) : `${m.qty || 1}x ${m.name || JEWEL_INFO[m.jewel]?.name || m.jewel}`;
+            const col = isItem ? (RARITIES[m.item.rarity]?.color || '#e2e8f0') : (JEWEL_INFO[m.jewel]?.color || '#60a5fa');
+            return `
+              <div class="ah-row">
+                <div>
+                  <div style="color:${col};font-weight:700">${label}</div>
+                  <div class="muted">${isItem ? `iLvl ${m.item.iLvl} • ${getSlotLabel(m.item)}` : 'Pack de Joyas'} • En venta</div>
+                </div>
+                <div class="ah-buy">
+                  <span class="ah-price">${(m.buyout || 0).toLocaleString()} Zen</span>
+                  <button class="btn-sub ah-cancel-btn" data-cancel="${m.id}">Cancelar y Recuperar</button>
+                </div>
+              </div>
+            `;
+          }).join('') || '<div class="empty-tip">No tienes ofertas activas en este momento.</div>'}
+        </div>
+
+        <div class="sec-label">Historial Persistente de Ventas del Reino (${history.length})</div>
+        <div class="ah-table">
+          ${history.slice(0, 20).map(h => {
+            const col = h.type === 'jewel' ? (JEWEL_INFO[h.jewel]?.color || '#60a5fa') : (RARITIES[h.rarity]?.color || '#fde68a');
+            return `
+              <div class="ah-row ah-hist-row">
+                <div>
+                  <div style="color:${col};font-weight:700">${h.label}</div>
+                  <div class="muted">${h.seller} → <b>${h.buyer}</b> • ${fmtTime(h.soldAt)}</div>
+                </div>
+                <span class="ah-price">${(h.buyout || 0).toLocaleString()} Zen</span>
+              </div>
+            `;
+          }).join('') || '<div class="empty-tip">Aún no se han registrado ventas recientes en el historial del reino.</div>'}
+        </div>
       `}
     `;
 
-    this.bodyEl.querySelectorAll('[data-aht]').forEach(b => b.addEventListener('click', () => { this.ahTab = b.dataset.aht; this.feedbackMsg = ''; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-aht]').forEach(b => b.addEventListener('click', () => {
+      this.ahTab = b.dataset.aht;
+      this.feedbackMsg = '';
+      if (this.ahTab === 'mine' && s.onlineMode && s.net) s.net.send({ t: 'ah_history' });
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-ahf]').forEach(b => b.addEventListener('click', () => { this.ahFilter = b.dataset.ahf; this.render(); }));
+    this.bodyEl.querySelector('#ahSortSelect')?.addEventListener('change', e => { this.ahSort = e.target.value; this.render(); });
+    this.bodyEl.querySelector('#ahSearchInput')?.addEventListener('input', e => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      this.ahSearch = e.target.value;
+      this.render();
+      const nextInp = this.bodyEl.querySelector('#ahSearchInput');
+      if (nextInp) {
+        nextInp.focus();
+        nextInp.setSelectionRange(pos, pos);
+      }
+    });
+    this.bodyEl.querySelectorAll('[data-inspect]').forEach(b => b.addEventListener('click', () => {
+      this.ahInspectId = this.ahInspectId === b.dataset.inspect ? null : b.dataset.inspect;
+      sound.playClick();
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-buy]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.buyAuction(b.dataset.buy).msg;
       this.render();
     }));
-    this.bodyEl.querySelectorAll('[data-post]').forEach(b => b.addEventListener('click', () => {
-      this.feedbackMsg = s.postAuction(b.dataset.post, b.dataset.price).msg;
+    this.bodyEl.querySelectorAll('[data-cancel]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.cancelAuction(b.dataset.cancel).msg;
       this.render();
     }));
+    this.bodyEl.querySelectorAll('[data-post]').forEach(b => b.addEventListener('click', () => {
+      const uid = b.dataset.post;
+      const inp = this.bodyEl.querySelector(`[data-price-for="${uid}"]`);
+      const price = Number(inp?.value) || 150;
+      this.feedbackMsg = s.postAuction(uid, price).msg;
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-pickj]').forEach(b => b.addEventListener('click', () => {
+      this.ahSellJewel = b.dataset.pickj;
+      this.ahSellQty = 1;
+      sound.playClick();
+      this.render();
+    }));
+    this.bodyEl.querySelector('#ahJewelQty')?.addEventListener('change', e => {
+      this.ahSellQty = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnPostJewel')?.addEventListener('click', () => {
+      const qty = Number(this.bodyEl.querySelector('#ahJewelQty')?.value) || 1;
+      const price = Number(this.bodyEl.querySelector('#ahJewelPrice')?.value) || 250;
+      this.feedbackMsg = s.postJewelAuction(this.ahSellJewel, qty, price).msg;
+      this.render();
+    });
   }
 
   renderWorldMap() {
@@ -1595,6 +2002,11 @@ export class PanelManager {
               <h4>${z.name}</h4>
               <div class="muted">${z.subtitle}</div>
               ${z.loreBlurb ? `<div class="mc-blurb">${z.loreBlurb}</div>` : ''}
+              ${Array.isArray(z.spotHints) && z.spotHints.length ? `
+                <div class="spot-hints">
+                  ${z.spotHints.map(sp => `<div class="spot-chip" style="border-left:3px solid ${sp.color || '#facc15'}"><b>${sp.name}</b><span>${sp.bonus}</span></div>`).join('')}
+                </div>
+              ` : ''}
               <div class="mc-meta-strip">
                 <span>👤 ${npcCount} NPC${npcCount === 1 ? '' : 's'}</span>
                 ${stones.length ? `<span>📜 Lore ${stonesRead}/${stones.length}</span>` : ''}

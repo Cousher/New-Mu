@@ -177,3 +177,96 @@ test('Service Worker activate cleanup only deletes new-mu-* caches and preserves
   assert.equal(deleted.includes('workbox-precache-v2-https://crixus.com.ar/'), false, 'Sibling workbox cache MUST NOT be deleted!');
   assert.ok(store.has('kani-casino-v1'));
 });
+
+test('MU Helper applies 75% XP / 80% Zen, grants NO Kingdom Vault progress, and charges Zen maintenance via helper_tick', () => {
+  const sActive = makeSession('dk');
+  const sHelper = makeSession('dk');
+  const mob = { uid: 'm1', tplId: 'spider', name: 'Araña', rank: 'normal', level: 5, xp: 100, zen: 100, x: 2, z: 2 };
+
+  const rAct = applyServerMobReward(sActive, mob, { id: 'lorencia', repFaction: 'lorencia' }, 0, null, () => 0.99, { helperActive: false });
+  const rHlp = applyServerMobReward(sHelper, mob, { id: 'lorencia', repFaction: 'lorencia' }, 0, null, () => 0.99, { helperActive: true });
+
+  assert.equal(rAct.xpGain, 100);
+  assert.equal(rHlp.xpGain, 75, 'MU Helper must award 75% XP');
+  assert.equal(rAct.zenGain, 100);
+  assert.equal(rHlp.zenGain, 80, 'MU Helper must award 80% Zen');
+  assert.equal(sActive.authChar.vault.progress.hunt, 1, 'Active kill must advance Vault hunt track');
+  assert.equal(sHelper.authChar.vault.progress.hunt, 0, 'MU Helper kill must NOT advance Vault hunt track');
+
+  // Helper Zen maintenance tick
+  sHelper.authChar.level = 10; // fee = 15 + 10*4 = 55 Zen/min
+  sHelper.authChar.zen = 60;
+  const tick1 = executeEconomyAction(sHelper, { action: 'helper_tick' }, null);
+  assert.equal(tick1.ok, true);
+  assert.equal(sHelper.authChar.zen, 5);
+  assert.equal(tick1.stopHelper, undefined);
+
+  // Force next tick past rate limit -> insufficient Zen stops Helper
+  sHelper.lastHelperTickAt = 0;
+  const tick2 = executeEconomyAction(sHelper, { action: 'helper_tick' }, null);
+  assert.equal(tick2.ok, false);
+  assert.equal(tick2.stopHelper, true, 'Insufficient Zen must trigger stopHelper');
+});
+
+test('Kingdom Vault unlocks daily rewards from active play & allows claiming exactly once per UTC cycle', () => {
+  const session = makeSession('fe');
+  const normalMob = { uid: 'm_n', tplId: 'budge_dragon', name: 'Budge Dragon', rank: 'normal', level: 3, xp: 40, zen: 40, x: 1, z: 1 };
+  const bossMob = { uid: 'm_b', tplId: 'lich_elite', name: 'Lich Élite', rank: 'boss', level: 10, xp: 200, zen: 200, x: 1, z: 1 };
+
+  // 12 active normal kills unlock slot 0 (hunt)
+  for (let i = 0; i < 12; i++) {
+    applyServerMobReward(session, normalMob, { id: 'lorencia', repFaction: 'lorencia' }, 0, null, () => 0.99, { helperActive: false });
+  }
+  assert.equal(session.authChar.vault.progress.hunt, 12);
+  assert.ok(session.authChar.vault.options.some(o => o.slotIndex === 0 && o.trackId === 'hunt'));
+
+  // 1 active boss kill unlocks slot 1 (boss)
+  const bossRew = applyServerMobReward(session, bossMob, { id: 'lorencia', repFaction: 'lorencia' }, 0, null, () => 0.99, { helperActive: false });
+  assert.equal(bossRew.vaultUnlocked, true);
+  assert.ok(session.authChar.vault.options.some(o => o.slotIndex === 1 && o.trackId === 'boss'));
+
+  // Locked slot 2 cannot be claimed
+  const badClaim = executeEconomyAction(session, { action: 'claim_vault', slotIndex: 2 }, null);
+  assert.equal(badClaim.ok, false);
+
+  // Claim slot 1 (jewels + zen)
+  const blessBefore = session.authChar.jewels.bless;
+  const zenBefore = session.authChar.zen;
+  const claimOk = executeEconomyAction(session, { action: 'claim_vault', slotIndex: 1 }, null);
+  assert.equal(claimOk.ok, true);
+  assert.equal(session.authChar.vault.claimed, true);
+  assert.ok(session.authChar.jewels.bless > blessBefore);
+  assert.ok(session.authChar.zen > zenBefore);
+
+  // Second claim in same UTC cycle MUST fail
+  const claimDup = executeEconomyAction(session, { action: 'claim_vault', slotIndex: 0 }, null);
+  assert.equal(claimDup.ok, false);
+});
+
+test('Unified Box Fusion cost (3x Box + 1x Chaos + tier*400 Zen) & Crywolf +10% Chaos Machine bonus', () => {
+  const session = makeSession('dk');
+  session.authChar.zen = 5000;
+  session.authChar.jewels = { bless: 10, soul: 10, chaos: 5, life: 2, harmony: 2 };
+  session.authChar.inventory = [
+    { uid: 'b1', isBox: true, slot: 'box', boxTier: 2, name: 'Box of Kundun +2', rarity: 'rare', value: 100 },
+    { uid: 'b2', isBox: true, slot: 'box', boxTier: 2, name: 'Box of Kundun +2', rarity: 'rare', value: 100 },
+    { uid: 'b3', isBox: true, slot: 'box', boxTier: 2, name: 'Box of Kundun +2', rarity: 'rare', value: 100 }
+  ];
+
+  // Tier 2 fusion = 1 Chaos + 800 Zen -> yields Box +3
+  const fuseRes = executeEconomyAction(session, { action: 'fuse_boxes', tier: 2 }, null);
+  assert.equal(fuseRes.ok, true);
+  assert.equal(session.authChar.zen, 4200, 'Tier 2 Box fusion must cost exactly 2*400 = 800 Zen');
+  assert.equal(session.authChar.jewels.chaos, 4);
+  assert.ok(session.authChar.inventory.some(i => i.isBox && i.boxTier === 3));
+
+  // Crywolf +10% turns +9->+10 (base 85% without luck) into 95%: rng=0.90 fails without Crywolf, succeeds WITH Crywolf!
+  const w = session.authChar.equipment.weapon;
+  w.plus = 9;
+  w.luck = false;
+  const noBless = executeEconomyAction(session, { action: 'chaos_upgrade', itemUid: w.uid, useHarmony: true }, null, () => 0.90, { crywolfBlessing: false });
+  assert.equal(noBless.ok, false, 'rng=0.90 should fail at 85% without Crywolf blessing');
+  const withBless = executeEconomyAction(session, { action: 'chaos_upgrade', itemUid: w.uid, useHarmony: false }, null, () => 0.90, { crywolfBlessing: true });
+  assert.equal(withBless.ok, true, 'rng=0.90 should succeed at 95% WITH Crywolf +10% blessing');
+  assert.equal(w.plus, 10);
+});

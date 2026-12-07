@@ -5,12 +5,12 @@ export const CLIENT_MSG_TYPES = new Set([
   'auth_register', 'auth_login', 'auth_token', 'auth_guest',
   'move', 'cast_vfx', 'mob_hit', 'pvp_hit', 'ally_support',
   'chat', 'save_char', 'eco_action',
-  'ah_list', 'ah_post', 'ah_buy',
+  'ah_list', 'ah_post', 'ah_buy', 'ah_cancel', 'ah_history',
   'party_create', 'party_invite', 'party_accept', 'party_leave', 'party_kick',
   'guild_create', 'guild_invite', 'guild_accept', 'guild_leave', 'guild_kick', 'guild_rank',
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
-  'trigger_invasion', 'admin_cmd'
+  'trigger_invasion', 'trigger_crywolf', 'admin_cmd'
 ]);
 
 const ECO_ACTIONS = new Set([
@@ -20,7 +20,8 @@ const ECO_ACTIONS = new Set([
   'invest_stat', 'auto_stats', 'respec_stats',
   'invest_talent', 'invest_master', 'respec_talents',
   'quest_accept', 'quest_complete', 'npc_talk', 'discover_stone',
-  'tutorial_step', 'tutorial_dismiss', 'equip_title'
+  'tutorial_step', 'tutorial_dismiss', 'equip_title',
+  'claim_vault', 'helper_tick'
 ]);
 
 const MAX_STR = (v, max = 64) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -118,6 +119,7 @@ export function validateClientMessage(raw) {
           skillIdx: Math.max(-1, Math.min(5, Math.round(FINITE(raw.skillIdx, 0)))),
           isCombo: !!raw.isCombo,
           isReflect: !!raw.isReflect,
+          helperActive: !!raw.helperActive,
           castSeq: Math.max(0, Math.round(FINITE(raw.castSeq, 0))),
           tag: MAX_STR(raw.tag, 20),
           color: MAX_STR(raw.color, 16) || '#f8fafc',
@@ -179,7 +181,11 @@ export function validateClientMessage(raw) {
             hpMult: raw.buff.hpMult ? Math.max(1, Math.min(1.4, FINITE(raw.buff.hpMult, 1))) : undefined,
             dmgMult: raw.buff.dmgMult ? Math.max(1, Math.min(1.35, FINITE(raw.buff.dmgMult, 1))) : undefined,
             armorMult: raw.buff.armorMult ? Math.max(1, Math.min(1.35, FINITE(raw.buff.armorMult, 1))) : undefined,
-            critFlat: raw.buff.critFlat ? Math.max(0, Math.min(20, FINITE(raw.buff.critFlat, 0))) : undefined
+            critFlat: raw.buff.critFlat ? Math.max(0, Math.min(35, FINITE(raw.buff.critFlat, 0))) : undefined,
+            dmgTakenMult: raw.buff.dmgTakenMult ? Math.max(0.6, Math.min(1, FINITE(raw.buff.dmgTakenMult, 1))) : undefined,
+            reflect: raw.buff.reflect ? Math.max(0, Math.min(0.35, FINITE(raw.buff.reflect, 0))) : undefined,
+            spdMult: raw.buff.spdMult ? Math.max(1, Math.min(1.25, FINITE(raw.buff.spdMult, 1))) : undefined,
+            hasteFlat: raw.buff.hasteFlat ? Math.max(0, Math.min(20, FINITE(raw.buff.hasteFlat, 0))) : undefined
           } : null
         }
       };
@@ -210,6 +216,7 @@ export function validateClientMessage(raw) {
           dropUid: MAX_STR(raw.dropUid, 64),
           itemUid: MAX_STR(raw.itemUid, 64),
           slot: MAX_STR(raw.slot, 16),
+          slotIndex: Math.max(0, Math.min(2, Math.round(FINITE(raw.slotIndex, 0)))),
           jewelKey: MAX_STR(raw.jewelKey, 16),
           useHarmony: !!raw.useHarmony,
           recipeId: MAX_STR(raw.recipeId, 32),
@@ -230,20 +237,31 @@ export function validateClientMessage(raw) {
     }
 
     case 'ah_list':
+    case 'ah_history':
       return { ok: true, msg: { t } };
 
-    case 'ah_post':
+    case 'ah_post': {
+      const postType = raw.type === 'jewel' ? 'jewel' : 'item';
+      const jewelKey = MAX_STR(raw.jewelKey || raw.jewel, 16);
+      if (postType === 'jewel' && !['bless', 'soul', 'chaos', 'life', 'harmony'].includes(jewelKey)) {
+        return { ok: false, error: `Joya inválida para subasta: ${jewelKey}` };
+      }
       return {
         ok: true,
         msg: {
           t,
+          type: postType,
           itemUid: MAX_STR(raw.itemUid || raw.item?.uid, 64),
+          jewelKey,
+          qty: Math.max(1, Math.min(20, Math.round(FINITE(raw.qty, 1)))),
           item: raw.item && typeof raw.item === 'object' ? raw.item : null,
           buyout: Math.max(50, Math.min(5000000, Math.round(FINITE(raw.buyout, 100))))
         }
       };
+    }
 
     case 'ah_buy':
+    case 'ah_cancel':
       return { ok: true, msg: { t, id: MAX_STR(raw.id, 64) } };
 
     case 'party_create':
@@ -308,6 +326,9 @@ export function validateClientMessage(raw) {
 
     case 'trigger_invasion':
       return { ok: true, msg: { t, zoneId: MAX_STR(raw.zoneId, 24) } };
+
+    case 'trigger_crywolf':
+      return { ok: true, msg: { t } };
 
     case 'admin_cmd':
       return {

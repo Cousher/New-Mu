@@ -25,7 +25,7 @@ const panels = new PanelManager(state, () => {
 });
 
 const hud = new HudManager(state, renderer, {
-  openPanel: name => panels.open(name),
+  openPanel: (name, opts) => panels.open(name, opts),
   interact: () => interactNearest()
 });
 
