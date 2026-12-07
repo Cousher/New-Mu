@@ -192,7 +192,7 @@ export function getSharedGeos() {
   return _geos;
 }
 
-// MU Season 6 +7..+15 Excellent / Ancient animated diagonal shimmer injected into Three.js PBR shaders (scale-independent world space!)
+// MU Season 6 +7..+15 Excellent / Ancient animated holographic shimmer + AAA Fresnel Hero Rim Lighting!
 export function injectMuEnchantShader(material, uniforms = { uMuTime: { value: 0 }, uMuLevel: { value: 0 }, uMuColor: { value: new THREE.Color(0xffc940) } }) {
   material.userData.muUniforms = uniforms;
   material.onBeforeCompile = shader => {
@@ -207,15 +207,21 @@ export function injectMuEnchantShader(material, uniforms = { uMuTime: { value: 0
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
+        vec3 muViewDir = normalize(vViewPosition);
+        float muFresnel = pow(1.0 - clamp(abs(dot(normalize(vNormal), muViewDir)), 0.0, 1.0), 3.0);
+        // Subtle cinematic cool-gold rim silhouette so dark armor plates read crisply at every angle
+        totalEmissiveRadiance += vec3(0.24, 0.22, 0.28) * muFresnel * 0.22;
         if (uMuLevel > 0.01) {
-          float diag = sin((vMuWorldPos.y * 3.6 + vMuWorldPos.x * 2.4 + vMuWorldPos.z * 2.1) - uMuTime * 4.2);
-          float band = smoothstep(0.62, 0.98, diag);
+          float diag = sin((vMuWorldPos.y * 4.2 + vMuWorldPos.x * 2.6 + vMuWorldPos.z * 2.3) - uMuTime * 4.6);
+          float band = smoothstep(0.66, 0.99, diag);
+          float diag2 = sin((vMuWorldPos.y * 8.5 - vMuWorldPos.x * 4.0) + uMuTime * 6.0);
+          float sparkle = smoothstep(0.84, 1.0, diag2) * 0.35;
           float pulse = 0.72 + 0.28 * sin(uMuTime * 4.5 + vMuWorldPos.y * 1.8);
-          totalEmissiveRadiance += uMuColor * (band * 0.75 + 0.12 * pulse) * uMuLevel;
+          totalEmissiveRadiance += uMuColor * (band * 0.68 + muFresnel * 0.52 + sparkle + 0.10 * pulse) * uMuLevel;
         }`
       );
   };
-  material.customProgramCacheKey = () => 'mu_s6_enchant_pbr_v2';
+  material.customProgramCacheKey = () => 'mu_s6_enchant_pbr_v3';
   return uniforms;
 }
 

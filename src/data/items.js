@@ -597,20 +597,21 @@ export function getArmorSetBonuses(equipment) {
 
 export function getItemEffectiveStats(item) {
   if (!item) return { ap: 0, sp: 0, armor: 0, hp: 0, crit: 0, haste: 0, excRate: 0, dmgRed: 0, hpPct: 0, leech: 0, moveSpd: 0, sdMax: 0, sdRegen: 0, sdBypass: 0, critDmg: 0, skillDmg: 0, dodge: 0 };
+  const st = item.stats || {};
   const plusMult = 1 + (item.plus || 0) * 0.085 + (item.plus >= 10 ? (item.plus - 9) * 0.04 : 0);
   const addBonus = item.addOpt || 0;
   const out = {
-    ap: Math.round((item.stats.ap || 0) * plusMult + (item.slot === 'weapon' ? addBonus : 0)),
-    sp: Math.round((item.stats.sp || 0) * plusMult + (item.slot === 'weapon' ? addBonus : 0)),
-    armor: Math.round((item.stats.armor || 0) * plusMult + (item.slot !== 'weapon' ? addBonus : 0)),
-    hp: Math.round((item.stats.hp || 0) * plusMult),
-    crit: (item.stats.crit || 0) + (item.luck ? 3 : 0),
-    haste: item.stats.haste || 0,
-    excRate: item.stats.excRate || 0,
-    dmgRed: item.stats.dmgRed || 0,
+    ap: Math.round((st.ap || 0) * plusMult + (item.slot === 'weapon' ? addBonus : 0)),
+    sp: Math.round((st.sp || 0) * plusMult + (item.slot === 'weapon' ? addBonus : 0)),
+    armor: Math.round((st.armor || 0) * plusMult + (item.slot !== 'weapon' ? addBonus : 0)),
+    hp: Math.round((st.hp || 0) * plusMult),
+    crit: (st.crit || 0) + (item.luck ? 3 : 0),
+    haste: st.haste || 0,
+    excRate: st.excRate || 0,
+    dmgRed: st.dmgRed || 0,
     hpPct: 0,
     leech: 0,
-    moveSpd: item.stats.moveSpd || 0,
+    moveSpd: st.moveSpd || 0,
     sdMax: 0,
     sdRegen: 0,
     sdBypass: 0,

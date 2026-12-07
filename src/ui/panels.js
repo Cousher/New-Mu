@@ -7,9 +7,10 @@ import { svgIcon } from './icons.js';
 import { sound } from '../engine/audio.js';
 
 export class PanelManager {
-  constructor(state, onGameStarted) {
+  constructor(state, onGameStarted, onShowcaseChange = null) {
     this.state = state;
     this.onGameStarted = onGameStarted;
+    this.onShowcaseChange = onShowcaseChange;
     this.activePanel = null;
     this.selectedItemUid = null;
     this.selectedItemLoc = 'bag'; // 'bag' | 'eq'
@@ -98,7 +99,7 @@ export class PanelManager {
         sessBanner?.classList.add('hidden');
         contBtn.classList.add('hidden');
         startBtn.className = 'btn-gold';
-        startBtn.textContent = 'Entrar Online Rápido (1ª Persona)';
+        startBtn.textContent = 'Entrar a Lorencia';
       }
     };
 
@@ -184,8 +185,7 @@ export class PanelManager {
       classGrid.innerHTML = Object.values(CLASS_DATA).map(c => `
         <button class="cls-card ${c.id === chosenClass ? 'selected' : ''}" data-cls="${c.id}" style="--cls-col:${c.color}">
           <span class="cc-ico">${svgIcon(c.skills[0].icon, 20, c.color)}</span>
-          <span class="cc-name">${c.name}</span>
-          <span class="cc-role">${c.role.split('/')[0].trim()}</span>
+          <span class="cc-meta"><span class="cc-name">${c.name}</span><span class="cc-role">${c.role.split('/')[0].trim()}</span></span>
         </button>
       `).join('');
       classGrid.querySelectorAll('.cls-card').forEach(btn => {
@@ -194,6 +194,7 @@ export class PanelManager {
           sound.playClick();
           renderGrid();
           renderClassDetail();
+          this.onShowcaseChange?.(chosenClass, chosenFaction);
         });
       });
     };
@@ -204,6 +205,7 @@ export class PanelManager {
         document.querySelectorAll('.faction-btn').forEach(b => b.classList.remove('selected'));
         btn.classList.add('selected');
         sound.playClick();
+        this.onShowcaseChange?.(chosenClass, chosenFaction);
       });
     });
 

@@ -12,13 +12,16 @@ const state = new GameState();
 state.net = new NetClient(state);
 const renderer = new GameRenderer(canvas);
 
-// Preview Lorencia in 3D behind character creation screen!
+// Preview Lorencia & Live 3D Hero Showcase behind character creation screen!
 state.enterZone('lorencia');
 state.started = false;
+renderer.setShowcaseHero('dk', 'alliance');
 
 const panels = new PanelManager(state, () => {
   hud.rebuildSkillBar();
   onResize();
+}, (clsId, facId) => {
+  renderer.setShowcaseHero(clsId, facId);
 });
 
 const hud = new HudManager(state, renderer, {
@@ -330,20 +333,8 @@ function frame(now) {
   const timeSec = now / 1000;
 
   if (!state.started) {
-    // Atmospheric orbiting camera over real 1:1 3D Lorencia Plaza & Fountain on title screen!
-    const a = timeSec * 0.14;
-    const focusX = 6.5, focusZ = 2.5;
-    state.player.x = focusX + Math.sin(a) * 18;
-    state.player.z = focusZ + Math.cos(a) * 18;
-    state.player.y = 8.5;
-    state.player.yaw = Math.atan2(focusX - state.player.x, focusZ - state.player.z);
-    state.player.pitch = -0.34;
-    const prevMode = state.player.cameraMode;
-    state.player.cameraMode = 1;
-    state.player.thirdPerson = true; // hide viewmodel on menu backdrop
+    // Live 3D Hero Showcase right in Golden-Hour Lorencia Plaza!
     renderer.render(state, timeSec);
-    state.player.cameraMode = prevMode;
-    state.player.thirdPerson = prevMode > 0;
   } else {
     state.update(dt, input);
     renderer.render(state, timeSec);

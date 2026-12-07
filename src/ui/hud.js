@@ -139,7 +139,7 @@ export class HudManager {
     this.lastClassId = cls.id;
     const bar = document.getElementById('skillSlots');
     bar.innerHTML = cls.skills.map((sk, i) => `
-      <button class="skill-btn" id="skBtn_${i}" data-skill="${i}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
+      <button class="skill-btn" id="skBtn_${i}" data-skill="${i}" style="--sk-col:${sk.color}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
         <span class="sk-key">${sk.key}</span>
         <span class="sk-ico">${svgIcon(sk.icon, 24, sk.color)}</span>
         <span class="sk-mp">${sk.mp}</span>
@@ -271,47 +271,70 @@ export class HudManager {
       ctx.fillText(`${cp.name} (${Math.round(cp.progress)}%)`, sc.x, sc.y);
     }
 
-    // Mob, Golden Invasion & Raid Boss WoW Nameplates in 3D space
+    // Helper for crisp rounded nameplate frames
+    const roundBox = (rx, ry, rw, rh, rad) => {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(rx, ry, rw, rh, rad);
+      else ctx.rect(rx, ry, rw, rh);
+    };
+
+    // Mob, Golden Invasion & Raid Boss AAA Nameplates in 3D space
     for (const m of s.mobs) {
       if (m.dead) continue;
       const my = m.y + 2.85 * m.scale;
       const sc = projectToScreen(m.x, my, m.z, vp, w, h);
-      const maxD = (m.rank === 'boss' || m.golden) ? 62 : 30;
+      const maxD = (m.rank === 'boss' || m.golden) ? 64 : 32;
       if (!sc || !sc.visible || sc.depth > maxD) continue;
 
       const isTarget = s.targetId === m.uid;
-      const bw = m.rank === 'boss' ? 128 : m.golden ? 114 : (m.rank === 'elite' || m.pvp) ? 98 : 78;
-      const bh = (m.rank === 'boss' || m.golden) ? 9 : 7;
+      const isHeroic = m.rank === 'boss' || m.golden;
+      const bw = m.rank === 'boss' ? 136 : m.golden ? 122 : (m.rank === 'elite' || m.pvp) ? 102 : 80;
+      const bh = isHeroic ? 8 : 6;
 
-      ctx.font = ((m.rank === 'boss' || m.golden || isTarget) ? '700 12px' : '600 11px') + ' system-ui, sans-serif';
-      const tag = m.golden ? '★ DORADO ' : m.rank === 'boss' ? '★ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : '';
+      ctx.font = isHeroic
+        ? '700 12.5px Cinzel, Georgia, serif'
+        : (isTarget ? '700 11.5px' : '600 10.5px') + ' "Plus Jakarta Sans", system-ui, sans-serif';
+      const tag = m.golden ? '★ ' : m.rank === 'boss' ? '♛ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : '';
       const title = `${tag}[${m.level}] ${m.name}`;
-      ctx.fillStyle = 'rgba(0,0,0,0.85)';
-      ctx.fillText(title, sc.x + 1, sc.y - 7);
-      ctx.fillStyle = m.golden ? '#fde047' : m.rank === 'boss' ? '#fbbf24' : m.pvp ? '#ff7b7b' : isTarget ? '#fff1b8' : '#f1d9b5';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 10, 0.90)';
+      ctx.strokeText(title, sc.x, sc.y - 8);
+      ctx.fillStyle = m.golden ? '#fde047' : m.rank === 'boss' ? '#fbbf24' : m.pvp ? '#ff7b7b' : isTarget ? '#fff3c4' : '#ede2cd';
       ctx.fillText(title, sc.x, sc.y - 8);
 
-      // Health bar
-      ctx.fillStyle = 'rgba(10, 10, 14, 0.85)';
-      ctx.fillRect(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2);
-      const pct = Math.max(0, m.hp / m.maxHp);
-      ctx.fillStyle = m.golden ? '#eab308' : m.rank === 'boss' ? '#dc2626' : m.pvp ? '#ef4444' : '#c93434';
-      ctx.fillRect(sc.x - bw / 2, sc.y, bw * pct, bh);
-      if (isTarget || m.golden) {
-        ctx.strokeStyle = isTarget ? '#fde047' : '#f59e0b';
-        ctx.lineWidth = isTarget ? 1.5 : 1.1;
-        ctx.strokeRect(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3);
+      // Sleek beveled HP bar
+      roundBox(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3, 3);
+      ctx.fillStyle = 'rgba(8, 10, 15, 0.88)';
+      ctx.fill();
+      const pct = Math.max(0, Math.min(1, m.hp / m.maxHp));
+      if (pct > 0) {
+        const g = ctx.createLinearGradient(0, sc.y, 0, sc.y + bh);
+        if (m.golden) { g.addColorStop(0, '#fde047'); g.addColorStop(1, '#b45309'); }
+        else if (m.rank === 'boss') { g.addColorStop(0, '#ef4444'); g.addColorStop(1, '#7f1d1d'); }
+        else { g.addColorStop(0, '#dc2626'); g.addColorStop(1, '#881313'); }
+        roundBox(sc.x - bw / 2, sc.y, Math.max(2, bw * pct), bh, 2);
+        ctx.fillStyle = g;
+        ctx.fill();
       }
+      roundBox(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3, 3);
+      ctx.strokeStyle = isTarget ? '#fde047' : m.golden ? '#d97706' : 'rgba(180, 150, 92, 0.42)';
+      ctx.lineWidth = isTarget ? 1.5 : 1;
+      ctx.stroke();
 
       // Enemy Cast Bar right below nameplate!
       if (m.casting) {
         const cp = Math.min(1, m.casting.elapsed / m.casting.duration);
-        ctx.fillStyle = 'rgba(0,0,0,0.88)';
-        ctx.fillRect(sc.x - bw / 2, sc.y + bh + 3, bw, 8);
+        roundBox(sc.x - bw / 2, sc.y + bh + 4, bw, 7, 2);
+        ctx.fillStyle = 'rgba(8, 10, 15, 0.90)';
+        ctx.fill();
+        roundBox(sc.x - bw / 2, sc.y + bh + 4, Math.max(2, bw * cp), 7, 2);
         ctx.fillStyle = m.casting.interruptible ? '#f59e0b' : '#ef4444';
-        ctx.fillRect(sc.x - bw / 2, sc.y + bh + 3, bw * cp, 8);
-        ctx.font = '700 10px system-ui, sans-serif';
-        ctx.fillStyle = '#fff';
+        ctx.fill();
+        ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+        ctx.lineWidth = 2.5;
+        ctx.strokeText(m.casting.name, sc.x, sc.y + bh + 20);
+        ctx.fillStyle = '#fef3c7';
         ctx.fillText(m.casting.name, sc.x, sc.y + bh + 20);
       }
     }
@@ -325,62 +348,80 @@ export class HudManager {
       const inMyParty = !!(s.party && rp.partyId && s.party.id === rp.partyId);
       const facTag = rp.factionId === 'alliance' ? 'Luz' : 'Legión';
       const title = `[${rp.masterLevel ? 'M' + rp.masterLevel : rp.level}] ${rp.name} <${facTag}>`;
-      ctx.font = '700 12px Georgia, serif';
-      ctx.fillStyle = '#000';
-      ctx.fillText(title, sc.x + 1, sc.y - 7);
+      ctx.font = '700 12px Cinzel, Georgia, serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 10, 0.92)';
+      ctx.strokeText(title, sc.x, sc.y - 8);
       ctx.fillStyle = isEnemyPvp ? '#ff6b6b' : inMyParty ? '#93c5fd' : '#5eead4';
       ctx.fillText(title, sc.x, sc.y - 8);
       if (rp.heroTitle) {
-        ctx.font = '600 10px system-ui, sans-serif';
+        ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.strokeText(`<${rp.heroTitle}>`, sc.x, sc.y - 22);
         ctx.fillStyle = '#fde68a';
-        ctx.fillText(`<${rp.heroTitle}>`, sc.x, sc.y - 21);
+        ctx.fillText(`<${rp.heroTitle}>`, sc.x, sc.y - 22);
       }
 
       const bw = 88, bh = 6;
-      ctx.fillStyle = 'rgba(10,12,18,0.85)';
-      ctx.fillRect(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2);
+      roundBox(sc.x - bw / 2 - 1, sc.y - 1, bw + 2, bh + 2, 2.5);
+      ctx.fillStyle = 'rgba(10,12,18,0.88)';
+      ctx.fill();
+      roundBox(sc.x - bw / 2, sc.y, bw * Math.max(0, Math.min(1, rp.hp / (rp.maxHp || 1))), bh, 2);
       ctx.fillStyle = isEnemyPvp ? '#ef4444' : inMyParty ? '#38bdf8' : '#22c55e';
-      ctx.fillRect(sc.x - bw / 2, sc.y, bw * Math.max(0, Math.min(1, rp.hp / (rp.maxHp || 1))), bh);
+      ctx.fill();
       if (isTarget) {
+        roundBox(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3, 3);
         ctx.strokeStyle = '#fde047';
         ctx.lineWidth = 1.4;
-        ctx.strokeRect(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3);
+        ctx.stroke();
       }
     }
 
-    // 3D Dropped Loot Labels (MU Online Style!)
+    // 3D Dropped Loot Labels (Crisp Rounded MU Season 6 Loot Pills!)
     for (const dr of s.drops) {
-      const dy = terrainHeight(s.zoneId, dr.x, dr.z) + 1.85;
+      const dy = terrainHeight(s.zoneId, dr.x, dr.z) + 1.9;
       const sc = projectToScreen(dr.x, dy, dr.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 40) continue;
+      if (!sc || !sc.visible || sc.depth > 42) continue;
       const isBox = dr.kind === 'box';
       const isJewel = dr.kind === 'jewel';
       const dist = Math.hypot(dr.x - p.x, dr.z - p.z);
       const prefix = isBox ? '✦ ' : isJewel ? '◆ ' : '';
       const suffix = dist < 10.0 ? ' [F]' : '';
       const txt = `${prefix}${dr.label}${suffix}`;
-      ctx.font = (isBox || isJewel ? '800 12px' : '700 11px') + ' system-ui, sans-serif';
-      const tw = ctx.measureText(txt).width + 14;
-      ctx.fillStyle = isBox ? 'rgba(38, 26, 6, 0.90)' : 'rgba(10, 12, 18, 0.86)';
-      ctx.fillRect(sc.x - tw / 2, sc.y - 13, tw, 19);
+      ctx.font = (isBox || isJewel ? '800 11.5px' : '700 11px') + ' "Plus Jakarta Sans", system-ui, sans-serif';
+      const tw = ctx.measureText(txt).width + 16;
+      roundBox(sc.x - tw / 2, sc.y - 13, tw, 20, 4);
+      ctx.fillStyle = isBox ? 'rgba(34, 22, 6, 0.92)' : 'rgba(9, 11, 16, 0.88)';
+      ctx.fill();
       ctx.strokeStyle = dr.color;
-      ctx.lineWidth = isBox ? 1.6 : 1;
-      ctx.strokeRect(sc.x - tw / 2, sc.y - 13, tw, 19);
+      ctx.lineWidth = isBox ? 1.5 : 1;
+      ctx.stroke();
       ctx.fillStyle = dr.color;
       ctx.fillText(txt, sc.x, sc.y + 1);
     }
 
-    // Floating Combat Text (MU colors: white, gold crit, emerald Excellent, cyan Double)
+    // Staggered Fountain-Arc Floating Combat Numbers (Elastic Pop-In + Crisp Dark Outline!)
     for (const ft of s.floatingTexts) {
       const sc = projectToScreen(ft.x, ft.y, ft.z, vp, w, h);
       if (!sc || !sc.visible) continue;
-      const alpha = Math.min(1, ft.life / (ft.maxLife * 0.4));
+      const age = ft.maxLife - ft.life;
+      const pop = age < 0.14 ? (0.72 + 0.42 * Math.sin((age / 0.14) * Math.PI * 0.65)) : 1.0;
+      const alpha = Math.min(1, ft.life / (ft.maxLife * 0.36));
+      const fx = sc.x + (ft.ox || 0);
+      const fy = sc.y + (ft.oy || 0);
+      const sz = Math.round((ft.big ? 21 : 14.5) * pop);
+
+      ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = ft.big ? '900 20px Georgia, serif' : '700 14px system-ui, sans-serif';
-      ctx.fillStyle = '#000';
-      ctx.fillText(ft.text, sc.x + 1.5, sc.y + 1.5);
+      ctx.font = ft.big
+        ? `800 ${sz}px Cinzel, Georgia, serif`
+        : `800 ${sz}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = ft.big ? 4.2 : 3.2;
+      ctx.strokeStyle = 'rgba(4, 6, 10, 0.94)';
+      ctx.strokeText(ft.text, fx, fy);
       ctx.fillStyle = ft.color;
-      ctx.fillText(ft.text, sc.x, sc.y);
+      ctx.fillText(ft.text, fx, fy);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
   }
@@ -553,20 +594,42 @@ export class HudManager {
     document.getElementById('ufClass').textContent = `${cls.name} • ${s.factionData.short}`;
     document.getElementById('ufLevel').textContent = s.masterLevel > 0 ? `M${s.masterLevel}` : s.level;
     document.getElementById('ufCrest').innerHTML = svgIcon(cls.skills[0].icon, 22, cls.color);
-    document.getElementById('ufHpBar').style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
+    const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
+    const mpPct = Math.max(0, Math.min(100, (p.mp / Math.max(1, p.maxMp)) * 100));
+    document.getElementById('ufHpBar').style.width = `${hpPct}%`;
     document.getElementById('ufHpText').textContent = `${Math.round(p.hp)} / ${p.maxHp}`;
-    document.getElementById('ufMpBar').style.width = `${Math.max(0, (p.mp / p.maxMp) * 100)}%`;
-    document.getElementById('ufMpBar').style.background = cls.resourceColor;
+    document.getElementById('ufMpBar').style.width = `${mpPct}%`;
+    document.getElementById('ufMpBar').style.background = `linear-gradient(180deg, ${cls.resourceColor}, #0f172a 148%)`;
     document.getElementById('ufMpText').textContent = `${Math.round(p.mp)} / ${p.maxMp}`;
 
+    const maxSd = Math.max(1, p.maxSd || 100);
+    const curSd = Math.max(0, Math.round(p.sd ?? maxSd));
+    const sdPct = Math.min(100, (curSd / maxSd) * 100);
     const sdBar = document.getElementById('ufSdBar');
     const sdTxt = document.getElementById('ufSdText');
     if (sdBar && sdTxt) {
-      const maxSd = Math.max(1, p.maxSd || 100);
-      const curSd = Math.max(0, Math.round(p.sd ?? maxSd));
-      sdBar.style.width = `${Math.min(100, (curSd / maxSd) * 100)}%`;
+      sdBar.style.width = `${sdPct}%`;
       sdTxt.textContent = `SD ${curSd} / ${maxSd}`;
     }
+
+    // Sync Sculpted Liquid Health/Resource Orbs & SD Vial in Bottom Action Dock!
+    const orbHpFill = document.getElementById('orbHpFill');
+    const orbHpVal = document.getElementById('orbHpVal');
+    if (orbHpFill) orbHpFill.style.height = `${hpPct}%`;
+    if (orbHpVal) orbHpVal.textContent = Math.round(p.hp);
+    const orbMpFill = document.getElementById('orbMpFill');
+    const orbMpVal = document.getElementById('orbMpVal');
+    if (orbMpFill) {
+      orbMpFill.style.height = `${mpPct}%`;
+      orbMpFill.style.background = `linear-gradient(180deg, ${cls.resourceColor}, #0f172a 135%)`;
+    }
+    if (orbMpVal) orbMpVal.textContent = Math.round(p.mp);
+    const orbMpTag = document.querySelector('#btnMpPot .orb-tag');
+    if (orbMpTag) {
+      orbMpTag.textContent = cls.id === 'dk' ? 'FURIA' : cls.id === 'dl' ? 'CMD' : cls.id === 'rf' ? 'CHI' : cls.id === 'elf' ? 'ENE' : 'MP';
+    }
+    const orbSdFill = document.getElementById('orbSdFill');
+    if (orbSdFill) orbSdFill.style.height = `${sdPct}%`;
 
     document.getElementById('ufZen').textContent = `${s.zen.toLocaleString()} Zen`;
     document.getElementById('ufIlvl').textContent = `iLvl ${s.computed.iLvl}`;
@@ -591,12 +654,12 @@ export class HudManager {
       const cd = Math.ceil(p.townPortalCd || 0);
       portalBtn.textContent = cd > 0 ? `✦ Portal (${cd}s)` : '✦ Portal [T]';
     }
-    const camLabels = ['Vista: 1ª Persona [V]', 'Vista: 3ª Persona [V]', 'Vista: MU Clásica [V]'];
+    const camLabels = ['1ª Pers. [V]', '3ª Pers. [V]', 'MU Clásica [V]'];
     document.getElementById('btnCamMode').textContent = camLabels[p.cameraMode || (p.thirdPerson ? 1 : 0)];
     const gfxBtn = document.getElementById('btnGfxQuality');
     if (gfxBtn && this.renderer) {
       const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : 'MEDIO';
-      gfxBtn.textContent = `Gráficos: ${qLabel} • ${this.renderer.fps || 60} FPS`;
+      gfxBtn.textContent = `${qLabel} • ${this.renderer.fps || 60} FPS`;
     }
 
     // Buffs strip
@@ -747,7 +810,7 @@ export class HudManager {
       comboEl.innerHTML = `<span class="combo-lbl">COMBO MU</span>${orbs}${procHtml}`;
     }
 
-    // Skill Cooldowns, WoW Proc Glow & Potions
+    // Skill Cooldowns (radial clock-sweep!), WoW Proc Glow & Potions
     cls.skills.forEach((sk, i) => {
       const cd = p.cooldowns[sk.id] || 0;
       const el = document.getElementById(`skCd_${i}`);
@@ -756,6 +819,8 @@ export class HudManager {
       if (btn) btn.classList.toggle('proc-ready', isProc);
       if (!el) return;
       if (!isProc && cd > 0.05) {
+        const deg = Math.min(360, Math.max(0, (cd / Math.max(0.2, sk.cd || 1)) * 360));
+        el.style.setProperty('--cd-deg', `${deg.toFixed(1)}deg`);
         el.textContent = cd.toFixed(1);
         el.classList.add('active');
       } else {
@@ -768,14 +833,14 @@ export class HudManager {
     const sdQtyEl = document.getElementById('sdPotQty');
     if (sdQtyEl) sdQtyEl.textContent = s.sdPots ?? 0;
 
-    // XP / Master XP Bar (No Resets!)
+    // XP / Master XP Bar (Burnished Antique Gold / Celestial Sapphire — No Resets!)
     const isMaster = s.level >= 60;
     const xpCur = isMaster ? s.masterXp : s.xp;
     const xpMax = isMaster ? s.masterXpForNext(s.masterLevel) : s.xpForNextLevel(s.level);
     document.getElementById('xpBarFill').style.width = `${Math.min(100, (xpCur / xpMax) * 100)}%`;
     document.getElementById('xpBarFill').style.background = isMaster
-      ? 'linear-gradient(90deg, #9333ea, #e879f9)'
-      : 'linear-gradient(90deg, #6d28d9, #a855f7)';
+      ? 'linear-gradient(90deg, #0369a1, #38bdf8 55%, #fde047)'
+      : 'linear-gradient(90deg, #78480e, #c89128 55%, #f5cf6b)';
     document.getElementById('xpBarText').textContent = isMaster
       ? `MASTER LEVEL ${s.masterLevel}/40 — ${xpCur} / ${xpMax} Master XP (Sin Resets)`
       : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP (Progresión WoW Sin Resets)`;

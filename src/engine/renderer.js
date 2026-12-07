@@ -1,9 +1,10 @@
-// MU: Crónicas de Lorencia — Three.js WebGL2 AAA Engine (PBR + HDR IBL + PCFSoftShadowMap + UnrealBloomPass + GLTFLoader)
+// MU: Crónicas de Lorencia — Three.js WebGL2 AAA Engine (PBR + HDR IBL + PCFSoftShadowMap + UnrealBloomPass + CAS Filmic Grading + GLTFLoader)
 import {
   THREE,
   EffectComposer,
   RenderPass,
   UnrealBloomPass,
+  ShaderPass,
   OutputPass,
   RoomEnvironment
 } from '../../vendor/three-engine.js';
@@ -18,7 +19,7 @@ import { isMuSafeZone } from './muMapData.js';
 import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
 
 // =========================================================================
-// CUSTOM GLSL SHADERS (HDR Sky Dome, Volcanic Lava Sea, Water, Portals)
+// CUSTOM GLSL SHADERS (HDR Aurora/Mountain Sky, Filmic CAS Grading, VFX)
 // =========================================================================
 const SKY_VS = `
 varying vec3 vWorldDir;
@@ -35,6 +36,7 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uTime;
+uniform float uAuroraMode; // 0=twilight, 1=fairy_aurora, 2=arctic_aurora, 3=arcane_nebula, 4=infernal
 varying vec3 vWorldDir;
 
 float hash21(vec2 p) {
@@ -56,7 +58,7 @@ float fbm(vec2 p) {
   float v = 0.0, a = 0.5;
   for (int i = 0; i < 4; i++) {
     v += a * noise(p);
-    p = p * 2.05 + vec2(11.3, 7.1);
+    p = p * 2.04 + vec2(11.3, 7.1);
     a *= 0.5;
   }
   return v;
@@ -66,46 +68,161 @@ void main() {
   vec3 dir = normalize(vWorldDir);
   float h = clamp(dir.y, 0.0, 1.0);
 
-  // Linear HDR twilight / crimson / abyssal sky gradient
-  vec3 topLin = pow(uSkyTop, vec3(2.15));
-  vec3 horLin = pow(uSkyHorizon, vec3(2.15));
-  vec3 sunLin = pow(uSunColor, vec3(2.0));
-  vec3 col = mix(horLin, topLin, pow(h, 0.52));
+  // Rich atmospheric twilight / golden-hour / arctic gradient
+  vec3 topLin = pow(uSkyTop, vec3(2.0));
+  vec3 horLin = pow(uSkyHorizon, vec3(2.0));
+  vec3 sunLin = pow(uSunColor, vec3(1.9));
+  vec3 midLin = mix(horLin, topLin, 0.42) + vec3(0.04, 0.025, 0.06) * (1.0 - step(0.5, uAuroraMode));
+  vec3 col = mix(horLin, midLin, smoothstep(0.0, 0.24, h));
+  col = mix(col, topLin, smoothstep(0.18, 0.85, h));
 
-  // Sun / Moon scattering disc & atmospheric halo
+  // Rayleigh + Mie solar glow, atmospheric scattering band & crisp sun/moon disc
   vec3 sunD = normalize(uSunDir);
   float sunAmt = max(dot(dir, sunD), 0.0);
-  col += sunLin * pow(sunAmt, 10.0) * 0.35;
-  col += sunLin * pow(sunAmt, 140.0) * 1.45;
+  float horizonBand = exp(-abs(dir.y) * 7.5);
+  col += sunLin * horizonBand * (0.20 + 0.42 * pow(sunAmt, 3.0));
+  col += sunLin * pow(sunAmt, 14.0) * 0.48;
+  col += sunLin * pow(sunAmt, 220.0) * 1.95;
 
-  // Drifting volumetric FBM cloud deck
-  if (dir.y > 0.02) {
-    vec2 cloudUv = dir.xz / (dir.y + 0.24) * 1.25 + vec2(uTime * 0.011, -uTime * 0.006);
-    float c1 = fbm(cloudUv);
-    float c2 = fbm(cloudUv * 2.1 - vec2(uTime * 0.008, 0.0));
-    float cloud = smoothstep(0.45, 0.80, c1 * 0.72 + c2 * 0.35) * smoothstep(0.02, 0.22, dir.y);
-    vec3 cloudLit = mix(topLin * 0.72, horLin * 1.15 + sunLin * 0.25, 0.45 + 0.55 * sunAmt);
-    col = mix(col, cloudLit, cloud * 0.58);
+  // Zone-specific Celestial Aurora Curtains / Arcane Nebula / Infernal Rift
+  if (dir.y > 0.04 && uAuroraMode > 0.5) {
+    vec2 aUv = dir.xz / (dir.y + 0.34);
+    float wave = sin(aUv.x * 2.8 + uTime * 0.28 + fbm(aUv * 1.4 + uTime * 0.05) * 3.6);
+    float ribbon = smoothstep(0.25, 0.95, 1.0 - abs(wave)) * smoothstep(0.05, 0.28, dir.y) * smoothstep(0.88, 0.30, dir.y);
+    float shimmer = 0.55 + 0.45 * fbm(vec2(aUv.x * 4.5 - uTime * 0.14, aUv.y * 2.2));
+    vec3 aurCol = vec3(0.15, 0.95, 0.62);
+    if (uAuroraMode > 1.5 && uAuroraMode < 2.5) {
+      aurCol = mix(vec3(0.12, 0.88, 0.72), vec3(0.32, 0.62, 1.0), smoothstep(0.15, 0.55, dir.y));
+    } else if (uAuroraMode >= 2.5 && uAuroraMode < 3.5) {
+      aurCol = mix(vec3(0.10, 0.68, 0.96), vec3(0.58, 0.32, 0.95), shimmer);
+    } else if (uAuroraMode >= 3.5) {
+      aurCol = mix(vec3(0.96, 0.24, 0.06), vec3(1.0, 0.58, 0.16), shimmer);
+    }
+    col += aurCol * ribbon * shimmer * 0.42;
   }
 
-  // Crisp circular pinpoint twinkling stars in upper dome
-  if (dir.y > 0.08) {
-    vec2 starUv = dir.xz / (dir.y + 0.38) * 34.0;
+  // Multi-layered backlit volumetric FBM cloud deck with silver/gold sun rim
+  if (dir.y > 0.015) {
+    vec2 cloudUv = dir.xz / (dir.y + 0.22) * 1.15 + vec2(uTime * 0.009, -uTime * 0.005);
+    float c1 = fbm(cloudUv);
+    float c2 = fbm(cloudUv * 2.15 - vec2(uTime * 0.006, 0.0));
+    float density = smoothstep(0.42, 0.82, c1 * 0.70 + c2 * 0.38);
+    float fade = smoothstep(0.015, 0.16, dir.y) * smoothstep(0.98, 0.60, dir.y);
+    float cloud = density * fade;
+    // Sample slight offset toward sun for volumetric self-shadowing & backlit silver-lining!
+    float cSun = fbm(cloudUv + sunD.xz * 0.14);
+    float rimLit = clamp((c1 - cSun) * 2.4 + 0.5, 0.0, 1.0);
+    vec3 cloudShadow = mix(topLin * 0.62, horLin * 0.75, 0.45);
+    vec3 cloudBright = horLin * 1.18 + sunLin * (0.35 + 0.75 * pow(sunAmt, 4.0));
+    vec3 cloudCol = mix(cloudShadow, cloudBright, clamp(rimLit * 0.75 + sunAmt * 0.45, 0.0, 1.0));
+    col = mix(col, cloudCol, cloud * 0.66);
+  }
+
+  // Delicate crisp starfield in upper sky (dimmed gracefully near horizon & sun)
+  if (dir.y > 0.12) {
+    vec2 starUv = dir.xz / (dir.y + 0.42) * 48.0;
     vec2 cell = floor(starUv);
     vec2 f = fract(starUv) - 0.5;
     float rnd = hash21(cell);
-    if (rnd > 0.962) {
+    if (rnd > 0.968) {
       vec2 jitter = vec2(hash21(cell + 13.7), hash21(cell + 29.1)) - 0.5;
       float d = length(f - jitter * 0.55);
-      float dotStar = smoothstep(0.11, 0.012, d);
-      float twinkle = 0.60 + 0.40 * sin(uTime * (2.5 + rnd * 4.0) + rnd * 40.0);
-      col += vec3(0.95, 0.94, 1.0) * dotStar * twinkle * smoothstep(0.08, 0.32, dir.y) * 1.35;
+      float dotStar = smoothstep(0.085, 0.010, d);
+      float twinkle = 0.58 + 0.42 * sin(uTime * (2.2 + rnd * 3.8) + rnd * 40.0);
+      vec3 starTint = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.92, 0.78), fract(rnd * 17.3));
+      float starVis = smoothstep(0.12, 0.42, dir.y) * (1.0 - smoothstep(0.65, 0.96, sunAmt));
+      col += starTint * dotStar * twinkle * starVis * 0.92;
     }
+  }
+
+  // Distant painterly alpine mountain-range silhouette hugging the horizon
+  float az = atan(dir.z, dir.x);
+  float mRidge = 0.025 + fbm(vec2(az * 2.6, 1.4)) * 0.075 + fbm(vec2(az * 7.2, 3.8)) * 0.024;
+  float mMask = 1.0 - smoothstep(mRidge - 0.008, mRidge + 0.008, dir.y);
+  if (mMask > 0.001) {
+    vec3 mtnBase = mix(topLin * 0.34, horLin * 0.56, clamp((dir.y + 0.04) * 7.0, 0.0, 1.0));
+    vec3 mtnMist = mix(mtnBase, horLin * 0.84 + sunLin * pow(sunAmt, 5.0) * 0.22, 0.45);
+    col = mix(col, mtnMist, mMask * 0.88);
   }
 
   gl_FragColor = vec4(col, 1.0);
 }
 `;
+
+// AAA Post-Processing Pass: 5-tap Contrast Adaptive Sharpening (CAS) + Dark-Fantasy Filmic Grading + Dynamic Vignette/Combat Pulses
+const CINEMATIC_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse:   { value: null },
+    uTexel:     { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uSharpness: { value: 0.32 },
+    uVignette:  { value: 0.28 },
+    uLowHp:     { value: 0.0 },
+    uGoldFlash: { value: 0.0 },
+    uTime:      { value: 0.0 }
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uTexel;
+    uniform float uSharpness;
+    uniform float uVignette;
+    uniform float uLowHp;
+    uniform float uGoldFlash;
+    uniform float uTime;
+    varying vec2 vUv;
+
+    void main() {
+      vec3 c  = texture2D(tDiffuse, vUv).rgb;
+      // 1. Contrast Adaptive Micro-Sharpening (makes MU stone/armor/weapon textures tack-sharp without ringing)
+      if (uSharpness > 0.001) {
+        vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
+        vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb;
+        vec3 e = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb;
+        vec3 w = texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb;
+        vec3 avg = (n + s + e + w) * 0.25;
+        vec3 detail = clamp(c - avg, vec3(-0.18), vec3(0.18));
+        c = max(vec3(0.0), c + detail * uSharpness);
+      }
+
+      // 2. Dark-Fantasy Split-Tone Grading (warm golden highlights, rich slate-indigo shadows, subtle vibrance)
+      float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      float shadowW = 1.0 - smoothstep(0.0, 0.38, lum);
+      float highW   = smoothstep(0.45, 1.35, lum);
+      c *= mix(vec3(1.0), vec3(0.95, 0.98, 1.05), shadowW * 0.45);
+      c *= mix(vec3(1.0), vec3(1.04, 1.01, 0.95), highW * 0.35);
+
+      // Gentle saturation / vibrance lift on muted colors without clipping neon blooms
+      float mx = max(c.r, max(c.g, c.b));
+      float mn = min(c.r, min(c.g, c.b));
+      float sat = (mx - mn) / max(mx, 0.001);
+      float vib = (1.0 - sat) * 0.14;
+      c = mix(vec3(lum), c, 1.0 + vib);
+
+      // 3. Cinematic Edge Vignette + Low-HP Heartbeat & Golden Proc/Combo Aura!
+      vec2 p = (vUv - 0.5) * 2.0;
+      float r2 = dot(p, p);
+      float vig = 1.0 - smoothstep(0.42, 1.65, r2) * uVignette;
+      c *= vig;
+
+      float edgeMask = smoothstep(0.55, 1.48, r2);
+      if (uLowHp > 0.01) {
+        float beat = 0.55 + 0.45 * sin(uTime * 6.5);
+        c = mix(c, c + vec3(0.55, 0.04, 0.03), edgeMask * uLowHp * beat * 0.65);
+      }
+      if (uGoldFlash > 0.01) {
+        c += vec3(0.75, 0.52, 0.12) * edgeMask * uGoldFlash * 0.45;
+      }
+
+      gl_FragColor = vec4(max(c, vec3(0.0)), 1.0);
+    }
+  `
+};
 
 const LAVA_VS = `
 varying vec2 vUv;
@@ -124,9 +241,9 @@ void main() {
   vec2 uv2 = vUv * 12.0 - vec2(uTime * 0.03, uTime * 0.04);
   vec3 c1 = texture2D(uMap, uv1).rgb;
   vec3 c2 = texture2D(uMap, uv2).rgb;
-  float heat = smoothstep(0.42, 0.90, (c1.r + c2.r) * 0.55);
-  vec3 darkCrust = vec3(0.06, 0.012, 0.008);
-  vec3 magma = mix(vec3(0.55, 0.10, 0.02), vec3(1.18, 0.38, 0.06), heat);
+  float heat = smoothstep(0.40, 0.90, (c1.r + c2.r) * 0.56);
+  vec3 darkCrust = vec3(0.05, 0.01, 0.008);
+  vec3 magma = mix(vec3(0.60, 0.11, 0.02), vec3(1.35, 0.44, 0.07), heat);
   vec3 col = mix(darkCrust, magma, heat);
   gl_FragColor = vec4(col, 1.0);
 }
@@ -156,10 +273,67 @@ void main() {
   float spiral = sin(vUv.x * 18.85 + vUv.y * 10.0 - uTime * 4.2) * 0.5 + 0.5;
   float bands  = sin(vUv.y * 22.0 - uTime * 3.8) * 0.5 + 0.5;
   float edgeFade = sin(vUv.y * 3.14159) * (1.0 - vUv.y * 0.45);
-  vec3 col = uColor * (0.65 + spiral * 0.55 + bands * 0.25);
-  gl_FragColor = vec4(col, (0.10 + 0.22 * spiral) * edgeFade);
+  vec3 col = uColor * (0.70 + spiral * 0.60 + bands * 0.25);
+  gl_FragColor = vec4(col, (0.12 + 0.24 * spiral) * edgeFade);
 }
 `;
+
+// Translucent Spiraling Arcane/Golden Energy Pillar (replaces solid blinding white cylinder!)
+const VORTEX_PILLAR_FS = `
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  float s1 = sin(vUv.x * 25.13 + vUv.y * 8.5 - uTime * 9.0) * 0.5 + 0.5;
+  float s2 = sin(vUv.x * 12.56 - vUv.y * 14.0 - uTime * 6.5) * 0.5 + 0.5;
+  float strands = pow(s1 * 0.65 + s2 * 0.45, 2.2);
+  float vFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+  vec3 core = mix(uColor, vec3(1.0, 0.96, 0.85), strands * 0.35);
+  float a = (0.08 + strands * 0.58) * vFade * uOpacity;
+  gl_FragColor = vec4(core * 1.15, a);
+}
+`;
+
+// Diablo IV / MU Season 6 Vertical Shimmering Loot Sky-Beam Shader
+const LOOT_BEAM_FS = `
+uniform float uTime;
+uniform vec3 uColor;
+varying vec2 vUv;
+void main() {
+  float radial = sin(vUv.x * 3.14159);
+  float core = pow(radial, 2.4);
+  float vFade = smoothstep(0.0, 0.10, vUv.y) * pow(1.0 - vUv.y, 1.85);
+  float shimmer = 0.78 + 0.22 * sin(vUv.y * 16.0 - uTime * 5.2);
+  vec3 col = mix(uColor, vec3(1.0, 0.98, 0.90), core * 0.38);
+  gl_FragColor = vec4(col * 1.25, core * vFade * shimmer * 0.58);
+}
+`;
+
+// First-Person Luminous Tapered Slash Crescent Shader
+const SLASH_ARC_FS = `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  float along = sin(vUv.x * 3.14159);
+  float across = sin(vUv.y * 3.14159);
+  float core = pow(across, 2.0) * pow(along, 0.85);
+  vec3 col = mix(uColor, vec3(1.0, 0.96, 0.88), core * 0.55);
+  gl_FragColor = vec4(col * 1.35, core * uOpacity);
+}
+`;
+
+// Iconic MU Season 6 +13 Showcase Presets for the Live 3D Start Screen!
+const SHOWCASE_PRESETS = {
+  dk:  { baseSet: 'base_dk',  set: 'set_dragon',       weaponKey: 'wpn_archangel_sword',   weaponKind: 'onehand', offhandKey: 'shd_dragon',        wingKey: 'wing_dragon',   wingColor: '#f59e0b' },
+  dw:  { baseSet: 'base_dw',  set: 'set_grand_soul',   weaponKey: 'wpn_kundun_staff',      weaponKind: 'wand',    offhandKey: 'shd_grandsoul',     wingKey: 'wing_soul',     wingColor: '#38bdf8' },
+  fe:  { baseSet: 'base_fe',  set: 'set_guardian',     weaponKey: 'wpn_archangel_bow',     weaponKind: 'bow',     offhandKey: null,                wingKey: 'wing_spirit',   wingColor: '#4ade80' },
+  mg:  { baseSet: 'base_mg',  set: 'set_storm_crow',   weaponKey: 'wpn_rune_blade',        weaponKind: 'twohand', offhandKey: null,                wingKey: 'wing_storm',    wingColor: '#60a5fa' },
+  dl:  { baseSet: 'base_dl',  set: 'set_dark_master',  weaponKey: 'wpn_archangel_scepter', weaponKind: 'wand',    offhandKey: 'shd_dragon',        wingKey: 'wing_eternal',  wingColor: '#facc15' },
+  sum: { baseSet: 'base_sum', set: 'set_red_wing',     weaponKey: 'wpn_redwing_stick',     weaponKind: 'wand',    offhandKey: 'shd_sahamutt_book', wingKey: 'wing_illusion', wingColor: '#e879f9' },
+  rf:  { baseSet: 'base_rf',  set: 'set_phoenix_soul', weaponKey: 'wpn_phoenix_claw',      weaponKind: 'fist',    offhandKey: 'wpn_phoenix_claw',  wingKey: 'wing_satan',    wingColor: '#fb7185' }
+};
 
 function createSoftParticleTexture() {
   const c = document.createElement('canvas');
@@ -314,7 +488,7 @@ export class GameRenderer {
     this.threeRenderer.shadowMap.enabled = true;
     this.threeRenderer.shadowMap.type = THREE.PCFShadowMap;
     this.threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.threeRenderer.toneMappingExposure = 0.90;
+    this.threeRenderer.toneMappingExposure = 1.02;
     this.threeRenderer.outputColorSpace = THREE.SRGBColorSpace;
     this.threeRenderer.autoClear = false;
     this.gl = this.threeRenderer.getContext();
@@ -327,22 +501,22 @@ export class GameRenderer {
     // World Scene + Camera
     this.scene = new THREE.Scene();
     this.scene.environment = this.envTexture;
-    this.scene.environmentIntensity = 0.36;
-    this.camera = new THREE.PerspectiveCamera(64, this.width / Math.max(1, this.height), 0.15, 360);
+    this.scene.environmentIntensity = 0.48;
+    this.camera = new THREE.PerspectiveCamera(62, this.width / Math.max(1, this.height), 0.15, 380);
 
-    // First-Person Viewmodel Scene + Camera (zero wall/mob clipping, balanced HDR lighting with zero specular blowout)
+    // First-Person Viewmodel Scene + Camera (sculpted 3-point studio lighting for crisp metal & runes)
     this.viewScene = new THREE.Scene();
     this.viewScene.environment = this.envTexture;
-    this.viewScene.environmentIntensity = 0.24;
-    this.viewCamera = new THREE.PerspectiveCamera(56, this.width / Math.max(1, this.height), 0.05, 12);
-    const vKey = new THREE.DirectionalLight(0xfff0d6, 0.78);
-    vKey.position.set(1.4, 2.2, 2.0);
-    const vRim = new THREE.DirectionalLight(0x7cb8ff, 0.42);
-    vRim.position.set(-2.0, 1.2, -1.6);
-    const vHemi = new THREE.HemisphereLight(0xd8e8ff, 0x3b2c20, 0.40);
+    this.viewScene.environmentIntensity = 0.36;
+    this.viewCamera = new THREE.PerspectiveCamera(54, this.width / Math.max(1, this.height), 0.05, 12);
+    const vKey = new THREE.DirectionalLight(0xffefd2, 1.05);
+    vKey.position.set(1.5, 2.4, 2.0);
+    const vRim = new THREE.DirectionalLight(0x7cc4ff, 0.62);
+    vRim.position.set(-2.2, 1.3, -1.5);
+    const vHemi = new THREE.HemisphereLight(0xdceaff, 0x423120, 0.52);
     this.viewScene.add(vKey, vRim, vHemi);
 
-    // Post-Processing Pipeline: World RenderPass -> Viewmodel RenderPass -> UnrealBloomPass -> ACES OutputPass
+    // Post-Processing Pipeline: World RenderPass -> Viewmodel RenderPass -> UnrealBloomPass -> CAS Filmic Grading -> ACES OutputPass
     this.composer = new EffectComposer(this.threeRenderer);
     this.worldPass = new RenderPass(this.scene, this.camera);
     this.viewPass = new RenderPass(this.viewScene, this.viewCamera);
@@ -350,18 +524,21 @@ export class GameRenderer {
     this.viewPass.clearDepth = true;
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(this.width, this.height),
-      0.20, // cinematic subtle Unreal bloom strength
-      0.40, // crisp halo radius
-      1.45  // strict HDR threshold: runes, flames, lava & wings glow without blowing out metal weapons!
+      0.26, // refined AAA HDR bloom
+      0.48, // lush atmospheric halo radius
+      1.18  // runes, torches, wings, loot beams & procs glow cleanly without clipping
     );
+    this.gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+    this.gradePass.uniforms.uTexel.value.set(1 / Math.max(1, this.width), 1 / Math.max(1, this.height));
     this.outputPass = new OutputPass();
     this.composer.addPass(this.worldPass);
     this.composer.addPass(this.viewPass);
     this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.gradePass);
     this.composer.addPass(this.outputPass);
 
-    // World Lights
-    this.sunLight = new THREE.DirectionalLight(0xffe6ba, 1.55);
+    // 3-Point Heroic World Lights (Key Sun + Cool Opposite Sky Rim + Hemisphere IBL + Hero Fill)
+    this.sunLight = new THREE.DirectionalLight(0xffe6ba, 1.78);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
@@ -376,19 +553,27 @@ export class GameRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(0x8aa8d8, 0x3a2e24, 0.85);
+    this.rimLight = new THREE.DirectionalLight(0x88b4ff, 0.56);
+    this.rimLight.position.set(-40, 26, -36);
+    this.scene.add(this.rimLight);
+
+    this.hemiLight = new THREE.HemisphereLight(0x9cbcf0, 0x453628, 0.88);
     this.scene.add(this.hemiLight);
 
-    // Sky Dome
+    this.heroFillLight = new THREE.PointLight(0xffd28a, 5.2, 16, 1.6);
+    this.scene.add(this.heroFillLight);
+
+    // Sky Dome (Rayleigh/Mie Sunset + Volumetric Clouds + Aurora Borealis + Distant Mountain Range)
     this.skyUniforms = {
       uSkyTop: { value: new THREE.Color(0x16243d) },
-      uSkyHorizon: { value: new THREE.Color(0x5c4c38) },
-      uSunDir: { value: new THREE.Vector3(0.45, 0.72, 0.52) },
+      uSkyHorizon: { value: new THREE.Color(0x8c6844) },
+      uSunDir: { value: new THREE.Vector3(0.58, 0.46, 0.48) },
       uSunColor: { value: new THREE.Color(0xffe6b8) },
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      uAuroraMode: { value: 0 }
     };
     this.skyMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(250, 32, 20),
+      new THREE.SphereGeometry(265, 36, 24),
       new THREE.ShaderMaterial({
         vertexShader: SKY_VS,
         fragmentShader: SKY_FS,
@@ -400,12 +585,14 @@ export class GameRenderer {
     );
     this.scene.add(this.skyMesh);
 
-    // First-Person 3D Glowing Slash Crescent Trail (flashes dynamically along strike trajectory!)
-    const arcGeo = new THREE.RingGeometry(0.22, 0.33, 28, 1, -0.55, 2.05);
-    this.slashArcMat = new THREE.MeshBasicMaterial({
-      color: 0xff944d,
+    // First-Person 3D Luminous GLSL Slash Crescent Trail
+    const arcGeo = new THREE.RingGeometry(0.20, 0.34, 32, 1, -0.55, 2.05);
+    this.slashArcUni = { uColor: { value: new THREE.Color(0xff944d) }, uOpacity: { value: 0 } };
+    this.slashArcMat = new THREE.ShaderMaterial({
+      vertexShader: LAVA_VS,
+      fragmentShader: SLASH_ARC_FS,
+      uniforms: this.slashArcUni,
       transparent: true,
-      opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide
@@ -425,6 +612,7 @@ export class GameRenderer {
       if (key === 'player_skeleton' || key.startsWith('set:') || key.startsWith('item:') || key.startsWith('wing_')) {
         this._visualAssetEpoch++;
         this.playerRigKey = '';
+        this.showcaseRigKey = '';
       }
       if (key.startsWith('item:')) {
         this.viewmodelDirty = true;
@@ -442,7 +630,17 @@ export class GameRenderer {
     this.zoneGroup = new THREE.Group();
     this.entityGroup = new THREE.Group();
     this.vfxGroup = new THREE.Group();
-    this.scene.add(this.zoneGroup, this.entityGroup, this.vfxGroup);
+    this.showcaseGroup = new THREE.Group();
+    this.scene.add(this.zoneGroup, this.entityGroup, this.vfxGroup, this.showcaseGroup);
+
+    // Live 3D Start Screen Hero Showcase Pedestal & State
+    this.showcaseClassId = 'dk';
+    this.showcaseFactionId = 'alliance';
+    this.showcaseRig = null;
+    this.showcaseRigKey = '';
+    this.showcasePedestal = this.buildShowcasePedestal();
+    this.showcaseGroup.add(this.showcasePedestal);
+    this.showcaseGroup.visible = false;
 
     this.currentZoneId = null;
     this.animatedShaderUniforms = [];
@@ -474,13 +672,22 @@ export class GameRenderer {
     this.viewmodelType = '';
     this.viewmodelDirty = false;
 
-    // Selection Ring + Dynamic VFX Pools
-    const ringGeo = new THREE.RingGeometry(0.80, 1.0, 40);
-    ringGeo.rotateX(-Math.PI / 2);
-    this.targetRing = new THREE.Mesh(
-      ringGeo,
-      new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.92, side: THREE.DoubleSide })
-    );
+    // Ornate Dual-Ring Arcane Selection Reticle + Dynamic VFX Pools
+    this.targetRing = new THREE.Group();
+    const outerRingGeo = new THREE.RingGeometry(0.86, 1.0, 48);
+    outerRingGeo.rotateX(-Math.PI / 2);
+    this.targetOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xff453a, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    });
+    const innerRingGeo = new THREE.RingGeometry(0.62, 0.70, 8);
+    innerRingGeo.rotateX(-Math.PI / 2);
+    this.targetInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    });
+    this.targetOuterMesh = new THREE.Mesh(outerRingGeo, this.targetOuterMat);
+    this.targetInnerMesh = new THREE.Mesh(innerRingGeo, this.targetInnerMat);
+    this.targetInnerMesh.position.y = 0.02;
+    this.targetRing.add(this.targetOuterMesh, this.targetInnerMesh);
     this.targetRing.visible = false;
     this.scene.add(this.targetRing);
 
@@ -488,6 +695,10 @@ export class GameRenderer {
     this.dropVisuals = new Map();
     this.telegraphPool = [];
     this.vfxPool = [];
+    this._heroPosVec = new THREE.Vector3();
+    this._spellPosVec = new THREE.Vector3();
+    this._spellColVec = new THREE.Vector3();
+    this._goldFlashEnv = 0;
 
     // Projection Matrix synced for 2D HUD & Click-to-Target
     this.viewProj = new Float32Array(16);
@@ -616,6 +827,75 @@ export class GameRenderer {
     }
   }
 
+  buildShowcasePedestal() {
+    const grp = new THREE.Group();
+    const sigilUni = {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0xf6c953) },
+      uAccent: { value: new THREE.Color(0x60a5fa) }
+    };
+    const sigilMat = new THREE.ShaderMaterial({
+      vertexShader: LAVA_VS,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform vec3 uAccent;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float a = atan(p.y, p.x);
+          // Delicate concentric etched arcane hairlines + rotating runic notches
+          float outerLine = smoothstep(0.032, 0.0, abs(r - 0.88));
+          float midLine   = smoothstep(0.022, 0.0, abs(r - 0.66));
+          float innerLine = smoothstep(0.018, 0.0, abs(r - 0.44));
+          float ticksOuter = smoothstep(0.55, 0.92, sin(a * 16.0 + uTime * 0.85)) * smoothstep(0.08, 0.0, abs(r - 0.77));
+          float ticksInner = smoothstep(0.65, 0.95, sin(a * 8.0 - uTime * 1.15)) * smoothstep(0.06, 0.0, abs(r - 0.55));
+          float softPool   = pow(1.0 - r, 2.2) * 0.24;
+          float pulse = 0.82 + 0.18 * sin(uTime * 2.6);
+          float alpha = (outerLine * 0.72 + midLine * 0.48 + innerLine * 0.36 + ticksOuter * 0.52 + ticksInner * 0.42 + softPool) * smoothstep(1.0, 0.88, r);
+          vec3 col = mix(uColor, uAccent, ticksInner * 0.55 + softPool * 0.65) * pulse;
+          gl_FragColor = vec4(col * 1.15, clamp(alpha * 0.78, 0.0, 0.82));
+        }
+      `,
+      uniforms: sigilUni,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const sigilDisc = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8), sigilMat);
+    sigilDisc.rotation.x = -Math.PI / 2;
+    sigilDisc.position.y = 0.06;
+
+    const spot = new THREE.PointLight(0xffd47a, 5.8, 14, 1.5);
+    spot.position.set(1.8, 3.1, 2.2);
+    const backRim = new THREE.PointLight(0x60a5fa, 6.2, 12, 1.5);
+    backRim.position.set(-2.0, 2.8, -2.2);
+
+    grp.add(sigilDisc, spot, backRim);
+    grp.userData = { sigilUni, spot, backRim };
+    return grp;
+  }
+
+  setShowcaseHero(classId, factionId = 'alliance') {
+    const cid = SHOWCASE_PRESETS[classId] ? classId : 'dk';
+    if (this.showcaseClassId !== cid || this.showcaseFactionId !== factionId) {
+      this.showcaseClassId = cid;
+      this.showcaseFactionId = factionId;
+      this.showcaseRigKey = '';
+    }
+    const preset = SHOWCASE_PRESETS[cid];
+    if (preset) {
+      this.models.ensureSet(preset.baseSet);
+      this.models.ensureSet(preset.set);
+      if (preset.weaponKey) this.models.ensureItem(preset.weaponKey);
+      if (preset.offhandKey) this.models.ensureItem(preset.offhandKey);
+      if (preset.wingKey) this.models.ensureItem(preset.wingKey);
+    }
+  }
+
   resize(w, h) {
     this.width = Math.max(1, w);
     this.height = Math.max(1, h);
@@ -627,6 +907,9 @@ export class GameRenderer {
     this.threeRenderer.setSize(this.width, this.height, false);
     this.composer.setSize(this.width, this.height);
     this.bloomPass.setSize(this.width, this.height);
+    if (this.gradePass?.uniforms?.uTexel) {
+      this.gradePass.uniforms.uTexel.value.set(1 / this.width, 1 / this.height);
+    }
   }
 
   clearEntityRigs() {
@@ -687,25 +970,32 @@ export class GameRenderer {
     this.portalGroups = [];
     this.muPropMixers = [];
 
-    // Atmospheric Fog + Sky + Sun + Hemisphere IBL (convert sRGB zone palette -> linear HDR!)
+    // Atmospheric Fog + Aurora/Twilight Sky + 3-Point Sun/Rim/Hemisphere IBL
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
-    const fogDens = zone.fogDensity * 0.56;
+    const fogDens = zone.fogDensity * 0.54;
     this.scene.fog = new THREE.FogExp2(fogCol, fogDens);
     this.skyUniforms.uSkyTop.value.setRGB(zone.skyTop[0], zone.skyTop[1], zone.skyTop[2]);
     this.skyUniforms.uSkyHorizon.value.setRGB(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]);
     this.skyUniforms.uSunDir.value.set(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize();
     this.skyUniforms.uSunColor.value.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]);
+    const auroraMap = { twilight: 0, fairy_aurora: 1, arctic_aurora: 2, arcane_nebula: 3, infernal: 4 };
+    this.skyUniforms.uAuroraMode.value = auroraMap[zone.skyStyle] ?? 0;
 
     this.sunLight.color.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2], THREE.SRGBColorSpace);
-    this.sunLight.intensity = zoneId === 'bloodcastle' ? 1.45 : zoneId === 'kalima' ? 1.38 : 1.65;
+    this.sunLight.intensity = zoneId === 'bloodcastle' ? 1.62 : zoneId === 'kalima' ? 1.52 : 1.82;
+    this.rimLight.position.set(-zone.sunDir[0] * 50, 26, -zone.sunDir[2] * 50);
+    this.rimLight.color.setHex(
+      zoneId === 'bloodcastle' ? 0xff7844 : zoneId === 'noria' ? 0x6ee7b7 : zoneId === 'kalima' ? 0x67e8f9 : 0x8bb8ff
+    );
+    this.rimLight.intensity = zoneId === 'bloodcastle' ? 0.72 : 0.58;
     this.hemiLight.color.setRGB(
-      Math.min(1, zone.skyHorizon[0] + 0.18),
-      Math.min(1, zone.skyHorizon[1] + 0.18),
-      Math.min(1, zone.skyHorizon[2] + 0.22),
+      Math.min(1, zone.skyHorizon[0] + 0.22),
+      Math.min(1, zone.skyHorizon[1] + 0.22),
+      Math.min(1, zone.skyHorizon[2] + 0.26),
       THREE.SRGBColorSpace
     );
     this.hemiLight.groundColor.setRGB(zone.ambient[0], zone.ambient[1], zone.ambient[2], THREE.SRGBColorSpace);
-    this.hemiLight.intensity = zoneId === 'kalima' ? 0.62 : 0.68;
+    this.hemiLight.intensity = zoneId === 'kalima' ? 0.78 : 0.86;
 
     // 1. Mount Authentic 1:1 MU Season 6 Terrain Splatmap + GPU-Instanced World Objects!
     const muGroup = new THREE.Group();
@@ -2018,9 +2308,10 @@ export class GameRenderer {
           leftHand.add(clawL.group);
         }
       } else {
-        const shield = this.models.instantiateItemProp(offKey, 0.56, propOpts);
+        // Sleek defensive tuck scale (0.40 instead of bulky 0.56 so Buckler/Shield frames the edge cleanly!)
+        const shield = this.models.instantiateItemProp(offKey, 0.40, propOpts);
         if (shield) {
-          shield.group.rotation.set(0, -Math.PI / 2, 0);
+          shield.group.rotation.set(0.08, -Math.PI * 0.42, -0.06);
           attachEnchant(shield.materials);
           leftHand.add(shield.group);
         }
@@ -2062,20 +2353,20 @@ export class GameRenderer {
     this.prevYaw = p.yaw;
     this.swayYaw += (Math.max(-0.14, Math.min(0.14, dYaw * 1.9)) - this.swayYaw) * Math.min(1, dt * 12);
 
-    const bobX = p.isMoving ? Math.sin(timeSec * 8.5) * 0.032 : Math.sin(timeSec * 1.8) * 0.007;
-    const bobY = p.isMoving ? Math.abs(Math.cos(timeSec * 8.5)) * 0.032 : Math.cos(timeSec * 1.8) * 0.006;
+    const bobX = p.isMoving ? Math.sin(timeSec * 8.5) * 0.028 : Math.sin(timeSec * 1.8) * 0.006;
+    const bobY = p.isMoving ? Math.abs(Math.cos(timeSec * 8.5)) * 0.028 : Math.cos(timeSec * 1.8) * 0.005;
     const sw = p.attackAnim || 0;
     const swingArc = Math.sin(sw * Math.PI);
 
     // MU Season 6 +7..+15 Enchantment Aura, Diagonal Shimmer Wave & Rune Glow
     const { bladeMat, runeMat, muEnchant, rightHand, leftHand, spinners } = this.viewmodel.dyn;
-    const enchant = plus >= 7 ? Math.min(1.0, (plus - 5) / 10) : 0;
+    const enchant = plus >= 7 ? Math.min(1.0, (plus - 5) / 10) : plus >= 3 ? 0.14 : 0;
     const pulse = 0.72 + 0.28 * Math.sin(timeSec * 5.2);
     if (muEnchant) {
       muEnchant.uMuTime.value = timeSec;
       muEnchant.uMuLevel.value = this.viewmodel.isMu
-        ? (plus >= 13 ? 0.24 : enchant * 0.16)
-        : (plus >= 13 ? 0.32 : enchant * 0.22);
+        ? (plus >= 13 ? 0.32 : enchant * 0.22)
+        : (plus >= 13 ? 0.36 : enchant * 0.26);
       if (plus >= 13) muEnchant.uMuColor.value.setHex(0xffc940);
       else muEnchant.uMuColor.value.setRGB(rarCol[0], rarCol[1], rarCol[2], THREE.SRGBColorSpace);
     }
@@ -2123,11 +2414,11 @@ export class GameRenderer {
       }
     }
 
-    // Default resting poses
-    let rx = 0.56 + bobX + this.swayYaw * 0.30, ry = -0.40 - bobY, rz = -1.06;
-    let rrx = -0.18, rry = -0.34 + this.swayYaw * 0.45, rrz = 0.16;
-    let lx = -0.56 - bobX * 0.45 + this.swayYaw * 0.22, ly = -0.28 - bobY, lz = -1.08;
-    let lrx = 0.06, lry = 0.36 + this.swayYaw * 0.28, lrz = -0.04;
+    // Refined resting poses (cleanly framed lower-right blade & tucked lower-left shield!)
+    let rx = 0.60 + bobX + this.swayYaw * 0.28, ry = -0.46 - bobY, rz = -1.14;
+    let rrx = -0.18, rry = -0.34 + this.swayYaw * 0.42, rrz = 0.16;
+    let lx = -0.68 - bobX * 0.42 + this.swayYaw * 0.20, ly = -0.44 - bobY, lz = -1.18;
+    let lrx = 0.08, lry = 0.42 + this.swayYaw * 0.25, lrz = -0.06;
 
     // Glowing 3D Slash Crescent Trail during impact window
     let showArc = false;
@@ -2135,7 +2426,6 @@ export class GameRenderer {
     if (wt === 'sword_shield' || wt === 'runeblade') {
       if (active) {
         if (style === 'spin') {
-          // Twisting Slash: wide horizontal whirlwind sweep right -> center -> far-left!
           rx += wind * 0.22 - strike * 0.96;
           ry += wind * 0.10 + strike * 0.06;
           rz += wind * 0.14 - strike * 0.30;
@@ -2149,7 +2439,6 @@ export class GameRenderer {
           this.slashArcMesh.rotation.set(0.28, 0.0, -0.2 + strike * 1.15);
           this.slashArcMesh.scale.set(1.38, 0.85, 1);
         } else if (style === 'stab') {
-          // Death Stab: cock blade horizontal back -> explosive straight-forward crosshair lunge!
           rx += wind * 0.06 - strike * 0.34;
           ry += wind * 0.04 + strike * 0.18;
           rz += wind * 0.28 - strike * 0.62;
@@ -2163,7 +2452,6 @@ export class GameRenderer {
           this.slashArcMesh.rotation.set(0.1, 0, Math.PI * 0.25);
           this.slashArcMesh.scale.set(0.55 + strike * 0.35, 0.55 + strike * 0.35, 1);
         } else if (style === 'slam') {
-          // Rageful Blow: heave sword high overhead -> crushing vertical ground smash!
           rx += -wind * 0.20 - strike * 0.26;
           ry += wind * 0.62 - strike * 0.44;
           rz += wind * 0.18 - strike * 0.38;
@@ -2176,9 +2464,8 @@ export class GameRenderer {
           this.slashArcMesh.rotation.set(0.15, 0.35, -Math.PI * 0.48);
           this.slashArcMesh.scale.set(1.15, 1.05, 1);
         } else if (style === 'shield') {
-          // Escudo del Dragón: Crimson Glory Shield surges boldly forward-center in a heavy guard bash!
           lx += -wind * 0.12 + strike * 0.42;
-          ly += wind * 0.04 + strike * 0.16;
+          ly += wind * 0.04 + strike * 0.22;
           lz += wind * 0.14 - strike * 0.30;
           lrx += -strike * 0.16;
           lry += -strike * 0.34;
@@ -2187,13 +2474,11 @@ export class GameRenderer {
           rz += strike * 0.16;
           rrx += strike * 0.28;
         } else if (style === 'buff') {
-          // Swell Life / Battle Cry: raise both Archangel Sword and Shield in a heroic salute!
           const lift = Math.sin(t * Math.PI);
           rx -= lift * 0.10; ry += lift * 0.30; rz -= lift * 0.10;
           rrx += lift * 0.42; rrz -= lift * 0.18;
           lx += lift * 0.14; ly += lift * 0.20; lz -= lift * 0.08;
         } else if (!comboFlip) {
-          // Primary Melee Combo Hit 1: Crisp diagonal slash from upper-right across center to lower-left!
           rx += wind * 0.16 - strike * 0.72;
           ry += wind * 0.24 - strike * 0.16;
           rz += wind * 0.12 - strike * 0.28;
@@ -2207,7 +2492,6 @@ export class GameRenderer {
           this.slashArcMesh.rotation.set(0.18, 0.0, -0.65 + strike * 0.65);
           this.slashArcMesh.scale.set(1.12, 0.92, 1);
         } else {
-          // Primary Melee Combo Hit 2: Snappy reverse backhand diagonal sweep from lower-left up-right!
           rx += -wind * 0.56 + strike * 0.24;
           ry += -wind * 0.24 + strike * 0.28;
           rz += wind * 0.08 - strike * 0.30;
@@ -2227,38 +2511,38 @@ export class GameRenderer {
         leftHand.position.set(lx, ly, lz);
         leftHand.rotation.set(lrx, lry, lrz);
       } else {
-        leftHand.position.set(-0.52 - bobX, -0.18 - bobY + Math.sin(timeSec * 3.0) * 0.02 + (active ? strike * 0.18 : 0), -1.06 - (active ? strike * 0.18 : 0));
+        leftHand.position.set(-0.56 - bobX, -0.26 - bobY + Math.sin(timeSec * 3.0) * 0.02 + (active ? strike * 0.18 : 0), -1.12 - (active ? strike * 0.18 : 0));
       }
     } else if (wt === 'staff' || wt === 'scepter' || wt === 'stick_book') {
       const thrust = active ? strike : 0;
       const pull = active ? wind : 0;
-      rightHand.position.set(0.52 + bobX + this.swayYaw * 0.28 - thrust * 0.16 + castVib, -0.40 - bobY + pull * 0.14 + castProg * 0.20, -1.04 + pull * 0.16 - thrust * 0.34);
+      rightHand.position.set(0.56 + bobX + this.swayYaw * 0.28 - thrust * 0.16 + castVib, -0.44 - bobY + pull * 0.14 + castProg * 0.20, -1.10 + pull * 0.16 - thrust * 0.34);
       rightHand.rotation.set(-0.16 + pull * 0.35 - thrust * 0.78 + castProg * 0.25, -0.18 + thrust * 0.22, 0.14 + thrust * 0.20);
-      leftHand.position.set(-0.50 - bobX + thrust * 0.14, -0.16 - bobY + Math.sin(timeSec * 3.2) * 0.022 + thrust * 0.16 + castProg * 0.12, -1.08 - thrust * 0.22);
+      leftHand.position.set(-0.58 - bobX + thrust * 0.14, -0.32 - bobY + Math.sin(timeSec * 3.2) * 0.022 + thrust * 0.16 + castProg * 0.12, -1.14 - thrust * 0.22);
     } else if (wt === 'bow') {
       const draw = active ? wind : castProg;
       const snap = active ? strike : 0;
-      leftHand.position.set(-0.46 - bobX + castVib, -0.14 - bobY + draw * 0.06 - snap * 0.04, -1.02 + draw * 0.16 - snap * 0.10);
+      leftHand.position.set(-0.50 - bobX + castVib, -0.22 - bobY + draw * 0.06 - snap * 0.04, -1.08 + draw * 0.16 - snap * 0.10);
       leftHand.rotation.set(snap * 0.14, 0.16 - draw * 0.08, -draw * 0.06);
     } else {
-      // Rage Fighter: rapid alternating left-right uppercut/hook punches!
       const isLeft = comboFlip;
       const pL = active && isLeft ? strike : 0;
       const pR = active && !isLeft ? strike : 0;
       const wL = active && isLeft ? wind : 0;
       const wR = active && !isLeft ? wind : 0;
-      leftHand.position.set(-0.48 - wL * 0.10 + pL * 0.24 - bobX, -0.36 - bobY - wL * 0.08 + pL * 0.18, -0.88 + wL * 0.18 - pL * 0.56);
-      rightHand.position.set(0.48 + wR * 0.10 - pR * 0.24 + bobX, -0.36 - bobY - wR * 0.08 + pR * 0.18, -0.88 + wR * 0.18 - pR * 0.56);
+      leftHand.position.set(-0.52 - wL * 0.10 + pL * 0.24 - bobX, -0.40 - bobY - wL * 0.08 + pL * 0.18, -0.96 + wL * 0.18 - pL * 0.56);
+      rightHand.position.set(0.52 + wR * 0.10 - pR * 0.24 + bobX, -0.40 - bobY - wR * 0.08 + pR * 0.18, -0.96 + wR * 0.18 - pR * 0.56);
     }
 
-    // Update First-Person Glowing Slash Crescent visibility & color
+    // Update First-Person Luminous GLSL Slash Crescent visibility & color
     if (showArc && t >= 0.18 && t <= 0.58) {
       const u = (t - 0.18) / 0.40;
       this.slashArcMesh.visible = true;
-      this.slashArcMat.color.set(p.attackColor || '#ff944d');
-      this.slashArcMat.opacity = Math.sin(u * Math.PI) * 0.90;
+      this.slashArcUni.uColor.value.set(p.attackColor || '#ff944d');
+      this.slashArcUni.uOpacity.value = Math.sin(u * Math.PI) * 0.92;
     } else {
       this.slashArcMesh.visible = false;
+      this.slashArcUni.uOpacity.value = 0;
     }
 
     for (const sp of spinners) {
@@ -2294,7 +2578,22 @@ export class GameRenderer {
     const lookY = Math.sin(effPitch);
     const lookZ = Math.cos(effYaw) * Math.cos(effPitch);
 
-    if (camMode === 2) {
+    if (!state.started) {
+      // Live 3D Character Creation Showcase right in Golden-Hour Lorencia Plaza!
+      const sx = zone.spawn?.x ?? 10;
+      const sz = zone.spawn?.z ?? 4;
+      const sy = terrainHeight(state.zoneId, sx, sz);
+      const orbitA = Math.sin(timeSec * 0.24) * 0.42 + 0.18;
+      const camDist = 5.35;
+      const cx = sx + Math.sin(orbitA) * camDist;
+      const cz = sz + Math.cos(orbitA) * camDist;
+      const cy = sy + 2.15 + Math.sin(timeSec * 0.4) * 0.08;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(sx, sy + 1.42, sz);
+      this._heroPosVec.set(sx, sy + 1.8, sz);
+      this.heroFillLight.position.set(sx + Math.sin(orbitA + 0.5) * 2.5, sy + 2.8, sz + Math.cos(orbitA + 0.5) * 2.5);
+      this.heroFillLight.intensity = 7.2;
+    } else if (camMode === 2) {
       // Iconic MU Online Season 6 45-degree elevated isometric camera!
       const isoYaw = effYaw;
       const dist = 14.5;
@@ -2303,33 +2602,56 @@ export class GameRenderer {
       const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 4.5, p.y + 14.2);
       this.camera.position.set(cx, cy, cz);
       this.camera.lookAt(p.x, p.y + 1.3, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.8, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.6, p.z);
+      this.heroFillLight.intensity = 4.6;
     } else if (camMode === 1) {
-      const dist = 8.4;
+      const dist = 7.8;
       const cx = p.x - lookX * dist;
       const cz = p.z - lookZ * dist;
-      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 1.2, p.y + 3.4 - lookY * 3.8);
+      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 1.2, p.y + 3.2 - lookY * 3.5);
       this.camera.position.set(cx, cy, cz);
       this.camera.lookAt(p.x, p.y + 1.85, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.8, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.5, p.z);
+      this.heroFillLight.intensity = 4.8;
     } else {
       this.camera.position.set(p.x, p.y + eyeH, p.z);
       this.camera.lookAt(p.x + lookX, p.y + eyeH + lookY, p.z + lookZ);
+      this._heroPosVec.set(p.x, p.y + 1.8, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
+      this.heroFillLight.intensity = 3.8;
     }
     this.camera.updateMatrixWorld();
     this._vpMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.viewProj.set(this._vpMat.elements);
 
-    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain water/wind!
+    // Find brightest active spell VFX to cast dynamic colored ground bounce light onto bumped terrain!
+    let activeSpellPos = null, activeSpellCol = null;
+    if (state.vfx && state.vfx.length > 0) {
+      const v0 = state.vfx[state.vfx.length - 1];
+      const fade = Math.max(0, v0.life / Math.max(0.05, v0.maxLife));
+      this._spellPosVec.set(v0.x, v0.y + 1.0, v0.z);
+      this._spellColVec.set(v0.rgb[0] * fade * 1.4, v0.rgb[1] * fade * 1.4, v0.rgb[2] * fade * 1.4);
+      activeSpellPos = this._spellPosVec;
+      activeSpellCol = this._spellColVec;
+    }
+
+    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain relief/water/wind!
     this.skyMesh.position.copy(this.camera.position);
     this.skyUniforms.uTime.value = timeSec;
-    this.muWorld.update(timeSec);
+    this.muWorld.update(timeSec, this._heroPosVec, activeSpellPos, activeSpellCol);
     for (const u of this.animatedShaderUniforms) u.uTime.value = timeSec;
 
-    // Snap directional shadow camera texels around player for razor-sharp, flicker-free shadows
+    // Snap directional shadow camera texels around focus point for razor-sharp, flicker-free shadows
     const sDir = this.skyUniforms.uSunDir.value;
-    const snapX = Math.round(p.x * 2) * 0.5;
-    const snapZ = Math.round(p.z * 2) * 0.5;
-    this.sunLight.target.position.set(snapX, p.y, snapZ);
-    this.sunLight.position.set(snapX + sDir.x * 58, p.y + sDir.y * 58, snapZ + sDir.z * 58);
+    const focusX = state.started ? p.x : (zone.spawn?.x ?? 10);
+    const focusZ = state.started ? p.z : (zone.spawn?.z ?? 4);
+    const focusY = state.started ? p.y : terrainHeight(state.zoneId, focusX, focusZ);
+    const snapX = Math.round(focusX * 2) * 0.5;
+    const snapZ = Math.round(focusZ * 2) * 0.5;
+    this.sunLight.target.position.set(snapX, focusY, snapZ);
+    this.sunLight.position.set(snapX + sDir.x * 58, focusY + sDir.y * 58, snapZ + sDir.z * 58);
 
     // Animate props, MU swaying trees & flickering torch PointLights
     for (const mx of this.muPropMixers) mx.update(dt);
@@ -2376,9 +2698,10 @@ export class GameRenderer {
         wings: npc.role === 'dungeon',
         wingColor: [1.0, 0.88, 0.36]
       });
+      rig.group.visible = !!state.started;
       rig.group.position.set(npc.x, ny, npc.z);
       rig.group.rotation.y = Math.atan2(p.x - npc.x, p.z - npc.z);
-      rig.update(dt, 0, 0, 0, timeSec);
+      if (state.started) rig.update(dt, 0, 0, 0, timeSec);
     }
 
     // 3. Sync Remote Multiplayer Players (Modular MU Season 6 Armor, Weapons, Wings & Flight!)
@@ -2547,14 +2870,111 @@ export class GameRenderer {
       const rp = state.remotePlayers?.get(String(state.targetId).slice(7));
       if (rp) { targetPos = [rp.x, rp.y + 0.14, rp.z]; targetScale = 1.55; }
     }
-    if (targetPos) {
+    if (targetPos && state.started) {
       this.targetRing.visible = true;
-      const pulse = 0.90 + 0.12 * Math.sin(timeSec * 6.0);
+      const tEnt = state.getTarget?.();
+      const isGoldTarget = !!(tEnt && (tEnt.golden || tEnt.rank === 'boss'));
+      this.targetOuterMat.color.setHex(isGoldTarget ? 0xfacc15 : 0xff453a);
+      this.targetInnerMat.color.setHex(isGoldTarget ? 0xfff3b0 : 0xffa94d);
+      const pulse = 0.92 + 0.10 * Math.sin(timeSec * 5.8);
       this.targetRing.position.set(targetPos[0], targetPos[1], targetPos[2]);
       this.targetRing.scale.setScalar(targetScale * pulse);
-      this.targetRing.rotation.y = timeSec * 1.5;
+      this.targetOuterMesh.rotation.y = timeSec * 1.4;
+      this.targetInnerMesh.rotation.y = -timeSec * 2.2;
     } else {
       this.targetRing.visible = false;
+    }
+
+    // 4B. Live 3D Start Screen Hero Showcase (real MU +13 Armor, Weapon, Shield & Wings right in Lorencia Plaza!)
+    if (!state.started) {
+      this.showcaseGroup.visible = true;
+      const sx = zone.spawn?.x ?? 10;
+      const sz = zone.spawn?.z ?? 4;
+      const sy = terrainHeight(state.zoneId, sx, sz);
+      this.showcaseGroup.position.set(sx, sy, sz);
+      const ped = this.showcasePedestal?.userData;
+      if (ped) {
+        const facCol = this.showcaseFactionId === 'legion' ? 0xef4444 : 0x60a5fa;
+        if (ped.sigilUni) {
+          ped.sigilUni.uTime.value = timeSec;
+          ped.sigilUni.uAccent.value.setHex(facCol);
+        }
+        ped.backRim.color.setHex(facCol);
+      }
+
+      const cid = this.showcaseClassId || 'dk';
+      const preset = SHOWCASE_PRESETS[cid] || SHOWCASE_PRESETS.dk;
+      const cls = CLASS_DATA[cid] || CLASS_DATA.dk;
+      this.models.ensureSet(preset.baseSet);
+      this.models.ensureSet(preset.set);
+      if (preset.weaponKey) this.models.ensureItem(preset.weaponKey);
+      if (preset.offhandKey) this.models.ensureItem(preset.offhandKey);
+      if (preset.wingKey) this.models.ensureItem(preset.wingKey);
+
+      const allReady = this.models.has('player_skeleton')
+        && this.models.hasSet(preset.baseSet)
+        && this.models.hasSet(preset.set)
+        && (!preset.weaponKey || this.models.hasItem(preset.weaponKey))
+        && (!preset.offhandKey || this.models.hasItem(preset.offhandKey))
+        && (!preset.wingKey || this.models.hasItem(preset.wingKey));
+      const sKey = `${cid}|${this.showcaseFactionId}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+      const canBuild = !this.showcaseRig || !this.showcaseRig.isModularHero || allReady;
+      if (canBuild && (!this.showcaseRig || this.showcaseRigKey !== sKey)) {
+        const sVis = {
+          classId: cid,
+          baseSet: preset.baseSet,
+          helmSet: preset.set, armorSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
+          helmPlus: 13, armorPlus: 13, glovesPlus: 13, bootsPlus: 13,
+          weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13,
+          offhandKey: preset.offhandKey, offhandPlus: 13,
+          wingKey: preset.wingKey, wingsTier: 3, wingColor: preset.wingColor
+        };
+        const sOpts = {
+          scale: 1.18,
+          bodyRgb: this.showcaseFactionId === 'legion' ? [0.42, 0.14, 0.20] : [0.18, 0.28, 0.48],
+          accentRgb: hexToRgb(cls.color),
+          isPlayer: true,
+          weaponType: cls.weaponType,
+          wings: true,
+          wingsTier: 3,
+          wingColor: hexToRgb(preset.wingColor)
+        };
+        const modRig = this.models.instantiateModularHero(sVis, 1.18, sOpts);
+        if (modRig) {
+          if (this.showcaseRig) this.showcaseGroup.remove(this.showcaseRig.group);
+          this.showcaseRig = modRig;
+          this.showcaseRigKey = sKey;
+          this.showcaseGroup.add(this.showcaseRig.group);
+        } else if (!this.showcaseRig) {
+          this.showcaseRig = createCharacterRig(sOpts, this.textures);
+          this.showcaseRig.group.scale.setScalar(1.18);
+          this.showcaseRigKey = sKey;
+          this.showcaseGroup.add(this.showcaseRig.group);
+        }
+      }
+      if (this.showcaseRig) {
+        this.showcaseRig.group.rotation.y = Math.sin(timeSec * 0.42) * 0.35 + 0.12;
+        if (this.showcaseRig.isModularHero) {
+          this.showcaseRig.update(dt, {
+            walkPhase: 0,
+            isMoving: false,
+            sprinting: false,
+            inSafeZone: false,
+            hasWings: true,
+            weaponKind: preset.weaponKind,
+            swingAnim: 0,
+            attackStyle: 'slash',
+            attackSeq: 0,
+            hitFlash: 0,
+            dead: false,
+            timeSec
+          });
+        } else {
+          this.showcaseRig.update(dt, 0, 0, 0, timeSec);
+        }
+      }
+    } else {
+      this.showcaseGroup.visible = false;
     }
 
     // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + 44-Action State Machine!)
@@ -2636,14 +3056,26 @@ export class GameRenderer {
     this.viewPass.enabled = showFp;
     if (showFp) this.updateViewmodel(state, timeSec, dt);
 
-    // 6. Dynamic Shadow Budget, Performance Governor & Dynamic VFX
+    // 6. Dynamic Shadow Budget, Performance Governor, Dynamic VFX & Cinematic Grading Pulses
     this.updateShadowBudget(p, timeSec);
     this.updatePerformanceGovernor(dt, state);
     this.syncDynamicVfx(state, timeSec);
 
+    if (this.gradePass?.uniforms) {
+      const gu = this.gradePass.uniforms;
+      gu.uTime.value = timeSec;
+      const hpRatio = state.started ? (p.hp / Math.max(1, p.maxHp)) : 1.0;
+      gu.uLowHp.value = hpRatio < 0.28 ? Math.min(1.0, (0.28 - hpRatio) / 0.24) : 0.0;
+      const procOn = state.started && p.activeProc && p.activeProc.remain > 0;
+      const targetGold = procOn ? 0.55 : 0.0;
+      this._goldFlashEnv += (targetGold - this._goldFlashEnv) * Math.min(1, dt * 6);
+      gu.uGoldFlash.value = this._goldFlashEnv;
+      gu.uVignette.value = state.started ? 0.26 : 0.34;
+    }
+
     if (this._contextLost) return;
 
-    // 7. Render Frame (ULTRA = EffectComposer + UnrealBloomPass + ACES OutputPass; MEDIO = Direct WebGL2 PBR)
+    // 7. Render Frame (ULTRA = EffectComposer + UnrealBloomPass + CAS Filmic Grading + ACES OutputPass; MEDIO = Direct WebGL2 PBR)
     if (this.quality === 'ultra') {
       this.composer.render();
     } else {
@@ -2769,21 +3201,43 @@ export class GameRenderer {
         ring.position.y = 0.06;
 
         const halo = new THREE.Sprite(
-          new THREE.SpriteMaterial({ map: this.particleSprite, color: col, transparent: true, opacity: d.kind === 'box' ? 0.70 : 0.52, blending: THREE.AdditiveBlending, depthWrite: false })
+          new THREE.SpriteMaterial({ map: this.particleSprite, color: col, transparent: true, opacity: d.kind === 'box' ? 0.72 : 0.54, blending: THREE.AdditiveBlending, depthWrite: false })
         );
         halo.position.y = 0.48;
-        const haloSz = d.kind === 'box' ? 1.45 : 1.15;
+        const haloSz = d.kind === 'box' ? 1.55 : 1.18;
         halo.scale.set(haloSz, haloSz, 1);
+
+        // Shimmering vertical Diablo / MU Season 6 Loot Sky-Beam on Box of Kundun, Jewels & Rare+ Equipment!
+        let beamUni = null;
+        const showBeam = d.kind === 'box' || d.kind === 'jewel' || (d.kind === 'item' && d.item && d.item.rarity !== 'common');
+        if (showBeam) {
+          const beamH = d.kind === 'box' ? 7.4 : d.kind === 'jewel' ? 5.6 : (d.item?.rarity === 'legendary' || d.item?.rarity === 'epic') ? 6.4 : 4.2;
+          const beamR = d.kind === 'box' ? 0.34 : 0.24;
+          beamUni = { uTime: { value: timeSec }, uColor: { value: col.clone() } };
+          const beamMat = new THREE.ShaderMaterial({
+            vertexShader: LAVA_VS,
+            fragmentShader: LOOT_BEAM_FS,
+            uniforms: beamUni,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide
+          });
+          const beam = new THREE.Mesh(new THREE.CylinderGeometry(beamR * 0.45, beamR, beamH, 12, 1, true), beamMat);
+          beam.position.y = beamH * 0.5 + 0.08;
+          grp.add(beam);
+        }
 
         grp.add(gem, ring, halo);
         this.vfxGroup.add(grp);
-        dv = { grp, gem, ring, dropKey: prop ? dropKey : (dropKey === 'rarity_crystal' ? 'rarity_crystal' : 'fallback') };
+        dv = { grp, gem, ring, beamUni, dropKey: prop ? dropKey : (dropKey === 'rarity_crystal' ? 'rarity_crystal' : 'fallback') };
         this.dropVisuals.set(dropId, dv);
       }
       dv.grp.position.set(d.x, terrainHeight(state.zoneId, d.x, d.z), d.z);
       dv.gem.position.y = 0.44 + Math.sin(timeSec * 3.6 + d.x) * 0.10;
       dv.gem.rotation.y = timeSec * 2.4;
       if (dv.ring) dv.ring.rotation.z = timeSec * 1.4;
+      if (dv.beamUni) dv.beamUni.uTime.value = timeSec;
     }
     for (const [id, dv] of this.dropVisuals.entries()) {
       if (!activeDrops.has(id)) {
@@ -2824,18 +3278,30 @@ export class GameRenderer {
     state.vfx.forEach((v, i) => {
       let item = this.vfxPool[i];
       if (!item) {
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.85,
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
           transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
         });
-        const ringGeo = new THREE.RingGeometry(0.75, 1.0, 32); ringGeo.rotateX(-Math.PI / 2);
+        const pillarUni = { uTime: { value: 0 }, uColor: { value: new THREE.Color(0xffffff) }, uOpacity: { value: 0.8 } };
+        const pillarMat = new THREE.ShaderMaterial({
+          vertexShader: LAVA_VS,
+          fragmentShader: VORTEX_PILLAR_FS,
+          uniforms: pillarUni,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide
+        });
+        const ringGeo = new THREE.RingGeometry(0.76, 1.0, 36); ringGeo.rotateX(-Math.PI / 2);
         const ring = new THREE.Mesh(ringGeo, mat);
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 7.6, 18, 1, true), mat);
-        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.65, 1), mat);
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.15, 6.8, 22, 1, true), pillarMat);
+        const pillarBase = new THREE.Mesh(ringGeo, mat);
+        pillarBase.position.y = 0.14;
+        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), mat);
         const grp = new THREE.Group();
-        grp.add(ring, pillar, orb);
+        grp.add(ring, pillar, pillarBase, orb);
         this.vfxGroup.add(grp);
-        item = { grp, ring, pillar, orb, mat };
+        item = { grp, ring, pillar, pillarBase, orb, mat, pillarUni };
         this.vfxPool[i] = item;
       }
       const prog = 1 - v.life / v.maxLife;
@@ -2843,23 +3309,28 @@ export class GameRenderer {
       item.grp.visible = true;
       item.grp.position.set(v.x, v.y, v.z);
       item.mat.color.setRGB(v.rgb[0], v.rgb[1], v.rgb[2]);
-      item.mat.emissive.setRGB(v.rgb[0], v.rgb[1], v.rgb[2]);
-      item.mat.opacity = alpha * 0.9;
+      item.mat.opacity = alpha * 0.82;
       item.ring.visible = v.kind === 'ring';
       item.pillar.visible = v.kind === 'pillar';
+      item.pillarBase.visible = v.kind === 'pillar';
       item.orb.visible = v.kind !== 'ring' && v.kind !== 'pillar';
       if (v.kind === 'ring') {
         const r = 0.8 + prog * (v.radius || 7.5);
-        item.ring.position.y = 0.45 + prog * 1.2;
+        item.ring.position.y = 0.32 + prog * 0.9;
         item.ring.scale.setScalar(r);
-        item.ring.rotation.y = timeSec * 6;
+        item.ring.rotation.y = timeSec * 5.2;
       } else if (v.kind === 'pillar') {
-        const r = (v.radius || 1.6) * (1 - prog * 0.4);
-        item.pillar.position.y = 3.5;
-        item.pillar.scale.set(r, 1, r);
-        item.pillar.rotation.y = timeSec * 5;
+        const r = (v.radius || 1.5) * (0.85 + prog * 0.35);
+        item.pillarUni.uTime.value = timeSec;
+        item.pillarUni.uColor.value.setRGB(v.rgb[0], v.rgb[1], v.rgb[2]);
+        item.pillarUni.uOpacity.value = alpha * 0.92;
+        item.pillar.position.y = 3.2;
+        item.pillar.scale.set(r, 1 + prog * 0.18, r);
+        item.pillar.rotation.y = timeSec * 3.8;
+        item.pillarBase.scale.setScalar(r * 1.45);
+        item.pillarBase.rotation.y = -timeSec * 4.5;
       } else {
-        item.orb.scale.setScalar(v.scale || 0.75);
+        item.orb.scale.setScalar((v.scale || 0.72) * (0.8 + alpha * 0.35));
         item.orb.rotation.set(timeSec * 7, timeSec * 5, 0);
       }
     });

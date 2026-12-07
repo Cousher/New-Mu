@@ -836,11 +836,20 @@ export class GameState {
   }
 
   spawnFloatingText(x, y, z, text, color = '#ffffff', big = false) {
+    this._ftSeq = ((this._ftSeq || 0) + 1) % 7;
+    const lane = this._ftSeq - 3; // -3..+3 alternating fan-out slots
+    const spread = big ? 32 : 24;
     this.floatingTexts.push({
-      x: x + (Math.random() - 0.5) * 0.7,
-      y: y + 2.2,
-      z: z + (Math.random() - 0.5) * 0.7,
-      text, color, big, life: 1.35, maxLife: 1.35
+      x: x + (Math.random() - 0.5) * 0.45,
+      y: y + 2.25 + (big ? 0.35 : 0),
+      z: z + (Math.random() - 0.5) * 0.45,
+      ox: lane * spread * 0.65 + (Math.random() - 0.5) * 12,
+      oy: -(Math.abs(lane) * 9),
+      ovx: lane * 18 + (Math.random() - 0.5) * 14,
+      ovy: big ? -52 : -38,
+      text, color, big,
+      life: big ? 1.55 : 1.25,
+      maxLife: big ? 1.55 : 1.25
     });
   }
 
@@ -2559,7 +2568,12 @@ export class GameState {
     }
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
-      ft.life -= dt; ft.y += dt * 1.45;
+      ft.life -= dt;
+      ft.y += dt * 0.65;
+      ft.ox = (ft.ox || 0) + (ft.ovx || 0) * dt;
+      ft.oy = (ft.oy || 0) + (ft.ovy || -36) * dt;
+      ft.ovx = (ft.ovx || 0) * Math.max(0, 1 - dt * 2.8);
+      ft.ovy = (ft.ovy || -36) + dt * 24;
       if (ft.life <= 0) this.floatingTexts.splice(i, 1);
     }
     for (let i = this.banners.length - 1; i >= 0; i--) {

@@ -30,7 +30,7 @@ export const CLASS_DATA = {
     title: 'Blade Master',
     role: 'Tanque / DPS Cuerpo a Cuerpo',
     resource: 'Furia / Maná',
-    resourceColor: '#d9534f',
+    resourceColor: '#ea580c',
     color: '#d66b4c',
     weaponType: 'sword_shield',
     armorType: 'Placas Pesadas',

@@ -24,6 +24,7 @@ in vec3 aLight;
 
 out vec2 vUv;
 out vec3 vNormalW;
+out vec3 vWorldPos;
 out vec2 vLayers;
 out float vAlpha;
 out vec3 vLight;
@@ -35,7 +36,9 @@ void main() {
   vAlpha = aAlpha;
   vLight = aLight;
   vNormalW = normalize(mat3(modelMatrix) * normal);
-  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vec4 mvPos = viewMatrix * wp;
   vFogDepth = -mvPos.z;
   gl_Position = projectionMatrix * mvPos;
 }
@@ -55,12 +58,18 @@ uniform int uWaterLayer;
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform vec3 uSkyHorizon;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uAmbientLift;
+uniform vec3 uHeroPos;
+uniform vec3 uSpellPos;
+uniform vec3 uSpellCol;
+uniform float uZoneSpec;
 
 in vec2 vUv;
 in vec3 vNormalW;
+in vec3 vWorldPos;
 in vec2 vLayers;
 in float vAlpha;
 in vec3 vLight;
@@ -68,6 +77,36 @@ in float vFogDepth;
 
 vec3 srgbToLinear(vec3 c) {
   return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+float luma(vec3 c) {
+  return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.5);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+// Compute crisp 3D relief normal perturbation directly from MU tile luminance gradients!
+vec2 sampleReliefGrad(vec2 uv, float layerIdx, float eps) {
+  float hL = luma(texture(uTileArray, vec3(uv - vec2(eps, 0.0), layerIdx)).rgb);
+  float hR = luma(texture(uTileArray, vec3(uv + vec2(eps, 0.0), layerIdx)).rgb);
+  float hD = luma(texture(uTileArray, vec3(uv - vec2(0.0, eps), layerIdx)).rgb);
+  float hU = luma(texture(uTileArray, vec3(uv + vec2(0.0, eps), layerIdx)).rgb);
+  return vec2(hL - hR, hD - hU);
 }
 
 void main() {
@@ -82,36 +121,100 @@ void main() {
   vec2 uv1 = vUv * uTileScales[i1];
   vec2 uv2 = vUv * uTileScales[i2];
 
-  // Classic MU animated water scrolling + gentle ripple distortion on WATER_LAYER (slot 5)
-  vec2 waterDrift = vec2(uTime * 0.032, sin(uTime * 0.9 + vUv.x * 48.0) * 0.014 + uTime * 0.018);
+  // Classic MU animated water scrolling + gentle dual-ripple distortion
+  vec2 waterDrift = vec2(uTime * 0.028, sin(uTime * 0.85 + vWorldPos.x * 0.35) * 0.016 + uTime * 0.016);
   if (i1 == uWaterLayer) uv1 += waterDrift;
   if (i2 == uWaterLayer) uv2 += waterDrift;
 
-  vec3 c1 = valid1 ? srgbToLinear(texture(uTileArray, vec3(uv1, float(i1))).rgb) : vec3(0.06);
+  vec3 s1 = valid1 ? texture(uTileArray, vec3(uv1, float(i1))).rgb : vec3(0.10);
+  vec3 c1 = srgbToLinear(s1);
+  vec2 grad = valid1 ? sampleReliefGrad(uv1, float(i1), 0.0055) : vec2(0.0);
+
   vec3 col = c1;
+  float mixA = clamp(vAlpha, 0.0, 1.0);
   if (valid2) {
-    vec3 c2 = srgbToLinear(texture(uTileArray, vec3(uv2, float(i2))).rgb);
-    col = mix(c1, c2, clamp(vAlpha, 0.0, 1.0));
+    vec3 s2 = texture(uTileArray, vec3(uv2, float(i2))).rgb;
+    vec3 c2 = srgbToLinear(s2);
+    vec2 g2 = sampleReliefGrad(uv2, float(i2), 0.0055);
+    col = mix(c1, c2, mixA);
+    grad = mix(grad, g2, mixA);
   }
 
-  // Subtle water specular shimmer on water tiles
-  bool isWater = (valid1 && i1 == uWaterLayer && (!valid2 || vAlpha < 0.65)) ||
-                 (valid2 && i2 == uWaterLayer && vAlpha > 0.35);
-  if (isWater) {
-    float shim = sin(vUv.x * 360.0 + uTime * 2.6) * cos(vUv.y * 360.0 - uTime * 2.2) * 0.5 + 0.5;
-    col += vec3(0.04, 0.09, 0.14) * shim;
-  }
+  // Up-close procedural stone/moss micro-grain to eliminate bilinear blur on 2003 tiles
+  float distFade = 1.0 - smoothstep(14.0, 58.0, vFogDepth);
+  float grain = (vnoise(vWorldPos.xz * 2.85) * 0.65 + vnoise(vWorldPos.xz * 8.2) * 0.35) - 0.5;
+  col *= (1.0 + grain * 0.16 * distFade);
 
-  // Authentic MU TerrainLight (baked torches + tree shadows) + soft directional sun shading
-  vec3 bakedLin = srgbToLinear(clamp(vLight, 0.0, 1.0));
-  float ndl = max(dot(normalize(vNormalW), normalize(uSunDir)), 0.0);
+  vec3 N = normalize(vNormalW);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 L = normalize(uSunDir);
   vec3 sunLin = srgbToLinear(uSunColor);
-  vec3 lightMod = mix(vec3(uAmbientLift), bakedLin * 1.28, 0.84) * (0.76 + ndl * 0.36 * sunLin);
+  vec3 horLin = srgbToLinear(uSkyHorizon);
+
+  bool isWater = (valid1 && i1 == uWaterLayer && (!valid2 || mixA < 0.62)) ||
+                 (valid2 && i2 == uWaterLayer && mixA > 0.38);
+
+  if (isWater) {
+    // Dual-layer animated reflective Fresnel water with sunlit caustic sparkles!
+    float w1 = sin(vWorldPos.x * 1.45 + uTime * 2.3 + cos(vWorldPos.z * 1.15 - uTime * 1.6));
+    float w2 = cos(vWorldPos.z * 1.95 - uTime * 2.8 + sin(vWorldPos.x * 1.35 + uTime * 1.9));
+    N = normalize(vec3(w1 * 0.12, 1.0, w2 * 0.12));
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 72.0) * 1.35;
+    float caustic = pow(max(0.0, sin(vWorldPos.x * 3.1 + uTime * 2.1) * cos(vWorldPos.z * 2.9 - uTime * 1.9)), 3.0);
+    vec3 deepWater = col * vec3(0.55, 0.88, 1.12) + vec3(0.02, 0.09, 0.14);
+    vec3 skyRefl = mix(horLin * 0.85, sunLin * 0.95, 0.25 + 0.45 * max(dot(reflect(-V, N), L), 0.0));
+    col = mix(deepWater, skyRefl, clamp(0.18 + fresnel * 0.68, 0.0, 0.86));
+    col += sunLin * (spec + caustic * 0.16);
+  } else {
+    // Perturb terrain normal with Sobel relief gradient (fades smoothly at distance to stay clean)
+    float bumpStr = 1.65 * (0.35 + 0.65 * distFade);
+    N = normalize(vec3(N.x + grad.x * bumpStr, N.y, N.z - grad.y * bumpStr));
+  }
+
+  // Authentic MU TerrainLight (baked torches + tree shadows) + half-Lambert relief sun + warm/cool fill
+  vec3 bakedLin = srgbToLinear(clamp(vLight, 0.0, 1.0));
+  float ndl = max(dot(N, L), 0.0);
+  float wrapNdl = clamp(dot(N, L) * 0.65 + 0.35, 0.0, 1.0);
+  vec3 shadowFill = mix(vec3(0.16, 0.19, 0.27), horLin * 0.45, 0.45);
+  vec3 sunTerm = sunLin * (ndl * 0.62 + wrapNdl * 0.22) + shadowFill * 0.38;
+  vec3 lightMod = mix(vec3(uAmbientLift), bakedLin * 1.36, 0.80) * (0.64 + sunTerm * 0.72);
   vec3 lit = col * lightMod;
 
-  // Exponential squared fog matching scene.fog seamlessly
+  // Blinn-Phong PBR specular glint on cobblestones, ice, wet soil & relief ridges
+  if (!isWater) {
+    vec3 H = normalize(L + V);
+    float ridgeMask = clamp(luma(col) * 1.6 + length(grad) * 2.4, 0.0, 1.0);
+    float specPow = mix(22.0, 52.0, uZoneSpec);
+    float specStr = mix(0.11, 0.34, uZoneSpec) * ridgeMask * distFade;
+    float spec = pow(max(dot(N, H), 0.0), specPow) * specStr;
+    lit += sunLin * spec * (0.45 + 0.55 * bakedLin);
+  }
+
+  // Real-time Dynamic Lantern Aura around Hero + Active Spell/Combo Ground Bounce Light!
+  vec3 toHero = uHeroPos - vWorldPos;
+  float heroD2 = dot(toHero, toHero);
+  if (heroD2 < 160.0) {
+    float att = 1.0 / (1.0 + heroD2 * 0.055);
+    float hNdl = max(dot(N, normalize(toHero + vec3(0.0, 2.2, 0.0))), 0.15);
+    lit += col * vec3(1.0, 0.76, 0.46) * att * hNdl * 0.34;
+  }
+  if (dot(uSpellCol, uSpellCol) > 0.001) {
+    vec3 toSp = uSpellPos - vWorldPos;
+    float spD2 = dot(toSp, toSp);
+    if (spD2 < 320.0) {
+      float att = 1.0 / (1.0 + spD2 * 0.045);
+      float sNdl = max(dot(N, normalize(toSp + vec3(0.0, 2.0, 0.0))), 0.2);
+      lit += col * uSpellCol * att * sNdl * 0.95;
+    }
+  }
+
+  // Aerial Perspective Exponential Fog with warm Sun In-Scattering!
   float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
-  lit = mix(lit, uFogColor, clamp(fogFactor, 0.0, 1.0));
+  float sunScatter = pow(max(dot(-V, L), 0.0), 5.0);
+  vec3 fogTarget = mix(uFogColor, mix(horLin, sunLin, 0.45) * 0.72, sunScatter * 0.55);
+  lit = mix(lit, fogTarget, clamp(fogFactor, 0.0, 1.0));
 
   gl_FragColor = vec4(lit, 1.0);
   #include <tonemapping_fragment>
@@ -207,12 +310,16 @@ export class MuWorldRenderer {
             } else {
               mat = srcMat;
               mat.side = THREE.DoubleSide;
-              if ('envMapIntensity' in mat) mat.envMapIntensity = 0.52;
-              if ('roughness' in mat) mat.roughness = Math.max(0.58, mat.roughness || 0.8);
-              if ('metalness' in mat) mat.metalness = Math.min(0.28, mat.metalness || 0.05);
+              if ('envMapIntensity' in mat) mat.envMapIntensity = 0.78;
+              if ('roughness' in mat) mat.roughness = Math.max(0.48, Math.min(0.86, mat.roughness || 0.72));
+              if ('metalness' in mat) mat.metalness = Math.min(0.32, mat.metalness || 0.08);
+              // Prevent pitch-black untextured dark statues / ironwork by giving a soft ambient bounce lift
+              if (mat.color && (mat.color.r + mat.color.g + mat.color.b) < 0.25) {
+                mat.color.setRGB(0.42, 0.44, 0.48);
+              }
               if (mat.alphaTest > 0) {
                 mat.transparent = false;
-                mat.alphaTest = 0.40;
+                mat.alphaTest = 0.38;
               }
             }
 
@@ -514,9 +621,14 @@ export class MuWorldRenderer {
       uTime:        { value: 0 },
       uSunDir:      { value: new THREE.Vector3(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize() },
       uSunColor:    { value: new THREE.Vector3(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]) },
+      uSkyHorizon:  { value: new THREE.Vector3(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]) },
       uFogColor:    { value: fogColor.clone() },
       uFogDensity:  { value: fogDensity },
-      uAmbientLift: { value: zone.id === 'kalima' ? 0.24 : zone.id === 'bloodcastle' ? 0.26 : 0.30 }
+      uAmbientLift: { value: zone.id === 'kalima' ? 0.30 : zone.id === 'bloodcastle' ? 0.32 : 0.36 },
+      uHeroPos:     { value: new THREE.Vector3(0, 0, 0) },
+      uSpellPos:    { value: new THREE.Vector3(0, -100, 0) },
+      uSpellCol:    { value: new THREE.Vector3(0, 0, 0) },
+      uZoneSpec:    { value: zone.id === 'devias' || zone.id === 'kanturu' ? 0.85 : zone.id === 'kalima' ? 0.65 : 0.35 }
     };
     this.activeTerrainUni = uniforms;
 
@@ -533,6 +645,183 @@ export class MuWorldRenderer {
     return mesh;
   }
 
+  createFoliageTexture(kind) {
+    this._foliageTexCache = this._foliageTexCache || new Map();
+    if (this._foliageTexCache.has(kind)) return this._foliageTexCache.get(kind);
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 128, 128);
+
+    if (kind === 'crystal') {
+      // Faceted crystalline frost / arcane shards
+      const shards = [
+        { x: 64, w: 18, h: 106, tilt: 0 },
+        { x: 42, w: 14, h: 76, tilt: -0.26 },
+        { x: 86, w: 13, h: 68, tilt: 0.28 },
+        { x: 26, w: 10, h: 48, tilt: -0.45 },
+        { x: 100, w: 10, h: 46, tilt: 0.44 }
+      ];
+      for (const s of shards) {
+        ctx.save();
+        ctx.translate(s.x, 126);
+        ctx.rotate(s.tilt);
+        const g = ctx.createLinearGradient(0, 0, 0, -s.h);
+        g.addColorStop(0, '#385878');
+        g.addColorStop(0.55, '#9ed8ff');
+        g.addColorStop(1, '#eef9ff');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(-s.w * 0.5, 0);
+        ctx.lineTo(-s.w * 0.38, -s.h * 0.72);
+        ctx.lineTo(0, -s.h);
+        ctx.lineTo(s.w * 0.38, -s.h * 0.72);
+        ctx.lineTo(s.w * 0.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      // Lush painterly multi-blade curved meadow grass / Noria fern clump with dark root AO -> sunlit tips!
+      const bladeCount = kind === 'noria' ? 15 : 13;
+      for (let i = 0; i < bladeCount; i++) {
+        const t = i / (bladeCount - 1);
+        const bx = 22 + t * 84 + Math.sin(i * 7.3) * 5;
+        const bend = (t - 0.5) * 46 + Math.sin(i * 4.1) * 14;
+        const h = 52 + Math.sin(t * Math.PI) * 58 + (i % 3) * 7;
+        const bw = 4.2 + (i % 2) * 1.8;
+        const g = ctx.createLinearGradient(bx, 126, bx + bend, 126 - h);
+        if (kind === 'noria') {
+          g.addColorStop(0, '#14331d');
+          g.addColorStop(0.55, '#3b7e49');
+          g.addColorStop(1, '#85d67c');
+        } else {
+          g.addColorStop(0, '#1c2612');
+          g.addColorStop(0.55, '#4b5e2c');
+          g.addColorStop(1, '#8fa354');
+        }
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(bx - bw * 0.5, 128);
+        ctx.quadraticCurveTo(bx + bend * 0.35 - bw * 0.3, 128 - h * 0.55, bx + bend, 128 - h);
+        ctx.quadraticCurveTo(bx + bend * 0.35 + bw * 0.3, 128 - h * 0.55, bx + bw * 0.5, 128);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, this.maxAnisotropy);
+    this._foliageTexCache.set(kind, tex);
+    return tex;
+  }
+
+  // Single-draw-call GPU-instanced wind-swaying painterly 3D grass clumps / frost crystals on open terrain!
+  buildGroundFoliage(zone, bundle) {
+    const zId = zone.id;
+    if (zId === 'bloodcastle') return null;
+    const { terrain, objectsJson, lightPixels } = bundle;
+    const { height, layer1, att } = terrain;
+    const [ox, oy] = objectsJson.origin;
+    const S = objectsJson.tileScale || MU_TILE_SCALE;
+    const lp = lightPixels?.data;
+
+    const isSnow = zId === 'devias' || zId === 'kanturu';
+    const isNoria = zId === 'noria';
+    const isKalima = zId === 'kalima';
+    const kind = (isSnow || isKalima) ? 'crystal' : isNoria ? 'noria' : 'grass';
+
+    // Crossed X-billboard UV-mapped quads (only 4 triangles per lush 13-blade painted clump!)
+    const posArr = [], normArr = [], uvArr = [], idxArr = [];
+    const w = isSnow || isKalima ? 0.52 : 0.88;
+    const h = isSnow ? 0.44 : isKalima ? 0.52 : isNoria ? 0.72 : 0.58;
+    const planes = 2;
+    for (let p = 0; p < planes; p++) {
+      const a = (p / planes) * Math.PI + 0.35;
+      const dx = Math.cos(a) * w * 0.5, dz = Math.sin(a) * w * 0.5;
+      const base = p * 4;
+      posArr.push(
+        -dx, 0, -dz,
+         dx, 0,  dz,
+         dx, h,  dz,
+        -dx, h, -dz
+      );
+      normArr.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      uvArr.push(0, 0, 1, 0, 1, 1, 0, 1);
+      idxArr.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+    geo.setIndex(idxArr);
+
+    const map = this.createFoliageTexture(kind);
+    const mat = new THREE.MeshStandardMaterial({
+      map,
+      color: isKalima ? 0x5eead4 : 0xffffff,
+      emissive: isKalima ? 0x0ea5e9 : isSnow ? 0x1e3a8a : 0x000000,
+      emissiveIntensity: isKalima ? 0.38 : isSnow ? 0.14 : 0.0,
+      alphaTest: 0.38,
+      roughness: isSnow || isKalima ? 0.30 : 0.88,
+      metalness: isSnow || isKalima ? 0.32 : 0.0,
+      side: THREE.DoubleSide
+    });
+    const windMat = this.injectWindSway(mat);
+
+    const maxCount = isKalima || isSnow ? 460 : 920;
+    const placements = [];
+    let seed = 1337 + zId.charCodeAt(0) * 97;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    const spawnTile = worldToMuTile(zId, zone.spawn?.x || 0, zone.spawn?.z || 0);
+    const radiusTiles = 70;
+    for (let tries = 0; tries < maxCount * 5 && placements.length < maxCount; tries++) {
+      const tx = Math.floor(spawnTile.tx + (rand() * 2 - 1) * radiusTiles);
+      const ty = Math.floor(spawnTile.ty + (rand() * 2 - 1) * radiusTiles);
+      if (tx < 2 || tx > 253 || ty < 2 || ty > 253) continue;
+      const idx = ty * 256 + tx;
+      const fl = att[idx];
+      if ((fl & (MU_TW_NOGROUND | MU_TW_NOMOVE | MU_TW_WATER | MU_TW_SAFEZONE)) !== 0) continue;
+      const l1 = layer1[idx];
+      if (!isSnow && !isKalima && l1 > 1) continue;
+      const fx = tx + rand();
+      const fy = ty + rand();
+      const wx = (fx - ox) * S;
+      const wz = -(fy - oy) * S;
+      const wy = height[idx] * MU_HEIGHT_SCALE;
+      const lr = lp ? (0.48 + (lp[idx * 4] / 255) * 0.62) : 0.85;
+      const lg = lp ? (0.48 + (lp[idx * 4 + 1] / 255) * 0.62) : 0.85;
+      const lb = lp ? (0.48 + (lp[idx * 4 + 2] / 255) * 0.62) : 0.85;
+      placements.push({ wx, wy, wz, rot: rand() * Math.PI * 2, sc: 0.72 + rand() * 0.68, lr, lg, lb });
+    }
+    if (!placements.length) return null;
+
+    const im = new THREE.InstancedMesh(geo, windMat, placements.length);
+    im.castShadow = false;
+    im.receiveShadow = true;
+    im.frustumCulled = false;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i];
+      dummy.position.set(p.wx, p.wy - 0.04, p.wz);
+      dummy.rotation.set(0, p.rot, 0);
+      dummy.scale.set(p.sc, p.sc * (0.85 + (i % 5) * 0.07), p.sc);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+      const varTint = 0.85 + ((i * 37) % 10) * 0.032;
+      col.setRGB(p.lr * varTint, p.lg * varTint, p.lb * varTint);
+      im.setColorAt(i, col);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    return im;
+  }
+
   // Mount real 1:1 MU Terrain + GPU-Instanced World Objects into targetGroup!
   async mountZone(zone, targetGroup, { fogColor, fogDensity, onReady } = {}) {
     const serial = ++this.activeSerial;
@@ -543,46 +832,62 @@ export class MuWorldRenderer {
     const bundle = await this.loadZoneBundle(zone.id);
     if (!bundle || serial !== this.activeSerial) return false;
 
-    // 1. Add 1-draw-call WebGL2 MU Terrain Mesh immediately!
+    // 1. Add 1-draw-call WebGL2 MU Terrain Mesh + Living Ground Foliage immediately!
     const terrainMesh = this.buildTerrainMesh(zone, bundle, fogColor, fogDensity);
     targetGroup.add(terrainMesh);
+    const foliageMesh = this.buildGroundFoliage(zone, bundle);
+    if (foliageMesh) targetGroup.add(foliageMesh);
     onReady?.('terrain', bundle);
 
-    // 2. Add authentic MU glowing lamp/bonfire light halos + nearest dynamic PointLights
+    // 2. Add layered volumetric MU lamp/bonfire light halos + nearest dynamic PointLights
     const { objectsJson, lightPixels } = bundle;
     const lp = lightPixels?.data;
     const lights = objectsJson.lights || [];
-    // Sort lights by distance to town spawn (0, 0) so town center gets crisp real PointLights!
-    const sortedLights = [...lights].sort((a, b) => (a[0]*a[0] + a[2]*a[2]) - (b[0]*b[0] + b[2]*b[2]));
-    const maxDynamicLights = 8;
+    const spX = zone.spawn?.x || 0, spZ = zone.spawn?.z || 0;
+    const sortedLights = [...lights].sort((a, b) => ((a[0] - spX) ** 2 + (a[2] - spZ) ** 2) - ((b[0] - spX) ** 2 + (b[2] - spZ) ** 2));
+    const maxDynamicLights = 10;
     for (let i = 0; i < sortedLights.length; i++) {
       const [lx, ly, lz, hex, range] = sortedLights[i];
       if (this.particleSprite) {
-        const sp = new THREE.Sprite(
+        // Warm bright core + soft wide atmospheric corona halo!
+        const spCore = new THREE.Sprite(
           new THREE.SpriteMaterial({
             map: this.particleSprite,
             color: hex,
             transparent: true,
-            opacity: 0.36,
+            opacity: 0.52,
             blending: THREE.AdditiveBlending,
             depthWrite: false
           })
         );
-        sp.position.set(lx, ly, lz);
-        sp.scale.set(1.15, 1.15, 1);
-        targetGroup.add(sp);
+        spCore.position.set(lx, ly, lz);
+        spCore.scale.set(1.05, 1.05, 1);
+        targetGroup.add(spCore);
+
+        const spHalo = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.particleSprite,
+            color: hex,
+            transparent: true,
+            opacity: 0.22,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        spHalo.position.set(lx, ly, lz);
+        spHalo.scale.set(2.85, 2.85, 1);
+        targetGroup.add(spHalo);
       }
       if (i < maxDynamicLights) {
-        const pl = new THREE.PointLight(hex, 8.5, range || 18, 1.5);
-        pl.position.set(lx, ly + 0.4, lz);
+        const pl = new THREE.PointLight(hex, 10.5, (range || 18) * 1.25, 1.45);
+        pl.position.set(lx, ly + 0.5, lz);
         targetGroup.add(pl);
-        this.activeFlickerLights.push({ light: pl, base: 8.5, phase: lx * 0.4 + lz * 0.3 });
+        this.activeFlickerLights.push({ light: pl, base: 10.5, phase: lx * 0.4 + lz * 0.3 });
       }
     }
 
     // 3. Stream & GPU-instance every authentic MU ObjectN/*.glb in fast parallel batches!
     const typeEntries = Object.entries(objectsJson.types || {});
-    // Prioritize town buildings / landmarks (lower count = big unique architecture) + high-impact structures first
     typeEntries.sort((a, b) => (a[1].wind - b[1].wind) || (a[1].count - b[1].count));
 
     const dummy = new THREE.Object3D();
@@ -616,7 +921,6 @@ export class MuWorldRenderer {
             const sc = raw[o + 6];
 
             dummy.position.set(wx, wy, wz);
-            // Exact proper SO(3) conversion: P * Rz(rz) * Ry(ry) * Rx(rx) * P^-1 = Ry(rz) * Rz(-ry) * Rx(rx)
             euler.set(rx, rz, -ry, 'YZX');
             dummy.quaternion.setFromEuler(euler);
             dummy.scale.setScalar(sc);
@@ -629,13 +933,13 @@ export class MuWorldRenderer {
                 const ix = Math.max(0, Math.min(255, Math.floor(tx)));
                 const iy = Math.max(0, Math.min(255, Math.floor(ty)));
                 const li = (iy * 256 + ix) * 4;
-                // Rich authentic MU TerrainLight tint on each building/tree/wall!
-                const r = Math.min(1.18, 0.48 + (lp[li] / 255) * 0.72);
-                const g = Math.min(1.18, 0.48 + (lp[li + 1] / 255) * 0.72);
-                const b = Math.min(1.18, 0.48 + (lp[li + 2] / 255) * 0.72);
+                // Balanced MU TerrainLight tint with lifted shadow floor so statues & stone walls show rich detail!
+                const r = Math.min(1.24, 0.62 + (lp[li] / 255) * 0.62);
+                const g = Math.min(1.24, 0.62 + (lp[li + 1] / 255) * 0.62);
+                const b = Math.min(1.24, 0.62 + (lp[li + 2] / 255) * 0.62);
                 instColor.setRGB(r, g, b);
               } else {
-                instColor.setRGB(0.95, 0.95, 0.95);
+                instColor.setRGB(0.98, 0.98, 0.98);
               }
               im.setColorAt(i, instColor);
             }
@@ -651,13 +955,20 @@ export class MuWorldRenderer {
     return true;
   }
 
-  update(timeSec) {
+  update(timeSec, heroPos = null, spellPos = null, spellCol = null) {
     this.windUniforms.uWindTime.value = timeSec;
     if (this.activeTerrainUni) {
       this.activeTerrainUni.uTime.value = timeSec;
+      if (heroPos) this.activeTerrainUni.uHeroPos.value.copy(heroPos);
+      if (spellPos && spellCol) {
+        this.activeTerrainUni.uSpellPos.value.copy(spellPos);
+        this.activeTerrainUni.uSpellCol.value.copy(spellCol);
+      } else {
+        this.activeTerrainUni.uSpellCol.value.set(0, 0, 0);
+      }
     }
     for (const fl of this.activeFlickerLights) {
-      fl.light.intensity = fl.base + Math.sin(timeSec * 8.5 + fl.phase) * 1.2 + Math.sin(timeSec * 15.0 + fl.phase) * 0.55;
+      fl.light.intensity = fl.base + Math.sin(timeSec * 8.5 + fl.phase) * 1.45 + Math.sin(timeSec * 15.0 + fl.phase) * 0.65;
     }
   }
 }
