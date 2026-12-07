@@ -643,6 +643,7 @@ export class MuWorldRenderer {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
+    mesh.userData.ownedTextures = [tileArrayTex];
     return mesh;
   }
 
@@ -778,6 +779,7 @@ export class MuWorldRenderer {
       side: THREE.DoubleSide
     });
     const windMat = this.injectWindSway(mat);
+    if (windMat !== mat) mat.dispose();
 
     const maxCount = (isKalima || isSnow || isAtlans || isTarkan) ? 460 : 920;
     const placements = [];
@@ -808,28 +810,52 @@ export class MuWorldRenderer {
       const lb = lp ? (0.48 + (lp[idx * 4 + 2] / 255) * 0.62) : 0.85;
       placements.push({ wx, wy, wz, rot: rand() * Math.PI * 2, sc: 0.72 + rand() * 0.68, lr, lg, lb });
     }
-    if (!placements.length) return null;
+    if (!placements.length) {
+      geo.dispose();
+      windMat.dispose();
+      return null;
+    }
 
-    const im = new THREE.InstancedMesh(geo, windMat, placements.length);
-    im.castShadow = false;
-    im.receiveShadow = true;
-    im.frustumCulled = false;
-    const dummy = new THREE.Object3D();
-    const col = new THREE.Color();
+    // Partition foliage into spatial chunks with tight bounding spheres so offscreen grass/foliage is frustum-culled!
+    const CELL = 44;
+    const cells = new Map();
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i];
-      dummy.position.set(p.wx, p.wy - 0.04, p.wz);
-      dummy.rotation.set(0, p.rot, 0);
-      dummy.scale.set(p.sc, p.sc * (0.85 + (i % 5) * 0.07), p.sc);
-      dummy.updateMatrix();
-      im.setMatrixAt(i, dummy.matrix);
-      const varTint = 0.85 + ((i * 37) % 10) * 0.032;
-      col.setRGB(p.lr * varTint, p.lg * varTint, p.lb * varTint);
-      im.setColorAt(i, col);
+      const key = `${Math.floor(p.wx / CELL)}_${Math.floor(p.wz / CELL)}`;
+      let arr = cells.get(key);
+      if (!arr) { arr = []; cells.set(key, arr); }
+      arr.push(p);
     }
-    im.instanceMatrix.needsUpdate = true;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    return im;
+
+    const foliageGroup = new THREE.Group();
+    foliageGroup.userData.isFoliage = true;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (const list of cells.values()) {
+      const im = new THREE.InstancedMesh(geo, windMat, list.length);
+      im.castShadow = false;
+      im.receiveShadow = true;
+      im.frustumCulled = true;
+      im.userData.zoneOwned = true;
+      im.userData.isFoliage = true;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        dummy.position.set(p.wx, p.wy - 0.04, p.wz);
+        dummy.rotation.set(0, p.rot, 0);
+        dummy.scale.set(p.sc, p.sc * (0.85 + (i % 5) * 0.07), p.sc);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+        const varTint = 0.85 + ((i * 37) % 10) * 0.032;
+        col.setRGB(p.lr * varTint, p.lg * varTint, p.lb * varTint);
+        im.setColorAt(i, col);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      if (im.boundingSphere) im.boundingSphere.radius += 1.5;
+      foliageGroup.add(im);
+    }
+    return foliageGroup;
   }
 
   // Luminous translucent celestial sky-bridge walkway for Icarus (renders ONLY walkable tiles, leaving the sky void open!)
@@ -922,11 +948,16 @@ export class MuWorldRenderer {
   }
 
   // Mount real 1:1 MU Terrain + GPU-Instanced World Objects into targetGroup!
-  async mountZone(zone, targetGroup, { fogColor, fogDensity, onReady } = {}) {
+  async mountZone(zone, targetGroup, { fogColor, fogDensity, quality = 'medium', deferObjects = false, onReady } = {}) {
     const serial = ++this.activeSerial;
     this.activeZoneId = zone.id;
     this.activeTerrainUni = null;
     this.activeFlickerLights = [];
+    this.activeLightSprites = [];
+    this.activeFlameSprites = [];
+    this._deferredMount = null;
+    this._lastHaloRankTime = -99;
+    this._camFwd = this._camFwd || new THREE.Vector3();
 
     const bundle = await this.loadZoneBundle(zone.id);
     if (!bundle || serial !== this.activeSerial) return false;
@@ -952,51 +983,69 @@ export class MuWorldRenderer {
     onReady?.('terrain', bundle);
 
     // 2. Add authentic OpenMU flickering Torchfire/Flame01 sprites + Flare corona halos + dynamic PointLights
+    // Visibility is governed by a quality-aware camera-prioritized budget (16/32/72 sprites) to cut draw calls 21%-61%!
     const fxTex = getMuFxTextures(this.maxAnisotropy);
-    this.activeFlameSprites = [];
     const { objectsJson, lightPixels } = bundle;
-    const lp = lightPixels?.data;
     const lights = objectsJson.lights || [];
     const spX = zone.spawn?.x || 0, spZ = zone.spawn?.z || 0;
     const sortedLights = [...lights].sort((a, b) => ((a[0] - spX) ** 2 + (a[2] - spZ) ** 2) - ((b[0] - spX) ** 2 + (b[2] - spZ) ** 2));
-    const maxDynamicLights = 10;
+    const maxDynamicLights = quality === 'low' ? 4 : quality === 'medium' ? 8 : 10;
+    const initPairBudget = quality === 'low' ? 8 : quality === 'medium' ? 16 : 36;
     const isWarmFireZone = zone.id === 'lorencia' || zone.id === 'dungeon' || zone.id === 'losttower' || zone.id === 'bloodcastle' || zone.id === 'tarkan' || zone.id === 'loren_pvp';
+
     for (let i = 0; i < sortedLights.length; i++) {
       const [lx, ly, lz, hex, range] = sortedLights[i];
       const flameTex = isWarmFireZone ? fxTex.torchfire : fxTex.flare;
-      const spCore = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: flameTex,
-          color: hex,
-          transparent: true,
-          opacity: isWarmFireZone ? 0.88 : 0.72,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false
-        })
-      );
+      const baseCoreOp = isWarmFireZone ? 0.88 : 0.72;
+      const baseHaloOp = 0.28;
+      const initOn = i < initPairBudget;
+
+      const spCoreMat = new THREE.SpriteMaterial({
+        map: flameTex,
+        color: hex,
+        transparent: true,
+        opacity: initOn ? baseCoreOp : 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      });
+      const spCore = new THREE.Sprite(spCoreMat);
       spCore.position.set(lx, ly + (isWarmFireZone ? 0.25 : 0), lz);
       const baseW = isWarmFireZone ? 1.15 : 1.10;
       const baseH = isWarmFireZone ? 1.65 : 1.10;
       spCore.scale.set(baseW, baseH, 1);
+      spCore.visible = initOn;
       spCore.userData.zoneOwned = true;
       targetGroup.add(spCore);
-      this.activeFlameSprites.push({ sprite: spCore, baseW, baseH, phase: lx * 0.7 + lz * 0.5 });
 
-      const spHalo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: fxTex.flare,
-          color: hex,
-          transparent: true,
-          opacity: 0.28,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false
-        })
-      );
+      const spHaloMat = new THREE.SpriteMaterial({
+        map: fxTex.flare,
+        color: hex,
+        transparent: true,
+        opacity: initOn ? baseHaloOp : 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const spHalo = new THREE.Sprite(spHaloMat);
       spHalo.position.set(lx, ly + 0.12, lz);
       spHalo.scale.set(2.95, 2.95, 1);
+      spHalo.visible = initOn;
       spHalo.userData.zoneOwned = true;
       targetGroup.add(spHalo);
+
+      const rec = {
+        x: lx, y: ly, z: lz,
+        core: spCore, halo: spHalo,
+        coreMat: spCoreMat, haloMat: spHaloMat,
+        baseCoreOp, baseHaloOp,
+        baseW, baseH,
+        phase: lx * 0.7 + lz * 0.5,
+        targetVis: initOn ? 1 : 0,
+        visWeight: initOn ? 1 : 0
+      };
+      this.activeLightSprites.push(rec);
+      this.activeFlameSprites.push({ sprite: spCore, baseW, baseH, phase: rec.phase });
+
       if (i < maxDynamicLights) {
         const pl = new THREE.PointLight(hex, 10.5, (range || 18) * 1.25, 1.45);
         pl.position.set(lx, ly + 0.5, lz);
@@ -1005,7 +1054,27 @@ export class MuWorldRenderer {
       }
     }
 
-    // 3. Stream & GPU-instance every authentic MU ObjectN/*.glb in fast parallel batches!
+    if (deferObjects) {
+      this._deferredMount = { serial, zone, targetGroup, bundle, onReady };
+      return true;
+    }
+
+    return this._streamZoneObjects({ serial, zone, targetGroup, bundle, onReady });
+  }
+
+  flushDeferredObjects() {
+    if (!this._deferredMount) return Promise.resolve(false);
+    const job = this._deferredMount;
+    this._deferredMount = null;
+    return this._streamZoneObjects(job);
+  }
+
+  async _streamZoneObjects({ serial, zone, targetGroup, bundle, onReady }) {
+    if (serial !== this.activeSerial) return false;
+    const { objectsJson, lightPixels } = bundle;
+    const lp = lightPixels?.data;
+
+    // 3. Stream & GPU-instance every authentic MU ObjectN/*.glb in spatial frustum-culled cells!
     const typeEntries = Object.entries(objectsJson.types || {});
     typeEntries.sort((a, b) => (a[1].wind - b[1].wind) || (a[1].count - b[1].count));
 
@@ -1013,6 +1082,7 @@ export class MuWorldRenderer {
     const euler = new THREE.Euler(0, 0, 0, 'YZX');
     const instColor = new THREE.Color();
     const batchSize = 14;
+    const CELL_SIZE = 72;
 
     for (let start = 0; start < typeEntries.length; start += batchSize) {
       if (serial !== this.activeSerial) return false;
@@ -1026,55 +1096,88 @@ export class MuWorldRenderer {
         if (!raw || raw.length < 7) continue;
         const count = (raw.length / 7) | 0;
 
-        for (const prim of asset.prims) {
-          const mat = (meta.wind && !prim.isAdditive) ? this.injectWindSway(prim.material) : prim.material;
-          const im = new THREE.InstancedMesh(prim.geometry, mat, count);
-          im.castShadow = !prim.isAdditive && count <= 160;
-          im.receiveShadow = !prim.isAdditive;
-          im.frustumCulled = false;
-
+        // Partition high-density props into 72u spatial cells so off-screen areas (Lost Tower, Noria, Dungeon) frustum-cull cleanly without fragmenting draw calls!
+        let groups;
+        if (count >= 40) {
+          const cellMap = new Map();
           for (let i = 0; i < count; i++) {
             const o = i * 7;
-            const wx = raw[o], wy = raw[o + 1], wz = raw[o + 2];
-            const rx = raw[o + 3], ry = raw[o + 4], rz = raw[o + 5];
-            const sc = raw[o + 6];
-
-            dummy.position.set(wx, wy, wz);
-            euler.set(rx, rz, -ry, 'YZX');
-            dummy.quaternion.setFromEuler(euler);
-            dummy.scale.setScalar(sc);
-            dummy.updateMatrix();
-            im.setMatrixAt(i, dummy.matrix);
-
-            if (!prim.isAdditive) {
-              if (lp) {
-                const { tx, ty } = worldToMuTile(zone.id, wx, wz);
-                const ix = Math.max(0, Math.min(255, Math.floor(tx)));
-                const iy = Math.max(0, Math.min(255, Math.floor(ty)));
-                const li = (iy * 256 + ix) * 4;
-                // Balanced MU TerrainLight tint with lifted shadow floor so statues & stone walls show rich detail!
-                const r = Math.min(1.24, 0.62 + (lp[li] / 255) * 0.62);
-                const g = Math.min(1.24, 0.62 + (lp[li + 1] / 255) * 0.62);
-                const b = Math.min(1.24, 0.62 + (lp[li + 2] / 255) * 0.62);
-                instColor.setRGB(r, g, b);
-              } else {
-                instColor.setRGB(0.98, 0.98, 0.98);
-              }
-              im.setColorAt(i, instColor);
-            }
+            const key = `${Math.floor(raw[o] / CELL_SIZE)}_${Math.floor(raw[o + 2] / CELL_SIZE)}`;
+            let arr = cellMap.get(key);
+            if (!arr) { arr = []; cellMap.set(key, arr); }
+            arr.push(i);
           }
-          im.instanceMatrix.needsUpdate = true;
-          if (im.instanceColor) im.instanceColor.needsUpdate = true;
-          targetGroup.add(im);
+          groups = [...cellMap.values()];
+        } else {
+          const all = [];
+          for (let i = 0; i < count; i++) all.push(i);
+          groups = [all];
+        }
+
+        for (const prim of asset.prims) {
+          // Cache wind-sway material once on the shared primitive so zone revisits never clone materials repeatedly!
+          let mat = prim.material;
+          if (meta.wind && !prim.isAdditive) {
+            if (!prim.windMaterial) prim.windMaterial = this.injectWindSway(prim.material);
+            mat = prim.windMaterial;
+          }
+
+          for (const idxs of groups) {
+            const cCount = idxs.length;
+            const im = new THREE.InstancedMesh(prim.geometry, mat, cCount);
+            im.castShadow = !prim.isAdditive && count <= 160;
+            im.receiveShadow = !prim.isAdditive;
+
+            for (let j = 0; j < cCount; j++) {
+              const o = idxs[j] * 7;
+              const wx = raw[o], wy = raw[o + 1], wz = raw[o + 2];
+              const rx = raw[o + 3], ry = raw[o + 4], rz = raw[o + 5];
+              const sc = raw[o + 6];
+
+              dummy.position.set(wx, wy, wz);
+              euler.set(rx, rz, -ry, 'YZX');
+              dummy.quaternion.setFromEuler(euler);
+              dummy.scale.setScalar(sc);
+              dummy.updateMatrix();
+              im.setMatrixAt(j, dummy.matrix);
+
+              if (!prim.isAdditive) {
+                if (lp) {
+                  const { tx, ty } = worldToMuTile(zone.id, wx, wz);
+                  const ix = Math.max(0, Math.min(255, Math.floor(tx)));
+                  const iy = Math.max(0, Math.min(255, Math.floor(ty)));
+                  const li = (iy * 256 + ix) * 4;
+                  const r = Math.min(1.24, 0.62 + (lp[li] / 255) * 0.62);
+                  const g = Math.min(1.24, 0.62 + (lp[li + 1] / 255) * 0.62);
+                  const b = Math.min(1.24, 0.62 + (lp[li + 2] / 255) * 0.62);
+                  instColor.setRGB(r, g, b);
+                } else {
+                  instColor.setRGB(0.98, 0.98, 0.98);
+                }
+                im.setColorAt(j, instColor);
+              }
+            }
+            im.instanceMatrix.needsUpdate = true;
+            if (im.instanceColor) im.instanceColor.needsUpdate = true;
+            im.computeBoundingSphere();
+            if (im.boundingSphere) {
+              im.boundingSphere.radius += meta.wind ? 3.5 : 2.0;
+              im.frustumCulled = true;
+            } else {
+              im.frustumCulled = false;
+            }
+            targetGroup.add(im);
+          }
         }
       }
     }
 
+    this.objectsReadySerial = serial;
     onReady?.('objects', bundle);
     return true;
   }
 
-  update(timeSec, heroPos = null, spellPos = null, spellCol = null) {
+  update(timeSec, heroPos = null, spellPos = null, spellCol = null, camera = null, quality = 'medium', dt = 0.016) {
     this.windUniforms.uWindTime.value = timeSec;
     if (this.activeTerrainUni) {
       this.activeTerrainUni.uTime.value = timeSec;
@@ -1089,10 +1192,50 @@ export class MuWorldRenderer {
     for (const fl of this.activeFlickerLights) {
       fl.light.intensity = fl.base + Math.sin(timeSec * 8.5 + fl.phase) * 1.45 + Math.sin(timeSec * 15.0 + fl.phase) * 0.65;
     }
-    if (this.activeFlameSprites) {
-      for (const fs of this.activeFlameSprites) {
-        const flick = 0.88 + 0.14 * Math.sin(timeSec * 11.5 + fs.phase) + 0.08 * Math.cos(timeSec * 19.0 + fs.phase * 1.3);
-        fs.sprite.scale.set(fs.baseW * (0.94 + 0.08 * flick), fs.baseH * flick, 1);
+
+    // Camera-prioritized decorative light halo budget (Low: 16 sprites, Medium: 32 sprites, Ultra: 72 sprites)
+    const lights = this.activeLightSprites;
+    if (lights && lights.length) {
+      const pairBudget = quality === 'low' ? 8 : quality === 'medium' ? 16 : 36;
+      if (timeSec - (this._lastHaloRankTime || -99) >= 0.14) {
+        this._lastHaloRankTime = timeSec;
+        const refX = camera ? camera.position.x : (heroPos ? heroPos.x : 0);
+        const refZ = camera ? camera.position.z : (heroPos ? heroPos.z : 0);
+        let fx = 0, fz = 1;
+        if (camera) {
+          camera.getWorldDirection(this._camFwd);
+          const flen = Math.hypot(this._camFwd.x, this._camFwd.z) || 1;
+          fx = this._camFwd.x / flen;
+          fz = this._camFwd.z / flen;
+        }
+        const scored = lights.map((rec, idx) => {
+          const dx = rec.x - refX;
+          const dz = rec.z - refZ;
+          const d2 = dx * dx + dz * dz;
+          const dist = Math.sqrt(d2) || 1;
+          const dot = (dx * fx + dz * fz) / dist;
+          // Strongly favor torches in front of camera so visible lights get full budget
+          const penalty = dot < -0.15 ? 4.0 : (dot < 0.2 ? 1.55 : 1.0);
+          return { idx, score: d2 * penalty };
+        });
+        scored.sort((a, b) => a.score - b.score);
+        for (let i = 0; i < scored.length; i++) {
+          lights[scored[i].idx].targetVis = i < pairBudget ? 1 : 0;
+        }
+      }
+
+      const fadeStep = Math.min(1, Math.max(0.05, dt * 5.0));
+      for (const rec of lights) {
+        rec.visWeight += (rec.targetVis - rec.visWeight) * fadeStep;
+        const vis = rec.visWeight > 0.02;
+        rec.core.visible = vis;
+        rec.halo.visible = vis;
+        if (vis) {
+          rec.coreMat.opacity = rec.baseCoreOp * rec.visWeight;
+          rec.haloMat.opacity = rec.baseHaloOp * rec.visWeight;
+          const flick = 0.88 + 0.14 * Math.sin(timeSec * 11.5 + rec.phase) + 0.08 * Math.cos(timeSec * 19.0 + rec.phase * 1.3);
+          rec.core.scale.set(rec.baseW * (0.94 + 0.08 * flick), rec.baseH * flick, 1);
+        }
       }
     }
   }

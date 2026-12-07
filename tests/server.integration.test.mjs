@@ -56,38 +56,120 @@ test('End-to-end hardened HTTP + WebSocket server security, authoritative combat
 
     const assetRes = await fetch(`${baseHttp}/assets/maps/lorencia/terrain.bin`);
     assert.equal(assetRes.status, 200);
-    assert.match(assetRes.headers.get('cache-control') || '', /immutable/);
+    assert.match(assetRes.headers.get('cache-control') || '', /must-revalidate/);
+    assert.doesNotMatch(assetRes.headers.get('cache-control') || '', /immutable/);
+    assert.ok(assetRes.headers.get('etag'), 'Static assets must provide ETag');
 
-    // 2. Connect Admin & Normal Hero over real WebSocket
+    const versionedRes = await fetch(`${baseHttp}/assets/maps/lorencia/terrain.bin?v=20261207`);
+    assert.equal(versionedRes.status, 200);
+    assert.match(versionedRes.headers.get('cache-control') || '', /immutable/);
+
+    // 2. Connect Admin & Normal Hero over real WebSocket (client-supplied Zen/items must be ignored!)
     wsAdmin = await connectWs(wsUrl);
     await wsAdmin.waitFor(m => m.t === 'hello');
     wsAdmin.sendJson({
       t: 'auth_register', username: 'admin', password: 'secretpassword',
       character: {
-        playerName: 'AdminKing', classId: 'dk', factionId: 'alliance', zen: 1000,
-        inventory: [{ uid: 'adm_sw_1', name: 'Hoja Real', slot: 'weapon', rarity: 'epic', plus: 7, value: 400, bind: 'BoE' }]
+        playerName: 'AdminKing', classId: 'dk', factionId: 'alliance', zen: 999999, level: 60,
+        inventory: [{ uid: 'fake_hack_sw', name: 'Hoja Hack +15', slot: 'weapon', rarity: 'epic', plus: 15, value: 500000, bind: 'BoE' }]
       }
     });
     const admOk = await wsAdmin.waitFor(m => m.t === 'auth_ok');
     assert.equal(admOk.isAdmin, true);
+    assert.equal(admOk.character.level, 1);
+    assert.equal(admOk.character.zen, 950);
+    assert.equal(admOk.character.inventory.some(i => i.uid === 'fake_hack_sw'), false, 'Fabricated register item ignored');
+
+    // Pick a real server-generated BoE item from Admin's starter bag for the Direct Trade test below!
+    const realBoeItem = admOk.character.inventory.find(i => i && !i.isBox && i.bind === 'BoE');
+    assert.ok(realBoeItem, 'Server starter character should include a legitimate BoE item');
 
     wsHero = await connectWs(wsUrl);
     await wsHero.waitFor(m => m.t === 'hello');
     wsHero.sendJson({
       t: 'auth_register', username: 'hero1', password: 'heropassword',
-      character: { playerName: 'HeroOne', classId: 'dk', factionId: 'alliance', zen: 1000, inventory: [] }
+      character: { playerName: 'HeroOne', classId: 'dk', factionId: 'alliance' }
     });
     const heroOk = await wsHero.waitFor(m => m.t === 'auth_ok');
     assert.equal(heroOk.isAdmin, false);
     const snap = await wsHero.waitFor(m => m.t === 'zone_snap');
     assert.equal(snap.zoneId, 'lorencia');
 
-    // 3. Unique guest name protection (cannot spoof existing account/player name)
+    // 2B. Exploit Regression: 20x save_char spam + POST /api/save trying to inject Zen, Lv.24, 500 Bless & +15 Sword!
+    for (let i = 0; i < 20; i++) {
+      wsHero.sendJson({
+        t: 'save_char',
+        force: i === 19,
+        character: {
+          ...heroOk.character,
+          level: 24,
+          zen: 950 + (i + 1) * 35000,
+          jewels: { bless: 500, soul: 500, chaos: 500, life: 500, harmony: 500 },
+          inventory: [{ uid: `fake_sw_${i}`, name: 'Espada +15', slot: 'weapon', plus: 15, ap: 480, value: 500000, bind: 'BoE' }]
+        }
+      });
+    }
+    await wsHero.waitFor(m => m.t === 'save_ack');
+
+    const httpSaveRes = await fetch(`${baseHttp}/api/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: heroOk.sessionToken,
+        character: { level: 60, zen: 9999999, jewels: { bless: 999 }, inventory: [{ uid: 'http_hack', name: 'Hack', slot: 'weapon', plus: 15 }] }
+      })
+    });
+    assert.equal(httpSaveRes.status, 200);
+    const heroAccAfterSpam = app.db.getAccount('hero1');
+    assert.equal(heroAccAfterSpam.character.level, 1, '20x WS save_char + HTTP /api/save must NOT raise level');
+    assert.equal(heroAccAfterSpam.character.zen, 950, '20x WS save_char + HTTP /api/save must NOT raise Zen');
+    assert.equal(heroAccAfterSpam.character.jewels.bless, 3, '20x WS save_char + HTTP /api/save must NOT raise Jewels');
+    assert.equal(heroAccAfterSpam.character.inventory.some(i => String(i.uid).startsWith('fake_sw_') || i.uid === 'http_hack'), false);
+
+    // 2C. Authoritative Server Economy Actions: Bless upgrade (+3 -> +4), Invest Stat, Reject Fake Drop Pickup!
+    const heroWeaponUid = heroOk.character.equipment.weapon.uid;
+    wsHero.sendJson({ t: 'eco_action', action: 'apply_jewel', itemUid: heroWeaponUid, jewelKey: 'bless' });
+    const blessRes = await wsHero.waitFor(m => m.t === 'eco_res' && m.action === 'apply_jewel');
+    assert.equal(blessRes.ok, true);
+    assert.equal(blessRes.character.equipment.weapon.plus, 4);
+    assert.equal(blessRes.character.jewels.bless, 2);
+
+    wsHero.sendJson({ t: 'eco_action', action: 'pickup_drop', dropUid: 'sdrop_fabricated_999' });
+    const fakeDropRes = await wsHero.waitFor(m => m.t === 'eco_res' && m.action === 'pickup_drop');
+    assert.equal(fakeDropRes.ok, false, 'Fabricated drop pickup must be rejected');
+
+    // 3. Unique guest name protection + Guest forced Lv.1 + Guest blocked from PvP & Auction House!
     wsGuest = await connectWs(wsUrl);
     await wsGuest.waitFor(m => m.t === 'hello');
-    wsGuest.sendJson({ t: 'auth_guest', name: 'HeroOne', classId: 'dw', factionId: 'legion' });
+    wsGuest.sendJson({
+      t: 'auth_guest', name: 'HeroOne', classId: 'dw', factionId: 'legion',
+      character: { level: 60, masterLevel: 40, zen: 999999, equipment: { weapon: { plus: 15, ap: 480 } } }
+    });
     const guestOk = await wsGuest.waitFor(m => m.t === 'auth_ok');
     assert.notEqual(guestOk.assignedName.toLowerCase(), 'heroone', 'Guest name collision must be disambiguated');
+    assert.equal(guestOk.character.level, 1, 'Guest must start at fixed Lv.1 regardless of client payload');
+    assert.equal(guestOk.character.zen, 950, 'Guest must start with fixed starter Zen');
+
+    // Move both guest & hero to loren_pvp and verify guest cannot deal PvP damage!
+    const guestSess = app.world.cb.getPlayerById(guestOk.id);
+    const heroSessRef = app.world.cb.getPlayerById(heroOk.id);
+    const prevHeroZone = heroSessRef.zoneId;
+    guestSess.zoneId = 'loren_pvp';
+    heroSessRef.zoneId = 'loren_pvp';
+    guestSess.x = 0; guestSess.z = 0;
+    heroSessRef.x = 2; heroSessRef.z = 0;
+    const heroHpBefore = heroSessRef.hp;
+    wsGuest.sendJson({ t: 'pvp_hit', targetPlayerId: heroOk.id, skillIdx: 0 });
+    const pvpBlockMsg = await wsGuest.waitFor(m => m.t === 'chat' && /Invitado/i.test(m.text));
+    assert.ok(pvpBlockMsg.text.includes('Invitado'));
+    assert.equal(heroSessRef.hp, heroHpBefore, 'Guest must deal 0 PvP damage');
+    heroSessRef.zoneId = prevHeroZone;
+
+    // Guest cannot buy in Auction House
+    const auctions = app.db.getAuctions();
+    wsGuest.sendJson({ t: 'ah_buy', id: auctions[0].id });
+    const guestAhRes = await wsGuest.waitFor(m => m.t === 'ah_buy_res');
+    assert.equal(guestAhRes.ok, false, 'Guest must be blocked from Auction House');
 
     // 4. Non-admin cannot invoke trigger_invasion or admin_cmd
     wsHero.sendJson({ t: 'trigger_invasion', zoneId: 'lorencia' });
@@ -102,10 +184,8 @@ test('End-to-end hardened HTTP + WebSocket server security, authoritative combat
     // 6. Authoritative Mob Combat: hacked dmg=35000 is ignored, real Lv.1 damage applied!
     const targetMob = app.world.zones.lorencia.mobs.find(m => !m.dead);
     const prevHp = targetMob.hp;
-    // Place hero right next to mob on server for valid range test
-    const heroSess = [...app.world.zones.lorencia.mobs].length ? app.world.cb.getPlayerById(heroOk.id) : null;
-    heroSess.x = targetMob.x + 2;
-    heroSess.z = targetMob.z;
+    heroSessRef.x = targetMob.x + 2;
+    heroSessRef.z = targetMob.z;
     wsHero.sendJson({ t: 'mob_hit', mobUid: targetMob.uid, dmg: 35000, skillIdx: 0, castSeq: 1 });
     const hitFloat = await wsHero.waitFor(m => m.t === 'float_text');
     const numericDmg = parseInt(hitFloat.text, 10);
@@ -119,7 +199,7 @@ test('End-to-end hardened HTTP + WebSocket server security, authoritative combat
     await wsAdmin.waitFor(m => m.t === 'trade_state');
     await wsHero.waitFor(m => m.t === 'trade_state');
 
-    wsAdmin.sendJson({ t: 'trade_update', zen: 0, itemUids: ['adm_sw_1'] });
+    wsAdmin.sendJson({ t: 'trade_update', zen: 0, itemUids: [realBoeItem.uid] });
     await wsHero.waitFor(m => m.t === 'trade_state' && m.theirs.items.length === 1);
     wsHero.sendJson({ t: 'trade_update', zen: 200, itemUids: [] });
     await wsAdmin.waitFor(m => m.t === 'trade_state' && m.theirs.zen === 200);
@@ -131,8 +211,8 @@ test('End-to-end hardened HTTP + WebSocket server security, authoritative combat
     wsAdmin.sendJson({ t: 'trade_confirm' });
     wsHero.sendJson({ t: 'trade_confirm' });
     const doneHero = await wsHero.waitFor(m => m.t === 'trade_complete');
-    assert.equal(doneHero.zen, 800);
-    assert.ok(doneHero.inventory.some(i => i.uid === 'adm_sw_1'));
+    assert.equal(doneHero.zen, 750); // 950 starter - 200 traded
+    assert.ok(doneHero.inventory.some(i => i.uid === realBoeItem.uid));
 
     // 8. Admin Metrics Endpoint protected by token
     const unauthMetrics = await fetch(`${baseHttp}/api/admin/metrics`);

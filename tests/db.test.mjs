@@ -15,23 +15,36 @@ test('SQLite WAL DB: async register/login, atomic auctions (anti-duplication), a
   try {
     assert.equal(db.engine, 'sqlite');
 
-    // 1. Register two accounts with async scrypt
+    // 1. Register two accounts with async scrypt (register ignores client Zen/items -> authoritative Lv.1 starter!)
     const rA = await db.register('seller1', 'pass1234', {
-      playerName: 'SellerOne', classId: 'dk', factionId: 'alliance', zen: 1000,
+      playerName: 'SellerOne', classId: 'dk', factionId: 'alliance', zen: 999999,
+      inventory: [{ uid: 'client_fake', name: 'Hack', slot: 'weapon', plus: 15, value: 999999 }]
+    });
+    assert.equal(rA.ok, true);
+    assert.equal(rA.account.character.zen, 950, 'Register must ignore hacked client Zen');
+    assert.equal(rA.account.character.inventory.some(i => i.uid === 'client_fake'), false, 'Register must ignore fabricated client items');
+
+    // Seed server-trusted items for AH/Trade unit tests
+    db.setCharacterTrusted('seller1', {
+      ...rA.account.character,
+      zen: 1000,
       inventory: [
         { uid: 'itm_boe_1', name: 'Espada de Acero', slot: 'weapon', rarity: 'rare', plus: 5, value: 300, bind: 'BoE' },
         { uid: 'itm_bop_1', name: 'Escudo Ligado', slot: 'offhand', rarity: 'epic', plus: 7, value: 500, bind: 'BoP' }
       ]
     });
-    assert.equal(rA.ok, true);
 
     const rB = await db.register('buyer1', 'pass5678', {
-      playerName: 'BuyerOne', classId: 'dw', factionId: 'alliance', zen: 1200,
+      playerName: 'BuyerOne', classId: 'dw', factionId: 'alliance'
+    });
+    assert.equal(rB.ok, true);
+    db.setCharacterTrusted('buyer1', {
+      ...rB.account.character,
+      zen: 1200,
       inventory: [
         { uid: 'itm_staff_1', name: 'Báculo Arcano', slot: 'weapon', rarity: 'rare', plus: 4, value: 250, bind: 'BoE' }
       ]
     });
-    assert.equal(rB.ok, true);
 
     // Wrong password rejected
     const badLogin = await db.login('seller1', 'wrongpass');

@@ -469,6 +469,7 @@ export class WorldSim {
       const spellName = mob.casting.name;
       mob.casting = null;
       z.telegraphs = z.telegraphs.filter(t => t.mobUid !== mob.uid);
+      this.cb.onInterruptCredit?.(player);
       this.cb.broadcastZone(player.zoneId, {
         t: 'combat_event',
         kind: 'interrupt',
@@ -533,15 +534,8 @@ export class WorldSim {
     for (const pid of recList) {
       const p = this.cb.getPlayerById(pid);
       if (!p || p.zoneId !== z.id) continue;
-      // Credit authoritative session budget so save_char sanitizer approves legitimate progression!
-      if (p.authBudget) {
-        p.authBudget.xpEarned += Math.round(mob.xp * (1 + partyBonus) * 1.5);
-        p.authBudget.zenEarned += Math.round(mob.zen * 2.2);
-        if (mob.pvp) p.authBudget.honorEarned += 95;
-      }
-      if (p.isGuest) {
-        p.guestZen = (p.guestZen || 0) + mob.zen;
-      }
+      // Authoritative server reward & server-rolled personal drops!
+      const ecoRes = this.cb.onMobKillReward ? this.cb.onMobKillReward(p, mob, zoneDef, partyBonus) : null;
       this.cb.sendToPlayer(pid, {
         t: 'mob_reward',
         tplId: mob.tplId,
@@ -551,11 +545,15 @@ export class WorldSim {
         boxTier: mob.boxTier || 1,
         pvp: mob.pvp,
         level: mob.level,
-        xp: mob.xp,
-        zen: mob.zen,
+        xp: ecoRes ? ecoRes.xpGain : mob.xp,
+        zen: ecoRes ? ecoRes.zenGain : mob.zen,
         repId: zoneDef.repId,
         x: mob.x, z: mob.z,
-        partyBonus
+        partyBonus,
+        drops: ecoRes?.drops || [],
+        lvlInfo: ecoRes?.lvlInfo || null,
+        unlockedAch: ecoRes?.unlockedAch?.map(a => ({ id: a.id, name: a.name, title: a.title, rewardZen: a.rewardZen })) || [],
+        character: ecoRes?.character || null
       });
     }
 
@@ -606,9 +604,23 @@ export class WorldSim {
 
   // Authoritative Player vs Player Combat & Death in Valle de Loren!
   handlePvpHit(attacker, msg) {
+    if (attacker.isGuest || !attacker.accountKey) {
+      this.cb.sendToPlayer(attacker.id, {
+        t: 'chat', channel: 'system',
+        text: '⛔ [PvP] Las sesiones de Invitado no pueden participar en combate PvP. Crea una cuenta gratuita para competir.'
+      });
+      return { ok: false, reason: 'guest' };
+    }
     if (attacker.zoneId !== 'loren_pvp') return { ok: false, reason: 'zone' };
     const victim = this.cb.getPlayerById(msg.targetPlayerId);
     if (!victim || victim.zoneId !== 'loren_pvp') return { ok: false, reason: 'target' };
+    if (victim.isGuest || !victim.accountKey) {
+      this.cb.sendToPlayer(attacker.id, {
+        t: 'chat', channel: 'system',
+        text: `⛔ [PvP] ${victim.name} está en modo Invitado protegido y no puede participar en PvP.`
+      });
+      return { ok: false, reason: 'guest_target' };
+    }
     if (victim.factionId === attacker.factionId) return { ok: false, reason: 'ally' };
 
     const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
@@ -672,10 +684,7 @@ export class WorldSim {
       if (attacker.factionId === 'alliance') z.pvpScore.alliance = Math.min(1000, z.pvpScore.alliance + 150);
       else z.pvpScore.legion = Math.min(1000, z.pvpScore.legion + 150);
 
-      if (attacker.authBudget) {
-        attacker.authBudget.honorEarned += 120;
-        attacker.authBudget.pvpKillsEarned += 1;
-      }
+      const updatedChar = this.cb.onPvpKillReward?.(attacker, victim) || null;
       // Reset victim HP/SD to respawn state on server
       victim.hp = vicStats.maxHp;
       victim.sd = vicStats.maxSd;
@@ -683,7 +692,7 @@ export class WorldSim {
       victim.x = sp.x;
       victim.z = sp.z;
 
-      this.cb.sendToPlayer(attacker.id, { t: 'pvp_kill_credit', victimName: victim.name, honor: 120 });
+      this.cb.sendToPlayer(attacker.id, { t: 'pvp_kill_credit', victimName: victim.name, honor: 120, character: updatedChar });
       this.cb.broadcastZone('loren_pvp', {
         t: 'chat', channel: 'combat',
         text: `⚔ [PvP] ¡${attacker.name} derrotó a ${victim.name} en el Valle de Loren! (+150 pts de Facción)`
@@ -932,12 +941,9 @@ export class WorldSim {
           z.pvpScore.alliance = 0;
           z.pvpScore.legion = 0;
           for (const p of players) {
-            if (p.factionId === winner) {
-              if (p.authBudget) {
-                p.authBudget.honorEarned += 300;
-                p.authBudget.zenEarned += 2000;
-              }
-              this.cb.sendToPlayer(p.id, { t: 'pvp_victory', winner });
+            if (p.factionId === winner && !p.isGuest && p.accountKey) {
+              const updatedChar = this.cb.onPvpVictoryReward?.(p) || null;
+              this.cb.sendToPlayer(p.id, { t: 'pvp_victory', winner, character: updatedChar });
             }
           }
           this.cb.broadcastAll({

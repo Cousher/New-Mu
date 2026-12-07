@@ -47,40 +47,64 @@ test('Movement validator allows normal walking and blink, blocks speed-hack tele
   assert.equal(hackTp.ok, false);
 });
 
-test('Character save sanitizer blocks hacked level 60, fake Zen, fake +99 items & inflated MU stats', () => {
+test('Zero-trust save sanitizer blocks 20x repeated save_char exploit, item fabrication & fake starter gear', () => {
+  // 1. Brand-new account ignores client Zen/level/items and builds authoritative Lv.1 starter!
   const prev = sanitizeCharacterSave(null, {
     playerName: 'Aldric', classId: 'dk', factionId: 'alliance',
     level: 60, zen: 99999999, statPoints: 999,
-    inventory: [{ uid: 'x1', name: 'Sword', plus: 99, ap: 9999, ilvl: 999 }]
+    jewels: { bless: 500, soul: 500, chaos: 500, life: 500, harmony: 500 },
+    inventory: [{ uid: 'fake_sw', name: 'Espada Hack +15', slot: 'weapon', plus: 15, ap: 480, value: 500000 }]
   });
-  // Brand-new account must be strictly capped at Lv.1, starter Zen <= 1500, plus <= 15
   assert.equal(prev.level, 1);
-  assert.ok(prev.zen <= 1500);
-  assert.equal(prev.inventory[0].plus, 15);
-  assert.ok(prev.inventory[0].ap <= 480);
+  assert.equal(prev.zen, 950);
+  assert.equal(prev.jewels.bless, 3);
+  assert.equal(prev.inventory.some(i => i.uid === 'fake_sw'), false, 'Fabricated starter item must be ignored');
 
-  // Subsequent hacked save with zero earned budget must NOT jump to Lv.60 or 99M Zen!
-  const hacked = sanitizeCharacterSave(prev, {
-    ...prev,
-    level: 60,
-    zen: 99999999,
-    muStats: { str: 5000, agi: 5000, vit: 5000, ene: 5000, cmd: 0 }
-  }, { xpEarned: 0, zenEarned: 0, honorEarned: 0, pvpKillsEarned: 0 });
-  assert.ok(hacked.level < 10, `Hacked level jump blocked, got ${hacked.level}`);
-  assert.ok(hacked.zen <= prev.zen + 35000, `Hacked Zen blocked, got ${hacked.zen}`);
-  assert.equal(hacked.muStats.str, prev.muStats.str, 'Inflated MU stats reverted');
+  // 2. Simulate the Audit A exploit: 20 consecutive save_char attempts inflating Zen, XP, level, jewels & fabricating a +15 sword!
+  let cur = prev;
+  for (let i = 0; i < 20; i++) {
+    cur = sanitizeCharacterSave(cur, {
+      ...cur,
+      level: 60,
+      xp: 999999,
+      zen: cur.zen + 35000,
+      honor: cur.honor + 600,
+      statPoints: 999,
+      muStats: { str: 5000, agi: 5000, vit: 5000, ene: 5000, cmd: 0 },
+      jewels: { bless: (cur.jewels.bless || 0) + 25, soul: 500, chaos: 500, life: 500, harmony: 500 },
+      inventory: [
+        ...cur.inventory,
+        { uid: `hack_sw_${i}`, name: 'Archangel +15 Hack', slot: 'weapon', plus: 15, ap: 480, value: 500000 }
+      ]
+    });
+  }
+  assert.equal(cur.level, 1, '20 saves without playing must NOT grant levels');
+  assert.equal(cur.zen, 950, '20 saves without playing must NOT grant Zen');
+  assert.equal(cur.honor, 0, '20 saves without playing must NOT grant Honor');
+  assert.equal(cur.jewels.bless, 3, '20 saves without playing must NOT grant Jewels');
+  assert.equal(cur.muStats.str, 0, 'Inflated MU stats must be ignored');
+  assert.equal(cur.inventory.some(i => String(i.uid).startsWith('hack_sw_')), false, 'Fabricated items must never enter inventory');
 });
 
-test('Protocol schema rejects spoofable pvp_killed and public announce messages', () => {
+test('Protocol schema rejects spoofable pvp_killed/announce, strips guest character stats & validates eco_action', () => {
   assert.equal(validateClientMessage({ t: 'pvp_killed', killerId: 'abc' }).ok, false);
   assert.equal(validateClientMessage({ t: 'announce', text: 'FAKE ADMIN' }).ok, false);
-  assert.equal(validateClientMessage({ t: 'mob_hit', mobUid: 'smob_1', dmg: 35000, skillIdx: 1 }).ok, true);
-  // Note: validated mob_hit intentionally strips client-supplied dmg!
   const cleanHit = validateClientMessage({ t: 'mob_hit', mobUid: 'smob_1', dmg: 35000, skillIdx: 1 });
+  assert.equal(cleanHit.ok, true);
   assert.equal(cleanHit.msg.dmg, undefined);
+
+  const guestMsg = validateClientMessage({
+    t: 'auth_guest', name: 'Hacker', classId: 'dk', factionId: 'legion',
+    character: { level: 60, zen: 999999, equipment: { weapon: { plus: 15, ap: 480 } } }
+  });
+  assert.equal(guestMsg.ok, true);
+  assert.equal(guestMsg.msg.character, undefined, 'Guest message must strip client character stats');
+
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'apply_jewel', itemUid: 'abc', jewelKey: 'bless' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'give_infinite_zen' }).ok, false);
 });
 
-test('Static path whitelist strictly blocks .git/, server/, scripts/, deploy/, Dockerfile, package.json', () => {
+test('Static path whitelist blocks secrets & requires version token for immutable caching', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const blocked = [
     '/.git/HEAD', '/.git/config', '/.env',
@@ -92,6 +116,12 @@ test('Static path whitelist strictly blocks .git/, server/, scripts/, deploy/, D
   for (const p of blocked) {
     assert.equal(resolveSafeStaticPath(root, p, { allowSourceFallback: false }), null, `Expected ${p} to be blocked`);
   }
-  const okAsset = resolveSafeStaticPath(root, '/assets/maps/lorencia/terrain.bin', { allowSourceFallback: false });
-  assert.ok(okAsset && okAsset.immutable === true);
+  const unhashed = resolveSafeStaticPath(root, '/assets/maps/lorencia/terrain.bin', { allowSourceFallback: false });
+  assert.ok(unhashed && unhashed.cacheableAsset === true && unhashed.immutable === false, 'Unhashed asset must NOT be immutable');
+
+  const versioned = resolveSafeStaticPath(root, '/assets/maps/lorencia/terrain.bin?v=20261207', { allowSourceFallback: false });
+  assert.ok(versioned && versioned.immutable === true, 'Versioned asset may be immutable');
+
+  const manifest = resolveSafeStaticPath(root, '/assets/maps/manifest.json', { allowSourceFallback: false });
+  assert.ok(manifest && manifest.isManifest === true && manifest.immutable === false, 'JSON manifests must revalidate');
 });

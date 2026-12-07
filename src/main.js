@@ -25,8 +25,13 @@ const panels = new PanelManager(state, () => {
 });
 
 const hud = new HudManager(state, renderer, {
-  openPanel: name => panels.open(name)
+  openPanel: name => panels.open(name),
+  interact: () => interactNearest()
 });
+
+state.onBoxReveal = reveal => {
+  panels.lastBoxReveal = reveal;
+};
 
 state.onUiNotify = (topic, feedback) => {
   if (topic === 'trade') {
@@ -62,7 +67,7 @@ state.onSaveNotify = (cloudAck = false) => {
 saveBtnEl?.addEventListener('click', () => {
   if (!state.started) return;
   state.save(true);
-  if (state.accountKey) state.net?.sendSaveBeacon(state.serializeCharacter());
+  if (state.accountKey) state.net?.sendSaveBeacon(state.serializeClientPrefs());
   state.addChat('system', state.accountKey
     ? `✓ Progreso guardado en el servidor (@${state.accountKey}) y en este navegador.`
     : '✓ Progreso guardado en este navegador (crea una cuenta para sincronizarlo en el servidor).');
@@ -72,7 +77,7 @@ saveBtnEl?.addEventListener('click', () => {
 function flushProgressOnLeave() {
   if (!state.started) return;
   state.save(true);
-  state.net?.sendSaveBeacon(state.serializeCharacter());
+  state.net?.sendSaveBeacon(state.serializeClientPrefs());
 }
 window.addEventListener('pagehide', flushProgressOnLeave);
 window.addEventListener('beforeunload', flushProgressOnLeave);

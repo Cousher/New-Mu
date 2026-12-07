@@ -586,6 +586,19 @@ export function createCharacterRig(opts, textures) {
         armorMat.emissive.setRGB(0, 0, 0);
         armorMat.emissiveIntensity = 0;
       }
+    },
+    dispose() {
+      const seenMats = new Set();
+      root.traverse(obj => {
+        if (!obj.isMesh || !obj.material) return;
+        const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of ms) {
+          if (m && !seenMats.has(m)) {
+            seenMats.add(m);
+            m.dispose?.();
+          }
+        }
+      });
     }
   };
 }

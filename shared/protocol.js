@@ -4,13 +4,23 @@
 export const CLIENT_MSG_TYPES = new Set([
   'auth_register', 'auth_login', 'auth_token', 'auth_guest',
   'move', 'cast_vfx', 'mob_hit', 'pvp_hit', 'ally_support',
-  'chat', 'save_char',
+  'chat', 'save_char', 'eco_action',
   'ah_list', 'ah_post', 'ah_buy',
   'party_create', 'party_invite', 'party_accept', 'party_leave', 'party_kick',
   'guild_create', 'guild_invite', 'guild_accept', 'guild_leave', 'guild_kick', 'guild_rank',
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
   'trigger_invasion', 'admin_cmd'
+]);
+
+const ECO_ACTIONS = new Set([
+  'pickup_drop', 'open_box', 'equip_item', 'unequip_item', 'sell_item', 'sell_common', 'sort_inv',
+  'apply_jewel', 'chaos_upgrade', 'chaos_craft', 'apply_harmony', 'fuse_boxes',
+  'buy_shop', 'buy_rep', 'use_potion',
+  'invest_stat', 'auto_stats', 'respec_stats',
+  'invest_talent', 'invest_master', 'respec_talents',
+  'quest_accept', 'quest_complete', 'npc_talk', 'discover_stone',
+  'tutorial_step', 'tutorial_dismiss', 'equip_title'
 ]);
 
 const MAX_STR = (v, max = 64) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -57,15 +67,15 @@ export function validateClientMessage(raw) {
       };
 
     case 'auth_guest':
+      // Guests NEVER supply character stats, level, Zen, or equipment! Only identity choice.
       return {
         ok: true,
         msg: {
           t,
-          name: MAX_STR(raw.name, 20),
-          classId: MAX_STR(raw.classId, 8),
-          factionId: MAX_STR(raw.factionId, 16),
-          resumeLive: !!raw.resumeLive,
-          character: raw.character && typeof raw.character === 'object' ? raw.character : null
+          name: MAX_STR(raw.name || raw.character?.playerName, 20),
+          classId: MAX_STR(raw.classId || raw.character?.classId, 8),
+          factionId: MAX_STR(raw.factionId || raw.character?.factionId, 16),
+          resumeLive: !!raw.resumeLive
         }
       };
 
@@ -186,6 +196,38 @@ export function validateClientMessage(raw) {
           character: raw.character && typeof raw.character === 'object' ? raw.character : null
         }
       };
+
+    case 'eco_action': {
+      const action = MAX_STR(raw.action, 28);
+      if (!ECO_ACTIONS.has(action)) {
+        return { ok: false, error: `Acción de economía no permitida: ${action}` };
+      }
+      return {
+        ok: true,
+        msg: {
+          t,
+          action,
+          dropUid: MAX_STR(raw.dropUid, 64),
+          itemUid: MAX_STR(raw.itemUid, 64),
+          slot: MAX_STR(raw.slot, 16),
+          jewelKey: MAX_STR(raw.jewelKey, 16),
+          useHarmony: !!raw.useHarmony,
+          recipeId: MAX_STR(raw.recipeId, 32),
+          tier: Math.max(1, Math.min(5, Math.round(FINITE(raw.tier, 1)))),
+          shopId: MAX_STR(raw.shopId, 32),
+          rewardId: MAX_STR(raw.rewardId, 32),
+          kind: MAX_STR(raw.kind, 12),
+          statKey: MAX_STR(raw.statKey, 8),
+          amount: Math.max(1, Math.min(500, Math.round(FINITE(raw.amount, 1)))),
+          nodeId: MAX_STR(raw.nodeId, 32),
+          questId: MAX_STR(raw.questId, 32),
+          npcId: MAX_STR(raw.npcId, 32),
+          stoneId: MAX_STR(raw.stoneId, 32),
+          eventId: MAX_STR(raw.eventId, 24),
+          title: MAX_STR(raw.title, 28)
+        }
+      };
+    }
 
     case 'ah_list':
       return { ok: true, msg: { t } };

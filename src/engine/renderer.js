@@ -20,6 +20,7 @@ import { isMuSafeZone } from './muMapData.js';
 import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
 import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile } from './muDetailMaps.js';
 import { MuSkillVfxRenderer, buildMuMapAmbientFx, createWeaponFx } from './muEffects.js';
+import { disposeZoneObjectTree, disposeEntityRig, markSubtreeZoneOwned } from './zoneDisposal.js';
 
 // =========================================================================
 // CUSTOM GLSL SHADERS (HDR Aurora/Mountain Sky, Filmic CAS Grading, VFX)
@@ -626,7 +627,11 @@ export class GameRenderer {
         this.viewmodelDirty = true;
       }
       if (key.startsWith('drop_')) {
-        for (const dv of this.dropVisuals.values()) this.vfxGroup.remove(dv.grp);
+        for (const dv of this.dropVisuals.values()) {
+          dv.prop?.dispose?.();
+          disposeZoneObjectTree(dv.grp);
+          this.vfxGroup.remove(dv.grp);
+        }
         this.dropVisuals.clear();
       }
     };
@@ -717,14 +722,30 @@ export class GameRenderer {
     this.swayYaw = 0;
     this.lastTimeSec = 0;
 
-    // Live FPS Telemetry + Auto-Performance Governor + Top-12 Dynamic Shadow Budget (from OpenMu-Client-Babylon)
+    // Live FPS Telemetry (unclamped wall-clock!) + Auto-Performance Governor + Top-12 Dynamic Shadow Budget
     this.fps = 60;
+    this.avgFrameMs = 16.7;
     this._fpsFrames = 0;
     this._fpsAccum = 0;
+    this._lastFramePerfMs = 0;
     this._lowFpsSec = 0;
     this._autoDowngraded = false;
     this._lastShadowRankSec = -1;
     this._contextLost = false;
+    this._wasStarted = false;
+
+    const isTouchOrNarrow = (typeof window !== 'undefined') && (
+      window.innerWidth <= 900 ||
+      window.matchMedia?.('(pointer: coarse)')?.matches
+    );
+    let savedQual = null;
+    try { savedQual = localStorage.getItem('mu_quality_v1'); } catch {}
+    const initQual = (savedQual === 'low' || savedQual === 'medium' || savedQual === 'ultra')
+      ? savedQual
+      : (isTouchOrNarrow ? 'medium' : 'ultra');
+    if (initQual !== this.quality) {
+      this.setQuality(initQual, { persist: false });
+    }
 
     this.setupDragDropGlb();
     this.setupContextLossRecovery();
@@ -774,8 +795,11 @@ export class GameRenderer {
     return this.models.loadFromFile(slotKey, file, height, 0);
   }
 
-  setQuality(mode) {
+  setQuality(mode, { persist = true } = {}) {
     this.quality = (mode === 'low' || mode === 'medium') ? mode : 'ultra';
+    if (persist) {
+      try { localStorage.setItem('mu_quality_v1', this.quality); } catch {}
+    }
     const dpr = this.quality === 'ultra' ? Math.min(window.devicePixelRatio || 1, 1.75)
               : this.quality === 'medium' ? 1.0
               : 0.78;
@@ -795,10 +819,14 @@ export class GameRenderer {
     this.zoneGroup.traverse(obj => {
       if (obj.userData && obj.userData.isFoliage) obj.visible = this.quality !== 'low';
     });
+    // Force immediate decorative light halo budget re-rank on quality switch
+    if (this.muWorld) this.muWorld._lastHaloRankTime = -99;
     this.resize(this.width, this.height);
     const label = this.quality === 'ultra' ? 'ULTRA' : this.quality === 'medium' ? 'MEDIO' : 'BAJO';
     const btn = document.getElementById('btnGfxQuality');
     if (btn) btn.textContent = `Gráficos: ${label}`;
+    const touchBtn = document.getElementById('btnTouchQuality');
+    if (touchBtn) touchBtn.textContent = `GFX: ${label}`;
     return this.quality;
   }
 
@@ -811,8 +839,8 @@ export class GameRenderer {
   getPerfMetrics() {
     const info = this.threeRenderer?.info || {};
     return {
-      fps: this.fps || 60,
-      frameMs: this.fps > 0 ? +(1000 / this.fps).toFixed(1) : 16.7,
+      fps: this.fps || 0,
+      frameMs: +(this.avgFrameMs || 16.7).toFixed(1),
       calls: info.render?.calls ?? 0,
       triangles: info.render?.triangles ?? 0,
       geometries: info.memory?.geometries ?? 0,
@@ -822,21 +850,26 @@ export class GameRenderer {
     };
   }
 
-  updatePerformanceGovernor(dt, state) {
+  // Uses REAL unclamped wall-clock frame delta (rawDt) instead of simulation-clamped dt <= 0.05s!
+  updatePerformanceGovernor(rawDt, state) {
+    if (!Number.isFinite(rawDt) || rawDt <= 0 || rawDt >= 1.5) return;
     this._fpsFrames++;
-    this._fpsAccum += dt;
+    this._fpsAccum += rawDt;
     if (this._fpsAccum >= 0.5) {
-      this.fps = Math.round(this._fpsFrames / this._fpsAccum);
+      const realFps = this._fpsFrames / this._fpsAccum;
+      this.fps = Math.max(1, Math.round(realFps));
+      this.avgFrameMs = (this._fpsAccum / this._fpsFrames) * 1000;
+      const sampleDur = this._fpsAccum;
       this._fpsFrames = 0;
       this._fpsAccum = 0;
 
       // Auto-light mode if real user GPU stays under 24 FPS for 3.5s (skip headless webdriver benchmarks)
       if (!this._autoDowngraded && this.quality === 'ultra' && state.started && !navigator.webdriver) {
         if (this.fps < 24) {
-          this._lowFpsSec += 0.5;
+          this._lowFpsSec += sampleDur;
           if (this._lowFpsSec >= 3.5) {
             this._autoDowngraded = true;
-            this.setQuality('medium');
+            this.setQuality('medium', { persist: false });
             state.addChat('system', 'Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes cambiar entre ULTRA / MEDIO / BAJO en el botón Gráficos.');
           }
         } else {
@@ -952,27 +985,34 @@ export class GameRenderer {
   }
 
   clearEntityRigs() {
+    for (const map of [this.mobRigs, this.npcRigs, this.remoteRigs]) {
+      for (const rig of map.values()) disposeEntityRig(rig);
+      map.clear();
+    }
+    for (const d of this.dyingMobs.values()) {
+      if (d?.rig) disposeEntityRig(d.rig);
+    }
+    this.dyingMobs.clear();
+    if (this.playerRig) disposeEntityRig(this.playerRig);
+    this.playerRig = null;
+    this.playerRigKey = '';
     while (this.entityGroup.children.length > 0) {
       this.entityGroup.remove(this.entityGroup.children[0]);
     }
-    this.mobRigs.clear();
-    this.dyingMobs.clear();
-    this.npcRigs.clear();
-    this.remoteRigs.clear();
-    this.playerRig = null;
-    this.playerRigKey = '';
   }
 
   makeMat(texKey, colorHex = 0xffffff, opts = {}) {
     const t = this.textures[texKey] || this.textures.wall;
     const rep = opts.repeat || [1, 1];
     let map = t.map, normalMap = t.normalMap, roughnessMap = t.roughnessMap;
+    let ownedTextures = null;
     if (rep[0] !== 1 || rep[1] !== 1) {
       map = t.map.clone(); map.repeat.set(rep[0], rep[1]); map.needsUpdate = true;
       normalMap = t.normalMap.clone(); normalMap.repeat.set(rep[0], rep[1]); normalMap.needsUpdate = true;
       roughnessMap = t.roughnessMap.clone(); roughnessMap.repeat.set(rep[0], rep[1]); roughnessMap.needsUpdate = true;
+      ownedTextures = [map, normalMap, roughnessMap];
     }
-    return new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       color: colorHex,
       map,
       normalMap,
@@ -984,26 +1024,29 @@ export class GameRenderer {
       emissiveIntensity: opts.emissiveIntensity ?? 0,
       vertexColors: !!opts.vertexColors
     });
+    if (ownedTextures) mat.userData.ownedTextures = ownedTextures;
+    return mat;
   }
 
   // =========================================================================
   // ZONE WORLD BUILDER (Authentic 1:1 MU Online Season 6 Terrain + Objects!)
   // =========================================================================
-  buildZone(zoneId) {
+  buildZone(zoneId, { deferObjects = false } = {}) {
     this.currentZoneId = zoneId;
     this.models.ensureZone(zoneId);
     const zone = ZONES[zoneId];
 
-    // Properly dispose zone-exclusive GPU geometries & materials to prevent WebGL memory leaks across 13 maps
-    this.zoneGroup.traverse(obj => {
-      if (obj.userData && obj.userData.zoneOwned) {
-        if (obj.geometry) obj.geometry.dispose();
-        if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach(m => m?.dispose?.());
-          else obj.material.dispose?.();
-        }
-      }
-    });
+    // Deterministically dispose ALL zone-exclusive GPU geometries, materials, uTileArray DataArrayTexture,
+    // InstancedMesh buffers, ambient weather, drop/telegraph VFX, and SkinnedMesh skeleton boneTextures!
+    this.mapAmbientFx?.dispose?.();
+    this.mapAmbientFx = null;
+    this.muSkillVfx?.clear();
+    for (const dv of this.dropVisuals.values()) {
+      dv.prop?.dispose?.();
+      disposeZoneObjectTree(dv.grp);
+    }
+    disposeZoneObjectTree(this.zoneGroup);
+    disposeZoneObjectTree(this.vfxGroup);
 
     // Clear previous zone meshes & entity rigs
     while (this.zoneGroup.children.length > 0) this.zoneGroup.remove(this.zoneGroup.children[0]);
@@ -1013,8 +1056,6 @@ export class GameRenderer {
     this.dropVisuals.clear();
     this.telegraphPool = [];
     this.vfxPool = [];
-    this.muSkillVfx?.clear();
-    this.mapAmbientFx = null;
     this.animatedShaderUniforms = [];
     this.animatedProps = [];
     this.flickerLights = [];
@@ -1069,6 +1110,8 @@ export class GameRenderer {
     this.muWorld.mountZone(zone, muGroup, {
       fogColor: fogCol,
       fogDensity: fogDens,
+      quality: this.quality,
+      deferObjects,
       onReady: phase => {
         if (phase === 'terrain' && this.currentZoneId === zoneId) {
           document.getElementById('zoneLoader')?.classList.add('hidden');
@@ -1100,6 +1143,7 @@ export class GameRenderer {
       );
       lavaPlane.rotation.x = -Math.PI / 2;
       lavaPlane.position.set(0, -11.5, -55);
+      lavaPlane.userData.zoneOwned = true;
       this.zoneGroup.add(lavaPlane);
       const lavaGlow = new THREE.PointLight(0xff4a14, 10, 95, 1.4);
       lavaGlow.position.set(0, -1.5, -45);
@@ -1142,6 +1186,7 @@ export class GameRenderer {
       const pl = new THREE.PointLight(col, 3.5, 12, 1.7);
       pl.position.y = 1.6;
       pGrp.add(pl);
+      markSubtreeZoneOwned(pGrp);
       this.zoneGroup.add(pGrp);
       this.portalGroups.push({ group: pGrp, x: pt.x, z: pt.z });
     }
@@ -1197,6 +1242,7 @@ export class GameRenderer {
       sLight.position.y = 2.0;
       sGrp.add(sLight);
 
+      markSubtreeZoneOwned(sGrp);
       this.zoneGroup.add(sGrp);
       this.loreStoneVisuals.push({ id: st.id, loreId: st.loreId, group: sGrp, x: st.x, z: st.z, crystalMat, haloMat, light: sLight });
     }
@@ -2308,7 +2354,10 @@ export class GameRenderer {
     if (existing && existing.isGlb === !!wantGlb && existing.sig === opts.sig) {
       return existing;
     }
-    if (existing) this.entityGroup.remove(existing.group);
+    if (existing) {
+      disposeEntityRig(existing);
+      this.entityGroup.remove(existing.group);
+    }
 
     let rig = null;
     if (wantGlb) {
@@ -2324,6 +2373,7 @@ export class GameRenderer {
           if (!obj.isMesh || !obj.material) return;
           const applyGold = mat => {
             const cloned = mat.clone();
+            cloned.userData = { ...(cloned.userData || {}), rigOwnedMat: true };
             if (cloned.color) cloned.color.lerp(new THREE.Color(0xffd54f), 0.72);
             if (cloned.emissive) {
               cloned.emissive.setHex(0xb47800);
@@ -2718,11 +2768,30 @@ export class GameRenderer {
   // MAIN FRAME RENDER LOOP
   // =========================================================================
   render(state, timeSec) {
+    // Separate real unclamped wall-clock frame delta (for accurate [F3] FPS & Performance Governor)
+    // from clamped simulation dt <= 0.05s (for stable animation & camera smoothing)!
+    const nowPerfMs = performance.now();
+    const rawWallDt = this._lastFramePerfMs ? (nowPerfMs - this._lastFramePerfMs) / 1000 : 0.016;
+    this._lastFramePerfMs = nowPerfMs;
     const dt = Math.min(0.05, Math.max(0.001, timeSec - (this.lastTimeSec || timeSec - 0.016)));
     this.lastTimeSec = timeSec;
 
     if (this.currentZoneId !== state.zoneId) {
-      this.buildZone(state.zoneId);
+      const isNarrowStart = !state.started && (
+        window.innerWidth <= 980 ||
+        window.matchMedia?.('(pointer: coarse)')?.matches
+      );
+      this.buildZone(state.zoneId, { deferObjects: isNarrowStart });
+    }
+    if (state.started && !this._wasStarted) {
+      this._wasStarted = true;
+      this.muWorld.flushDeferredObjects?.();
+      if (this.showcaseRig) {
+        disposeEntityRig(this.showcaseRig);
+        this.showcaseGroup.remove(this.showcaseRig.group);
+        this.showcaseRig = null;
+        this.showcaseRigKey = '';
+      }
     }
 
     const zone = ZONES[state.zoneId];
@@ -2800,10 +2869,10 @@ export class GameRenderer {
       activeSpellCol = this._spellColVec;
     }
 
-    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain relief/water/wind!
+    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain relief/water/wind + halo budget!
     this.skyMesh.position.copy(this.camera.position);
     this.skyUniforms.uTime.value = timeSec;
-    this.muWorld.update(timeSec, this._heroPosVec, activeSpellPos, activeSpellCol);
+    this.muWorld.update(timeSec, this._heroPosVec, activeSpellPos, activeSpellCol, this.camera, this.quality, dt);
     for (const u of this.animatedShaderUniforms) u.uTime.value = timeSec;
 
     // Snap directional shadow camera texels around focus point for razor-sharp, flicker-free shadows
@@ -2899,7 +2968,10 @@ export class GameRenderer {
       const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}|${rVis.offhandKey || ''}|${rVis.wingKey || ''}|e${this._visualAssetEpoch}`;
       let rig = this.remoteRigs.get(rp.id);
       if (!rig || rig.sig !== sig) {
-        if (rig) this.entityGroup.remove(rig.group);
+        if (rig) {
+          disposeEntityRig(rig);
+          this.entityGroup.remove(rig.group);
+        }
         const rOpts = {
           scale: 1.08,
           bodyRgb,
@@ -2939,6 +3011,7 @@ export class GameRenderer {
     }
     for (const [rid, rig] of this.remoteRigs.entries()) {
       if (!activeRemotes.has(rid)) {
+        disposeEntityRig(rig);
         this.entityGroup.remove(rig.group);
         this.remoteRigs.delete(rid);
       }
@@ -3007,6 +3080,7 @@ export class GameRenderer {
             baseY: rig.group.position.y
           });
         } else {
+          disposeEntityRig(rig);
           this.entityGroup.remove(rig.group);
         }
       }
@@ -3015,6 +3089,7 @@ export class GameRenderer {
     for (const [did, dm] of this.dyingMobs.entries()) {
       dm.timer -= dt;
       if (dm.timer <= 0) {
+        disposeEntityRig(dm.rig);
         this.entityGroup.remove(dm.rig.group);
         this.dyingMobs.delete(did);
         continue;
@@ -3104,7 +3179,7 @@ export class GameRenderer {
         const modRig = this.models.instantiateModularHero(sVis, 1.18, sOpts);
         if (modRig) {
           if (this.showcaseRig) {
-            this.showcaseRig.dispose?.();
+            disposeEntityRig(this.showcaseRig);
             this.showcaseGroup.remove(this.showcaseRig.group);
           }
           this.showcaseRig = modRig;
@@ -3182,7 +3257,7 @@ export class GameRenderer {
         const modRig = this.models.instantiateModularHero(localVis, 1.08, pOpts);
         if (modRig) {
           if (this.playerRig) {
-            this.playerRig.dispose?.();
+            disposeEntityRig(this.playerRig);
             this.entityGroup.remove(this.playerRig.group);
           }
           this.playerRig = modRig;
@@ -3225,9 +3300,9 @@ export class GameRenderer {
     this.viewPass.enabled = showFp;
     if (showFp) this.updateViewmodel(state, timeSec, dt);
 
-    // 6. Dynamic Shadow Budget, Performance Governor, Dynamic VFX & Cinematic Grading Pulses
+    // 6. Dynamic Shadow Budget, Unclamped Performance Governor, Dynamic VFX & Cinematic Grading Pulses
     this.updateShadowBudget(p, timeSec);
-    this.updatePerformanceGovernor(dt, state);
+    this.updatePerformanceGovernor(rawWallDt, state);
     this.syncDynamicVfx(state, timeSec, dt);
 
     if (this.gradePass?.uniforms) {
@@ -3293,6 +3368,7 @@ export class GameRenderer {
         flag.rotation.z = Math.PI / 2;
         flag.position.set(0.15, 7.25, 0);
         grp.add(ped, ring, pole, finial, flag);
+        markSubtreeZoneOwned(grp);
         this.vfxGroup.add(grp);
         cv = { grp, rMat, flagMat, flag };
         this.captureVisuals.set(cp.id, cv);
@@ -3334,6 +3410,8 @@ export class GameRenderer {
 
       let dv = this.dropVisuals.get(dropId);
       if (dv && dv.dropKey !== dropKey && (useItemProp || this.models.has(dropKey))) {
+        dv.prop?.dispose?.();
+        disposeZoneObjectTree(dv.grp);
         this.vfxGroup.remove(dv.grp);
         this.dropVisuals.delete(dropId);
         dv = null;
@@ -3360,6 +3438,7 @@ export class GameRenderer {
             new THREE.OctahedronGeometry(0.32, 0),
             new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.5, roughness: 0.16, metalness: 0.55 })
           );
+          gem.userData.zoneOwned = true;
         }
 
         const ringR = d.kind === 'box' ? [0.42, 0.62] : [0.32, 0.48];
@@ -3369,11 +3448,13 @@ export class GameRenderer {
           ringGeo,
           new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: d.kind === 'box' ? 0.88 : 0.72, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
         );
+        ring.userData.zoneOwned = true;
         ring.position.y = 0.06;
 
         const halo = new THREE.Sprite(
           new THREE.SpriteMaterial({ map: this.particleSprite, color: col, transparent: true, opacity: d.kind === 'box' ? 0.72 : 0.54, blending: THREE.AdditiveBlending, depthWrite: false })
         );
+        halo.userData.zoneOwned = true;
         halo.position.y = 0.48;
         const haloSz = d.kind === 'box' ? 1.55 : 1.18;
         halo.scale.set(haloSz, haloSz, 1);
@@ -3395,13 +3476,14 @@ export class GameRenderer {
             side: THREE.DoubleSide
           });
           const beam = new THREE.Mesh(new THREE.CylinderGeometry(beamR * 0.45, beamR, beamH, 12, 1, true), beamMat);
+          beam.userData.zoneOwned = true;
           beam.position.y = beamH * 0.5 + 0.08;
           grp.add(beam);
         }
 
         grp.add(gem, ring, halo);
         this.vfxGroup.add(grp);
-        dv = { grp, gem, ring, beamUni, dropKey: prop ? dropKey : (dropKey === 'rarity_crystal' ? 'rarity_crystal' : 'fallback') };
+        dv = { grp, prop, gem, ring, beamUni, dropKey: prop ? dropKey : (dropKey === 'rarity_crystal' ? 'rarity_crystal' : 'fallback') };
         this.dropVisuals.set(dropId, dv);
       }
       dv.grp.position.set(d.x, terrainHeight(state.zoneId, d.x, d.z), d.z);
@@ -3412,6 +3494,8 @@ export class GameRenderer {
     }
     for (const [id, dv] of this.dropVisuals.entries()) {
       if (!activeDrops.has(id)) {
+        dv.prop?.dispose?.();
+        disposeZoneObjectTree(dv.grp);
         this.vfxGroup.remove(dv.grp);
         this.dropVisuals.delete(id);
       }
@@ -3431,6 +3515,7 @@ export class GameRenderer {
         const disc = new THREE.Mesh(dGeo, dMat);
         disc.position.y = -0.02;
         grp.add(ring, disc);
+        markSubtreeZoneOwned(grp);
         this.vfxGroup.add(grp);
         item = { grp, ring, disc, rMat, dMat };
         this.telegraphPool[i] = item;

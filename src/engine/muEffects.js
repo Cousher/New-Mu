@@ -3,6 +3,7 @@
 // itemSparkle.ts, itemCrackle.ts, spiritSwarm.ts, ambientWeather.ts & skills/* into high-FPS Three.js WebGL2!
 import { THREE } from '../../vendor/three-engine.js';
 import { getMuFxTextures } from './muDetailMaps.js';
+import { resolveSkillVfxTag } from '../../shared/vfxTags.js';
 
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
@@ -665,7 +666,7 @@ export class MuSkillVfxRenderer {
     const fx = this.fx;
     const mats = [];
     const geos = [];
-    const tag = String(v.skillId || v.vfxTag || v.kind || '').toLowerCase();
+    const tag = resolveSkillVfxTag(v);
     const radius = v.radius || 5.5;
     const yaw = v.yaw || 0;
 
@@ -1359,6 +1360,26 @@ export function buildMuMapAmbientFx(zone, zoneGroup) {
     root,
     update(dt, timeSec, focusX, focusZ) {
       for (const fn of updaters) fn(dt, timeSec, focusX, focusZ);
+    },
+    dispose() {
+      const seenGeos = new Set();
+      const seenMats = new Set();
+      root.traverse(obj => {
+        if (obj.geometry && !seenGeos.has(obj.geometry)) {
+          seenGeos.add(obj.geometry);
+          obj.geometry.dispose?.();
+        }
+        if (obj.material) {
+          const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of ms) {
+            if (m && !seenMats.has(m)) {
+              seenMats.add(m);
+              m.dispose?.();
+            }
+          }
+        }
+      });
+      if (root.parent) root.parent.remove(root);
     }
   };
 }

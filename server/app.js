@@ -12,7 +12,15 @@ import { WorldSim } from './worldSim.js';
 import { TradeManager } from './trade.js';
 import { AuthRateLimiter, WsRateLimiter, resolveSafeStaticPath } from './security.js';
 import { validateClientMessage } from '../shared/protocol.js';
-import { validateMoveStep, computeHeroStats } from '../shared/rules.js';
+import { validateMoveStep, createAuthoritativeStarterCharacter } from '../shared/rules.js';
+import {
+  applyServerMobReward,
+  applyServerPvpReward,
+  executeEconomyAction,
+  onServerZoneVisited,
+  onServerInterruptCredit,
+  syncSessionFromChar
+} from './economy.js';
 import { ZONES } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { getItemDisplayName } from '../src/data/items.js';
@@ -285,7 +293,11 @@ export function createGameServer({
     getPlayersInZone,
     getPlayerById,
     getPartyMemberIds,
-    onAntiCheat: recordAntiCheat
+    onAntiCheat: recordAntiCheat,
+    onMobKillReward: (player, mob, zoneDef, partyBonus) => applyServerMobReward(player, mob, zoneDef, partyBonus, db),
+    onPvpKillReward: (attacker) => applyServerPvpReward(attacker, 'kill', db),
+    onPvpVictoryReward: (player) => applyServerPvpReward(player, 'victory', db),
+    onInterruptCredit: (player) => onServerInterruptCredit(player, db)
   });
 
   const trades = new TradeManager({ db, getPlayerById, sendToPlayer });
@@ -363,12 +375,18 @@ export function createGameServer({
             res.end(JSON.stringify({ ok: false }));
             return;
           }
-          // Find live session budget if connected so legitimate XP/Zen is respected
-          let budget = null;
+          // Strictly non-economic preferences/position save; if live online, lock coordinates to server-validated position!
+          const safePatch = { ...body.character };
           for (const p of onlinePlayers.values()) {
-            if (p.accountKey === auth.account.username) { budget = p.authBudget; break; }
+            if (p.accountKey === auth.account.username) {
+              safePatch.zoneId = p.zoneId;
+              safePatch.px = p.x;
+              safePatch.pz = p.z;
+              safePatch.pyaw = p.yaw;
+              break;
+            }
           }
-          db.saveCharacter(auth.account.username, body.character, budget);
+          db.saveCharacter(auth.account.username, safePatch);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true }));
         } catch {
@@ -380,7 +398,7 @@ export function createGameServer({
     }
 
     // Strict Whitelisted Static File Resolution (Blocks .git/, server/, scripts/, deploy/, tests/, dotfiles!)
-    const resolved = resolveSafeStaticPath(ROOT_DIR, reqUrl, { allowSourceFallback });
+    const resolved = resolveSafeStaticPath(ROOT_DIR, req.url || '/', { allowSourceFallback });
     if (!resolved) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       res.end('Forbidden');
@@ -402,14 +420,17 @@ export function createGameServer({
       }
 
       const ext = path.extname(resolved.fullPath).toLowerCase();
+      const cacheControl = resolved.immutable
+        ? 'public, max-age=31536000, immutable'
+        : resolved.cacheableAsset
+          ? 'public, max-age=86400, must-revalidate'
+          : (resolved.isHtml || resolved.isManifest || reqUrl === '/sw.js' ? 'no-cache' : 'public, max-age=300');
       const headers = {
         'Content-Type': MIME[ext] || 'application/octet-stream',
         'ETag': etag,
         'Vary': 'Accept-Encoding',
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': resolved.immutable
-          ? 'public, max-age=31536000, immutable'
-          : (resolved.isHtml || reqUrl === '/sw.js' ? 'no-cache' : 'public, max-age=300')
+        'Cache-Control': cacheControl
       };
 
       const acceptEnc = String(req.headers['accept-encoding'] || '');
@@ -549,7 +570,7 @@ export function createGameServer({
           session.accountKey = account.username;
           sessionToken = account.sessionToken;
           if (resumeLive && msg.character) {
-            const saved = db.saveCharacter(account.username, msg.character, session.authBudget);
+            const saved = db.saveCharacter(account.username, msg.character);
             character = saved.character || account.character;
           } else {
             character = account.character;
@@ -557,7 +578,13 @@ export function createGameServer({
         } else {
           session.isGuest = true;
           session.accountKey = null;
-          character = msg.character || null;
+          // Fixed authoritative Lv.1 starter character for guests (client stats/level/items are NEVER accepted!)
+          const guestName = makeUniqueGuestName(msg.name || 'Viajero');
+          character = createAuthoritativeStarterCharacter({
+            playerName: guestName,
+            classId: msg.classId,
+            factionId: msg.factionId
+          });
         }
 
         session.authenticated = true;
@@ -566,39 +593,33 @@ export function createGameServer({
         session.guildRank = account?.guildRank || 'member';
         const guildSnap = session.guildId ? db.getGuildSnapshot(session.guildId) : null;
         session.guildTag = guildSnap ? guildSnap.tag : '';
-        session.authChar = character;
+        session.pendingDrops = new Map();
 
         if (session.isGuest) {
-          session.name = makeUniqueGuestName(character?.playerName || msg.name || 'Viajero');
-          session.guestZen = Math.min(1500, Math.max(0, Math.floor(Number(character?.zen) || 950)));
+          session.name = character.playerName;
+          session.guestZen = character.zen;
         } else {
           session.name = String(character?.playerName || msg.name || account?.username || 'Héroe').trim().slice(0, 18) || 'Héroe';
         }
-        session.heroTitle = String(character?.heroTitle || '').trim().slice(0, 28);
         const cid = character?.classId || msg.classId;
         const fid = character?.factionId || msg.factionId;
         session.classId = CLASS_DATA[cid] ? cid : 'dk';
         session.factionId = FACTION_DATA[fid] ? fid : 'alliance';
-        session.level = Math.max(1, Math.min(60, Math.floor(Number(character?.level) || 1)));
-        session.masterLevel = Math.max(0, Math.min(40, Math.floor(Number(character?.masterLevel) || 0)));
-        const derived = computeHeroStats({ ...character, classId: session.classId, level: session.level, masterLevel: session.masterLevel });
-        session.maxHp = derived.maxHp; session.hp = derived.maxHp;
-        session.maxMp = derived.maxMp; session.mp = derived.maxMp;
-        session.maxSd = derived.maxSd; session.sd = derived.maxSd;
+        syncSessionFromChar(session, character);
+        session.hp = session.maxHp;
+        session.mp = session.maxMp;
+        session.sd = session.maxSd;
 
         session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
         const zDef = ZONES[session.zoneId];
         session.x = Number.isFinite(character?.px) ? character.px : zDef.spawn.x;
         session.z = Number.isFinite(character?.pz) ? character.pz : zDef.spawn.z;
         session.lastMoveAt = Date.now();
-        session.wingsTier = character?.equipment?.wings?.wingsTier || 0;
-        session.wingColor = character?.equipment?.wings?.wingColor || null;
 
         const claimed = session.accountKey ? db.claimPendingSales(session.accountKey) : { zen: 0, logs: [] };
         if (claimed.zen > 0) {
-          session.authBudget.zenEarned += claimed.zen;
           const refreshed = db.getAccount(session.accountKey);
-          if (refreshed?.character) { character = refreshed.character; session.authChar = character; }
+          if (refreshed?.character) { character = refreshed.character; syncSessionFromChar(session, character); }
         }
 
         ws.send({
@@ -649,6 +670,8 @@ export function createGameServer({
           session.z = Number.isFinite(msg.z) ? msg.z : zSpawn.z;
           session.y = Number.isFinite(msg.y) ? msg.y : 0;
           session._deltaCache = null;
+          const updatedChar = onServerZoneVisited(session, session.zoneId, db);
+          if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
           ws.send(world.getZoneSnapshot(session.zoneId, session));
           broadcastRoster();
         } else {
@@ -676,9 +699,7 @@ export function createGameServer({
         if (msg.hp !== undefined) session.hp = Math.max(0, Math.min(session.maxHp * 1.4, msg.hp));
         if (msg.mp !== undefined) session.mp = Math.max(0, Math.min(session.maxMp * 1.4, msg.mp));
         if (msg.sd !== undefined) session.sd = Math.max(0, Math.min(session.maxSd * 1.4, msg.sd));
-        if (msg.heroTitle !== undefined) session.heroTitle = msg.heroTitle;
-        if (msg.wingsTier !== undefined) session.wingsTier = msg.wingsTier;
-        if (msg.wingColor !== undefined) session.wingColor = msg.wingColor;
+        // Note: level, masterLevel, heroTitle, wingsTier & wingColor are owned exclusively by session.authChar!
         if (msg.vis) session.vis = msg.vis;
         return;
       }
@@ -982,20 +1003,27 @@ export function createGameServer({
         return;
       }
 
-      // 10. SANITIZED CHARACTER SAVE TO SQLITE
+      // 10. NON-ECONOMIC PREFERENCES & POSITION SAVE (Economy/Inventory/XP/Stats are 100% Server-Owned!)
       if (msg.t === 'save_char' && session.accountKey && msg.character) {
-        const res = db.saveCharacter(session.accountKey, msg.character, session.authBudget);
+        const safePatch = {
+          ...msg.character,
+          zoneId: session.zoneId,
+          px: session.x,
+          pz: session.z,
+          pyaw: session.yaw
+        };
+        const res = db.saveCharacter(session.accountKey, safePatch);
         if (res.ok && res.character) {
-          session.authChar = res.character;
-          session.level = res.character.level;
-          session.masterLevel = res.character.masterLevel;
-          session.heroTitle = String(res.character.heroTitle || '').slice(0, 28);
-          const derived = computeHeroStats(res.character);
-          session.maxHp = derived.maxHp;
-          session.maxMp = derived.maxMp;
-          session.maxSd = derived.maxSd;
+          syncSessionFromChar(session, res.character);
           if (msg.force) ws.send({ t: 'save_ack', ts: Date.now() });
         }
+        return;
+      }
+
+      // 10B. AUTHORITATIVE SERVER ECONOMY, INVENTORY, CHAOS MACHINE, QUESTS & PROGRESSION ACTIONS
+      if (msg.t === 'eco_action') {
+        const res = executeEconomyAction(session, msg, db);
+        ws.send({ t: 'eco_res', ...res });
         return;
       }
 
@@ -1017,7 +1045,7 @@ export function createGameServer({
           return;
         }
         const refreshed = db.getAccount(session.accountKey);
-        if (refreshed?.character) session.authChar = refreshed.character;
+        if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
         ws.send({ t: 'inv_sync', inventory: res.updatedInventory });
         broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() });
         broadcastAll({
@@ -1028,22 +1056,22 @@ export function createGameServer({
       }
 
       if (msg.t === 'ah_buy') {
+        if (session.isGuest || !session.accountKey) {
+          ws.send({ t: 'ah_buy_res', ok: false, error: 'Inicia sesión con una cuenta registrada para comprar en la Casa de Subastas.', auctions: db.getAuctions() });
+          return;
+        }
         const res = db.buyAuctionAuthoritative({
           listingId: msg.id,
-          buyerAccountKey: session.accountKey,
-          guestZen: session.isGuest ? session.guestZen : null
+          buyerAccountKey: session.accountKey
         });
         if (!res.ok) {
           ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions() });
           return;
         }
         const l = res.listing;
-        if (session.isGuest) session.guestZen = res.buyerZen;
-        else {
-          const refreshed = db.getAccount(session.accountKey);
-          if (refreshed?.character) session.authChar = refreshed.character;
-        }
-        ws.send({ t: 'ah_buy_res', ok: true, listing: l, buyerZen: res.buyerZen, auctions: db.getAuctions() });
+        const refreshed = db.getAccount(session.accountKey);
+        if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
+        ws.send({ t: 'ah_buy_res', ok: true, listing: l, buyerZen: res.buyerZen, character: refreshed?.character || null, auctions: db.getAuctions() });
         broadcastAll({ t: 'ah_sync', auctions: db.getAuctions() }, session.id);
 
         if (!l.isNpc) {

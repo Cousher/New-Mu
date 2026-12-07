@@ -567,10 +567,10 @@ export function injectOpenMuShader(material, uniforms) {
       .replace(
         '#include <project_vertex>',
         `vMuWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        #ifdef USE_UV
+        #if defined(USE_UV) || defined(USE_MAP) || defined(USE_NORMALMAP) || defined(USE_ROUGHNESSMAP) || defined(USE_METALNESSMAP)
           vMuBaseUv = uv;
         #else
-          vMuBaseUv = vec2(0.0);
+          vMuBaseUv = vec2(vMuWorldPos.x * 0.5, vMuWorldPos.y * 0.5);
         #endif
         #include <project_vertex>`
       );

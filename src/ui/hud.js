@@ -78,18 +78,43 @@ export class HudManager {
     });
 
     // Mute & Camera toggle (1ª Persona -> 3ª Persona -> MU Clásica)
-    document.getElementById('btnMute')?.addEventListener('click', e => {
+    const syncMuteUi = () => {
+      const mBtn = document.getElementById('btnMute');
+      if (mBtn) mBtn.textContent = sound.muted ? 'Audio: OFF' : 'Audio: ON';
+      const tmBtn = document.getElementById('btnTouchMute');
+      if (tmBtn) tmBtn.textContent = sound.muted ? '🔇' : '🔊';
+    };
+    document.getElementById('btnMute')?.addEventListener('click', () => {
       sound.muted = !sound.muted;
-      e.currentTarget.textContent = sound.muted ? 'Audio: OFF' : 'Audio: ON';
+      syncMuteUi();
     });
-    document.getElementById('btnCamMode')?.addEventListener('click', () => {
+    document.getElementById('btnTouchMute')?.addEventListener('click', () => {
+      sound.muted = !sound.muted;
+      syncMuteUi();
+    });
+    const cycleCam = () => {
       this.state.cycleCameraMode();
       sound.playClick();
-    });
-    document.getElementById('btnGfxQuality')?.addEventListener('click', e => {
+    };
+    document.getElementById('btnCamMode')?.addEventListener('click', cycleCam);
+    document.getElementById('btnTouchCam')?.addEventListener('click', cycleCam);
+    const cycleQuality = () => {
       const q = this.renderer.toggleQuality();
       const qTxt = q === 'ultra' ? 'ULTRA' : q === 'medium' ? 'MEDIO' : 'BAJO';
-      e.currentTarget.textContent = `Gráficos: ${qTxt}`;
+      const btn = document.getElementById('btnGfxQuality');
+      if (btn) btn.textContent = `Gráficos: ${qTxt}`;
+      const tBtn = document.getElementById('btnTouchQuality');
+      if (tBtn) tBtn.textContent = `GFX: ${qTxt}`;
+      sound.playClick();
+    };
+    document.getElementById('btnGfxQuality')?.addEventListener('click', cycleQuality);
+    document.getElementById('btnTouchQuality')?.addEventListener('click', cycleQuality);
+
+    // Interactive [F] / Touch Prompt Button (NPCs, Lore Obelisks, Portals, Drops!)
+    document.getElementById('interactPrompt')?.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.cb.interact?.();
       sound.playClick();
     });
   }
@@ -191,14 +216,30 @@ export class HudManager {
     const s = this.state;
     const z = ZONES[s.zoneId];
     const p = s.player;
+    const isTouchUi = (typeof window !== 'undefined') &&
+      (window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 880);
     let best = null, bestD = 7.5;
     for (const npc of (z.npcs || [])) {
       const d = Math.hypot(npc.x - p.x, npc.z - p.z);
-      if (d < bestD) { bestD = d; best = { type: 'npc', obj: npc, label: `[F] Hablar con ${npc.name} (${npc.title})` }; }
+      if (d < bestD) {
+        bestD = d;
+        best = {
+          type: 'npc',
+          obj: npc,
+          label: isTouchUi ? `✦ Hablar: ${npc.name}` : `[F] Hablar con ${npc.name} (${npc.title})`
+        };
+      }
     }
     for (const pt of (z.portals || [])) {
       const d = Math.hypot(pt.x - p.x, pt.z - p.z);
-      if (d < bestD) { bestD = d; best = { type: 'portal', obj: pt, label: `[F] Entrar: ${pt.label}` }; }
+      if (d < bestD) {
+        bestD = d;
+        best = {
+          type: 'portal',
+          obj: pt,
+          label: isTouchUi ? `✦ Entrar: ${pt.label}` : `[F] Entrar: ${pt.label}`
+        };
+      }
     }
     for (const st of LORE_STONES) {
       if (st.zoneId !== s.zoneId) continue;
@@ -206,7 +247,13 @@ export class HudManager {
       if (d < bestD) {
         bestD = d;
         const read = !!s.discoveredStones?.[st.id];
-        best = { type: 'lore_stone', obj: st, label: `[F] ${read ? 'Releer' : 'Leer Crónica'}: ${st.label}` };
+        best = {
+          type: 'lore_stone',
+          obj: st,
+          label: isTouchUi
+            ? `✦ ${read ? 'Releer' : 'Leer'}: ${st.label}`
+            : `[F] ${read ? 'Releer' : 'Leer Crónica'}: ${st.label}`
+        };
       }
     }
     let bestDrop = null, bestDropD = 10.0;
@@ -215,7 +262,11 @@ export class HudManager {
       if (d < bestDropD) { bestDropD = d; bestDrop = dr; }
     }
     if (bestDrop && (!best || bestDropD < Math.min(8.5, bestD))) {
-      best = { type: 'drop', obj: bestDrop, label: `[F] Recoger: ${bestDrop.label}` };
+      best = {
+        type: 'drop',
+        obj: bestDrop,
+        label: isTouchUi ? `✦ Recoger: ${bestDrop.label}` : `[F] Recoger: ${bestDrop.label}`
+      };
     }
     this.nearbyInteract = best;
     return best;
@@ -727,12 +778,19 @@ export class HudManager {
       const cd = Math.ceil(p.townPortalCd || 0);
       portalBtn.textContent = cd > 0 ? `✦ Portal (${cd}s)` : '✦ Portal [T]';
     }
+    const camIdx = p.cameraMode || (p.thirdPerson ? 1 : 0);
     const camLabels = ['1ª Pers. [V]', '3ª Pers. [V]', 'MU Clásica [V]'];
-    document.getElementById('btnCamMode').textContent = camLabels[p.cameraMode || (p.thirdPerson ? 1 : 0)];
+    const touchCamLabels = ['Cám: 1ª', 'Cám: 3ª', 'Cám: Iso'];
+    const camBtn = document.getElementById('btnCamMode');
+    if (camBtn) camBtn.textContent = camLabels[camIdx];
+    const touchCamBtn = document.getElementById('btnTouchCam');
+    if (touchCamBtn) touchCamBtn.textContent = touchCamLabels[camIdx];
     const gfxBtn = document.getElementById('btnGfxQuality');
-    if (gfxBtn && this.renderer) {
+    if (this.renderer) {
       const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : this.renderer.quality === 'medium' ? 'MEDIO' : 'BAJO';
-      gfxBtn.textContent = `${qLabel} • ${this.renderer.fps || 60} FPS`;
+      if (gfxBtn) gfxBtn.textContent = `${qLabel} • ${this.renderer.fps || 60} FPS`;
+      const touchGfxBtn = document.getElementById('btnTouchQuality');
+      if (touchGfxBtn) touchGfxBtn.textContent = `GFX: ${qLabel}`;
     }
 
     // Live GPU Performance Telemetry [F3]
@@ -1080,11 +1138,15 @@ export class HudManager {
     // Nearby Interact Prompt
     const near = this.findNearbyInteractable();
     const promptEl = document.getElementById('interactPrompt');
-    if (near) {
-      promptEl.textContent = near.label;
-      promptEl.classList.remove('hidden');
-    } else {
-      promptEl.classList.add('hidden');
+    if (promptEl) {
+      if (near) {
+        promptEl.textContent = near.label;
+        promptEl.dataset.interactType = near.type;
+        promptEl.classList.remove('hidden');
+      } else {
+        delete promptEl.dataset.interactType;
+        promptEl.classList.add('hidden');
+      }
     }
 
     // Center Banners (Zone arrival, Level up, Boss warnings, Achievements, Golden Invasion)

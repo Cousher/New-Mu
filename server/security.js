@@ -117,7 +117,8 @@ const ALLOWED_PREFIXES = [
 ];
 
 export function resolveSafeStaticPath(rootDir, reqUrl, { allowSourceFallback = true } = {}) {
-  let relPath = (reqUrl || '/').split('?')[0];
+  const [rawPath, rawQuery = ''] = String(reqUrl || '/').split('?');
+  let relPath = rawPath;
   try { relPath = decodeURIComponent(relPath); } catch { return null; }
 
   // Block null bytes, backslashes, dotfiles/dotdirs (like /.git/HEAD, /.env)
@@ -130,16 +131,16 @@ export function resolveSafeStaticPath(rootDir, reqUrl, { allowSourceFallback = t
   // Root '/' -> prefer built public/index.html, fallback to root index.html
   if (relPath === '/' || relPath === '/index.html') {
     const pubIdx = path.join(rootDir, 'public', 'index.html');
-    if (fs.existsSync(pubIdx)) return { fullPath: pubIdx, immutable: false, isHtml: true };
+    if (fs.existsSync(pubIdx)) return { fullPath: pubIdx, immutable: false, cacheableAsset: false, isManifest: false, isHtml: true };
     const rootIdx = path.join(rootDir, 'index.html');
-    if (allowSourceFallback && fs.existsSync(rootIdx)) return { fullPath: rootIdx, immutable: false, isHtml: true };
+    if (allowSourceFallback && fs.existsSync(rootIdx)) return { fullPath: rootIdx, immutable: false, cacheableAsset: false, isManifest: false, isHtml: true };
     return null;
   }
 
   // Bundle files served directly from public/
   if (relPath === '/app.bundle.js' || relPath === '/styles.bundle.css') {
     const pubFile = path.join(rootDir, 'public', relPath.slice(1));
-    if (fs.existsSync(pubFile)) return { fullPath: pubFile, immutable: false, isHtml: false };
+    if (fs.existsSync(pubFile)) return { fullPath: pubFile, immutable: false, cacheableAsset: false, isManifest: false, isHtml: false };
     return null;
   }
 
@@ -158,6 +159,9 @@ export function resolveSafeStaticPath(rootDir, reqUrl, { allowSourceFallback = t
   const fullPath = path.resolve(rootDir, '.' + normalized);
   if (!fullPath.startsWith(path.resolve(rootDir) + path.sep)) return null;
 
-  const immutable = normalized.startsWith('/assets/') || normalized.startsWith('/vendor/');
-  return { fullPath, immutable, isHtml: normalized.endsWith('.html') };
+  const isManifest = normalized.endsWith('.json');
+  const cacheableAsset = !isManifest && (normalized.startsWith('/assets/') || normalized.startsWith('/vendor/'));
+  const hasVersionToken = /(?:^|&)v=[a-zA-Z0-9._-]{2,32}(?:&|$)/.test(rawQuery) || /\.[a-f0-9]{8,}\.[a-z0-9]+$/i.test(normalized);
+  const immutable = cacheableAsset && hasVersionToken;
+  return { fullPath, immutable, cacheableAsset, isManifest, isHtml: normalized.endsWith('.html') };
 }

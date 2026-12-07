@@ -189,8 +189,8 @@
     <!-- Center Zone / Boss / Level-Up Cinematic Banner -->
     <div id="centerBanner" class="hidden"></div>
 
-    <!-- Nearby NPC / Portal / Loot Interact Prompt -->
-    <div id="interactPrompt" class="hidden">[F] Interactuar</div>
+    <!-- Nearby NPC / Portal / Loot Interact Prompt (Clickable/Tappable Button!) -->
+    <button id="interactPrompt" type="button" class="hidden" aria-label="Interactuar">[F] Interactuar</button>
 
     <!-- Top-Right Minimap & Quest Tracker -->
     <div class="right-rail">
@@ -208,6 +208,12 @@
           <button class="mini-ctrl" data-panel="lore" title="Códice de Lore y Crónicas de MU [J]">Lore [J]</button>
           <button class="mini-ctrl" data-panel="dungeon" title="Mazmorras, Bandas y Valle de Loren PvP [I]">Raids [I]</button>
         </div>
+      </div>
+      <!-- Compact Mobile / Touch Controls (Camera, Graphics & Audio — shown on <= 880px / coarse pointer) -->
+      <div class="mobile-quick-bar">
+        <button id="btnTouchCam" type="button" class="mini-ctrl" title="Cambiar vista de cámara">Cám: 1ª</button>
+        <button id="btnTouchQuality" type="button" class="mini-ctrl" title="Cambiar calidad gráfica">GFX: MEDIO</button>
+        <button id="btnTouchMute" type="button" class="mini-ctrl" title="Silenciar o activar audio">🔊</button>
       </div>
       <div id="questTracker" class="quest-tracker wow-panel"></div>
     </div>

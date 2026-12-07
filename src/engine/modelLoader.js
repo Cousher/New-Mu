@@ -340,6 +340,7 @@ export class ModelLibrary {
         if (obj.material) {
           const cloneOne = m => {
             const c = m.clone();
+            c.userData = { ...(c.userData || {}), rigOwnedMat: true };
             if (opts.envMapIntensity !== undefined && 'envMapIntensity' in c) c.envMapIntensity = opts.envMapIntensity;
             if (opts.roughness !== undefined && 'roughness' in c) c.roughness = opts.roughness;
             if (opts.metalness !== undefined && 'metalness' in c) c.metalness = opts.metalness;
@@ -359,7 +360,16 @@ export class ModelLibrary {
       act.timeScale = opts.animSpeed || 0.75;
       act.play();
     }
-    return { group: wrapper, inner: cloned, materials, mixer };
+    return {
+      group: wrapper,
+      inner: cloned,
+      materials,
+      mixer,
+      dispose() {
+        for (const m of materials) m?.dispose?.();
+        cloned.traverse(obj => { if (obj.isSkinnedMesh && obj.skeleton) obj.skeleton.dispose?.(); });
+      }
+    };
   }
 
   // Instantiate a static or animated World Prop GLB from manifest
@@ -476,6 +486,7 @@ export class ModelLibrary {
       for (const src of srcMeshes) {
         const cloneMat = m => {
           const c = m.clone();
+          c.userData = { ...(c.userData || {}), rigOwnedMat: true };
           // Never put metallic +7..+15 chrome wash on organic skin/hair surfaces!
           if (slotEnch && !c.isMeshBasicMaterial && c.userData?.muSurface !== 'skin') {
             injectOpenMuShader(c, slotEnch);
@@ -525,6 +536,7 @@ export class ModelLibrary {
           if (obj.material) {
             const cloneOne = m => {
               const c = m.clone();
+              c.userData = { ...(c.userData || {}), rigOwnedMat: true };
               if (itemEnch && !c.isMeshBasicMaterial) injectOpenMuShader(c, itemEnch);
               clonedMats.push(c);
               return c;
@@ -796,6 +808,9 @@ export class ModelLibrary {
         wingFx?.dispose?.();
         for (const wfx of weaponFxList) wfx.dispose?.();
         armorAuraFx?.dispose?.();
+        for (const m of clonedMats) m?.dispose?.();
+        heroSkeleton?.dispose?.();
+        wrapper.traverse(obj => { if (obj.isSkinnedMesh && obj.skeleton) obj.skeleton.dispose?.(); });
       }
     };
   }
@@ -839,6 +854,7 @@ export class ModelLibrary {
         if (obj.material) {
           const cloneOne = m => {
             const c = m.clone();
+            c.userData = { ...(c.userData || {}), rigOwnedMat: true };
             if (tintColor && c.color) c.color.multiply(tintColor);
             if (muUniforms && !c.isMeshBasicMaterial) {
               injectOpenMuShader(c, muUniforms);
@@ -870,6 +886,7 @@ export class ModelLibrary {
     const geos = getSharedGeos();
     let wingSides = null;
     let wingMixer = null;
+    let wingProp = null;
 
     if (opts.wings && !isBoss && !key.includes('archangel')) {
       const wingKey = (opts.wingsTier || 2) >= 3 && this.has('wing_storm') ? 'wing_storm'
@@ -881,6 +898,7 @@ export class ModelLibrary {
           wProp.group.rotation.y = Math.PI;
           wrapper.add(wProp.group);
           wingMixer = wProp.mixer;
+          wingProp = wProp;
         }
       } else {
         const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
@@ -1035,6 +1053,11 @@ export class ModelLibrary {
             }
           }
         }
+      },
+      dispose() {
+        wingProp?.dispose?.();
+        for (const m of clonedMats) m?.dispose?.();
+        cloned.traverse(obj => { if (obj.isSkinnedMesh && obj.skeleton) obj.skeleton.dispose?.(); });
       }
     };
   }

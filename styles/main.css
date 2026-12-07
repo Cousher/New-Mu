@@ -543,11 +543,20 @@ html, body {
 
 #interactPrompt {
   position: absolute; bottom: 178px; left: 50%; transform: translateX(-50%);
-  padding: 6px 16px; border-radius: 99px; font-weight: 700; font-size: 12.5px; letter-spacing: 0.2px;
-  background: rgba(12, 15, 22, 0.92);
-  border: 1px solid var(--gold-bright); color: #fef08a;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.75);
+  padding: 7px 18px; border-radius: 99px; font-family: var(--font-ui); font-weight: 700; font-size: 12.5px; letter-spacing: 0.2px;
+  background: linear-gradient(180deg, rgba(26, 24, 18, 0.94), rgba(10, 12, 18, 0.96));
+  border: 1.5px solid var(--gold-bright); color: #fef08a;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.78), 0 0 14px rgba(246, 215, 132, 0.22);
+  pointer-events: auto; cursor: pointer; z-index: 22;
+  transition: transform 0.12s, filter 0.14s, box-shadow 0.14s;
 }
+#interactPrompt:hover {
+  filter: brightness(1.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85), 0 0 18px rgba(246, 215, 132, 0.42);
+}
+#interactPrompt:active { transform: translateX(-50%) scale(0.96); }
+
+.mobile-quick-bar { display: none; }
 
 /* Chat & Combat Log (Bottom-Left) */
 .chat-box {
@@ -1402,9 +1411,21 @@ html, body {
 @media (pointer: coarse) { .touch-joy { display: flex; } }
 
 /* Responsive Breakpoints */
-@media (max-width: 1140px) {
-  .start-stage { grid-template-columns: 1fr 1fr; }
-  .start-center-stage { display: none; }
+@media (max-width: 1180px) and (min-width: 781px) {
+  #startScreen { padding: 10px 14px 12px; }
+  .start-top-crest { margin-bottom: 6px; }
+  .start-top-crest h1 { font-size: clamp(20px, 2.5vw, 28px); letter-spacing: 2px; }
+  .start-sub { font-size: 11px; }
+  /* Keep 3-column stage on 960x600 so the live 3D hero stays framed between the wings! */
+  .start-stage { grid-template-columns: 274px minmax(190px, 1fr) 284px; gap: 12px; }
+  .start-wing { padding: 11px 12px; gap: 8px; max-height: calc(100vh - 108px); }
+  .cls-card { padding: 6px 7px; gap: 6px; }
+  .cc-ico { width: 24px; height: 24px; }
+  .cc-name { font-size: 10.5px; }
+  .cc-role { font-size: 9px; }
+  .class-detail { padding: 9px 10px; }
+  .cs-desc { font-size: 11px; margin-bottom: 6px; }
+  .auth-box { padding: 8px 9px; }
   .sys-toolbar { max-width: 220px; }
 }
 @media (max-height: 660px), (max-width: 1080px) {
@@ -1415,21 +1436,116 @@ html, body {
   .skill-btn { width: 44px; height: 44px; }
   .xp-bar-wrap { min-width: 360px; height: 13px; }
   .mm-btn { padding: 3px 6px; font-size: 10px; }
-  #interactPrompt { bottom: 132px; font-size: 11.5px; padding: 5px 12px; white-space: nowrap; }
+  #interactPrompt { bottom: 132px; font-size: 11.5px; padding: 6px 14px; white-space: nowrap; }
   .chat-box { bottom: 6px; left: 8px; width: 225px; }
   #chatMessages { height: 64px; font-size: 10.5px; }
 }
+@media (max-width: 880px), (pointer: coarse) {
+  .mobile-quick-bar {
+    display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; width: 100%;
+    pointer-events: auto;
+  }
+  .mobile-quick-bar .mini-ctrl {
+    padding: 5px 4px; font-size: 10px; min-height: 30px; text-align: center;
+  }
+  #interactPrompt { min-height: 44px; padding: 8px 16px; }
+}
 @media (max-width: 880px) {
-  .start-stage { grid-template-columns: 1fr; }
-  .char-layout, .inv-layout, .talent-grid, .df-grid, .chaos-grid, .map-grid, .harmony-split, .shop-grid, .qm-grid, .ach-grid { grid-template-columns: 1fr; }
+  .char-layout, .inv-layout, .talent-grid, .df-grid, .chaos-grid, .map-grid, .harmony-split, .shop-grid, .qm-grid, .ach-grid, .lore-layout { grid-template-columns: 1fr; }
   .inv-hero-bar, .inv-vault-bar { flex-direction: column; align-items: stretch; }
   .mu-bag-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .chat-box, .golden-pill, .party-frames, .sys-toolbar { display: none; }
   .xp-bar-wrap { min-width: 280px; }
-  .left-rail { width: 230px; }
-  .right-rail { width: 175px; }
-  .minimap-box { width: 165px; }
-  .mini-ring { width: 120px; height: 120px; }
+  .left-rail { width: 218px; }
+  .right-rail { width: 174px; }
+  .minimap-box { width: 100%; }
+  .mini-ring { width: 114px; height: 114px; }
+}
+@media (max-width: 780px) {
+  #startScreen {
+    padding: 10px 12px 20px;
+    justify-content: flex-start;
+    gap: 8px;
+    background: linear-gradient(180deg, rgba(6, 8, 13, 0.72) 0%, rgba(6, 8, 13, 0.06) 16%, rgba(6, 8, 13, 0.08) 38%, rgba(6, 8, 13, 0.88) 54%, rgba(6, 8, 13, 0.96) 100%);
+  }
+  .start-top-crest { margin-bottom: 2px; }
+  .start-top-crest h1 { font-size: 20px; letter-spacing: 1.6px; }
+  .start-sub { font-size: 10.5px; }
+  .start-stage { display: flex; flex-direction: column; gap: 10px; flex: none; }
+  .start-center-stage {
+    order: -1; display: flex; min-height: 205px; height: auto; padding-bottom: 4px;
+  }
+  .start-wing { max-height: none; overflow: visible; padding: 12px; gap: 10px; }
+  .start-actions .btn-gold { min-height: 44px; font-size: 14px; }
+}
+@media (max-width: 560px) {
+  /* Zero-overlap mobile HUD layout for 360px - 560px phones (incl. 390x844) */
+  .left-rail { top: 6px; left: 6px; width: calc(54% - 9px); gap: 4px; }
+  .unit-frame { padding: 6px 7px; }
+  .uf-top { gap: 6px; margin-bottom: 4px; }
+  .uf-crest { width: 34px; height: 34px; }
+  .uf-crest svg { width: 20px; height: 20px; }
+  .uf-lv { font-size: 9px; padding: 0 4px; }
+  .uf-name { font-size: 12px; }
+  .uf-title { font-size: 9px; }
+  .uf-class { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .uf-bars { gap: 3px; }
+  .bar-wrap { height: 13px; }
+  .bar-wrap-sd { height: 11px; }
+  .bar-txt { font-size: 9px; }
+  .uf-foot { font-size: 9.5px; margin-top: 4px; padding-top: 3px; }
+  .dps-pill { display: none; }
+  .uf-controls { gap: 3px; margin-top: 4px; }
+  .uf-controls .mini-ctrl { font-size: 9px; padding: 4px 3px; min-height: 26px; }
+
+  .right-rail { top: 6px; right: 6px; width: calc(46% - 9px); gap: 5px; }
+  .minimap-box { width: 100%; padding: 5px 6px; }
+  .mini-head { font-size: 10px; margin-bottom: 4px; }
+  .mini-head b { font-size: 10px; }
+  .mini-coords { font-size: 9px; }
+  .mini-ring { width: 84px; height: 84px; }
+  .mini-btns { margin-top: 4px; }
+  .mini-btns-3 .mini-ctrl { padding: 4px 2px; font-size: 8.5px; }
+  .quest-tracker { display: none; }
+  .mobile-quick-bar .mini-ctrl { font-size: 9px; padding: 5px 3px; min-height: 28px; }
+
+  .target-frame { top: 204px; width: min(268px, calc(100vw - 20px)); padding: 6px 10px; }
+  #centerBanner { top: 214px; min-width: 0; width: calc(100vw - 24px); padding: 7px 14px; }
+  .cb-title { font-size: 15px; }
+
+  .bottom-dock { bottom: 6px; width: calc(100vw - 10px); max-width: calc(100vw - 10px); gap: 3px; }
+  .combo-track { font-size: 9.5px; padding: 2px 8px; }
+  .dock-console { gap: 4px; max-width: 100%; justify-content: center; }
+  .mu-orb, .orb-glass { width: 40px; height: 40px; }
+  .orb-val { font-size: 10.5px; }
+  .orb-tag { font-size: 7px; }
+  .orb-key, .sk-key { display: none; }
+  .orb-qty { min-width: 16px; height: 15px; font-size: 8.5px; padding: 0 3px; }
+  .mu-vial-sd { width: 22px; height: 40px; }
+  .vial-glass { width: 20px; height: 38px; }
+  .vial-lbl { font-size: 8px; }
+  .action-bar { padding: 3px 4px; }
+  #skillSlots { gap: 3px; }
+  .skill-btn { width: 38px; height: 38px; }
+  .sk-mp { font-size: 8px; right: 2px; top: 1px; }
+  .sk-name { font-size: 7.5px; }
+  .xp-bar-wrap { min-width: 0; width: 100%; height: 12px; }
+  #xpBarText { font-size: 8.5px; }
+  .micro-menu {
+    width: 100%; max-width: 100%; justify-content: flex-start; gap: 4px;
+    padding: 2px 2px 1px; -webkit-overflow-scrolling: touch;
+  }
+  .mm-btn { padding: 5px 8px; font-size: 10px; min-height: 28px; flex-shrink: 0; }
+  .mm-k { display: none; }
+
+  .touch-joy { left: 12px; bottom: 132px; width: 84px; height: 84px; }
+  .touch-stick { width: 36px; height: 36px; }
+  #interactPrompt {
+    left: auto; right: 12px; transform: none; bottom: 146px;
+    max-width: calc(100vw - 116px); min-height: 44px; padding: 8px 14px;
+    font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #interactPrompt:active { transform: scale(0.96); }
 }
 
 /* ==================== ZONE LOADER, [F3] TELEMETRY, TUTORIAL, GUILDS & DIRECT TRADE ==================== */
@@ -1645,3 +1761,30 @@ html, body {
   cursor: pointer;
 }
 .trade-bag-btn.added { background: rgba(74, 222, 128, 0.16); color: #86efac; }
+
+/* Final Cascade-Safe Responsive Overrides (placed after .tutorial-card) */
+@media (max-width: 560px) {
+  .tutorial-card {
+    top: auto;
+    bottom: 226px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: calc(100vw - 16px);
+    max-width: 374px;
+    padding: 7px 10px;
+  }
+}
+@media (max-width: 1180px) and (min-width: 781px) and (max-height: 640px) {
+  .start-wing { padding: 8px 10px; gap: 6px; max-height: calc(100vh - 96px); }
+  .cs-head { gap: 8px; margin-bottom: 5px; }
+  .cs-icon { width: 34px; height: 34px; }
+  .cs-head h3 { font-size: 14px; }
+  .cs-desc { font-size: 10.5px; line-height: 1.35; margin-bottom: 5px; }
+  .cs-skills { gap: 3px; margin-bottom: 5px; }
+  .cs-sk-pill { font-size: 9.5px; padding: 2px 5px; }
+  .cs-trees { font-size: 10px; line-height: 1.32; }
+  .auth-box { padding: 6px 8px; }
+  .auth-inputs { gap: 4px; }
+  .auth-inputs input { padding: 5px 7px; font-size: 11px; }
+  .start-actions .btn-gold { padding: 8px 12px; font-size: 13px; }
+}

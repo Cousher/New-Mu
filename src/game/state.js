@@ -219,6 +219,63 @@ export class GameState {
     };
   }
 
+  // Non-economic preferences & position snapshot sent to server save_char / /api/save
+  serializeClientPrefs() {
+    return {
+      heroTitle: this.heroTitle || '',
+      zoneId: this.zoneId,
+      px: +this.player.x.toFixed(2),
+      pz: +this.player.z.toFixed(2),
+      pyaw: +this.player.yaw.toFixed(3),
+      discoveredLore: this.discoveredLore || STARTER_LORE(),
+      visitedZones: this.visitedZones || { lorencia: true },
+      uiPrefs: { thirdPerson: !!this.player.thirdPerson },
+      savedAt: Date.now()
+    };
+  }
+
+  // Applies authoritative server character state in-place without teleporting or re-mounting the current zone
+  applyAuthoritativeSync(d) {
+    if (!d || typeof d !== 'object') return;
+    const prevLv = this.level;
+    const prevMl = this.masterLevel;
+    this.level = Math.max(1, Math.min(60, Number(d.level) || this.level));
+    this.xp = Math.max(0, Number(d.xp) || 0);
+    this.masterLevel = Math.max(0, Math.min(40, Number(d.masterLevel) || 0));
+    this.masterXp = Math.max(0, Number(d.masterXp) || 0);
+    this.zen = Math.max(0, Math.floor(Number(d.zen) || 0));
+    this.honor = Math.max(0, Math.floor(Number(d.honor) || 0));
+    this.pvpKills = Math.max(0, Math.floor(Number(d.pvpKills) || 0));
+    if (Number.isFinite(Number(d.hpPots))) this.hpPots = Math.max(0, Math.floor(Number(d.hpPots)));
+    if (Number.isFinite(Number(d.mpPots))) this.mpPots = Math.max(0, Math.floor(Number(d.mpPots)));
+    if (Number.isFinite(Number(d.sdPots))) this.sdPots = Math.max(0, Math.floor(Number(d.sdPots)));
+    if (Number.isFinite(Number(d.statPoints))) this.statPoints = Math.max(0, Math.floor(Number(d.statPoints)));
+    if (d.muStats && typeof d.muStats === 'object') this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0, ...d.muStats };
+    if (Number.isFinite(Number(d.talentPoints))) this.talentPoints = Math.max(0, Math.floor(Number(d.talentPoints)));
+    if (Number.isFinite(Number(d.masterPoints))) this.masterPoints = Math.max(0, Math.floor(Number(d.masterPoints)));
+    if (d.talents && typeof d.talents === 'object') this.talents = { ...d.talents };
+    if (d.masterTalents && typeof d.masterTalents === 'object') this.masterTalents = { ...d.masterTalents };
+    if (d.jewels && typeof d.jewels === 'object') this.jewels = { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0, ...d.jewels };
+    if (d.equipment && typeof d.equipment === 'object') this.equipment = { ...d.equipment };
+    if (Array.isArray(d.inventory)) this.inventory = d.inventory.map(it => (it ? { ...it } : null)).filter(Boolean);
+    if (d.reputations && typeof d.reputations === 'object') this.reputations = { ...DEFAULT_REPS(), ...d.reputations };
+    if (d.activeQuests && typeof d.activeQuests === 'object') this.activeQuests = { ...d.activeQuests };
+    if (d.completedQuests && typeof d.completedQuests === 'object') this.completedQuests = { ...d.completedQuests };
+    if (d.discoveredLore && typeof d.discoveredLore === 'object') this.discoveredLore = { ...STARTER_LORE(), ...d.discoveredLore };
+    if (d.discoveredStones && typeof d.discoveredStones === 'object') this.discoveredStones = { ...d.discoveredStones };
+    if (d.visitedZones && typeof d.visitedZones === 'object') this.visitedZones = { lorencia: true, ...d.visitedZones };
+    if (d.talkedNpcs && typeof d.talkedNpcs === 'object') this.talkedNpcs = { ...d.talkedNpcs };
+    if (d.achievements && typeof d.achievements === 'object') this.achievements = { ...d.achievements };
+    if (d.records && typeof d.records === 'object') this.records = { ...this.records, ...d.records };
+    if (d.tutorial && typeof d.tutorial === 'object') this.tutorial = { step: Number(d.tutorial.step) || 0, done: !!d.tutorial.done };
+    if (typeof d.heroTitle === 'string') this.heroTitle = d.heroTitle;
+
+    this.sanitizeItems();
+    const leveledUp = this.level > prevLv || this.masterLevel > prevMl;
+    this.recalcStats(leveledUp);
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.serializeCharacter())); } catch {}
+  }
+
   sanitizeItems() {
     const seen = new Set();
     const fixItem = (itm, fallbackSlot = null) => {
@@ -368,6 +425,10 @@ export class GameState {
     const steps = this.getTutorialSteps();
     const cur = steps[this.tutorial.step];
     if (!cur || cur.id !== eventId) return;
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('tutorial_step', { eventId });
+      return;
+    }
     this.tutorial.step++;
     sound.playQuestComplete();
     if (this.tutorial.step >= steps.length) {
@@ -386,7 +447,8 @@ export class GameState {
 
   dismissTutorial() {
     this.tutorial = { step: 5, done: true };
-    this.save(false);
+    if (this.onlineMode && this.net) this.net.sendEcoAction('tutorial_dismiss');
+    else this.save(false);
   }
 
   newGame({ name, classId, factionId }) {
@@ -472,14 +534,13 @@ export class GameState {
 
   save(force = false) {
     if (!this.started) return;
-    const payload = this.serializeCharacter();
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(payload)); } catch {}
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.serializeCharacter())); } catch {}
     const now = Date.now();
     this.lastSaveAt = now;
     if (this.onlineMode && this.net && this.accountKey) {
       if (force || now - this.lastCloudSendAt >= 1200) {
         this.lastCloudSendAt = now;
-        this.net.send({ t: 'save_char', character: payload, force: !!force });
+        this.net.send({ t: 'save_char', character: this.serializeClientPrefs(), force: !!force });
       }
     }
     this.onSaveNotify?.(false);
@@ -512,6 +573,10 @@ export class GameState {
     if (statKey === 'cmd' && this.classId !== 'dl') return { ok: false, msg: 'Solo Dark Lord utiliza Comando (CMD).' };
     const spend = Math.min(Math.max(1, Math.round(amount)), this.statPoints || 0);
     if (spend <= 0) return { ok: false, msg: 'No tienes Puntos de Atributo disponibles.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('invest_stat', { statKey, amount: spend });
+      return { ok: true, msg: `+${spend} ${statKey.toUpperCase()}...` };
+    }
     this.muStats[statKey] = (this.muStats[statKey] || 0) + spend;
     this.statPoints -= spend;
     this.recalcStats(false);
@@ -523,6 +588,10 @@ export class GameState {
   autoAssignStats() {
     const avail = this.statPoints || 0;
     if (avail <= 0) return { ok: false, msg: 'No tienes puntos libres.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('auto_stats');
+      return { ok: true, msg: 'Distribuyendo atributos en el servidor...' };
+    }
     const plan = this.classData?.autoStatPlan || { str: 0.35, agi: 0.25, vit: 0.25, ene: 0.15 };
     let rem = avail;
     const keys = Object.keys(plan);
@@ -546,6 +615,10 @@ export class GameState {
     if (totalSpent <= 0) return { ok: false, msg: 'Aún no has invertido puntos de atributo.' };
     const cost = this.level < 10 ? 0 : this.level * 35;
     if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen para reiniciar atributos.` };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('respec_stats');
+      return { ok: true, msg: 'Reiniciando atributos en el servidor...' };
+    }
     this.zen -= cost;
     this.statPoints = (this.statPoints || 0) + totalSpent;
     this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
@@ -560,6 +633,10 @@ export class GameState {
     if (spent <= 0) return { ok: false, msg: 'No tienes talentos invertidos.' };
     const cost = this.level < 10 ? 0 : this.level * 45;
     if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen para reiniciar talentos.` };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('respec_talents');
+      return { ok: true, msg: 'Reiniciando talentos en el servidor...' };
+    }
     this.zen -= cost;
     this.talentPoints = (this.talentPoints || 0) + spent;
     this.talents = {};
@@ -1393,7 +1470,8 @@ export class GameState {
       this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} MP`, '#60a5fa');
       sound.playSkill('aura_blue');
     }
-    this.save(false);
+    if (this.onlineMode && this.net) this.net.sendEcoAction('use_potion', { kind });
+    else this.save(false);
     return true;
   }
 
@@ -1607,6 +1685,13 @@ export class GameState {
 
   pickupDrop(drop) {
     if (!drop) return false;
+    if (this.onlineMode && this.net && String(drop.uid || drop.id || '').startsWith('sdrop_')) {
+      const now = performance.now();
+      if (drop._claimSentAt && now - drop._claimSentAt < 650) return false;
+      drop._claimSentAt = now;
+      this.net.sendEcoAction('pickup_drop', { dropUid: drop.uid || drop.id });
+      return false; // Wait for authoritative eco_res to remove drop & update inventory!
+    }
     const dy = terrainHeight(this.zoneId, drop.x, drop.z);
     if (drop.kind === 'jewel') {
       const jKey = drop.jewel || 'bless';
@@ -1679,6 +1764,10 @@ export class GameState {
     if (idx < 0) return { ok: false, msg: 'Caja no encontrada en tu mochila.' };
     const box = this.inventory[idx];
     if (!box.isBox && box.slot !== 'box') return { ok: false, msg: 'Este objeto no es una caja de botín.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('open_box', { itemUid: uid });
+      return { ok: true, msg: `Abriendo ${box.name} en el servidor...` };
+    }
 
     const reward = rollKundunBoxReward(box, this.classId, this.level);
     this.inventory.splice(idx, 1, reward.item);
@@ -1779,6 +1868,13 @@ export class GameState {
     if (!this.discoveredStones) this.discoveredStones = {};
     const firstTime = !this.discoveredStones[stoneId];
     if (firstTime) {
+      if (this.onlineMode && this.net) {
+        const sy = terrainHeight(this.zoneId, st.x, st.z);
+        this.spawnVfx('pillar', st.x, sy, st.z, '#f6d784', { radius: 2.0, life: 1.0 });
+        this.spawnVfx('ring', st.x, sy, st.z, '#38bdf8', { radius: 3.6, life: 0.9 });
+        this.net.sendEcoAction('discover_stone', { stoneId });
+        return { stone: st, entry: LORE_ENTRIES[st.loreId] || null, firstTime: true };
+      }
       this.discoveredStones[stoneId] = Date.now();
       this.unlockLore(st.loreId, true);
       if (st.xp) this.gainXp(st.xp);
@@ -1815,6 +1911,10 @@ export class GameState {
 
   acceptQuest(qId, silent = false) {
     if (!this.isQuestAvailable(qId)) return false;
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('quest_accept', { questId: qId });
+      return true;
+    }
     const q = QUESTS[qId];
     let initProg = 0;
     if (q.objective.type === 'discover_lore') {
@@ -1888,6 +1988,10 @@ export class GameState {
   notifyNpcTalked(npcId) {
     if (!this.talkedNpcs) this.talkedNpcs = {};
     this.talkedNpcs[npcId] = true;
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('npc_talk', { npcId });
+      return;
+    }
     let updated = false;
     for (const [qId, aq] of Object.entries(this.activeQuests)) {
       const q = QUESTS[qId];
@@ -1955,6 +2059,10 @@ export class GameState {
 
   completeQuest(qId) {
     if (!this.isQuestReady(qId)) return false;
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('quest_complete', { questId: qId });
+      return true;
+    }
     const q = QUESTS[qId];
     delete this.activeQuests[qId];
     this.completedQuests[qId] = true;
@@ -2000,6 +2108,10 @@ export class GameState {
     if (itm.isBox || itm.slot === 'box') return this.openBox(uid);
     const slot = SLOTS[itm.slot] ? itm.slot : null;
     if (!slot) return { ok: false, msg: 'Este objeto no se puede equipar.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('equip_item', { itemUid: uid });
+      return { ok: true, item: itm, slot, msg: `Equipando ${getItemDisplayName(itm)}...` };
+    }
     const prev = this.equipment[slot] || null;
     this.inventory.splice(idx, 1);
     if (prev) this.inventory.splice(idx, 0, prev);
@@ -2015,6 +2127,10 @@ export class GameState {
   unequipItem(slot) {
     if (!SLOTS[slot] || !this.equipment[slot]) return { ok: false, msg: 'No hay objeto equipado en esa ranura.' };
     if (this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32). Vende un objeto primero.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('unequip_item', { slot });
+      return { ok: true, msg: 'Desequipando...' };
+    }
     const itm = this.equipment[slot];
     this.equipment[slot] = null;
     this.inventory.push(itm);
@@ -2027,6 +2143,10 @@ export class GameState {
   sellItem(uid) {
     const idx = this.inventory.findIndex(i => i && i.uid === uid);
     if (idx < 0) return { ok: false, msg: 'Objeto no encontrado en tu mochila.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('sell_item', { itemUid: uid });
+      return { ok: true, msg: 'Vendiendo objeto en el servidor...' };
+    }
     const itm = this.inventory.splice(idx, 1)[0];
     const val = Math.max(10, Math.round(Number(itm.value) || 50));
     this.zen += val;
@@ -2037,6 +2157,10 @@ export class GameState {
   }
 
   sortInventory() {
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('sort_inv');
+      return { ok: true, msg: 'Ordenando mochila...' };
+    }
     const rarRank = { legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
     this.inventory.sort((a, b) =>
       ((b.isBox || b.slot === 'box' ? 1 : 0) - (a.isBox || a.slot === 'box' ? 1 : 0)) ||
@@ -2051,6 +2175,10 @@ export class GameState {
   }
 
   sellCommonItems() {
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('sell_common');
+      return { ok: true, msg: 'Vendiendo objetos Comunes en el servidor...' };
+    }
     let count = 0, totalZen = 0;
     const kept = [];
     for (const itm of this.inventory) {
@@ -2073,6 +2201,10 @@ export class GameState {
   applyJewel(item, jewelKey) {
     if (!item || (this.jewels[jewelKey] || 0) <= 0) return { ok: false, msg: 'No tienes esa Joya.' };
     if (item.isBox || item.slot === 'box') return { ok: false, msg: 'Las Box of Kundun se abren directamente; no usan Joyas.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('apply_jewel', { itemUid: item.uid, jewelKey });
+      return { ok: true, msg: 'Aplicando joya en el servidor...' };
+    }
     if (jewelKey === 'bless') {
       if (item.plus >= 6) return { ok: false, msg: 'Bless funciona hasta +6. Usa Jewel of Soul para +7 a +9.' };
       this.jewels.bless--;
@@ -2129,6 +2261,10 @@ export class GameState {
       return { ok: false, msg: `Faltan materiales: 1 Chaos, ${needBless} Bless, ${needSoul} Soul y ${zenCost} Zen.` };
     }
     if (useHarmony && (this.jewels.harmony || 0) < 1) return { ok: false, msg: 'No tienes Jewel of Harmony.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('chaos_upgrade', { itemUid: item.uid, useHarmony: !!useHarmony });
+      return { ok: true, msg: 'Forjando en la Chaos Machine del servidor...' };
+    }
 
     this.jewels.chaos--;
     this.jewels.bless -= needBless;
@@ -2164,6 +2300,10 @@ export class GameState {
       if (k === 'zen') { if (this.zen < qty) return { ok: false, msg: `Necesitas ${qty} Zen.` }; }
       else if ((this.jewels[k] || 0) < qty) return { ok: false, msg: `Necesitas ${qty}x ${JEWEL_INFO[k].name}.` };
     }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('chaos_craft', { recipeId });
+      return { ok: true, msg: 'Ejecutando receta en la Chaos Machine del servidor...' };
+    }
     for (const [k, qty] of Object.entries(rec.cost)) {
       if (k === 'zen') this.zen -= qty; else this.jewels[k] -= qty;
     }
@@ -2194,6 +2334,10 @@ export class GameState {
     if (item.slot === 'ring' || item.slot === 'wings') return { ok: false, msg: 'Las opciones Harmony se imbuyen en armas, escudos y armaduras.' };
     if ((this.jewels.harmony || 0) < 1) return { ok: false, msg: 'Necesitas 1x Jewel of Harmony.' };
     if (this.zen < 400) return { ok: false, msg: 'Necesitas 400 Zen para refinar Harmony.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('apply_harmony', { itemUid: item.uid });
+      return { ok: true, msg: 'Imbuyendo Harmony en el servidor...' };
+    }
     this.jewels.harmony--;
     this.zen -= 400;
     const opt = rollHarmonyOption(item);
@@ -2211,6 +2355,10 @@ export class GameState {
     if (matches.length < 3) return { ok: false, msg: `Necesitas 3x Box of Kundun +${t} para fusionar en +${t + 1}.` };
     const cost = t * 400;
     if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen.` };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('fuse_boxes', { tier: t });
+      return { ok: true, msg: 'Fusionando Cajas de Kundun en el servidor...' };
+    }
     this.zen -= cost;
     let removed = 0;
     this.inventory = this.inventory.filter(i => {
@@ -2231,6 +2379,10 @@ export class GameState {
     if (!entry) return { ok: false, msg: 'Artículo no disponible.' };
     if (this.zen < entry.cost) return { ok: false, msg: `Necesitas ${entry.cost.toLocaleString()} Zen.` };
     if (entry.kind === 'box' && this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32).' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('buy_shop', { shopId });
+      return { ok: true, msg: `Comprando ${entry.name}...` };
+    }
     this.zen -= entry.cost;
     if (entry.kind === 'hpPots') this.hpPots += entry.qty;
     else if (entry.kind === 'mpPots') this.mpPots += entry.qty;
@@ -2254,6 +2406,10 @@ export class GameState {
     if (curPts < rew.reqPts) return { ok: false, msg: `Requiere rango ${rew.reqTier} (${rew.reqPts} pts) con ${REPUTATIONS[rew.repId]?.name}.` };
     if (this.zen < rew.cost) return { ok: false, msg: `Necesitas ${rew.cost.toLocaleString()} Zen.` };
     if (rew.kind !== 'jewels' && this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32).' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('buy_rep', { rewardId });
+      return { ok: true, msg: `Adquiriendo ${rew.name}...` };
+    }
 
     this.zen -= rew.cost;
     if (rew.kind === 'jewels' && rew.jewels) {
@@ -2297,12 +2453,20 @@ export class GameState {
 
   equipTitle(title) {
     if (!title) {
+      if (this.onlineMode && this.net) {
+        this.net.sendEcoAction('equip_title', { title: '' });
+        return { ok: true, msg: 'Actualizando título...' };
+      }
       this.heroTitle = '';
       this.save(true);
       return { ok: true, msg: 'Título ocultado.' };
     }
     const match = ACHIEVEMENTS.find(a => a.title === title && this.achievements[a.id]);
     if (!match) return { ok: false, msg: 'Aún no has desbloqueado ese título.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('equip_title', { title });
+      return { ok: true, msg: `Equipando título «${title}»...` };
+    }
     this.heroTitle = title;
     sound.playClick();
     this.save(true);
@@ -2411,6 +2575,10 @@ export class GameState {
         const cur = this.talents[nodeId] || 0;
         if (cur >= node.max) return false;
         if (node.req && treeTotal < node.req) return false;
+        if (this.onlineMode && this.net) {
+          this.net.sendEcoAction('invest_talent', { nodeId });
+          return true;
+        }
         this.talents[nodeId] = cur + 1;
         this.talentPoints--;
         this.recalcStats(false);
@@ -2428,6 +2596,10 @@ export class GameState {
     if (!node) return false;
     const cur = this.masterTalents[mId] || 0;
     if (cur >= node.max) return false;
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('invest_master', { nodeId: mId });
+      return true;
+    }
     this.masterTalents[mId] = cur + 1;
     this.masterPoints--;
     this.recalcStats(false);

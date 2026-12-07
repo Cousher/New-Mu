@@ -1,3 +1,4 @@
+# Requires Node >= 22.13.0 for native node:sqlite (WAL)
 FROM node:22-alpine
 
 WORKDIR /app

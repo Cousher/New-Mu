@@ -90,18 +90,17 @@ export class NetClient {
         this.lastStaticSig = '';
         this.onStatusChange?.(true, this.onlineCount);
         if (this.state.started) {
-          const snap = this.state.serializeCharacter();
+          const prefs = this.state.serializeClientPrefs ? this.state.serializeClientPrefs() : this.state.serializeCharacter();
           const sess = this.getSavedSession();
           if (this.authenticatedAsAccount && sess && sess.token) {
-            this.send({ t: 'auth_token', token: sess.token, resumeLive: true, character: snap });
+            this.send({ t: 'auth_token', token: sess.token, resumeLive: true, character: prefs });
           } else {
             this.send({
               t: 'auth_guest',
               name: this.state.playerName,
               classId: this.state.classId,
               factionId: this.state.factionId,
-              resumeLive: true,
-              character: snap
+              resumeLive: true
             });
           }
         }
@@ -135,6 +134,10 @@ export class NetClient {
       this.ws.send(JSON.stringify(obj));
       return true;
     } catch { return false; }
+  }
+
+  sendEcoAction(action, payload = {}) {
+    return this.send({ t: 'eco_action', action, ...payload });
   }
 
   authenticate(mode, payload) {
@@ -185,6 +188,7 @@ export class NetClient {
       for (const line of (msg.salesLog || [])) s.addChat('loot', line);
 
       if (msg.resumeLive && s.started) {
+        if (msg.character && s.applyAuthoritativeSync) s.applyAuthoritativeSync(msg.character);
         s.save(true);
         s.addChat('system', s.accountKey
           ? `● Reconectado al servidor (@${s.accountKey}) — progreso sincronizado en la nube.`
@@ -200,6 +204,58 @@ export class NetClient {
     if (msg.t === 'save_ack') {
       s.lastCloudSaveAt = msg.ts || Date.now();
       s.onSaveNotify?.(true);
+      return;
+    }
+
+    if (msg.t === 'char_sync') {
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+        if (s.onUiNotify) s.onUiNotify('');
+      }
+      return;
+    }
+
+    if (msg.t === 'eco_res') {
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+      }
+      if (msg.dropUid) {
+        const dIdx = s.drops.findIndex(d => d && (d.uid === msg.dropUid || d.id === msg.dropUid));
+        if (dIdx >= 0) {
+          const dr = s.drops.splice(dIdx, 1)[0];
+          const label = dr.kind === 'jewel' ? `+${dr.qty || 1} ${dr.label}` : dr.kind === 'box' ? `+1 ${dr.label}` : dr.label;
+          s.spawnFloatingText(dr.x, s.player.y + 0.3, dr.z, label, dr.color || '#facc15', dr.kind === 'jewel' || dr.kind === 'box');
+        }
+      }
+      if (msg.buff) {
+        s.player.buffs[msg.buff.id] = { ...msg.buff, remain: msg.buff.dur };
+        s.recalcStats(false);
+        s.broadcastVfx('ring', s.player.x, s.player.y, s.player.z, msg.buffColor || '#fb923c', { radius: 4.0, life: 0.6 });
+      }
+      if (msg.sound === 'click') sound.playClick();
+      else if (msg.sound === 'jewel') sound.playJewelDrop();
+      else if (msg.sound === 'forge_ok') sound.playForge(true);
+      else if (msg.sound === 'forge_fail') sound.playForge(false);
+      else if (msg.sound === 'levelup') sound.playLevelUp();
+      else if (msg.sound === 'quest') sound.playQuestComplete();
+
+      if (msg.banner) {
+        s.pushBanner(msg.banner.title, msg.banner.sub || '', msg.banner.color || '#facc15');
+      }
+      if (msg.boxReveal) {
+        s.onBoxReveal?.(msg.boxReveal);
+        s.broadcastVfx('pillar', s.player.x, s.player.y, s.player.z, '#facc15', { radius: 2.2, life: 0.7 });
+      }
+      for (const ach of (msg.unlockedAch || [])) {
+        sound.playQuestComplete();
+        s.pushBanner(`🏆 ¡LOGRO: ${ach.name.toUpperCase()}!`, `Título <${ach.title}> • +${ach.rewardZen} Zen`, '#facc15');
+        s.addChat('system', `🏆 ¡Logro desbloqueado: [${ach.name}]! Título <${ach.title}> y +${ach.rewardZen} Zen.`);
+      }
+      if (msg.msg && !msg.silent) {
+        const ch = (msg.topic === 'inventory' || msg.topic === 'shop' || msg.topic === 'chaos') ? 'loot' : 'system';
+        s.addChat(ch, msg.msg);
+      }
+      if (s.onUiNotify) s.onUiNotify(msg.topic || '', msg.msg || '');
       return;
     }
 
@@ -414,24 +470,28 @@ export class NetClient {
     }
 
     if (msg.t === 'pvp_kill_credit') {
-      s.honor += msg.honor || 120;
-      s.pvpKills = (s.pvpKills || 0) + 1;
-      s.gainReputation('pvp', 95);
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+      } else {
+        s.honor += msg.honor || 120;
+        s.pvpKills = (s.pvpKills || 0) + 1;
+        s.gainReputation('pvp', 95);
+      }
       s.pushBanner(`¡VICTORIA PvP!`, `Derrotaste a ${msg.victimName} (+${msg.honor || 120} Honor)`, '#f87171');
       sound.playLevelUp();
-      s.checkAchievements();
-      s.save(true);
       return;
     }
 
     if (msg.t === 'pvp_victory') {
-      s.honor += 300;
-      s.zen += 2000;
-      s.gainReputation('pvp', 320);
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+      } else {
+        s.honor += 300;
+        s.zen += 2000;
+        s.gainReputation('pvp', 320);
+      }
       s.pushBanner(`¡VICTORIA DE FACCIÓN EN LOREN!`, '+300 Honor, +2000 Zen y Reputación de Loren', '#4ea8ff');
       sound.playLevelUp();
-      s.checkAchievements();
-      s.save(true);
       return;
     }
 
@@ -460,17 +520,20 @@ export class NetClient {
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
       if (msg.ok && msg.listing) {
         const l = msg.listing;
-        if (Number.isFinite(Number(msg.buyerZen))) s.zen = Math.max(0, Math.floor(Number(msg.buyerZen)));
-        else s.zen = Math.max(0, s.zen - l.buyout);
+        if (msg.character && s.applyAuthoritativeSync) {
+          s.applyAuthoritativeSync(msg.character);
+        } else {
+          if (Number.isFinite(Number(msg.buyerZen))) s.zen = Math.max(0, Math.floor(Number(msg.buyerZen)));
+          else s.zen = Math.max(0, s.zen - l.buyout);
+          if (l.type === 'item') s.addItemToInventory(l.item);
+          else s.jewels[l.jewel] = (s.jewels[l.jewel] || 0) + (l.qty || 1);
+        }
         if (l.type === 'item') {
-          s.addItemToInventory(l.item);
           s.addChat('loot', `[Subasta] Compraste [${getItemDisplayName(l.item)}] por ${l.buyout} Zen.`);
         } else {
-          s.jewels[l.jewel] = (s.jewels[l.jewel] || 0) + (l.qty || 1);
           s.addChat('loot', `[Subasta] Compraste [${l.name}] por ${l.buyout} Zen.`);
         }
         sound.playForge(true);
-        s.save(true);
       }
       this.onAhResponse?.(msg);
       if (s.onUiNotify) s.onUiNotify('auction');
@@ -481,7 +544,6 @@ export class NetClient {
       s.zen += msg.zen || 0;
       s.addChat('loot', msg.text);
       sound.playJewelDrop();
-      s.save(true);
       if (s.onUiNotify) s.onUiNotify('auction');
     }
   }
@@ -631,45 +693,69 @@ export class NetClient {
 
   applyMobReward(msg) {
     const s = this.state;
+    const pTag = msg.partyBonus > 0 ? ` (+${Math.round(msg.partyBonus * 100)}% Co-op!)` : '';
+
+    if (msg.character && s.applyAuthoritativeSync) {
+      const prevLv = s.level;
+      const prevMaster = s.masterLevel;
+      s.applyAuthoritativeSync(msg.character);
+      s.addChat('combat', `Derrotaste a ${msg.mobName} (+${msg.xp} XP${pTag}, +${msg.zen} Zen).`);
+
+      if (s.level > prevLv) {
+        sound.playLevelUp();
+        s.spawnVfx('pillar', s.player.x, s.player.y, s.player.z, '#facc15', { radius: 3.4, life: 1.2 });
+        s.pushBanner(`¡SUBISTE A NIVEL ${s.level}!`, '+5 Puntos MU [C] • +1 Talento WoW [N] • Sin Resets', '#facc15');
+        s.addChat('system', `¡Has alcanzado el Nivel ${s.level}! Ganaste +5 Puntos de Atributo MU y +1 Punto de Talento.`);
+      } else if (s.masterLevel > prevMaster) {
+        sound.playLevelUp();
+        s.pushBanner(`¡MASTER LEVEL ${s.masterLevel}!`, '+1 Punto de Árbol Master Season 6 [N]', '#c084fc');
+        s.addChat('system', `¡Has subido a Master Level ${s.masterLevel}!`);
+      }
+
+      // Spawn authoritative server-rolled personal drops (preserving server drop UIDs!)
+      for (const dr of (msg.drops || [])) {
+        if (!dr || !dr.uid) continue;
+        s.drops.push({ ...dr, age: 0, life: dr.life || 60 });
+        if (dr.kind === 'box') {
+          sound.playJewelDrop();
+          s.addChat('loot', `★ ¡BOTÍN ÉPICO! Cayó [${dr.label}] de ${msg.mobName}.`);
+        } else if (dr.kind === 'jewel') {
+          sound.playJewelDrop();
+          s.addChat('loot', `✦ ¡Sonido cristalino! Cayó [${dr.label}] de ${msg.mobName}.`);
+        }
+      }
+
+      for (const ach of (msg.unlockedAch || [])) {
+        sound.playQuestComplete();
+        s.pushBanner(`🏆 ¡LOGRO: ${ach.name.toUpperCase()}!`, `Título <${ach.title}> • +${ach.rewardZen} Zen`, '#facc15');
+        s.addChat('system', `🏆 ¡Logro desbloqueado: [${ach.name}]! Título <${ach.title}> y +${ach.rewardZen} Zen.`);
+      }
+
+      s.advanceTutorial?.('kill');
+      if (msg.rank === 'boss') {
+        s.pushBanner(`¡JEFE DERROTADO: ${msg.mobName}!`, 'Recoge tu Botín Personal (Box of Kundun, Épicos y Joyas)', '#ff9f1a');
+        sound.playLevelUp();
+      } else if (msg.golden) {
+        s.pushBanner(`★ ¡INVASOR DORADO ABATIDO!`, `${msg.mobName} soltó Box of Kundun +${msg.boxTier || 1} y Joyas`, '#facc15');
+        sound.playLevelUp();
+      }
+      if (s.onUiNotify) s.onUiNotify('');
+      return;
+    }
+
+    // Legacy fallback if server doesn't include authoritative character snapshot
     const bonus = 1 + (msg.partyBonus || 0);
     const xpGain = Math.round(msg.xp * bonus);
     const zenGain = Math.round(msg.zen * (1 + (s.masterTalents.m_zen || 0) * 0.12));
-
     s.gainXp(xpGain);
     s.zen += zenGain;
-    if (msg.repId) {
-      const repAmt = msg.rank === 'boss' ? 180 : msg.golden ? 120 : msg.rank === 'elite' ? 55 : msg.pvp ? 65 : 18;
-      s.gainReputation(msg.repId, repAmt);
-    }
-    if (msg.pvp) { s.honor += 95; s.pvpKills = (s.pvpKills || 0) + 1; }
-
-    s.records.kills = (s.records.kills || 0) + 1;
-    if (msg.rank === 'boss') {
-      s.records.bossKills = (s.records.bossKills || 0) + 1;
-      s.records.bossIds = s.records.bossIds || {};
-      if (msg.tplId) s.records.bossIds[msg.tplId] = (s.records.bossIds[msg.tplId] || 0) + 1;
-    }
-    if (msg.golden) s.records.goldenKills = (s.records.goldenKills || 0) + 1;
-
-    const pTag = msg.partyBonus > 0 ? ` (+${Math.round(msg.partyBonus * 100)}% Co-op!)` : '';
     s.addChat('combat', `Derrotaste a ${msg.mobName} (+${xpGain} XP${pTag}, +${zenGain} Zen).`);
-
     s.spawnLootDrops({
       x: msg.x, z: msg.z, level: msg.level, rank: msg.rank,
       golden: !!msg.golden, boxTier: msg.boxTier || 1, pvp: !!msg.pvp, mobName: msg.mobName
     });
-
-    if (Math.random() < 0.45) { s.hpPots++; s.mpPots++; }
-    if (Math.random() < 0.25) { s.sdPots = (s.sdPots || 0) + 1; }
     s.notifyQuestKill(msg.tplId);
     s.advanceTutorial?.('kill');
-    if (msg.rank === 'boss') {
-      s.pushBanner(`¡JEFE DERROTADO: ${msg.mobName}!`, 'Recoge tu Botín Personal (Box of Kundun, Épicos y Joyas)', '#ff9f1a');
-      sound.playLevelUp();
-    } else if (msg.golden) {
-      s.pushBanner(`★ ¡INVASOR DORADO ABATIDO!`, `${msg.mobName} soltó Box of Kundun +${msg.boxTier || 1} y Joyas`, '#facc15');
-      sound.playLevelUp();
-    }
     s.checkAchievements();
     s.save();
   }

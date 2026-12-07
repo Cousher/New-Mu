@@ -574,21 +574,8 @@ export class RealmDB {
       return { ok: true, listing, buyerZen: buyer.character.zen };
     }
 
-    // Guest purchase: verify server-tracked guest session Zen
-    const gz = Math.max(0, Math.floor(Number(guestZen) || 0));
-    if (gz < listing.buyout) {
-      return { ok: false, error: `No tienes suficiente Zen (${gz.toLocaleString()} / ${listing.buyout.toLocaleString()} Zen).` };
-    }
-    if (this.engine === 'sqlite') {
-      const del = this.sql.prepare('DELETE FROM auctions WHERE id = ?').run(listingId);
-      if (!del.changes) return { ok: false, error: 'Subasta ya comprada por otro jugador.' };
-    } else {
-      const idx = this.mem.auctions.findIndex(a => a.id === listingId);
-      if (idx < 0) return { ok: false, error: 'Subasta ya comprada por otro jugador.' };
-      this.mem.auctions.splice(idx, 1);
-      this.dirty = true;
-    }
-    return { ok: true, listing, buyerZen: gz - listing.buyout };
+    // Guests cannot participate in realm Auction House economy
+    return { ok: false, error: 'Inicia sesión con una cuenta registrada para comprar en la Casa de Subastas.' };
   }
 
   creditOfflineSale(sellerAccount, zen, message) {
