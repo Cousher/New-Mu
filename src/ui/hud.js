@@ -1,6 +1,6 @@
 // Live WoW x MU Season 6 HUD, 3D Nameplates Overlay, Real 1:1 MU Minimap & Action Bars
 import { projectToScreen, terrainHeight } from '../engine/math.js';
-import { worldToMuTile, MU_TILE_SCALE } from '../engine/muMapData.js';
+import { worldToMuTile, MU_TILE_SCALE, MU_WORLD_SCALE_RATIO } from '../engine/muMapData.js';
 import { ZONES, QUESTS } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
 import { svgIcon } from './icons.js';
@@ -228,7 +228,7 @@ export class HudManager {
     const p = s.player;
     const isTouchUi = (typeof window !== 'undefined') &&
       (window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 880);
-    let best = null, bestD = 7.5;
+    let best = null, bestD = 8.8;
     for (const npc of (z.npcs || [])) {
       const d = Math.hypot(npc.x - p.x, npc.z - p.z);
       if (d < bestD) {
@@ -266,12 +266,12 @@ export class HudManager {
         };
       }
     }
-    let bestDrop = null, bestDropD = 10.0;
+    let bestDrop = null, bestDropD = 12.0;
     for (const dr of (s.drops || [])) {
       const d = Math.hypot(dr.x - p.x, dr.z - p.z);
       if (d < bestDropD) { bestDropD = d; bestDrop = dr; }
     }
-    if (bestDrop && (!best || bestDropD < Math.min(8.5, bestD))) {
+    if (bestDrop && (!best || bestDropD < Math.min(10.0, bestD))) {
       best = {
         type: 'drop',
         obj: bestDrop,
@@ -313,9 +313,9 @@ export class HudManager {
     // NPC Nameplates + Iconic WoW Floating ! / ? Quest Markers!
     const npcScreenRects = [];
     for (const npc of (z.npcs || [])) {
-      const ny = terrainHeight(s.zoneId, npc.x, npc.z) + 3.1;
+      const ny = terrainHeight(s.zoneId, npc.x, npc.z) + (npc.yOffset || 0) + 2.35;
       const sc = projectToScreen(npc.x, ny, npc.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 38) continue;
+      if (!sc || !sc.visible || sc.depth > 56) continue;
       npcScreenRects.push(sc);
 
       const marker = s.getNpcMarker(npc);
@@ -343,7 +343,7 @@ export class HudManager {
       if (st.zoneId !== s.zoneId) continue;
       const sy = terrainHeight(s.zoneId, st.x, st.z) + 2.95;
       const sc = projectToScreen(st.x, sy, st.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 36) continue;
+      if (!sc || !sc.visible || sc.depth > 54) continue;
       const isRead = !!s.discoveredStones?.[st.id];
       const lbl = `${isRead ? '✓' : '✦'} ${st.label}`;
       ctx.font = '700 11.5px Georgia, serif';
@@ -361,7 +361,7 @@ export class HudManager {
     for (const pt of (z.portals || [])) {
       const py = terrainHeight(s.zoneId, pt.x, pt.z) + 5.6;
       const sc = projectToScreen(pt.x, py, pt.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 32) continue;
+      if (!sc || !sc.visible || sc.depth > 52) continue;
       const blockedByNpc = npcScreenRects.some(n => n.depth < sc.depth && Math.abs(n.x - sc.x) < 120 && Math.abs(n.y - sc.y) < 46);
       if (blockedByNpc) continue;
       ctx.font = '700 12px Georgia, serif';
@@ -480,8 +480,8 @@ export class HudManager {
 
     // Remote Multiplayer Player WoW Nameplates in 3D space!
     for (const rp of (s.remotePlayers?.values() || [])) {
-      const sc = projectToScreen(rp.x, rp.y + 3.0, rp.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 50) continue;
+      const sc = projectToScreen(rp.x, rp.y + 2.45, rp.z, vp, w, h);
+      if (!sc || !sc.visible || sc.depth > 62) continue;
       const isEnemyPvp = s.zoneId === 'loren_pvp' && rp.factionId !== s.factionId;
       const isTarget = s.targetId === 'player:' + rp.id;
       const inMyParty = !!(s.party && rp.partyId && s.party.id === rp.partyId);
@@ -519,7 +519,7 @@ export class HudManager {
     for (const dr of s.drops) {
       const dy = terrainHeight(s.zoneId, dr.x, dr.z) + 1.9;
       const sc = projectToScreen(dr.x, dy, dr.z, vp, w, h);
-      if (!sc || !sc.visible || sc.depth > 42) continue;
+      if (!sc || !sc.visible || sc.depth > 58) continue;
       const isBox = dr.kind === 'box';
       const isJewel = dr.kind === 'jewel';
       const dist = Math.hypot(dr.x - p.x, dr.z - p.z);
@@ -572,7 +572,7 @@ export class HudManager {
     const s = this.state;
     const z = ZONES[s.zoneId];
     const p = s.player;
-    const scale = r / 68;
+    const scale = r / (68 * MU_WORLD_SCALE_RATIO);
 
     ctx.clearRect(0, 0, size, size);
     ctx.save();

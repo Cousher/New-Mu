@@ -21,7 +21,7 @@
     "npc_wizard":       { "url": "assets/models/mu/npc_wizard.glb",        "zone": "lorencia", "height": 2.18, "yawOffset": 0, "isMu": true },
     "npc_lugard":       { "url": "assets/models/mu/npc_lugard.glb",        "zone": "lorencia", "height": 2.25, "yawOffset": 0, "isMu": true },
     "npc_vault":        { "url": "assets/models/mu/npc_vault.glb",         "zone": "elbeland", "height": 2.18, "yawOffset": 0, "isMu": true },
-    "npc_christine":    { "url": "assets/models/mu/npc_christine.glb",     "zone": "elbeland", "height": 2.12, "yawOffset": 0, "isMu": true },
+    "npc_christine":    { "url": "assets/models/mu/npc_christine.glb",     "zone": "lorencia", "height": 2.12, "yawOffset": 0, "isMu": true },
     "npc_charon":       { "url": "assets/models/mu/npc_charon.glb",        "zone": "dungeon",  "height": 2.30, "yawOffset": 0, "isMu": true },
     "npc_eo":           { "url": "assets/models/mu/npc_elf.glb",           "zone": "noria",    "height": 2.15, "yawOffset": 0, "isMu": true },
     "npc_elf":          { "url": "assets/models/mu/npc_elf.glb",           "zone": "noria",    "height": 2.15, "yawOffset": 0, "isMu": true },

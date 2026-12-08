@@ -1,7 +1,9 @@
 // Shared Real 1:1 MU Online Season 6 Terrain Data (Heightmap + Splatmap + Walkability/SafeZone Attributes)
 // Works seamlessly in both Browser (async fetch) and Node.js Server (sync fs read).
 
-export const MU_TILE_SCALE = 1.3;
+export const MU_BASE_TILE_SCALE = 1.3; // Baked coordinate scale inside assets/maps/*/objects.json
+export const MU_TILE_SCALE = 2.1;      // Realistic +61.5% world & building scale vs ~1.88m humanoid heroes
+export const MU_WORLD_SCALE_RATIO = MU_TILE_SCALE / MU_BASE_TILE_SCALE;
 export const MU_TERRAIN_SIZE = 256;
 export const MU_HEIGHT_SCALE = 0.015 * MU_TILE_SCALE; // OZB byte * 1.5cm / 100cm * TILE_SCALE
 

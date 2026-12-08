@@ -2692,7 +2692,7 @@ export class GameState {
     // Move closer if out of primary skill range
     const primaryRange = (cls.skills[0]?.range || 5.5) + (target.scale || 1) - 0.6;
     if (dist > primaryRange) {
-      const spd = 10.2 * this.computed.moveSpd;
+      const spd = 11.0 * this.computed.moveSpd;
       const nx = p.x + (dx / (dist || 1)) * spd * dt;
       const nz = p.z + (dz / (dist || 1)) * spd * dt;
       const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.65, p.x, p.z);
@@ -2932,7 +2932,7 @@ export class GameState {
     let moveDirX = 0, moveDirZ = 0;
     if (p.isMoving) {
       if (mag > 1) { moveF /= mag; moveS /= mag; }
-      const spd = 10.6 * c.moveSpd * (input.shift ? 1.38 : 1.0);
+      const spd = 11.5 * c.moveSpd * (input.shift ? 1.38 : 1.0);
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
       const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
       moveDirX = fx * moveF + rx * moveS;
@@ -3022,7 +3022,7 @@ export class GameState {
       dr.age = (dr.age || 0) + dt;
       dr.life -= dt;
       if (dr.life <= 0) { this.drops.splice(i, 1); continue; }
-      if (dr.age >= 0.45 && Math.hypot(dr.x - p.x, dr.z - p.z) < 4.2) {
+      if (dr.age >= 0.45 && Math.hypot(dr.x - p.x, dr.z - p.z) < 5.0) {
         if (this.pickupDrop(dr)) this.drops.splice(i, 1);
       }
     }
@@ -3127,8 +3127,8 @@ export class GameState {
         const inSafe = isMuSafeZone(this.zoneId, p.x, p.z);
 
         if (inSafe) { m.aggro = false; m.casting = null; }
-        else if (dist < (m.rank === 'boss' ? 24 : m.pvp ? 22 : 14)) m.aggro = true;
-        if (distHome > 44 && m.rank !== 'boss') { m.aggro = false; m.hp = m.maxHp; }
+        else if (dist < (m.rank === 'boss' ? 34 : m.pvp ? 30 : 20)) m.aggro = true;
+        if (distHome > 72 && m.rank !== 'boss') { m.aggro = false; m.hp = m.maxHp; }
 
         if (m.casting) {
           m.casting.elapsed += dt;

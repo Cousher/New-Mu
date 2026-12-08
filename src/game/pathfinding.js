@@ -30,8 +30,8 @@ export function resolveObstacleCollision(zoneId, x, z, radius = 0.65, prevX = nu
   const data = getMuTerrainSync(zoneId);
   if (!data) return { x, z };
 
-  // Keep player/mob collision footprint sleek enough to glide comfortably through Lorencia doorways & Blood Castle bridge!
-  const pad = Math.min(0.42, Math.max(0.15, radius * 0.45));
+  // Keep player/mob collision footprint sleek enough to glide comfortably through Lorencia Bar doorways & Blood Castle bridge!
+  const pad = Math.min(0.58, Math.max(0.22, radius * 0.55));
   if (canStandMu(data, zoneId, x, z, pad)) {
     return { x, z };
   }
@@ -50,8 +50,8 @@ export function resolveObstacleCollision(zoneId, x, z, radius = 0.65, prevX = nu
 function hasDirectLineMu(data, zoneId, sx, sz, tx, tz) {
   const dx = tx - sx, dz = tz - sz;
   const dist = Math.hypot(dx, dz);
-  if (dist < 0.8) return true;
-  const steps = Math.min(64, Math.ceil(dist / 0.85));
+  if (dist < MU_TILE_SCALE * 0.6) return true;
+  const steps = Math.min(64, Math.ceil(dist / (MU_TILE_SCALE * 0.55)));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
     const { tx: mx, ty: my } = worldToMuTile(zoneId, sx + dx * t, sz + dz * t);

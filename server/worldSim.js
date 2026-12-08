@@ -8,7 +8,7 @@ import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js'
 import { computeHeroStats, computeServerHit, getMaxSkillReach, PARTY_SUPPORT_BY_CLASS } from '../shared/rules.js';
 import { WorldEventsManager } from './worldEvents.js';
 
-const AOI_RADIUS = 104;
+const AOI_RADIUS = 168;
 
 export class WorldSim {
   constructor(callbacks) {
@@ -888,7 +888,7 @@ export class WorldSim {
         }
 
         const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
-        if (!target || (distHome > 46 && m.rank !== 'boss' && !m.golden && !m.crywolfEvent)) {
+        if (!target || (distHome > 72 && m.rank !== 'boss' && !m.golden && !m.crywolfEvent)) {
           m.aggroTarget = null;
           m.threatMap.clear();
           m.casting = null;
@@ -925,7 +925,7 @@ export class WorldSim {
           continue;
         }
 
-        if (m.mechanics.length && dist < 24) {
+        if (m.mechanics.length && dist < 32) {
           for (const mech of m.mechanics) {
             if ((m.mechCds[mech.name] || 0) <= 0) {
               if (mech.type === 'heal_interrupt' && m.hp / m.maxHp > 0.72) continue;

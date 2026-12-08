@@ -5,6 +5,7 @@
 import { THREE, GLTFLoader } from '../../vendor/three-engine.js';
 import { getMuFxTextures } from './muDetailMaps.js';
 import {
+  MU_BASE_TILE_SCALE,
   MU_TILE_SCALE,
   MU_HEIGHT_SCALE,
   MU_TW_SAFEZONE,
@@ -14,6 +15,16 @@ import {
   loadMuTerrain,
   worldToMuTile
 } from './muMapData.js';
+
+// Authentic MU Season 6 removable interior roof slab object types:
+// - Lorencia: HouseWall05 (125) & HouseWall06 (126) -> Lorencia Bar & NW House
+// - Devias:   Object82 (81), Object83 (82), Object99 (98), Object100 (99) -> Inn, Church, Houses & Castles
+// - Loren:    Object30 (29) -> Castle Throne Room roof
+const INTERIOR_ROOF_TYPES = {
+  lorencia:  new Set([125, 126]),
+  devias:    new Set([81, 82, 98, 99]),
+  loren_pvp: new Set([29])
+};
 
 const TERRAIN_VS = `
 precision highp float;
@@ -467,7 +478,7 @@ export class MuWorldRenderer {
     const { terrain, objectsJson, lightPixels, tilePixels } = bundle;
     const { height, layer1, layer2, alpha, att } = terrain;
     const [ox, oy] = objectsJson.origin;
-    const S = objectsJson.tileScale || MU_TILE_SCALE;
+    const S = MU_TILE_SCALE;
     const lp = lightPixels?.data;
 
     // 1. Precompute smooth terrain normals over 256x256 grid
@@ -726,7 +737,7 @@ export class MuWorldRenderer {
     if (objectsJson?.terrainHidden) return null;
     const { height, layer1, att } = terrain;
     const [ox, oy] = objectsJson.origin;
-    const S = objectsJson.tileScale || MU_TILE_SCALE;
+    const S = MU_TILE_SCALE;
     const lp = lightPixels?.data;
 
     const isSnow = zId === 'devias' || zId === 'kanturu';
@@ -738,8 +749,8 @@ export class MuWorldRenderer {
 
     // Crossed X-billboard UV-mapped quads (only 4 triangles per lush 13-blade painted clump!)
     const posArr = [], normArr = [], uvArr = [], idxArr = [];
-    const w = (isSnow || isKalima || isAtlans) ? 0.56 : 0.88;
-    const h = isSnow ? 0.44 : (isKalima || isAtlans) ? 0.56 : isNoria ? 0.72 : isTarkan ? 0.46 : 0.58;
+    const w = ((isSnow || isKalima || isAtlans) ? 0.56 : 0.88) * 1.24;
+    const h = (isSnow ? 0.44 : (isKalima || isAtlans) ? 0.56 : isNoria ? 0.72 : isTarkan ? 0.46 : 0.58) * 1.15;
     const planes = 2;
     for (let p = 0; p < planes; p++) {
       const a = (p / planes) * Math.PI + 0.35;
@@ -817,7 +828,7 @@ export class MuWorldRenderer {
     }
 
     // Partition foliage into spatial chunks with tight bounding spheres so offscreen grass/foliage is frustum-culled!
-    const CELL = 44;
+    const CELL = 68;
     const cells = new Map();
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i];
@@ -852,7 +863,7 @@ export class MuWorldRenderer {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
-      if (im.boundingSphere) im.boundingSphere.radius += 1.5;
+      if (im.boundingSphere) im.boundingSphere.radius += 2.0;
       foliageGroup.add(im);
     }
     return foliageGroup;
@@ -864,7 +875,7 @@ export class MuWorldRenderer {
     if (!terrain || !objectsJson?.origin) return null;
     const { height, att } = terrain;
     const [ox, oy] = objectsJson.origin;
-    const S = objectsJson.tileScale || MU_TILE_SCALE;
+    const S = MU_TILE_SCALE;
     const isWalk = (x, y) => {
       if (x < 0 || x >= 255 || y < 0 || y >= 255) return false;
       return (att[y * 256 + x] & (MU_TW_NOMOVE | MU_TW_NOGROUND)) === 0;
@@ -955,6 +966,7 @@ export class MuWorldRenderer {
     this.activeFlickerLights = [];
     this.activeLightSprites = [];
     this.activeFlameSprites = [];
+    this.activeInteriorRoofs = [];
     this._deferredMount = null;
     this._lastHaloRankTime = -99;
     this._camFwd = this._camFwd || new THREE.Vector3();
@@ -983,10 +995,17 @@ export class MuWorldRenderer {
     onReady?.('terrain', bundle);
 
     // 2. Add authentic OpenMU flickering Torchfire/Flame01 sprites + Flare corona halos + dynamic PointLights
-    // Visibility is governed by a quality-aware camera-prioritized budget (16/32/72 sprites) to cut draw calls 21%-61%!
+    // Positions & ranges scale 1:1 with MU_TILE_SCALE so wall sconces, bonfires & bar candles match the enlarged architecture!
     const fxTex = getMuFxTextures(this.maxAnisotropy);
-    const { objectsJson, lightPixels } = bundle;
-    const lights = objectsJson.lights || [];
+    const { objectsJson } = bundle;
+    const worldRatio = MU_TILE_SCALE / (objectsJson.tileScale || MU_BASE_TILE_SCALE);
+    const lights = (objectsJson.lights || []).map(([lx, ly, lz, hex, range]) => [
+      lx * worldRatio,
+      ly * worldRatio,
+      lz * worldRatio,
+      hex,
+      (range || 18) * worldRatio
+    ]);
     const spX = zone.spawn?.x || 0, spZ = zone.spawn?.z || 0;
     const sortedLights = [...lights].sort((a, b) => ((a[0] - spX) ** 2 + (a[2] - spZ) ** 2) - ((b[0] - spX) ** 2 + (b[2] - spZ) ** 2));
     const maxDynamicLights = quality === 'low' ? 4 : quality === 'medium' ? 8 : 10;
@@ -1010,9 +1029,9 @@ export class MuWorldRenderer {
         toneMapped: false
       });
       const spCore = new THREE.Sprite(spCoreMat);
-      spCore.position.set(lx, ly + (isWarmFireZone ? 0.25 : 0), lz);
-      const baseW = isWarmFireZone ? 1.15 : 1.10;
-      const baseH = isWarmFireZone ? 1.65 : 1.10;
+      spCore.position.set(lx, ly + (isWarmFireZone ? 0.30 : 0), lz);
+      const baseW = (isWarmFireZone ? 1.15 : 1.10) * 1.16;
+      const baseH = (isWarmFireZone ? 1.65 : 1.10) * 1.16;
       spCore.scale.set(baseW, baseH, 1);
       spCore.visible = initOn;
       spCore.userData.zoneOwned = true;
@@ -1027,8 +1046,8 @@ export class MuWorldRenderer {
         depthWrite: false
       });
       const spHalo = new THREE.Sprite(spHaloMat);
-      spHalo.position.set(lx, ly + 0.12, lz);
-      spHalo.scale.set(2.95, 2.95, 1);
+      spHalo.position.set(lx, ly + 0.14, lz);
+      spHalo.scale.set(3.45, 3.45, 1);
       spHalo.visible = initOn;
       spHalo.userData.zoneOwned = true;
       targetGroup.add(spHalo);
@@ -1047,10 +1066,10 @@ export class MuWorldRenderer {
       this.activeFlameSprites.push({ sprite: spCore, baseW, baseH, phase: rec.phase });
 
       if (i < maxDynamicLights) {
-        const pl = new THREE.PointLight(hex, 10.5, (range || 18) * 1.25, 1.45);
-        pl.position.set(lx, ly + 0.5, lz);
+        const pl = new THREE.PointLight(hex, 13.5, range * 1.25, 1.4);
+        pl.position.set(lx, ly + 0.6, lz);
         targetGroup.add(pl);
-        this.activeFlickerLights.push({ light: pl, base: 10.5, phase: lx * 0.4 + lz * 0.3 });
+        this.activeFlickerLights.push({ light: pl, base: 13.5, phase: lx * 0.4 + lz * 0.3 });
       }
     }
 
@@ -1069,10 +1088,144 @@ export class MuWorldRenderer {
     return this._streamZoneObjects(job);
   }
 
+  _buildInteriorRoofRooms(zone, roofPanels, targetGroup, lp) {
+    if (!roofPanels.length) return;
+    const dummy = new THREE.Object3D();
+    const euler = new THREE.Euler(0, 0, 0, 'YZX');
+    const instColor = new THREE.Color();
+
+    // Cluster adjacent roof slabs into complete rooms (e.g., Lorencia Bar's 8 slabs -> 1 unified cutaway room!)
+    const clusterDist = 6.5 * MU_TILE_SCALE;
+    const visited = new Uint8Array(roofPanels.length);
+    const rooms = [];
+    for (let i = 0; i < roofPanels.length; i++) {
+      if (visited[i]) continue;
+      const queue = [i];
+      visited[i] = 1;
+      const grp = [];
+      while (queue.length) {
+        const cur = queue.shift();
+        const a = roofPanels[cur];
+        grp.push(a);
+        for (let j = 0; j < roofPanels.length; j++) {
+          if (visited[j]) continue;
+          const b = roofPanels[j];
+          if (Math.hypot(a.wx - b.wx, a.wz - b.wz) <= clusterDist) {
+            visited[j] = 1;
+            queue.push(j);
+          }
+        }
+      }
+      rooms.push(grp);
+    }
+
+    // Half-extent of a standard MU roof slab (~2.0 tiles) tightened slightly inward so walking OUTSIDE walls never hides the roof,
+    // while stepping across the doorway threshold immediately opens the entire room cleanly!
+    const halfFootprint = 1.95 * MU_TILE_SCALE;
+
+    for (let rIdx = 0; rIdx < rooms.length; rIdx++) {
+      const panels = rooms[rIdx];
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const p of panels) {
+        if (p.wx < minX) minX = p.wx;
+        if (p.wx > maxX) maxX = p.wx;
+        if (p.wz < minZ) minZ = p.wz;
+        if (p.wz > maxZ) maxZ = p.wz;
+      }
+      const room = {
+        id: `${zone.id}_room_${rIdx}`,
+        panelCount: panels.length,
+        minX: minX - halfFootprint,
+        maxX: maxX + halfFootprint,
+        minZ: minZ - halfFootprint,
+        maxZ: maxZ + halfFootprint,
+        alpha: 1.0,
+        meshes: []
+      };
+
+      // Group panels in this room by typeId so each primitive draws in 1 GPU-instanced call with a room-owned material
+      const byType = new Map();
+      for (const p of panels) {
+        let arr = byType.get(p.typeId);
+        if (!arr) { arr = []; byType.set(p.typeId, arr); }
+        arr.push(p);
+      }
+
+      for (const list of byType.values()) {
+        const asset = list[0].asset;
+        for (const prim of asset.prims) {
+          const roomMat = prim.material.clone();
+          roomMat.transparent = false;
+          roomMat.opacity = 1.0;
+          roomMat.depthWrite = !prim.isAdditive;
+
+          const im = new THREE.InstancedMesh(prim.geometry, roomMat, list.length);
+          im.castShadow = !prim.isAdditive;
+          im.receiveShadow = !prim.isAdditive;
+          // Mark zoneOwned + sharedGeo so disposeZoneObjectTree frees roomMat & instance buffers without touching cached GLB geometry!
+          im.userData.zoneOwned = true;
+          im.userData.sharedGeo = true;
+          im.userData.isInteriorRoof = true;
+
+          for (let j = 0; j < list.length; j++) {
+            const it = list[j];
+            dummy.position.set(it.wx, it.wy, it.wz);
+            euler.set(it.rx, it.rz, -it.ry, 'YZX');
+            dummy.quaternion.setFromEuler(euler);
+            dummy.scale.setScalar(it.sc);
+            dummy.updateMatrix();
+            im.setMatrixAt(j, dummy.matrix);
+
+            if (!prim.isAdditive) {
+              if (lp) {
+                const { tx, ty } = worldToMuTile(zone.id, it.wx, it.wz);
+                const ix = Math.max(0, Math.min(255, Math.floor(tx)));
+                const iy = Math.max(0, Math.min(255, Math.floor(ty)));
+                const li = (iy * 256 + ix) * 4;
+                const r = Math.min(1.24, 0.62 + (lp[li] / 255) * 0.62);
+                const g = Math.min(1.24, 0.62 + (lp[li + 1] / 255) * 0.62);
+                const b = Math.min(1.24, 0.62 + (lp[li + 2] / 255) * 0.62);
+                instColor.setRGB(r, g, b);
+              } else {
+                instColor.setRGB(0.98, 0.98, 0.98);
+              }
+              im.setColorAt(j, instColor);
+            }
+          }
+          im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
+          im.computeBoundingSphere();
+          if (im.boundingSphere) {
+            im.boundingSphere.radius += 3.0 * MU_TILE_SCALE;
+            im.frustumCulled = true;
+          } else {
+            im.frustumCulled = false;
+          }
+          targetGroup.add(im);
+          room.meshes.push({ mesh: im, mat: roomMat, isAdditive: !!prim.isAdditive });
+        }
+      }
+
+      this.activeInteriorRoofs.push(room);
+    }
+  }
+
+  getActiveInteriorRoom(wx, wz) {
+    for (const room of (this.activeInteriorRoofs || [])) {
+      if (wx >= room.minX && wx <= room.maxX && wz >= room.minZ && wz <= room.maxZ) {
+        return room;
+      }
+    }
+    return null;
+  }
+
   async _streamZoneObjects({ serial, zone, targetGroup, bundle, onReady }) {
     if (serial !== this.activeSerial) return false;
     const { objectsJson, lightPixels } = bundle;
     const lp = lightPixels?.data;
+    const worldRatio = MU_TILE_SCALE / (objectsJson.tileScale || MU_BASE_TILE_SCALE);
+    const roofTypeSet = INTERIOR_ROOF_TYPES[zone.id] || null;
+    const collectedRoofPanels = [];
 
     // 3. Stream & GPU-instance every authentic MU ObjectN/*.glb in spatial frustum-culled cells!
     const typeEntries = Object.entries(objectsJson.types || {});
@@ -1082,7 +1235,7 @@ export class MuWorldRenderer {
     const euler = new THREE.Euler(0, 0, 0, 'YZX');
     const instColor = new THREE.Color();
     const batchSize = 14;
-    const CELL_SIZE = 72;
+    const CELL_SIZE = Math.round(72 * worldRatio);
 
     for (let start = 0; start < typeEntries.length; start += batchSize) {
       if (serial !== this.activeSerial) return false;
@@ -1095,14 +1248,34 @@ export class MuWorldRenderer {
         const raw = objectsJson.instances[id];
         if (!raw || raw.length < 7) continue;
         const count = (raw.length / 7) | 0;
+        const typeNum = Number(id);
 
-        // Partition high-density props into 72u spatial cells so off-screen areas (Lost Tower, Noria, Dungeon) frustum-cull cleanly without fragmenting draw calls!
+        // Defer removable interior roof slabs so they cluster into unified per-room cutaway roofs!
+        if (roofTypeSet && roofTypeSet.has(typeNum)) {
+          for (let i = 0; i < count; i++) {
+            const o = i * 7;
+            collectedRoofPanels.push({
+              typeId: typeNum,
+              asset,
+              wx: raw[o] * worldRatio,
+              wy: raw[o + 1] * worldRatio,
+              wz: raw[o + 2] * worldRatio,
+              rx: raw[o + 3],
+              ry: raw[o + 4],
+              rz: raw[o + 5],
+              sc: raw[o + 6] * worldRatio
+            });
+          }
+          continue;
+        }
+
+        // Partition high-density props into spatial cells so off-screen areas frustum-cull cleanly without fragmenting draw calls!
         let groups;
         if (count >= 40) {
           const cellMap = new Map();
           for (let i = 0; i < count; i++) {
             const o = i * 7;
-            const key = `${Math.floor(raw[o] / CELL_SIZE)}_${Math.floor(raw[o + 2] / CELL_SIZE)}`;
+            const key = `${Math.floor((raw[o] * worldRatio) / CELL_SIZE)}_${Math.floor((raw[o + 2] * worldRatio) / CELL_SIZE)}`;
             let arr = cellMap.get(key);
             if (!arr) { arr = []; cellMap.set(key, arr); }
             arr.push(i);
@@ -1130,9 +1303,11 @@ export class MuWorldRenderer {
 
             for (let j = 0; j < cCount; j++) {
               const o = idxs[j] * 7;
-              const wx = raw[o], wy = raw[o + 1], wz = raw[o + 2];
+              const wx = raw[o] * worldRatio;
+              const wy = raw[o + 1] * worldRatio;
+              const wz = raw[o + 2] * worldRatio;
               const rx = raw[o + 3], ry = raw[o + 4], rz = raw[o + 5];
-              const sc = raw[o + 6];
+              const sc = raw[o + 6] * worldRatio;
 
               dummy.position.set(wx, wy, wz);
               euler.set(rx, rz, -ry, 'YZX');
@@ -1161,7 +1336,7 @@ export class MuWorldRenderer {
             if (im.instanceColor) im.instanceColor.needsUpdate = true;
             im.computeBoundingSphere();
             if (im.boundingSphere) {
-              im.boundingSphere.radius += meta.wind ? 3.5 : 2.0;
+              im.boundingSphere.radius += (meta.wind ? 3.5 : 2.0) * worldRatio;
               im.frustumCulled = true;
             } else {
               im.frustumCulled = false;
@@ -1172,12 +1347,16 @@ export class MuWorldRenderer {
       }
     }
 
+    if (collectedRoofPanels.length > 0 && serial === this.activeSerial) {
+      this._buildInteriorRoofRooms(zone, collectedRoofPanels, targetGroup, lp);
+    }
+
     this.objectsReadySerial = serial;
     onReady?.('objects', bundle);
     return true;
   }
 
-  update(timeSec, heroPos = null, spellPos = null, spellCol = null, camera = null, quality = 'medium', dt = 0.016) {
+  update(timeSec, heroPos = null, spellPos = null, spellCol = null, camera = null, quality = 'medium', dt = 0.016, camMode = 0) {
     this.windUniforms.uWindTime.value = timeSec;
     if (this.activeTerrainUni) {
       this.activeTerrainUni.uTime.value = timeSec;
@@ -1191,6 +1370,44 @@ export class MuWorldRenderer {
     }
     for (const fl of this.activeFlickerLights) {
       fl.light.intensity = fl.base + Math.sin(timeSec * 8.5 + fl.phase) * 1.45 + Math.sin(timeSec * 15.0 + fl.phase) * 0.65;
+    }
+
+    // Smooth Room-Level Interior Roof Cutaway (hides the entire room's roof in 3rd-Person & MU Isometric; keeps roof visible in 1st-Person!)
+    if (this.activeInteriorRoofs && this.activeInteriorRoofs.length) {
+      const fadeStep = Math.min(1, Math.max(0.08, dt * 6.5));
+      for (const room of this.activeInteriorRoofs) {
+        const inside = !!heroPos && heroPos.x >= room.minX && heroPos.x <= room.maxX && heroPos.z >= room.minZ && heroPos.z <= room.maxZ;
+        const targetAlpha = (inside && camMode !== 0) ? 0.0 : 1.0;
+        if (Math.abs(room.alpha - targetAlpha) > 0.002) {
+          room.alpha += (targetAlpha - room.alpha) * fadeStep;
+          if (Math.abs(room.alpha - targetAlpha) <= 0.015) room.alpha = targetAlpha;
+        }
+        const a = room.alpha;
+        for (const entry of room.meshes) {
+          if (a <= 0.02) {
+            entry.mesh.visible = false;
+            entry.mesh.castShadow = false;
+          } else if (a >= 0.99) {
+            entry.mesh.visible = true;
+            entry.mesh.castShadow = !entry.isAdditive;
+            if (entry.mat.transparent) {
+              entry.mat.transparent = false;
+              entry.mat.depthWrite = !entry.isAdditive;
+              entry.mat.needsUpdate = true;
+            }
+            entry.mat.opacity = 1.0;
+          } else {
+            entry.mesh.visible = true;
+            entry.mesh.castShadow = false;
+            if (!entry.mat.transparent) {
+              entry.mat.transparent = true;
+              entry.mat.depthWrite = false;
+              entry.mat.needsUpdate = true;
+            }
+            entry.mat.opacity = a;
+          }
+        }
+      }
     }
 
     // Camera-prioritized decorative light halo budget (Low: 16 sprites, Medium: 32 sprites, Ultra: 72 sprites)

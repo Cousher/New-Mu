@@ -228,7 +228,7 @@ export class WorldEventsManager {
     const zonePlayers = this.cb.getPlayersInZone?.('lorencia') || [];
     for (const p of zonePlayers) {
       for (const a of this.crywolf.altars) {
-        if (Math.hypot(p.x - a.x, p.z - a.z) <= 22) {
+        if (Math.hypot(p.x - a.x, p.z - a.z) <= 34) {
           this.crywolf.participants.add(p.id);
         }
       }
@@ -422,7 +422,7 @@ export class WorldEventsManager {
       const nearAl = [];
       const nearLg = [];
       for (const p of players) {
-        if (Math.hypot(p.x - cp.x, p.z - cp.z) < 7.0) {
+        if (Math.hypot(p.x - cp.x, p.z - cp.z) < 10.5) {
           if (p.factionId === 'alliance') nearAl.push(p);
           else nearLg.push(p);
         }
@@ -467,7 +467,7 @@ export class WorldEventsManager {
       const nearAl = [];
       const nearLg = [];
       for (const p of players) {
-        if (Math.hypot(p.x - sealCp.x, p.z - sealCp.z) < 7.2) {
+        if (Math.hypot(p.x - sealCp.x, p.z - sealCp.z) < 11.0) {
           if (p.factionId === 'alliance') nearAl.push(p);
           else nearLg.push(p);
         }

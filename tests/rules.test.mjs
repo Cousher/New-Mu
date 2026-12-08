@@ -173,3 +173,30 @@ test('Static path whitelist blocks secrets & requires version token for immutabl
   const manifest = resolveSafeStaticPath(root, '/assets/maps/manifest.json', { allowSourceFallback: false });
   assert.ok(manifest && manifest.isManifest === true && manifest.immutable === false, 'JSON manifests must revalidate');
 });
+
+test('Realistic world scale (+61.5%) and Lorencia Bar NPC/portal placement stay consistent', async () => {
+  const { MU_BASE_TILE_SCALE, MU_TILE_SCALE, MU_WORLD_SCALE_RATIO, worldToMuTile } = await import('../src/engine/muMapData.js');
+  const { ZONES } = await import('../src/data/world.js');
+
+  assert.equal(MU_BASE_TILE_SCALE, 1.3);
+  assert.equal(MU_TILE_SCALE, 2.1);
+  assert.ok(MU_WORLD_SCALE_RATIO > 1.61 && MU_WORLD_SCALE_RATIO < 1.62);
+
+  for (const [id, z] of Object.entries(ZONES)) {
+    assert.ok(z.bounds >= 540, `Zone ${id} bounds (${z.bounds}) must cover 256 scaled tiles`);
+  }
+
+  // Lumen la Tabernera must stand behind the counter inside Bar de Lorencia (tiles X: 121..129, Y: 121..137)
+  const lumen = ZONES.lorencia.npcs.find(n => n.id === 'npc_lumen');
+  assert.ok(lumen, 'npc_lumen must exist in Lorencia');
+  const lt = worldToMuTile('lorencia', lumen.x, lumen.z);
+  assert.ok(lt.tx >= 121.5 && lt.tx <= 128.5 && lt.ty >= 134.5 && lt.ty <= 136.5, `Expected Lumen behind Bar counter, got tile (${lt.tx.toFixed(1)}, ${lt.ty.toFixed(1)})`);
+
+  // Elbeland portal must sit outside the Bar interior
+  const elbPortal = ZONES.lorencia.portals.find(pt => pt.id === 'to_elb');
+  assert.ok(elbPortal, 'to_elb portal must exist in Lorencia');
+  const ptTile = worldToMuTile('lorencia', elbPortal.x, elbPortal.z);
+  const insideBar = ptTile.tx >= 121 && ptTile.tx <= 129.5 && ptTile.ty >= 121 && ptTile.ty <= 137.5;
+  assert.equal(insideBar, false, `to_elb portal must be outside Bar de Lorencia, got tile (${ptTile.tx.toFixed(1)}, ${ptTile.ty.toFixed(1)})`);
+});
+

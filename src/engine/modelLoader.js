@@ -41,13 +41,13 @@ function getContactShadow() {
 }
 
 const CLASS_HEIGHTS = {
-  dk: 2.16,
-  dw: 2.12,
-  fe: 2.04,
-  mg: 2.18,
-  dl: 2.22,
-  sum: 2.04,
-  rf: 2.24
+  dk: 2.02,
+  dw: 1.98,
+  fe: 1.90,
+  mg: 2.04,
+  dl: 2.08,
+  sum: 1.90,
+  rf: 2.12
 };
 
 const LOOPING_PLAYER_CLIPS = new Set([
@@ -389,7 +389,7 @@ export class ModelLibrary {
   // =========================================================================
   // MODULAR SHARED-SKELETON MU ONLINE HERO BUILDER (Live Armor/Weapon/Wings!)
   // =========================================================================
-  instantiateModularHero(visuals, targetScale = 1.08, opts = {}) {
+  instantiateModularHero(visuals, targetScale = 1.0, opts = {}) {
     const skelEntry = this.cache.get('player_skeleton');
     if (!skelEntry) return null;
 

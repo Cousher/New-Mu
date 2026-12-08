@@ -1,5 +1,7 @@
 // MU Online Season 6 x World of Warcraft — 13 Authentic 1:1 MU Zones, 35 Iconic NPCs, 40 Campaign & Side Quests, 8 Factions & Multi-Phase Bosses
-import { muTileToWorld } from '../engine/muMapData.js';
+import { muTileToWorld, MU_TILE_SCALE, MU_WORLD_SCALE_RATIO } from '../engine/muMapData.js';
+
+const WORLD_BOUNDS = Math.ceil(256 * MU_TILE_SCALE) + 12;
 
 const P = (z, tx, ty) => {
   const p = muTileToWorld(z, tx, ty);
@@ -7,7 +9,7 @@ const P = (z, tx, ty) => {
 };
 const S = (z, tx, ty, r, tpl, count) => {
   const p = muTileToWorld(z, tx, ty);
-  return { tpl, count, cx: +p.x.toFixed(1), cz: +p.z.toFixed(1), r };
+  return { tpl, count, cx: +p.x.toFixed(1), cz: +p.z.toFixed(1), r: +(r * MU_WORLD_SCALE_RATIO).toFixed(1) };
 };
 
 export const REPUTATIONS = {
@@ -63,20 +65,20 @@ export const ZONES = {
     ambient: [0.34, 0.33, 0.32],
     skyStyle: 'twilight',
     weather: 'embers',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('lorencia', 135, 131), yaw: Math.PI * 0.5 },
     safeRadius: 24,
     architecture: 'lorencia',
     portals: [
-      { id: 'to_elb', target: 'elbeland',    label: 'Portal a Elbeland (Niv. 8+)',        ...P('lorencia', 124, 133), color: '#c084fc' },
+      { id: 'to_elb', target: 'elbeland',    label: 'Portal a Elbeland (Niv. 8+)',        ...P('lorencia', 117, 129), color: '#c084fc' },
       { id: 'to_dun', target: 'dungeon',     label: 'Catacumbas de Dungeon (Niv. 12+)',   ...P('lorencia', 128, 145), color: '#fb7185' },
       { id: 'to_noria', target: 'noria',     label: 'Portal a Noria (Niv. 14+)',          ...P('lorencia', 150, 129), color: '#4ade80' },
       { id: 'to_devias', target: 'devias',   label: 'Portal a Devias (Niv. 24+)',         ...P('lorencia', 134, 146), color: '#60a5fa' },
       { id: 'to_bc', target: 'bloodcastle',  label: 'Mazmorra: Blood Castle (Niv. 18+)',  ...P('lorencia', 146, 118), color: '#ff4d4d' }
     ],
     npcs: [
-      { id: 'npc_commander',   name: 'Comandante Liam',       title: 'Guardia de Lorencia',         ...P('lorencia', 138, 131), role: 'quest',   modelKey: 'npc_commander',    color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_main_2', 'q_bc_1'] },
-      { id: 'npc_lumen',       name: 'Lumen la Tabernera',    title: 'Pociones, Frascos y Taberna', ...P('lorencia', 136, 127), role: 'shop',    modelKey: 'npc_christine',    color: '#38bdf8', quests: ['q_side_box'] },
+      { id: 'npc_commander',   name: 'Comandante Liam',       title: 'Guardia de Lorencia',                  ...P('lorencia', 138, 131), role: 'quest',   modelKey: 'npc_commander',    color: '#d4af37', quests: ['q_lor_1', 'q_lor_2', 'q_lor_3', 'q_main_2', 'q_bc_1'] },
+      { id: 'npc_lumen',       name: 'Lumen la Tabernera',    title: 'Bar de Lorencia • Pociones y Frascos', ...P('lorencia', 123.55, 135.4), yaw: 0, yOffset: 1.05, role: 'shop', modelKey: 'npc_christine', color: '#38bdf8', quests: ['q_side_box'] },
       { id: 'npc_pasi',        name: 'Pasi el Mago',          title: 'Maestro Arcano de Lorencia',  ...P('lorencia', 130, 129), role: 'quest',   modelKey: 'npc_wizard',       color: '#818cf8', quests: ['q_main_3', 'q_side_pasi'] },
       { id: 'npc_hanzo',       name: 'Hanzo el Herrero',      title: 'Forja Real de Lorencia',      ...P('lorencia', 141, 131), role: 'quest',   modelKey: 'npc_smith',        color: '#f97316', quests: ['q_side_hanzo'] },
       { id: 'npc_goblin',      name: 'Chaos Goblin',          title: 'Maestro de la Chaos Machine', ...P('lorencia', 132, 134), role: 'chaos',   modelKey: 'npc_goblin',       color: '#fbbf24', quests: ['q_chaos_1'] },
@@ -125,7 +127,7 @@ export const ZONES = {
     ambient: [0.34, 0.31, 0.42],
     skyStyle: 'arcane_nebula',
     weather: 'pollen',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('elbeland', 61, 201), yaw: Math.PI },
     safeRadius: 22,
     architecture: 'elbeland',
@@ -171,7 +173,7 @@ export const ZONES = {
     ambient: [0.34, 0.28, 0.26],
     skyStyle: 'infernal',
     weather: 'embers',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('dungeon', 232, 126), yaw: -Math.PI * 0.5 },
     safeRadius: 12,
     architecture: 'dungeon',
@@ -215,7 +217,7 @@ export const ZONES = {
     ambient: [0.28, 0.40, 0.34],
     skyStyle: 'fairy_aurora',
     weather: 'pollen',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('noria', 174, 123), yaw: 0.25 },
     safeRadius: 20,
     architecture: 'noria',
@@ -262,7 +264,7 @@ export const ZONES = {
     ambient: [0.38, 0.44, 0.54],
     skyStyle: 'arctic_aurora',
     weather: 'snow',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('devias', 219, 24), yaw: Math.PI },
     safeRadius: 22,
     architecture: 'devias',
@@ -311,7 +313,7 @@ export const ZONES = {
     ambient: [0.34, 0.25, 0.26],
     skyStyle: 'infernal',
     weather: 'embers',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('losttower', 208, 81), yaw: Math.PI },
     safeRadius: 15,
     architecture: 'losttower',
@@ -355,7 +357,7 @@ export const ZONES = {
     ambient: [0.24, 0.40, 0.48],
     skyStyle: 'underwater',
     weather: 'bubbles',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('atlans', 20, 20), yaw: Math.PI * 0.25 },
     safeRadius: 16,
     architecture: 'atlans',
@@ -400,7 +402,7 @@ export const ZONES = {
     ambient: [0.42, 0.30, 0.22],
     skyStyle: 'twilight',
     weather: 'sand',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('tarkan', 200, 58), yaw: -Math.PI * 0.5 },
     safeRadius: 18,
     architecture: 'tarkan',
@@ -444,7 +446,7 @@ export const ZONES = {
     ambient: [0.34, 0.40, 0.52],
     skyStyle: 'arctic_aurora',
     weather: 'arcane',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('icarus', 14, 12), yaw: Math.PI * 0.92 },
     safeRadius: 12,
     architecture: 'icarus',
@@ -489,7 +491,7 @@ export const ZONES = {
     ambient: [0.38, 0.19, 0.16],
     skyStyle: 'infernal',
     weather: 'embers',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('bloodcastle', 14, 12), yaw: Math.PI },
     safeRadius: 8,
     architecture: 'bloodcastle',
@@ -531,7 +533,7 @@ export const ZONES = {
     ambient: [0.26, 0.32, 0.40],
     skyStyle: 'arcane_nebula',
     weather: 'arcane',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('kalima', 13, 19), yaw: Math.PI * 0.5 },
     safeRadius: 8,
     architecture: 'kalima',
@@ -571,7 +573,7 @@ export const ZONES = {
     ambient: [0.28, 0.34, 0.42],
     skyStyle: 'arctic_aurora',
     weather: 'snow',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('kanturu', 28, 218), yaw: Math.PI * 0.5 },
     safeRadius: 12,
     architecture: 'kanturu',
@@ -612,7 +614,7 @@ export const ZONES = {
     ambient: [0.34, 0.28, 0.25],
     skyStyle: 'twilight',
     weather: 'embers',
-    bounds: 340,
+    bounds: WORLD_BOUNDS,
     spawn: { ...P('loren_pvp', 95, 38), yaw: Math.PI },
     safeRadius: 10,
     architecture: 'loren_pvp',

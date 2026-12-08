@@ -511,7 +511,7 @@ export class GameRenderer {
     this.scene = new THREE.Scene();
     this.scene.environment = this.envTexture;
     this.scene.environmentIntensity = 0.28;
-    this.camera = new THREE.PerspectiveCamera(62, this.width / Math.max(1, this.height), 0.15, 380);
+    this.camera = new THREE.PerspectiveCamera(62, this.width / Math.max(1, this.height), 0.15, 580);
 
     // First-Person Viewmodel Scene + Camera (sculpted 3-point studio lighting for crisp metal & runes)
     this.viewScene = new THREE.Scene();
@@ -551,8 +551,8 @@ export class GameRenderer {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 150;
-    const sc = 42;
+    this.sunLight.shadow.camera.far = 190;
+    const sc = 54;
     this.sunLight.shadow.camera.left = -sc;
     this.sunLight.shadow.camera.right = sc;
     this.sunLight.shadow.camera.top = sc;
@@ -1075,7 +1075,7 @@ export class GameRenderer {
 
     // Atmospheric Fog + Aurora/Twilight/Underwater Sky + 3-Point Sun/Rim/Hemisphere IBL
     const fogCol = new THREE.Color().setRGB(zone.fogColor[0], zone.fogColor[1], zone.fogColor[2], THREE.SRGBColorSpace);
-    const fogDens = zone.fogDensity * 0.54;
+    const fogDens = zone.fogDensity * 0.36;
     this.scene.fog = new THREE.FogExp2(fogCol, fogDens);
     this.skyUniforms.uSkyTop.value.setRGB(zone.skyTop[0], zone.skyTop[1], zone.skyTop[2]);
     this.skyUniforms.uSkyHorizon.value.setRGB(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]);
@@ -1121,7 +1121,7 @@ export class GameRenderer {
           if (this.quality === 'low') {
             muGroup.traverse(obj => { if (obj.userData?.isFoliage) obj.visible = false; });
           }
-          // Re-seat portals, capture altars & 3D Lore Obelisks cleanly onto exact MU TerrainHeight.OZB elevation!
+          // Re-seat portals, capture altars, NPC bartender decks & 3D Lore Obelisks cleanly onto exact MU TerrainHeight.OZB elevation!
           for (const pg of this.portalGroups) {
             pg.group.position.y = terrainHeight(zoneId, pg.x, pg.z);
           }
@@ -1130,6 +1130,9 @@ export class GameRenderer {
           }
           for (const ls of this.loreStoneVisuals) {
             ls.group.position.y = terrainHeight(zoneId, ls.x, ls.z);
+          }
+          for (const nd of (this.npcDecks || [])) {
+            nd.mesh.position.y = terrainHeight(zoneId, nd.x, nd.z) + nd.h * 0.5;
           }
         }
       }
@@ -1150,6 +1153,22 @@ export class GameRenderer {
       const lavaGlow = new THREE.PointLight(0xff4a14, 10, 95, 1.4);
       lavaGlow.position.set(0, -1.5, -45);
       this.zoneGroup.add(lavaGlow);
+    }
+
+    // 1b. Grounded Rustic Oak Bartender Riser Deck under elevated shop NPCs (e.g. Lumen behind Bar de Lorencia counter)
+    this.npcDecks = [];
+    for (const npc of (zone.npcs || [])) {
+      if (!(npc.yOffset > 0.1)) continue;
+      const ny = terrainHeight(zoneId, npc.x, npc.z);
+      const deckGeo = new THREE.BoxGeometry(4.4, npc.yOffset, 1.45);
+      const deckMat = this.makeMat('wood', 0x5c3e26, { repeat: [2, 1], roughness: 0.86 });
+      const deck = new THREE.Mesh(deckGeo, deckMat);
+      deck.position.set(npc.x, ny + npc.yOffset * 0.5, npc.z);
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      deck.userData.zoneOwned = true;
+      this.zoneGroup.add(deck);
+      this.npcDecks.push({ mesh: deck, x: npc.x, z: npc.z, h: npc.yOffset });
     }
 
     // 2. Swirling HDR Portals (sleek MU magic ground gates)
@@ -2805,7 +2824,7 @@ export class GameRenderer {
     const shake = p.camShake || 0;
     const shakeYaw = shake > 0.01 ? Math.sin(timeSec * 52) * shake * 0.014 : 0;
     const shakePitch = shake > 0.01 ? Math.cos(timeSec * 44) * shake * 0.016 : 0;
-    const eyeH = 2.05 + bob;
+    const eyeH = 1.68 + bob;
     const effYaw = p.yaw + shakeYaw;
     const effPitch = p.pitch + shakePitch;
     const lookX = Math.sin(effYaw) * Math.cos(effPitch);
@@ -2818,42 +2837,42 @@ export class GameRenderer {
       const sz = zone.spawn?.z ?? 4;
       const sy = terrainHeight(state.zoneId, sx, sz);
       const orbitA = Math.sin(timeSec * 0.24) * 0.42 + 0.18;
-      const camDist = 5.35;
+      const camDist = 5.1;
       const cx = sx + Math.sin(orbitA) * camDist;
       const cz = sz + Math.cos(orbitA) * camDist;
-      const cy = sy + 2.15 + Math.sin(timeSec * 0.4) * 0.08;
+      const cy = sy + 1.95 + Math.sin(timeSec * 0.4) * 0.08;
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(sx, sy + 1.42, sz);
-      this._heroPosVec.set(sx, sy + 1.8, sz);
-      this.heroFillLight.position.set(sx + Math.sin(orbitA + 0.5) * 2.5, sy + 2.8, sz + Math.cos(orbitA + 0.5) * 2.5);
+      this.camera.lookAt(sx, sy + 1.28, sz);
+      this._heroPosVec.set(sx, sy + 1.6, sz);
+      this.heroFillLight.position.set(sx + Math.sin(orbitA + 0.5) * 2.5, sy + 2.6, sz + Math.cos(orbitA + 0.5) * 2.5);
       this.heroFillLight.intensity = 2.6;
     } else if (camMode === 2) {
       // Iconic MU Online Season 6 45-degree elevated isometric camera!
       const isoYaw = effYaw;
-      const dist = 14.5;
+      const dist = 18.5;
       const cx = p.x - Math.sin(isoYaw) * dist;
       const cz = p.z - Math.cos(isoYaw) * dist;
-      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 4.5, p.y + 14.2);
+      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 5.0, p.y + 17.8);
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(p.x, p.y + 1.3, p.z);
-      this._heroPosVec.set(p.x, p.y + 1.8, p.z);
-      this.heroFillLight.position.set(p.x, p.y + 2.6, p.z);
+      this.camera.lookAt(p.x, p.y + 1.15, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.55, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
       this.heroFillLight.intensity = 3.2;
     } else if (camMode === 1) {
-      const dist = 7.8;
+      const dist = 8.8;
       const cx = p.x - lookX * dist;
       const cz = p.z - lookZ * dist;
-      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 1.2, p.y + 3.2 - lookY * 3.5);
+      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 1.2, p.y + 3.55 - lookY * 3.8);
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(p.x, p.y + 1.85, p.z);
-      this._heroPosVec.set(p.x, p.y + 1.8, p.z);
-      this.heroFillLight.position.set(p.x, p.y + 2.5, p.z);
+      this.camera.lookAt(p.x, p.y + 1.55, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.55, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
       this.heroFillLight.intensity = 3.2;
     } else {
       this.camera.position.set(p.x, p.y + eyeH, p.z);
       this.camera.lookAt(p.x + lookX, p.y + eyeH + lookY, p.z + lookZ);
-      this._heroPosVec.set(p.x, p.y + 1.8, p.z);
-      this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.55, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.2, p.z);
       this.heroFillLight.intensity = 2.8;
     }
     this.camera.updateMatrixWorld();
@@ -2871,10 +2890,10 @@ export class GameRenderer {
       activeSpellCol = this._spellColVec;
     }
 
-    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain relief/water/wind + halo budget!
+    // Keep sky dome centered on camera & update animated shader uniforms + MU terrain relief/water/wind + interior roofs + halo budget!
     this.skyMesh.position.copy(this.camera.position);
     this.skyUniforms.uTime.value = timeSec;
-    this.muWorld.update(timeSec, this._heroPosVec, activeSpellPos, activeSpellCol, this.camera, this.quality, dt);
+    this.muWorld.update(timeSec, this._heroPosVec, activeSpellPos, activeSpellCol, this.camera, this.quality, dt, camMode);
     for (const u of this.animatedShaderUniforms) u.uTime.value = timeSec;
 
     // Snap directional shadow camera texels around focus point for razor-sharp, flicker-free shadows
@@ -2925,7 +2944,7 @@ export class GameRenderer {
       const ny = terrainHeight(state.zoneId, npc.x, npc.z);
       const rig = this.getOrCreateRig(this.npcRigs, npc.id, npc.modelKey || npc.id, {
         sig: `${npc.id}_${npc.modelKey || npc.id}`,
-        scale: 1.08,
+        scale: 0.90,
         bodyRgb: [0.24, 0.30, 0.42],
         accentRgb: hexToRgb(npc.color),
         isNpc: true,
@@ -2946,7 +2965,7 @@ export class GameRenderer {
       const targetNpcYaw = isTalking ? Math.atan2(p.x - npc.x, p.z - npc.z) : rig.restYaw;
       rig.curYaw = lerpAngle(rig.curYaw, targetNpcYaw, Math.min(1, dt * 7.5));
       rig.group.visible = !!state.started;
-      rig.group.position.set(npc.x, ny, npc.z);
+      rig.group.position.set(npc.x, ny + (npc.yOffset || 0), npc.z);
       rig.group.rotation.y = rig.curYaw;
       if (state.started) rig.update(dt, 0, 0, 0, timeSec);
     }
@@ -2990,7 +3009,7 @@ export class GameRenderer {
           this.entityGroup.remove(rig.group);
         }
         const rOpts = {
-          scale: 1.08,
+          scale: 1.0,
           bodyRgb,
           accentRgb,
           isPlayer: true,
@@ -2999,10 +3018,10 @@ export class GameRenderer {
           wingsTier: rVis.wingsTier || 0,
           wingColor: rVis.wingColor ? hexToRgb(rVis.wingColor) : accentRgb
         };
-        rig = this.models.instantiateModularHero(rVis, 1.08, rOpts);
+        rig = this.models.instantiateModularHero(rVis, 1.0, rOpts);
         if (!rig) {
           rig = createCharacterRig(rOpts, this.textures);
-          rig.group.scale.setScalar(1.08);
+          rig.group.scale.setScalar(1.0);
         }
         rig.sig = sig;
         this.entityGroup.add(rig.group);
@@ -3262,7 +3281,7 @@ export class GameRenderer {
       const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
       if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {
-          scale: 1.08,
+          scale: 1.0,
           bodyRgb: [0.18, 0.26, 0.40],
           accentRgb: hexToRgb(state.classData.color),
           isPlayer: true,
@@ -3271,7 +3290,7 @@ export class GameRenderer {
           wingsTier: localVis.wingsTier || 0,
           wingColor: localVis.wingColor ? hexToRgb(localVis.wingColor) : [1, 0.82, 0.3]
         };
-        const modRig = this.models.instantiateModularHero(localVis, 1.08, pOpts);
+        const modRig = this.models.instantiateModularHero(localVis, 1.0, pOpts);
         if (modRig) {
           if (this.playerRig) {
             disposeEntityRig(this.playerRig);
@@ -3282,7 +3301,7 @@ export class GameRenderer {
           this.entityGroup.add(this.playerRig.group);
         } else if (!this.playerRig) {
           this.playerRig = createCharacterRig(pOpts, this.textures);
-          this.playerRig.group.scale.setScalar(1.08);
+          this.playerRig.group.scale.setScalar(1.0);
           this.playerRigKey = pKey;
           this.entityGroup.add(this.playerRig.group);
         }
