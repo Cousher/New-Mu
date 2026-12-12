@@ -35,6 +35,18 @@ import {
   refreshCatalystCharges,
   calcMythicRunScore
 } from '../../shared/rules.js';
+import {
+  createDefaultDaily,
+  normalizeDaily,
+  accrueRestedXp,
+  consumeRestedXp,
+  advanceDailyContracts,
+  claimDailyLogin as claimDailyLoginShared,
+  claimDailyContract as claimDailyContractShared,
+  claimDailyBonus as claimDailyBonusShared,
+  getLoginStatus,
+  countDailyClaimables
+} from '../../shared/daily.js';
 
 function normalizeKeystone(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
@@ -133,6 +145,8 @@ export class GameState {
     this.achievements = {}; // achId -> timestamp
     this.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
     this.vault = createDefaultVault();
+    this.daily = createDefaultDaily();
+    this.pingMs = 0;
     this.guild = null;
     this.pendingGuildInvite = null;
     this.pendingTradeInvite = null;
@@ -300,6 +314,7 @@ export class GameState {
       achievements: this.achievements || {},
       records: this.records || { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} },
       vault: this.ensureLocalVault(),
+      daily: this.ensureDaily(),
       tutorial: this.tutorial || { step: 0, done: false },
       px: +this.player.x.toFixed(2), pz: +this.player.z.toFixed(2), pyaw: +this.player.yaw.toFixed(3),
       savedAt: Date.now()
@@ -466,6 +481,10 @@ export class GameState {
     if (d.achievements && typeof d.achievements === 'object') this.achievements = { ...d.achievements };
     if (d.records && typeof d.records === 'object') this.records = { ...this.records, ...d.records };
     if (d.vault && typeof d.vault === 'object') this.vault = { ...createDefaultVault(), ...d.vault };
+    if (d.daily && typeof d.daily === 'object') {
+      this.dailySeedKey = d.charId || d.playerName || this.playerName;
+      this.daily = normalizeDaily(d.daily, { level: this.level, seedKey: this.dailySeedKey });
+    }
     if (d.tutorial && typeof d.tutorial === 'object') this.tutorial = { step: Number(d.tutorial.step) || 0, done: !!d.tutorial.done };
     if (typeof d.heroTitle === 'string') this.heroTitle = d.heroTitle;
 
@@ -630,6 +649,12 @@ export class GameState {
         this.player.yaw = d.pyaw;
         this.player.facingYaw = d.pyaw;
       }
+    }
+    this.dailySeedKey = d.charId || d.playerName || this.playerName;
+    this.daily = normalizeDaily(d.daily, { level: this.level, seedKey: this.dailySeedKey });
+    if (!this.onlineMode) {
+      const restedGain = accrueRestedXp(this.daily, this.level, Number(d.savedAt) || 0);
+      if (restedGain > 0) this.addChat('system', `💤 Descansaste fuera del reino: +${restedGain.toLocaleString()} XP Descansada (tu XP de caza se duplica hasta agotarla).`);
     }
     this.started = true;
     this.checkAchievements(true);
@@ -1886,9 +1911,15 @@ export class GameState {
     const mentorXp = this.warbandMentors?.xpBonus || 0;
     const petXpMult = 1 + (this.computed?.xpBonus || 0) + seasonalXp + mentorXp + streakXp;
     const petZenBonus = (this.computed?.zenBonus || 0) + streakZen;
-    const xpGain = Math.max(1, Math.round(mob.xp * petXpMult * (helperOn ? HELPER_RATES.xpMult : 1)));
+    const baseXpGain = Math.max(1, Math.round(mob.xp * petXpMult * (helperOn ? HELPER_RATES.xpMult : 1)));
+    const restedBonus = mob.pvp ? 0 : consumeRestedXp(this.ensureDaily(), baseXpGain, { helper: helperOn });
+    const xpGain = baseXpGain + restedBonus;
     const zenGain = Math.max(1, Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12 + petZenBonus) * (helperOn ? HELPER_RATES.zenMult : 1)));
     this.gainXp(xpGain);
+    if (restedBonus > 0) this.spawnFloatingText(mob.x, (mob.y || 0) + 2.4, mob.z, `💤 +${restedBonus} XP`, '#60a5fa');
+    this.notifyDailyCompleted(advanceDailyContracts(this.daily, {
+      type: 'kill', tplId: mob.tplId, rank: mob.rank, golden: !!mob.golden, zoneId: this.zoneId, streak: this.killStreak, helper: helperOn
+    }));
     this.zen += zenGain;
     this.zenSessionEarned = (this.zenSessionEarned || 0) + zenGain;
 
@@ -2965,6 +2996,7 @@ export class GameState {
     if ((this.professions[profKey] || 1) < 100) this.professions[profKey] = (this.professions[profKey] || 1) + 1;
     const xpGain = 50 + node.tier * 35;
     this.gainXp(xpGain);
+    this.notifyDailyCompleted(advanceDailyContracts(this.ensureDaily(), { type: 'harvest' }));
     sound.playJewelDrop();
     this.spawnFloatingText(node.x, this.player.y + 0.6, node.z, `+${baseQty} ${MATERIALS_INFO[baseMat].short}`, node.color || '#38bdf8', true);
     const msg = `⛏ Recolectaste ${baseQty}x ${MATERIALS_INFO[baseMat].short}${rareGot ? ` + 1x ${MATERIALS_INFO[rareMat].short}` : ''} (+${xpGain} XP).`;
@@ -3594,6 +3626,100 @@ export class GameState {
     sound.playQuestComplete();
     this.addChat('system', `🏛 [Bóveda del Reino] ¡Nueva opción desbloqueada: ${opt.title}! Abre [L] → Bóveda.`);
     return true;
+  }
+
+  // ───────────── Fase 6: Ritual Diario (Calendario, Contratos, XP Descansada) ─────────────
+  ensureDaily() {
+    if (!this.daily || typeof this.daily !== 'object' || !this.daily.contracts || this.daily.contracts.dayKey !== new Date().toISOString().slice(0, 10)) {
+      this.daily = normalizeDaily(this.daily, { level: this.level, seedKey: this.dailySeedKey || this.playerName });
+    }
+    return this.daily;
+  }
+
+  getDailyLoginStatus() {
+    return getLoginStatus(this.ensureDaily());
+  }
+
+  getDailyClaimableCount() {
+    return countDailyClaimables(this.ensureDaily());
+  }
+
+  notifyDailyCompleted(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    for (const c of list) {
+      sound.playQuestComplete();
+      this.pushBanner('📜 ¡CONTRATO DIARIO CUMPLIDO!', `${c.label} — reclámalo en Misiones [L] › Diario`, '#4ade80');
+      this.addChat('system', `📜 Contrato diario cumplido: ${c.label}. Reclama tu recompensa en Misiones [L] › Diario.`);
+    }
+  }
+
+  applyLocalDailyReward(spec = {}) {
+    const parts = [];
+    if (spec.zen) { this.zen += spec.zen; parts.push(`${spec.zen.toLocaleString()} Zen`); }
+    if (spec.xp) { this.gainXp(spec.xp); parts.push(`${spec.xp.toLocaleString()} XP`); }
+    if (spec.traderCoins) { this.traderCoins = (this.traderCoins || 0) + spec.traderCoins; parts.push(`${spec.traderCoins} Cupones`); }
+    if (spec.pots) { this.hpPots += spec.pots; this.mpPots += spec.pots; parts.push(`${spec.pots} Pociones HP/MP`); }
+    if (spec.jewels) {
+      for (const [jk, qty] of Object.entries(spec.jewels)) {
+        if (qty > 0) { this.jewels[jk] = (this.jewels[jk] || 0) + qty; parts.push(`${qty}× ${JEWEL_INFO[jk]?.name || jk}`); }
+      }
+    }
+    if (spec.boxTier) { this.addItemToInventory(createKundunBox(spec.boxTier)); parts.push(`Caja Kundun +${spec.boxTier}`); }
+    return parts.join(' · ');
+  }
+
+  claimDailyLogin() {
+    const daily = this.ensureDaily();
+    const st = getLoginStatus(daily);
+    if (!st.canClaim) return { ok: false, msg: 'Ya reclamaste la recompensa de conexión de hoy. ¡Vuelve mañana!' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('claim_daily_login');
+      return { ok: true, msg: `Reclamando Día ${st.nextDay}/7...` };
+    }
+    const r = claimDailyLoginShared(daily);
+    if (!r.ok) return r;
+    const txt = this.applyLocalDailyReward(r.reward);
+    r.reward.big ? sound.playLevelUp() : sound.playJewelDrop();
+    this.pushBanner(r.reward.big ? '👑 ¡COFRE SEMANAL!' : `🎁 DÍA ${r.day} RECLAMADO`, r.reward.label, r.reward.big ? '#facc15' : '#4ade80');
+    this.addChat('loot', `🎁 Día ${r.day}/7 del Calendario de Conexión: ${txt}.`);
+    this.save(true);
+    return { ok: true, msg: `🎁 Día ${r.day}/7: ${txt}` };
+  }
+
+  claimDailyContract(index) {
+    const daily = this.ensureDaily();
+    if (this.onlineMode && this.net) {
+      const c = daily.contracts.list[index];
+      if (!c || c.claimed || c.progress < c.goal) return { ok: false, msg: 'Ese contrato aún no está listo.' };
+      this.net.sendEcoAction('claim_daily_contract', { slotIndex: index });
+      return { ok: true, msg: 'Entregando contrato diario...' };
+    }
+    const r = claimDailyContractShared(daily, index, this.level);
+    if (!r.ok) return r;
+    const txt = this.applyLocalDailyReward(r.reward);
+    sound.playQuestComplete();
+    this.addChat('loot', `📜 Contrato cumplido — ${r.contract.label}: ${txt}.`);
+    this.save(true);
+    return { ok: true, msg: `📜 ${r.contract.label}: ${txt}` };
+  }
+
+  claimDailyBonus() {
+    const daily = this.ensureDaily();
+    if (this.onlineMode && this.net) {
+      if (daily.contracts.bonusClaimed || !daily.contracts.list.every(c => c.claimed)) {
+        return { ok: false, msg: 'Reclama los 3 contratos diarios para abrir el Cofre Diario.' };
+      }
+      this.net.sendEcoAction('claim_daily_bonus');
+      return { ok: true, msg: 'Abriendo Cofre Diario...' };
+    }
+    const r = claimDailyBonusShared(daily, this.level);
+    if (!r.ok) return r;
+    const txt = this.applyLocalDailyReward(r.reward);
+    sound.playLevelUp();
+    this.pushBanner('🏆 ¡COFRE DIARIO!', '3/3 contratos cumplidos', '#facc15');
+    this.addChat('loot', `🏆 ¡Cofre Diario del Reino abierto! ${txt}.`);
+    this.save(true);
+    return { ok: true, msg: `🏆 Cofre Diario: ${txt}` };
   }
 
   claimVaultReward(slotIndex) {

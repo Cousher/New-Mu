@@ -17,7 +17,7 @@ export const CLIENT_MSG_TYPES = new Set([
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
   'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'start_mythic',
   'raid_utility', 'mythic_teleport', 'trigger_seasonal_boss',
-  'admin_cmd'
+  'admin_cmd', 'ping'
 ]);
 
 const STASH_ACTIONS = new Set([
@@ -34,7 +34,8 @@ const ECO_ACTIONS = new Set([
   'select_heroic_path', 'invest_apex', 'catalyst_convert', 'prey_start', 'prey_abandon', 'buy_trading_post',
   'quest_accept', 'quest_complete', 'npc_talk', 'discover_stone',
   'tutorial_step', 'tutorial_dismiss', 'equip_title',
-  'claim_vault', 'helper_tick', 'phantom_buff'
+  'claim_vault', 'helper_tick', 'phantom_buff',
+  'claim_daily_login', 'claim_daily_contract', 'claim_daily_bonus'
 ]);
 
 const MAX_STR = (v, max = 64) => sanitizePlainText(v, max);
@@ -455,6 +456,9 @@ export function validateClientMessage(raw) {
 
     case 'ready_check':
       return { ok: true, msg: { t, label: MAX_STR(raw.label, 48) } };
+
+    case 'ping':
+      return { ok: true, msg: { t, c: Math.max(0, Math.min(1e15, FINITE(raw.c, 0))) } };
 
     case 'ready_reply':
       return { ok: true, msg: { t, ready: Boolean(raw.ready) } };

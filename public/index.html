@@ -8,7 +8,7 @@
   <meta name="description" content="MMORPG 3D en navegador que fusiona MU Online Season 6 (7 clases, Lorencia, Noria, Devias, Blood Castle, Kalima/Kundun, Kanturu/Selupan, Chaos Machine, Harmony y Alas) con World of Warcraft (sin resets, talentos, procs, raids multi-fase, party y PvP)." />
   <link rel="preload" href="./assets/ui/fonts/cinzel.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./assets/ui/art.css?v=6ca0642554" />
-  <link rel="stylesheet" href="./styles.bundle.css?v=659c23b654" />
+  <link rel="stylesheet" href="./styles.bundle.css?v=d70187f6ec" />
 </head>
 <body>
   <!-- 3D WebGL2 Canvas + 2D Projected Nameplates Overlay -->
@@ -314,6 +314,7 @@
       <!-- 20-Segment Antique-Gold Experience Bar -->
       <div class="xp-bar-wrap">
         <div id="xpBarFill"></div>
+        <div id="xpRestedFill" aria-hidden="true"></div>
         <div class="xp-ticks" aria-hidden="true"></div>
         <div id="xpBarText">NIVEL 1/60 — Progresión Sin Resets</div>
       </div>
@@ -335,6 +336,6 @@
     </div>
   </div>
 
-  <script defer src="./app.bundle.js?v=037701c8ad"></script>
+  <script defer src="./app.bundle.js?v=78602500f3"></script>
 </body>
 </html>

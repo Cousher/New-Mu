@@ -97,6 +97,11 @@ export class NetClient {
         if (this.localOnly) return;
         this.connected = true;
         this.lastStaticSig = '';
+        if (this.pingTimer) clearInterval(this.pingTimer);
+        this.pingTimer = setInterval(() => {
+          if (this.localOnly || !this.connected) return;
+          this.send({ t: 'ping', c: Date.now() });
+        }, 5000);
         this.onStatusChange?.(true, this.onlineCount);
         if (this.state.started) {
           const prefs = this.state.serializeClientPrefs ? this.state.serializeClientPrefs() : this.state.serializeCharacter();
@@ -129,6 +134,7 @@ export class NetClient {
       };
 
       ws.onclose = () => {
+        if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
         if (this.localOnly) return;
         const wasAuth = this.state.onlineMode;
         this.connected = false;
@@ -306,6 +312,9 @@ export class NetClient {
         s.addChat('loot', `[Subasta] Recibiste ${msg.pendingZen} Zen por ventas mientras estabas desconectado.`);
       }
       for (const line of (msg.salesLog || [])) s.addChat('loot', line);
+      if (msg.dailyWelcome && msg.dailyWelcome.restedGain > 0) {
+        s.addChat('system', `💤 [Descanso] Mientras no estabas acumulaste +${msg.dailyWelcome.restedGain} XP Descansada: tu caza activa da XP doble hasta agotarla.`);
+      }
 
       if (msg.resumeLive && s.started) {
         if (msg.character && s.applyAuthoritativeSync) s.applyAuthoritativeSync(msg.character);
@@ -335,6 +344,12 @@ export class NetClient {
         s.addChat('system', `🏛 [Baúl Compartido] ${msg.error}`);
       }
       if (s.onUiNotify) s.onUiNotify('inventory', msg.ok ? (msg.msg || '') : (msg.error || ''));
+      return;
+    }
+
+    if (msg.t === 'pong') {
+      const c = Number(msg.c);
+      if (Number.isFinite(c)) s.pingMs = Math.max(0, Math.min(9999, Date.now() - c));
       return;
     }
 
@@ -1087,7 +1102,14 @@ export class NetClient {
       const prevLv = s.level;
       const prevMaster = s.masterLevel;
       s.applyAuthoritativeSync(msg.character);
-      s.addChat('combat', `Derrotaste a ${msg.mobName} (+${msg.xp} XP${pTag}${hTag}, +${msg.zen} Zen).`);
+      const rTag = msg.restedBonus > 0 ? ` 💤+${msg.restedBonus}` : '';
+      s.addChat('combat', `Derrotaste a ${msg.mobName} (+${msg.xp} XP${rTag}${pTag}${hTag}, +${msg.zen} Zen).`);
+      if (msg.restedBonus > 0 && s.player) {
+        s.spawnFloatingText?.(s.player.x, s.player.y + 2.6, s.player.z, `💤 +${msg.restedBonus} XP`, '#60a5fa', false);
+      }
+      if (Array.isArray(msg.dailyCompleted) && msg.dailyCompleted.length) {
+        s.notifyDailyCompleted?.(msg.dailyCompleted);
+      }
 
       if (msg.vaultUnlocked) {
         sound.playQuestComplete();

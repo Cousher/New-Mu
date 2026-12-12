@@ -5,6 +5,7 @@ import { escapeHtml } from '../../shared/escape.js';
 import { calcKillStreakTier } from '../../shared/auras.js';
 import { ZONES } from '../data/world.js';
 import { sound } from '../engine/audio.js';
+import { DAILY_LOGIN_REWARDS } from '../../shared/daily.js';
 
 export const BAG_FILTERS = [
   { id: 'all',     label: 'Todo' },
@@ -40,19 +41,25 @@ export function filterBagItems(items, filterId = 'all', searchRaw = '') {
 }
 
 export class NduiHudController {
-  constructor(state) {
+  constructor(state, opts = {}) {
     this.state = state;
+    this.openPanel = typeof opts.openPanel === 'function' ? opts.openPanel : null;
     this.root = null;
     this.infobarEl = null;
     this.streakEl = null;
     this.scannerEl = null;
     this.readyEl = null;
+    this.dailyEl = null;
     this.seenRareUids = new Set();
     this.dismissedRareUid = null;
     this._lastInfobarSig = '';
     this._lastStreakSig = '';
     this._lastScannerSig = '';
     this._lastReadySig = '';
+    this._lastDailySig = '';
+    this.dailyDismissed = false;
+    this.dailyClaimedAt = 0;
+    this.dailyShownAt = 0;
   }
 
   ensureMounted() {
@@ -68,6 +75,7 @@ export class NduiHudController {
       <div id="nduiStreakBox" class="ndui-streak hidden" aria-live="polite"></div>
       <button type="button" id="nduiRareScanner" class="ndui-rare-scanner hidden" title="Clic para fijar objetivo raro"></button>
       <div id="nduiReadyToast" class="ndui-ready-toast hidden"></div>
+      <div id="nduiDailyCard" class="ndui-daily-card hidden" role="dialog" aria-label="Calendario de Conexión"></div>
     `;
     hud.appendChild(wrap);
 
@@ -76,6 +84,26 @@ export class NduiHudController {
     this.streakEl = wrap.querySelector('#nduiStreakBox');
     this.scannerEl = wrap.querySelector('#nduiRareScanner');
     this.readyEl = wrap.querySelector('#nduiReadyToast');
+    this.dailyEl = wrap.querySelector('#nduiDailyCard');
+
+    this.dailyEl?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-daily-close]')) {
+        this.dailyDismissed = true;
+        this.dailyEl.classList.add('hidden');
+        this._lastDailySig = 'off';
+        sound.playClick();
+      } else if (e.target.closest('[data-daily-claim]')) {
+        const res = this.state.claimDailyLogin();
+        if (res?.ok) this.dailyClaimedAt = Date.now();
+        else if (res?.msg) this.state.addChat?.('system', res.msg);
+        this._lastDailySig = '';
+      } else if (e.target.closest('[data-daily-open]')) {
+        this.dailyDismissed = true;
+        this.dailyEl.classList.add('hidden');
+        this._lastDailySig = 'off';
+        this.openPanel?.('quests', { tab: 'daily' });
+      }
+    });
 
     this.scannerEl?.addEventListener('click', (e) => {
       const uid = this.scannerEl.dataset.mobUid || '';
@@ -116,6 +144,54 @@ export class NduiHudController {
     this.updateKillStreak(s);
     this.updateRareScanner(s);
     this.updateReadyCheck(s);
+    this.updateDailyCard(s);
+  }
+
+  updateDailyCard(s) {
+    if (!this.dailyEl || !s.getDailyLoginStatus) return;
+    if (this.dailyDismissed) return;
+    // Give the world (and the online auth sync) a moment to settle before greeting the player.
+    if (!this.dailyShownAt) this.dailyShownAt = Date.now();
+    if (Date.now() - this.dailyShownAt < 1800) return;
+    const st = s.getDailyLoginStatus();
+    const claimedRecently = this.dailyClaimedAt && st.claimedToday;
+    if (claimedRecently && Date.now() - this.dailyClaimedAt > 5000) {
+      this.dailyDismissed = true;
+      this.dailyEl.classList.add('hidden');
+      return;
+    }
+    if (!st.canClaim && !claimedRecently) {
+      if (this._lastDailySig !== 'off') {
+        this._lastDailySig = 'off';
+        this.dailyEl.classList.add('hidden');
+      }
+      return;
+    }
+    const daily = s.daily || {};
+    const curDay = st.claimedToday ? (daily.login?.day || 1) : st.nextDay;
+    const pending = !!this.dailyClaimedAt && !st.claimedToday && Date.now() - this.dailyClaimedAt < 6000;
+    const sig = `${st.canClaim}|${curDay}|${pending}|${st.streakBroken}`;
+    if (sig === this._lastDailySig) return;
+    this._lastDailySig = sig;
+    this.dailyEl.classList.remove('hidden');
+    const pills = DAILY_LOGIN_REWARDS.map(rw => {
+      const cls = (st.claimedToday ? rw.day <= curDay : rw.day < curDay) ? 'done' : rw.day === curDay ? 'today' : '';
+      return `<span class="nd-dl-pill ${cls} ${rw.big ? 'big' : ''}" title="${escapeHtml(rw.label)}"><i>${rw.icon}</i><b>${rw.day}</b></span>`;
+    }).join('');
+    const reward = DAILY_LOGIN_REWARDS[curDay - 1] || DAILY_LOGIN_REWARDS[0];
+    this.dailyEl.innerHTML = `
+      <button type="button" class="nd-dl-close" data-daily-close="1" title="Cerrar" aria-label="Cerrar">✕</button>
+      <div class="nd-dl-head">📅 ${st.claimedToday ? '¡RECOMPENSA RECLAMADA!' : 'CALENDARIO DE CONEXIÓN'}</div>
+      <div class="nd-dl-sub">${st.streakBroken ? 'Tu racha se reinició. ¡Vuelve cada día para llegar al Cofre Semanal!' : 'Conéctate 7 días seguidos: el Día 7 abre el <b>Cofre Semanal</b>.'}</div>
+      <div class="nd-dl-pills">${pills}</div>
+      <div class="nd-dl-reward"><span>${reward.icon}</span> <b>Día ${curDay}:</b> ${escapeHtml(reward.label)}</div>
+      <div class="nd-dl-btns">
+        ${st.claimedToday
+          ? '<button type="button" class="btn-sub" data-daily-open="1">📜 Ver contratos diarios</button>'
+          : `<button type="button" class="btn-gold" data-daily-claim="1" ${pending ? 'disabled' : ''}>${pending ? 'Reclamando…' : `🎁 Reclamar Día ${curDay}`}</button>
+             <button type="button" class="btn-sub" data-daily-open="1">📜 Contratos</button>`}
+      </div>
+    `;
   }
 
   updateInfobar(s, fps) {
@@ -123,14 +199,18 @@ export class NduiHudController {
     const elapsedHr = Math.max(1 / 120, (Date.now() - (s.sessionStartedAt || Date.now())) / 3600000);
     const zenPerHr = Math.round((s.zenSessionEarned || 0) / elapsedHr);
     const clock = new Date().toTimeString().slice(0, 5);
-    const netTag = s.onlineMode && s.net?.connected ? `🟢 Online (${s.net.onlineCount || 1})` : '⚪ Local';
+    const online = !!(s.onlineMode && s.net?.connected);
+    const netTag = online ? `🟢 Online (${s.net.onlineCount || 1})` : '⚪ Local';
+    const ping = online && s.pingMs > 0 ? Math.round(s.pingMs) : 0;
+    const pingCls = ping > 250 ? 'nd-bad' : ping > 120 ? 'nd-warn' : 'nd-good';
     const fpsClean = Math.max(15, Math.min(240, Math.round(fps || 60)));
     const zName = ZONES[s.zoneId]?.name || s.zoneId;
-    const sig = `${netTag}|${fpsClean}|${zenPerHr}|${clock}|${zName}`;
+    const sig = `${netTag}|${ping}|${fpsClean}|${zenPerHr}|${clock}|${zName}`;
     if (sig !== this._lastInfobarSig) {
       this._lastInfobarSig = sig;
       this.infobarEl.innerHTML =
         `<span>${escapeHtml(netTag)}</span>` +
+        (ping ? `<span class="nd-sep">•</span><span class="${pingCls}">📶 <b>${ping}</b>ms</span>` : '') +
         `<span class="nd-sep">•</span>` +
         `<span><b>${fpsClean}</b> FPS</span>` +
         `<span class="nd-sep">•</span>` +

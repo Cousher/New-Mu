@@ -29,6 +29,7 @@ import { itemArt, landscape, lineIcon, portrait, sectionButtons, sections, skill
 import { sound } from '../engine/audio.js';
 import { escapeHtml } from '../../shared/escape.js';
 import { filterBagItems, isSpecialBagItem } from './nduiFeatures.js';
+import { DAILY_LOGIN_REWARDS, DAILY_CONTRACT_KINDS, msUntilDailyReset, getRestedCap, getDailyBonusReward, getContractReward } from '../../shared/daily.js';
 
 export class PanelManager {
   constructor(state, onGameStarted, onShowcaseChange = null) {
@@ -2081,6 +2082,7 @@ export class PanelManager {
     const vault = s.ensureLocalVault ? s.ensureLocalVault() : (s.vault || { cycleKey: '', progress: { hunt: 0, boss: 0, events: 0 }, claimed: false, options: [] });
     const vaultUnlocked = (vault.options || []).filter(Boolean).length;
     const vaultBadge = !vault.claimed && vaultUnlocked > 0 ? ` (${vaultUnlocked} lista${vaultUnlocked === 1 ? '' : 's'})` : (vault.claimed ? ' ✓' : '');
+    const dailyClaimables = s.getDailyClaimableCount ? s.getDailyClaimableCount() : 0;
 
     const filterFn = id => {
       const q = QUESTS[id];
@@ -2210,13 +2212,14 @@ export class PanelManager {
     this.bodyEl.innerHTML = `
       <div class="tab-strip">
         <button class="tab-btn ${this.questTab === 'quests' ? 'active' : ''}" data-qt="quests">Misiones (${allActive.length} activas / ${allAvail.length} disp.)</button>
+        <button class="tab-btn ${this.questTab === 'daily' ? 'active' : ''} ${dailyClaimables > 0 ? 'vault-ready-tab' : ''}" data-qt="daily">📅 Diario${dailyClaimables > 0 ? ` (${dailyClaimables})` : ''}</button>
         <button class="tab-btn ${this.questTab === 'vault' ? 'active' : ''} ${!vault.claimed && vaultUnlocked > 0 ? 'vault-ready-tab' : ''}" data-qt="vault">Bóveda del Reino${vaultBadge}</button>
         <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones</button>
         <button class="tab-btn ${this.questTab === 'achievements' ? 'active' : ''}" data-qt="achievements">Logros (${unlockedCount}/${ACHIEVEMENTS.length})</button>
         <button class="tab-btn" id="btnJumpLoreTab">📜 Códice de Lore (${loreCount}/${totalLore}) [J]</button>
       </div>
-      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
-      ${this.questTab === 'quests' ? `
+      ${this.feedbackMsg ? `<div class="feedback-bar">${escapeHtml(this.feedbackMsg)}</div>` : ''}
+      ${this.questTab === 'daily' ? this.renderDailyHtml() : this.questTab === 'quests' ? `
         <div class="ah-filters" style="margin-bottom:10px">
           <button class="pill-btn ${this.questFilter === 'all' ? 'active' : ''}" data-qf="all">Todas (${allActive.length + allAvail.length})</button>
           <button class="pill-btn ${this.questFilter === 'campaign' ? 'active' : ''}" data-qf="campaign">★ Campaña Principal (Actos I–VII)</button>
@@ -2345,6 +2348,117 @@ export class PanelManager {
       this.feedbackMsg = s.equipTitle(b.dataset.equiptitle).msg;
       this.render();
     }));
+    this.bodyEl.querySelector('#btnClaimDailyLogin')?.addEventListener('click', () => {
+      this.feedbackMsg = s.claimDailyLogin().msg;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-claimdaily]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.claimDailyContract(Number(b.dataset.claimdaily)).msg;
+      this.render();
+    }));
+    this.bodyEl.querySelector('#btnClaimDailyBonus')?.addEventListener('click', () => {
+      this.feedbackMsg = s.claimDailyBonus().msg;
+      this.render();
+    });
+  }
+
+  renderDailyHtml() {
+    const s = this.state;
+    const daily = s.ensureDaily();
+    const st = s.getDailyLoginStatus();
+    const login = daily.login;
+    const list = daily.contracts.list || [];
+    const resetMs = msUntilDailyReset();
+    const hh = Math.floor(resetMs / 3600000);
+    const mm = Math.floor((resetMs % 3600000) / 60000);
+    const restedCap = getRestedCap(s.level);
+    const restedPct = restedCap > 0 ? Math.min(100, (daily.rested.pool / restedCap) * 100) : 0;
+    const jewelTxt = j => j ? Object.entries(j).map(([k, v]) => `${v}× ${JEWEL_INFO[k]?.short || k}`).join(', ') : '';
+    const rewardTxt = r => [
+      r.zen ? `🪙 ${r.zen.toLocaleString()} Zen` : '',
+      r.xp ? `✦ ${r.xp.toLocaleString()} XP` : '',
+      r.traderCoins ? `🎟 ${r.traderCoins} Cupones` : '',
+      r.pots ? `🧪 ${r.pots} Pociones` : '',
+      r.jewels ? `💎 ${jewelTxt(r.jewels)}` : '',
+      r.boxTier ? `📦 Caja Kundun +${r.boxTier}` : ''
+    ].filter(Boolean).join(' · ');
+
+    // Highlighted day in the calendar = day already claimed today, or the next claimable day.
+    const curDay = st.claimedToday ? login.day : st.nextDay;
+    const calendar = DAILY_LOGIN_REWARDS.map(rw => {
+      let cls = 'future';
+      if (st.claimedToday ? rw.day <= curDay : rw.day < curDay) cls = 'done';
+      else if (rw.day === curDay && st.canClaim) cls = 'today';
+      return `
+        <div class="dl-day ${cls} ${rw.big ? 'big' : ''}" title="${escapeHtml(rw.label)}">
+          <div class="dl-num">Día ${rw.day}</div>
+          <div class="dl-ico">${rw.icon}</div>
+          <div class="dl-lbl">${escapeHtml(rw.label)}</div>
+          ${cls === 'done' ? '<div class="dl-check">✓</div>' : ''}
+        </div>`;
+    }).join('');
+
+    const allClaimed = list.length === 3 && list.every(c => c.claimed);
+    const doneCount = list.filter(c => c.claimed).length;
+    const bonus = getDailyBonusReward(s.level);
+    const cards = list.map((c, i) => {
+      const kind = DAILY_CONTRACT_KINDS[c.kind] || { icon: '📜', name: 'Contrato' };
+      const pct = Math.min(100, (c.progress / Math.max(1, c.goal)) * 100);
+      const ready = !c.claimed && c.progress >= c.goal;
+      return `
+        <div class="dc-card ${c.claimed ? 'claimed' : ready ? 'ready' : ''}">
+          <div class="dc-head"><span class="dc-ico">${kind.icon}</span><b>${escapeHtml(kind.name)}</b></div>
+          <div class="dc-label">${escapeHtml(c.label || '')}</div>
+          <div class="dc-bar"><div style="width:${pct}%"></div><span>${c.progress}/${c.goal}</span></div>
+          <div class="dc-reward">${rewardTxt(getContractReward(c, s.level))}</div>
+          ${c.claimed
+            ? '<button class="btn-sub" disabled>✓ Entregado</button>'
+            : `<button class="${ready ? 'btn-gold' : 'btn-sub'}" data-claimdaily="${i}" ${ready ? '' : 'disabled'}>${ready ? '📜 Entregar Contrato' : 'En progreso…'}</button>`}
+        </div>`;
+    }).join('');
+
+    return `
+      <div class="daily-wrap">
+        <div class="daily-head">
+          <div>
+            <div class="daily-title">📅 Calendario de Conexión</div>
+            <div class="muted">Conéctate cada día: el <b>Día 7</b> abre el <b style="color:#facc15">Cofre Semanal</b>. Si faltas un día la racha vuelve al Día 1.</div>
+          </div>
+          <div class="daily-stats">
+            <span>🔥 Racha: <b>${login.streakLen || 0}</b></span>
+            <span>🏅 Mejor: <b>${login.best || 0}</b></span>
+            <span>📆 Total: <b>${login.total || 0}</b></span>
+            <span>⏳ Reinicio: <b>${hh}h ${String(mm).padStart(2, '0')}m</b></span>
+          </div>
+        </div>
+        ${st.streakBroken ? '<div class="daily-warn">Tu racha se interrumpió: vuelves a empezar en el Día 1. ¡No faltes mañana!</div>' : ''}
+        <div class="dl-grid">${calendar}</div>
+        <div class="daily-cta">
+          ${st.canClaim
+            ? `<button class="btn-gold" id="btnClaimDailyLogin">🎁 Reclamar Día ${st.nextDay}/7</button>`
+            : '<button class="btn-sub" disabled>✓ Recompensa de hoy reclamada — vuelve mañana</button>'}
+        </div>
+
+        <div class="sec-label" style="margin-top:14px">📜 Contratos Diarios del Reino (${doneCount}/3) — se renuevan cada día</div>
+        <div class="dc-grid">${cards}</div>
+        <div class="dc-bonus ${allClaimed && !daily.contracts.bonusClaimed ? 'ready' : ''}">
+          <div>
+            <b>🏆 Cofre Diario</b> <span class="muted">— entrega los 3 contratos</span>
+            <div class="dc-reward">${rewardTxt(bonus)}</div>
+          </div>
+          ${daily.contracts.bonusClaimed
+            ? '<button class="btn-sub" disabled>✓ Abierto hoy</button>'
+            : `<button class="${allClaimed ? 'btn-gold' : 'btn-sub'}" id="btnClaimDailyBonus" ${allClaimed ? '' : 'disabled'}>${allClaimed ? '🏆 Abrir Cofre Diario' : `${doneCount}/3 contratos`}</button>`}
+        </div>
+
+        <div class="sec-label" style="margin-top:14px">💤 XP Descansada</div>
+        <div class="rested-box">
+          ${restedCap > 0 ? `
+            <div class="rested-bar"><div style="width:${restedPct}%"></div><span>${daily.rested.pool.toLocaleString()} / ${restedCap.toLocaleString()} XP</span></div>
+            <div class="muted">Mientras estás desconectado acumulas <b>+4% del nivel por hora</b> (máx. 150%). La caza activa da <b>XP doble</b> hasta agotarla. El MU Helper no la consume.</div>
+          ` : '<div class="muted">Nivel máximo alcanzado: la XP Descansada ya no aplica. ¡Sigue con Master Level!</div>'}
+        </div>
+      </div>`;
   }
 
   renderDungeonFinder() {

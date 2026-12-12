@@ -68,6 +68,15 @@ import {
   createStarterLore
 } from '../shared/rules.js';
 import { notifyDiscord } from './discord.js';
+import {
+  normalizeDaily,
+  accrueRestedXp,
+  consumeRestedXp,
+  advanceDailyContracts,
+  claimDailyLogin,
+  claimDailyContract,
+  claimDailyBonus
+} from '../shared/daily.js';
 
 const BOSS_LORE_MAP = {
   gorgon_boss: 'lore_boss_gorgon',
@@ -279,6 +288,7 @@ function ensureCharContainers(char) {
   if (!char.records.bossIds || typeof char.records.bossIds !== 'object') char.records.bossIds = {};
   if (!char.tutorial || typeof char.tutorial !== 'object') char.tutorial = { step: 0, done: false };
   ensureVaultCurrent(char);
+  char.daily = normalizeDaily(char.daily, { level: char.level, seedKey: char.charId || char.playerName || '' });
   char.zen = Math.max(0, Math.floor(Number(char.zen) || 0));
   char.honor = Math.max(0, Math.floor(Number(char.honor) || 0));
   char.pvpKills = Math.max(0, Math.floor(Number(char.pvpKills) || 0));
@@ -545,10 +555,23 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   const streakZenBonus = Math.max(0, Math.min(0.25, Number(opts.streakZenBonus) || 0));
 
   const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0) + (mentorInfo.xpBonus || 0) + seasonalXpBonus + streakXpBonus;
-  const xpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
+  const baseXpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
+  // Fase 6: XP Descansada (WoW Rested) doubles ACTIVE hunting XP until the pool is spent (never for MU Helper AFK)
+  const restedBonus = mob.pvp ? 0 : consumeRestedXp(char.daily, baseXpGain, { helper: helperActive });
+  const xpGain = baseXpGain + restedBonus;
   const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0) + streakZenBonus) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
 
   const lvlInfo = applyXpToChar(char, xpGain);
+  // Fase 6: Contratos Diarios del Reino (authoritative progress)
+  const dailyCompleted = advanceDailyContracts(char.daily, {
+    type: 'kill',
+    tplId: mob.tplId,
+    rank: mob.rank,
+    golden: !!mob.golden,
+    zoneId: zoneDef?.id,
+    streak: Math.floor(Number(opts.killStreak) || 0),
+    helper: helperActive
+  }).map(c => ({ id: c.id, label: c.label }));
   char.zen += zenGain;
 
   if (zoneDef?.repId && REPUTATIONS[zoneDef.repId]) {
@@ -764,11 +787,49 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     preyCompleted,
     helperActive,
     vaultUnlocked,
+    restedBonus,
+    dailyCompleted,
     lvlInfo,
     drops,
     unlockedAch,
     character: char
   };
+}
+
+/**
+ * Applies a shared/daily.js reward spec to the authoritative character.
+ */
+function applyDailyRewardSpec(char, spec = {}, source = 'Ritual Diario') {
+  const parts = [];
+  if (spec.zen) { char.zen += Math.round(spec.zen); parts.push(`${Math.round(spec.zen).toLocaleString('es')} Zen`); }
+  if (spec.xp) { applyXpToChar(char, Math.round(spec.xp)); parts.push(`${Math.round(spec.xp).toLocaleString('es')} XP`); }
+  if (spec.traderCoins) { char.traderCoins = (char.traderCoins || 0) + spec.traderCoins; parts.push(`${spec.traderCoins} Cupones`); }
+  if (spec.pots) { char.hpPots += spec.pots; char.mpPots += spec.pots; parts.push(`${spec.pots} Pociones HP/MP`); }
+  if (spec.jewels) {
+    for (const [jk, qty] of Object.entries(spec.jewels)) {
+      if (qty > 0) { char.jewels[jk] = (char.jewels[jk] || 0) + qty; parts.push(`${qty}× ${JEWEL_INFO[jk]?.name || jk}`); }
+    }
+  }
+  let dest = null;
+  if (spec.boxTier) {
+    const box = createKundunBox(spec.boxTier);
+    box.uid = 'srv_daily_' + makeItemUid();
+    dest = addItemToCharBag(char, box, source);
+    parts.push(`Caja Kundun +${spec.boxTier}${dest === 'gremory' ? ' (Buzón Gremory)' : ''}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Called once when a session enters the world: refreshes the daily board and accrues offline Rested XP.
+ * Mutates `char` in place (caller persists).
+ */
+export function prepareDailyOnEnter(char, nowMs = Date.now()) {
+  if (!char) return { restedGain: 0 };
+  const lastSeen = Number(char.savedAt) || 0;
+  char.daily = normalizeDaily(char.daily, { level: char.level, seedKey: char.charId || char.playerName || '', nowMs });
+  const restedGain = accrueRestedXp(char.daily, char.level, lastSeen, nowMs);
+  return { restedGain };
 }
 
 export function applyServerPvpReward(session, kind, db) {
@@ -1313,8 +1374,10 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       applyXpToChar(char, xpGain);
 
       const rareTxt = rareGot ? ` + 1x ${MATERIALS_INFO[rareMat].short}` : '';
+      const dailyDone = advanceDailyContracts(char.daily, { type: 'harvest' });
+      const dailyTxt = dailyDone.length ? ` 📜 ¡Contrato diario completado: ${dailyDone[0].label}!` : '';
       return ok(
-        `⛏ Recolectaste ${baseQty}x ${MATERIALS_INFO[baseMat].short}${rareTxt} (+${xpGain} XP · ${isOre ? 'Minería' : 'Herboristería'} Nv.${char.professions[profKey]}).`,
+        `⛏ Recolectaste ${baseQty}x ${MATERIALS_INFO[baseMat].short}${rareTxt} (+${xpGain} XP · ${isOre ? 'Minería' : 'Herboristería'} Nv.${char.professions[profKey]}).${dailyTxt}`,
         { topic: 'chaos', sound: 'jewel', nodeId: node.id, cooldownMs }
       );
     }
@@ -1894,6 +1957,36 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       }
       char.zen -= cost;
       return ok('', { silent: true, helperCost: cost });
+    }
+
+    case 'claim_daily_login': {
+      const r = claimDailyLogin(char.daily);
+      if (!r.ok) return fail(r.msg, 'daily');
+      const txt = applyDailyRewardSpec(char, r.reward, 'Calendario de Conexión');
+      return ok(`🎁 Día ${r.day}/7 del Calendario de Conexión: ${txt}${r.streakBroken ? ' (tu racha anterior se reinició)' : ''}`, {
+        topic: 'daily',
+        sound: r.reward.big ? 'levelup' : 'jewel',
+        banner: { title: r.reward.big ? '👑 ¡COFRE SEMANAL!' : `🎁 DÍA ${r.day} RECLAMADO`, sub: r.reward.label, color: r.reward.big ? '#facc15' : '#4ade80' }
+      });
+    }
+
+    case 'claim_daily_contract': {
+      const r = claimDailyContract(char.daily, msg.slotIndex, char.level);
+      if (!r.ok) return fail(r.msg, 'daily');
+      const txt = applyDailyRewardSpec(char, r.reward, 'Contrato Diario');
+      advanceVaultProgress(char, 'events', 1);
+      return ok(`📜 Contrato cumplido — ${r.contract.label}: ${txt}`, { topic: 'daily', sound: 'quest' });
+    }
+
+    case 'claim_daily_bonus': {
+      const r = claimDailyBonus(char.daily, char.level);
+      if (!r.ok) return fail(r.msg, 'daily');
+      const txt = applyDailyRewardSpec(char, r.reward, 'Cofre Diario');
+      return ok(`🏆 ¡Cofre Diario del Reino abierto! ${txt}`, {
+        topic: 'daily',
+        sound: 'levelup',
+        banner: { title: '🏆 ¡COFRE DIARIO!', sub: '3/3 contratos cumplidos', color: '#facc15' }
+      });
     }
 
     case 'claim_vault': {

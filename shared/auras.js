@@ -135,6 +135,20 @@ export const AURA_DEFS = {
     silence: true
   },
   // Rage Fighter
+  rf_uppercut_stun: {
+    id: 'rf_uppercut_stun',
+    name: 'Conmoción Ascendente',
+    short: 'Aturdido',
+    badge: '💫',
+    color: '#fbbf24',
+    kind: 'cc',
+    drCategory: 'stun',
+    dur: 1.8,
+    maxStacks: 1,
+    root: true,
+    silence: true,
+    stun: true
+  },
   rf_internal_trauma: {
     id: 'rf_internal_trauma',
     name: 'Trauma Interno',
@@ -175,6 +189,7 @@ export const SKILL_AURA_PROCS = {
   sleep: { targetAura: 'sum_void_silence' },
   // RF
   killingblow: { targetAura: 'rf_internal_trauma' },
+  uppercut: { targetAura: 'rf_uppercut_stun' },
   darkside: { targetAura: 'rf_internal_trauma' }
 };
 
@@ -307,6 +322,7 @@ export function tickEntityAuras(entity, dt, onTick = null) {
 export function getEntityAuraModifiers(entity) {
   let rooted = false;
   let silenced = false;
+  let stunned = false;
   let slowMult = 1.0;
   if (entity?.auras && entity.auras.size > 0) {
     for (const [id] of entity.auras.entries()) {
@@ -314,10 +330,11 @@ export function getEntityAuraModifiers(entity) {
       if (!def) continue;
       if (def.root) rooted = true;
       if (def.silence) silenced = true;
+      if (def.stun) stunned = true;
       if (def.slowMult && def.slowMult < slowMult) slowMult = def.slowMult;
     }
   }
-  return { rooted, silenced, slowMult: rooted ? 0 : slowMult };
+  return { rooted, silenced, stunned, slowMult: rooted ? 0 : slowMult };
 }
 
 /**

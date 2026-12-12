@@ -22,6 +22,7 @@ import {
   grantEventReward,
   loadLiveChar,
   onServerZoneVisited,
+  prepareDailyOnEnter,
   onServerInterruptCredit,
   persistChar,
   syncSessionFromChar
@@ -804,8 +805,19 @@ export function createGameServer({
         }
       }
 
+      // Fase 6: Ritual Diario — refresh daily board + accrue offline Rested XP (authoritative)
+      let dailyWelcome = { restedGain: 0 };
+      if (character) {
+        dailyWelcome = prepareDailyOnEnter(character);
+        if (session.accountKey && !session.isGuest) {
+          try { db.setCharacterTrusted(session.accountKey, character); } catch {}
+        }
+        syncSessionFromChar(session, character);
+      }
+
       ws.send({
         t: 'auth_ok',
+        dailyWelcome,
         id: session.id,
         accountKey: session.accountKey,
         isAdmin: session.isAdmin,
@@ -1326,6 +1338,11 @@ export function createGameServer({
           broadcastRoster();
           broadcastLfg();
         }
+        return;
+      }
+
+      if (msg.t === 'ping') {
+        ws.send({ t: 'pong', c: msg.c, s: Date.now() });
         return;
       }
 

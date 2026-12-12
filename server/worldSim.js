@@ -1181,7 +1181,8 @@ export class WorldSim {
             setPartyBonus: hasSetParty,
             seasonalActive: true,
             streakXpBonus: streakInfo.xpBonus,
-            streakZenBonus: streakInfo.zenBonus
+            streakZenBonus: streakInfo.zenBonus,
+            killStreak: p.killStreak
           })
         : null;
       this.cb.sendToPlayer(pid, {
@@ -1203,6 +1204,8 @@ export class WorldSim {
         setPartyBonus: hasSetParty,
         killStreak: p.killStreak,
         streakTier: streakInfo.tier,
+        restedBonus: ecoRes?.restedBonus || 0,
+        dailyCompleted: ecoRes?.dailyCompleted || [],
         drops: ecoRes?.drops || [],
         lvlInfo: ecoRes?.lvlInfo || null,
         unlockedAch: ecoRes?.unlockedAch?.map(a => ({ id: a.id, name: a.name, title: a.title, rewardZen: a.rewardZen })) || [],
@@ -1332,6 +1335,16 @@ export class WorldSim {
     const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
     const isCombo = !!msg.isCombo;
     const atkAuraMods = getEntityAuraModifiers(attacker);
+    if (atkAuraMods.stunned) {
+      this.cb.sendToPlayer(attacker.id, {
+        t: 'float_text',
+        x: attacker.x, y: attacker.y + 1.6, z: attacker.z,
+        text: '¡ATURDIDO!',
+        color: '#fbbf24',
+        big: true
+      });
+      return { ok: false, reason: 'stunned' };
+    }
     if (atkAuraMods.silenced && skillIdx > 0) {
       this.cb.sendToPlayer(attacker.id, {
         t: 'float_text',
@@ -1781,6 +1794,7 @@ export class WorldSim {
 
         if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
         const auraMod = getEntityAuraModifiers(m);
+        if (auraMod.stunned) continue; // Fase 6: Conmoción (RF Uppercut) — no movement, no attacks, no mechanics
 
         // Authentic MU S6 Lord of Kundun passive dark regeneration during combat (suppressed by stun or weakness!)
         if (m.tplId === 'kundun_boss' && m.aggroTarget && m.hp < m.maxHp && m.weakTimer <= 0) {

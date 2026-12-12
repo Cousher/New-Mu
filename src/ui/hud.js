@@ -14,7 +14,7 @@ export class HudManager {
     this.state = state;
     this.renderer = renderer;
     this.cb = callbacks; // { openPanel, interactNpc, enterZone }
-    this.ndui = new NduiHudController(state);
+    this.ndui = new NduiHudController(state, { openPanel: (name, opts) => this.cb?.openPanel?.(name, opts) });
 
     this.overlay = document.getElementById('overlayCanvas');
     this.octx = this.overlay.getContext('2d');
@@ -1249,11 +1249,20 @@ export class HudManager {
     const isMaster = s.level >= 60;
     const xpCur = isMaster ? s.masterXp : s.xp;
     const xpMax = isMaster ? s.masterXpForNext(s.masterLevel) : s.xpForNextLevel(s.level);
-    document.getElementById('xpBarFill').style.width = `${Math.min(100, (xpCur / xpMax) * 100)}%`;
+    const xpPct = Math.min(100, (xpCur / xpMax) * 100);
+    document.getElementById('xpBarFill').style.width = `${xpPct}%`;
     document.getElementById('xpBarFill').style.background = isMaster
       ? 'linear-gradient(90deg, #0369a1, #38bdf8 55%, #fde047)'
       : 'linear-gradient(90deg, #78480e, #c89128 55%, #f5cf6b)';
+    const restedPool = !isMaster ? Math.max(0, s.daily?.rested?.pool || 0) : 0;
+    const restedEl = document.getElementById('xpRestedFill');
+    if (restedEl) {
+      const rPct = restedPool > 0 ? Math.min(100 - xpPct, (restedPool / xpMax) * 100) : 0;
+      restedEl.style.left = `${xpPct}%`;
+      restedEl.style.width = `${Math.max(0, rPct)}%`;
+    }
     const xpBonuses = [];
+    if (restedPool > 0) xpBonuses.push(`💤 Descansado ×2 (${restedPool.toLocaleString()})`);
     if (s.seasonalEvent?.xpBonus > 0) xpBonuses.push(`${s.seasonalEvent.icon || '❄️'} +${Math.round(s.seasonalEvent.xpBonus * 100)}% Estacional`);
     if (s.warbandMentors?.xpBonus > 0) xpBonuses.push(`⚔ +${Math.round(s.warbandMentors.xpBonus * 100)}% Mentores`);
     const bonusSuffix = xpBonuses.length ? `  •  ${xpBonuses.join(' · ')}` : '';
@@ -1288,9 +1297,11 @@ export class HudManager {
 
     const readyQuests = Object.keys(s.activeQuests).filter(id => s.isQuestReady(id)).length;
     const vaultReady = !!(s.vault && !s.vault.claimed && Array.isArray(s.vault.options) && s.vault.options.length > 0);
+    const dailyReady = s.getDailyClaimableCount ? s.getDailyClaimableCount() : 0;
     const qBadge = document.getElementById('badgeQuests');
-    qBadge.textContent = (readyQuests > 0 || vaultReady) ? '!' : '';
-    qBadge.classList.toggle('hidden', readyQuests <= 0 && !vaultReady);
+    const anyQ = readyQuests > 0 || vaultReady || dailyReady > 0;
+    qBadge.textContent = anyQ ? '!' : '';
+    qBadge.classList.toggle('hidden', !anyQ);
 
     // Quest Tracker, Prey Contract, Crywolf Altars & Compact Loren Siege Scoreboard
     const tracker = document.getElementById('questTracker');

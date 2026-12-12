@@ -66,7 +66,8 @@ state.onUiNotify = (topic, feedback) => {
     panels.activePanel === topic ||
     (topic === 'events' && panels.activePanel === 'dungeon') ||
     (topic === 'quests' && panels.activePanel === 'npc_dialog') ||
-    (topic === 'achievements' && panels.activePanel === 'quests');
+    (topic === 'achievements' && panels.activePanel === 'quests') ||
+    (topic === 'daily' && panels.activePanel === 'quests');
   if (matchesPanel) panels.render();
 };
 
