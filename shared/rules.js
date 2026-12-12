@@ -15,6 +15,16 @@ export const MAX_HERO_LEVEL = 60;
 export const MAX_MASTER_LEVEL = 40;
 export const MAX_PLUS_LEVEL = 15;
 export const MAX_INVENTORY_SLOTS = 32;
+export const MAX_ACCOUNT_SLOTS = 7;
+export const MAX_STASH_SLOTS = 40;
+
+export function createDefaultStash() {
+  return {
+    zen: 0,
+    jewels: { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 },
+    items: []
+  };
+}
 
 export function xpForLevel(level) {
   const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.floor(Number(level) || 1)));
@@ -480,7 +490,7 @@ export function sanitizeCharacterSave(prevChar, nextChar, _unusedBudget = null) 
   const zoneId = ZONES[nextChar.zoneId] ? nextChar.zoneId : (prevChar.zoneId || 'lorencia');
   const clampCoord = (v, fb) => {
     const n = Number(v);
-    return Number.isFinite(n) ? Math.max(-350, Math.min(350, +n.toFixed(2))) : fb;
+    return Number.isFinite(n) ? Math.max(-560, Math.min(560, +n.toFixed(2))) : fb;
   };
   const px = clampCoord(nextChar.px, prevChar.px ?? ZONES[zoneId].spawn.x);
   const pz = clampCoord(nextChar.pz, prevChar.pz ?? ZONES[zoneId].spawn.z);

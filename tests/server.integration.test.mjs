@@ -230,3 +230,110 @@ test('End-to-end hardened HTTP + WebSocket server security, authoritative combat
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('WebSocket E2E: 7-slot account_roster, char_create, char_select, Shared Account Stash transfer & char_delete', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-multichar-test-'));
+  const app = createGameServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir, dbFileName: 'mc.sqlite', allowSourceFallback: false });
+  const { port } = await app.start();
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+  let ws1, ws2, ws3;
+  try {
+    // 1. Register account -> Slot 0 (Dark Knight) enters world directly
+    ws1 = await connectWs(wsUrl);
+    await ws1.waitFor(m => m.t === 'hello');
+    ws1.sendJson({
+      t: 'auth_register', username: 'warband1', password: 'pass1234',
+      character: { playerName: 'KnightPrime', classId: 'dk', factionId: 'alliance' }
+    });
+    const regOk = await ws1.waitFor(m => m.t === 'auth_ok');
+    assert.equal(regOk.maxSlots, 7);
+    assert.equal(regOk.characters.length, 1);
+    assert.equal(regOk.characters[0].playerName, 'KnightPrime');
+    const knightCharId = regOk.activeCharId;
+    const starterBoe = regOk.character.inventory.find(i => i && !i.isBox && i.bind === 'BoE');
+    assert.ok(starterBoe, 'KnightPrime must have a BoE starter item');
+
+    // 2. Deposit BoE item, 250 Zen & 2x Bless from KnightPrime into Shared Account Stash
+    ws1.sendJson({ t: 'stash_action', action: 'deposit_item', itemUid: starterBoe.uid });
+    const depItem = await ws1.waitFor(m => m.t === 'stash_res' && m.action === 'deposit_item');
+    assert.equal(depItem.ok, true);
+    assert.equal(depItem.stash.items.length, 1);
+    assert.equal(depItem.character.inventory.some(i => i.uid === starterBoe.uid), false);
+
+    ws1.sendJson({ t: 'stash_action', action: 'deposit_zen', amount: 250 });
+    const depZen = await ws1.waitFor(m => m.t === 'stash_res' && m.action === 'deposit_zen');
+    assert.equal(depZen.ok, true);
+    assert.equal(depZen.stash.zen, 250);
+    assert.equal(depZen.character.zen, 700);
+
+    ws1.sendJson({ t: 'stash_action', action: 'deposit_jewel', jewelKey: 'bless', qty: 2 });
+    const depJwl = await ws1.waitFor(m => m.t === 'stash_res' && m.action === 'deposit_jewel');
+    assert.equal(depJwl.ok, true);
+    assert.equal(depJwl.stash.jewels.bless, 2);
+
+    ws1.close();
+
+    // 3. Reconnect with chooseChar: true -> receives account_roster with 1 hero & shared stash!
+    ws2 = await connectWs(wsUrl);
+    await ws2.waitFor(m => m.t === 'hello');
+    ws2.sendJson({ t: 'auth_login', username: 'warband1', password: 'pass1234', chooseChar: true });
+    const roster1 = await ws2.waitFor(m => m.t === 'account_roster');
+    assert.equal(roster1.maxSlots, 7);
+    assert.equal(roster1.characters.length, 1);
+    assert.equal(roster1.stash.zen, 250);
+    assert.equal(roster1.stash.items.length, 1);
+
+    // 4. Create 2nd hero (Fairy Elf) in Slot 1 & enter world immediately!
+    ws2.sendJson({ t: 'char_create', name: 'SylvaElf', classId: 'fe', factionId: 'alliance', enter: true });
+    const elfOk = await ws2.waitFor(m => m.t === 'auth_ok');
+    assert.equal(elfOk.character.playerName, 'SylvaElf');
+    assert.equal(elfOk.character.classId, 'fe');
+    assert.equal(elfOk.characters.length, 2);
+    assert.equal(elfOk.stash.zen, 250);
+    const elfCharId = elfOk.activeCharId;
+
+    // 5. Withdraw KnightPrime's BoE item, 250 Zen & 2x Bless into SylvaElf!
+    ws2.sendJson({ t: 'stash_action', action: 'withdraw_item', itemUid: starterBoe.uid });
+    const wdrItem = await ws2.waitFor(m => m.t === 'stash_res' && m.action === 'withdraw_item');
+    assert.equal(wdrItem.ok, true);
+    assert.ok(wdrItem.character.inventory.some(i => i.uid === starterBoe.uid));
+    assert.equal(wdrItem.stash.items.length, 0);
+
+    ws2.sendJson({ t: 'stash_action', action: 'withdraw_zen', amount: 250 });
+    const wdrZen = await ws2.waitFor(m => m.t === 'stash_res' && m.action === 'withdraw_zen');
+    assert.equal(wdrZen.ok, true);
+    assert.equal(wdrZen.character.zen, 1200); // 950 starter + 250 from stash
+
+    ws2.sendJson({ t: 'stash_action', action: 'withdraw_jewel', jewelKey: 'bless', qty: 2 });
+    const wdrJwl = await ws2.waitFor(m => m.t === 'stash_res' && m.action === 'withdraw_jewel');
+    assert.equal(wdrJwl.ok, true);
+    assert.equal(wdrJwl.character.jewels.bless, 5); // 3 starter + 2 from stash
+
+    ws2.close();
+
+    // 6. Reconnect with auth_token + chooseChar -> delete SylvaElf, select KnightPrime!
+    ws3 = await connectWs(wsUrl);
+    await ws3.waitFor(m => m.t === 'hello');
+    ws3.sendJson({ t: 'auth_token', token: regOk.sessionToken, chooseChar: true });
+    const roster2 = await ws3.waitFor(m => m.t === 'account_roster');
+    assert.equal(roster2.characters.length, 2);
+
+    ws3.sendJson({ t: 'char_delete', charId: elfCharId });
+    const rosterAfterDel = await ws3.waitFor(m => m.t === 'account_roster');
+    assert.equal(rosterAfterDel.characters.length, 1);
+    assert.equal(rosterAfterDel.characters[0].charId, knightCharId);
+
+    ws3.sendJson({ t: 'char_select', charId: knightCharId });
+    const knightReOk = await ws3.waitFor(m => m.t === 'auth_ok');
+    assert.equal(knightReOk.character.playerName, 'KnightPrime');
+    assert.equal(knightReOk.character.zen, 700);
+  } finally {
+    ws1?.close();
+    ws2?.close();
+    ws3?.close();
+    await app.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

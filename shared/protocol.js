@@ -3,6 +3,7 @@
 
 export const CLIENT_MSG_TYPES = new Set([
   'auth_register', 'auth_login', 'auth_token', 'auth_guest',
+  'char_select', 'char_create', 'char_delete', 'stash_action',
   'move', 'cast_vfx', 'mob_hit', 'pvp_hit', 'ally_support',
   'chat', 'save_char', 'eco_action',
   'ah_list', 'ah_post', 'ah_buy', 'ah_cancel', 'ah_history',
@@ -11,6 +12,10 @@ export const CLIENT_MSG_TYPES = new Set([
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
   'trigger_invasion', 'trigger_crywolf', 'admin_cmd'
+]);
+
+const STASH_ACTIONS = new Set([
+  'deposit_item', 'withdraw_item', 'deposit_zen', 'withdraw_zen', 'deposit_jewel', 'withdraw_jewel'
 ]);
 
 const ECO_ACTIONS = new Set([
@@ -52,6 +57,8 @@ export function validateClientMessage(raw) {
           t,
           username: MAX_STR(raw.username, 24),
           password: typeof raw.password === 'string' ? raw.password.slice(0, 72) : '',
+          chooseChar: !!raw.chooseChar,
+          charId: MAX_STR(raw.charId, 32),
           character: raw.character && typeof raw.character === 'object' ? raw.character : null
         }
       };
@@ -63,9 +70,63 @@ export function validateClientMessage(raw) {
           t,
           token: MAX_STR(raw.token, 96),
           resumeLive: !!raw.resumeLive,
+          chooseChar: !!raw.chooseChar,
+          charId: MAX_STR(raw.charId, 32),
           character: raw.character && typeof raw.character === 'object' ? raw.character : null
         }
       };
+
+    case 'char_select':
+      return {
+        ok: true,
+        msg: {
+          t,
+          charId: MAX_STR(raw.charId, 32)
+        }
+      };
+
+    case 'char_create':
+      return {
+        ok: true,
+        msg: {
+          t,
+          name: MAX_STR(raw.name || raw.playerName, 18),
+          classId: MAX_STR(raw.classId, 8),
+          factionId: MAX_STR(raw.factionId, 16),
+          enter: raw.enter !== false
+        }
+      };
+
+    case 'char_delete':
+      return {
+        ok: true,
+        msg: {
+          t,
+          charId: MAX_STR(raw.charId, 32)
+        }
+      };
+
+    case 'stash_action': {
+      const action = MAX_STR(raw.action, 24);
+      if (!STASH_ACTIONS.has(action)) {
+        return { ok: false, error: `Acción de baúl no permitida: ${action}` };
+      }
+      const jewelKey = MAX_STR(raw.jewelKey, 16);
+      if ((action === 'deposit_jewel' || action === 'withdraw_jewel') && !['bless', 'soul', 'chaos', 'life', 'harmony'].includes(jewelKey)) {
+        return { ok: false, error: `Joya inválida para el baúl: ${jewelKey}` };
+      }
+      return {
+        ok: true,
+        msg: {
+          t,
+          action,
+          itemUid: MAX_STR(raw.itemUid, 64),
+          jewelKey,
+          qty: Math.max(1, Math.min(999, Math.round(FINITE(raw.qty, 1)))),
+          amount: Math.max(1, Math.min(50000000, Math.round(FINITE(raw.amount, 0))))
+        }
+      };
+    }
 
     case 'auth_guest':
       // Guests NEVER supply character stats, level, Zen, or equipment! Only identity choice.

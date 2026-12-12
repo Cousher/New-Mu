@@ -9,7 +9,9 @@ import {
   calcChaosUpgradeCost,
   calcBoxFusionCost,
   compareItemStats,
-  VAULT_TRACKS
+  VAULT_TRACKS,
+  MAX_ACCOUNT_SLOTS,
+  MAX_STASH_SLOTS
 } from '../../shared/rules.js';
 import { svgIcon } from './icons.js';
 import { askAboutSave, setUpCreation } from './creation.js';
@@ -25,7 +27,11 @@ export class PanelManager {
     this.selectedItemUid = null;
     this.selectedItemLoc = 'bag'; // 'bag' | 'eq'
     this.selectedSlot = null;
+    this.invTab = 'bag'; // 'bag' | 'stash'
     this.invFilter = 'all'; // 'all' | 'gear' | 'boxes'
+    this.stashSelLoc = 'stash'; // 'stash' | 'bag'
+    this.stashSelUid = null;
+    this.stashZenDraft = '500';
     this.lastBoxReveal = null;
     this.chaosTab = 'recipes';
     this.chaosTargetUid = null;
@@ -98,9 +104,26 @@ export class PanelManager {
     const form = document.getElementById('accountForm');
     const user = document.getElementById('accUserInput');
     const pass = document.getElementById('accPassInput');
+    const classRail = startEl.querySelector('.class-rail');
+    const heroSheet = startEl.querySelector('.hero-sheet');
+    const rosterRail = startEl.querySelector('.roster-rail');
+    const rosterSheet = startEl.querySelector('.roster-sheet');
+    const rosterHeading = document.getElementById('rosterHeading');
+    const rosterSlotList = document.getElementById('rosterSlotList');
+    const rosterHeroDetail = document.getElementById('rosterHeroDetail');
+    const btnBackToRoster = document.getElementById('btnBackToRoster');
+    const btnRosterPlay = document.getElementById('btnRosterPlay');
+    const btnRosterCreate = document.getElementById('btnRosterCreate');
+    const btnRosterDelete = document.getElementById('btnRosterDelete');
+    const btnRosterLogout = document.getElementById('btnRosterLogout');
     const net = this.state.net;
     const choice = setUpCreation(this.onShowcaseChange);
     this.creation = choice;
+
+    let rosterState = null; // { accountKey, maxSlots, activeCharId, characters, stash }
+    let selectedRosterCharId = null;
+    let creatingForAccount = false;
+    let autoRosterSent = false;
 
     const selectedHero = () => ({
       name: document.getElementById('heroNameInput').value.trim() || 'Aldric',
@@ -115,21 +138,38 @@ export class PanelManager {
       document.getElementById('accountLabel').textContent = label;
       document.getElementById('savedSessionBanner').classList.toggle('hidden', !session);
       document.getElementById('savedSessionText').textContent = label;
+      if (creatingForAccount && rosterState) {
+        contBtn.classList.add('hidden');
+        startBtn.className = 'btn-gold';
+        startBtn.textContent = 'Crear y entrar a Lorencia';
+        return;
+      }
       contBtn.classList.toggle('hidden', !canContinue);
-      contBtn.textContent = session ? `Continuar · ${label}` : `Continuar local · ${saved?.playerName}`;
-      contBtn.title = session ? 'Recuperar partida del servidor' : 'Continuar en este dispositivo, en modo local';
+      contBtn.textContent = session ? `Mis personajes · ${label}` : `Continuar local · ${saved?.playerName}`;
+      contBtn.title = session ? 'Abrir tus 7 ranuras de personaje en el servidor' : 'Continuar en este dispositivo, en modo local';
       startBtn.className = canContinue ? 'btn-sub' : 'btn-gold';
       startBtn.textContent = canContinue ? 'Nuevo invitado' : 'Entrar a Lorencia';
     };
     refreshStartButtons();
 
     const showAuthErr = msg => {
-      const error = document.getElementById(account.open ? 'authErrorMsg' : 'entryError');
-      error.textContent = msg;
-      error.classList.toggle('hidden', !msg);
+      const targetId = account.open
+        ? 'authErrorMsg'
+        : (startEl.classList.contains('roster-mode') ? 'rosterError' : 'entryError');
+      for (const id of ['authErrorMsg', 'entryError', 'rosterError']) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (id === targetId && msg) {
+          el.textContent = msg;
+          el.classList.remove('hidden');
+        } else {
+          el.textContent = '';
+          el.classList.add('hidden');
+        }
+      }
     };
     const setBusy = busy => {
-      for (const button of startEl.querySelectorAll('.start-actions button, #accountForm button, #accountOpen')) {
+      for (const button of startEl.querySelectorAll('.start-actions button, #accountForm button, #accountOpen, .roster-slot')) {
         button.disabled = busy;
       }
       startEl.setAttribute('aria-busy', String(busy));
@@ -149,16 +189,224 @@ export class PanelManager {
       this.onGameStarted();
     };
 
+    const setStartView = mode => {
+      const isRoster = mode === 'roster' && !!rosterState;
+      startEl.classList.toggle('roster-mode', isRoster);
+      classRail?.classList.toggle('hidden', isRoster);
+      heroSheet?.classList.toggle('hidden', isRoster);
+      rosterRail?.classList.toggle('hidden', !isRoster);
+      rosterSheet?.classList.toggle('hidden', !isRoster);
+      btnBackToRoster?.classList.toggle('hidden', isRoster || !creatingForAccount || !(rosterState?.characters?.length > 0));
+      if (!isRoster) {
+        refreshStartButtons();
+        choice.selectClass?.(choice.classId);
+      }
+    };
+
+    const openCreateInAccount = () => {
+      if (!rosterState) return;
+      showAuthErr('');
+      creatingForAccount = true;
+      setStartView('create');
+      const nameInput = document.getElementById('heroNameInput');
+      if (nameInput) {
+        const used = new Set((rosterState.characters || []).map(c => String(c.playerName || '').toLowerCase()));
+        if (used.has(nameInput.value.trim().toLowerCase())) {
+          document.getElementById('rollName')?.click();
+        }
+        nameInput.focus();
+        nameInput.select();
+      }
+    };
+
+    const renderRosterView = () => {
+      if (!rosterState || !rosterSlotList || !rosterHeroDetail) return;
+      const maxSlots = rosterState.maxSlots || MAX_ACCOUNT_SLOTS;
+      const chars = rosterState.characters || [];
+      const bySlot = new Map();
+      for (const ch of chars) bySlot.set(ch.slot, ch);
+
+      if (!chars.some(c => c.charId === selectedRosterCharId)) {
+        selectedRosterCharId = chars.find(c => c.charId === rosterState.activeCharId)?.charId || chars[0]?.charId || null;
+      }
+      const sel = chars.find(c => c.charId === selectedRosterCharId) || chars[0] || null;
+      if (rosterHeading) rosterHeading.textContent = `Tus héroes (${chars.length}/${maxSlots})`;
+
+      const slotCards = [];
+      for (let i = 0; i < maxSlots; i++) {
+        const ch = bySlot.get(i);
+        if (ch) {
+          const cls = CLASS_DATA[ch.classId] || CLASS_DATA.dk;
+          const isSel = sel && ch.charId === sel.charId;
+          slotCards.push(`
+            <button class="roster-slot" data-roster-id="${ch.charId}" aria-pressed="${isSel ? 'true' : 'false'}" title="${ch.playerName} — ${cls.name} Niv.${ch.level} (doble clic para entrar)">
+              ${portrait(cls.id)}
+              <span class="cc-meta">
+                <strong>${ch.playerName}</strong>
+                <span>Niv.${ch.level}${ch.masterLevel ? ` · ML ${ch.masterLevel}` : ''} · ${cls.name}</span>
+              </span>
+              <span class="selection-gem" aria-hidden="true"></span>
+            </button>
+          `);
+        } else {
+          slotCards.push(`
+            <button class="roster-slot empty-slot" data-roster-empty="${i}" title="Crear un nuevo personaje en la ranura ${i + 1}">
+              <span class="slot-plus-badge" aria-hidden="true">+</span>
+              <span class="cc-meta">
+                <strong>Ranura libre ${i + 1}</strong>
+                <span>Crear nuevo héroe</span>
+              </span>
+            </button>
+          `);
+        }
+      }
+      rosterSlotList.innerHTML = slotCards.join('');
+
+      if (sel) {
+        const cls = CLASS_DATA[sel.classId] || CLASS_DATA.dk;
+        const fac = FACTION_DATA[sel.factionId] || FACTION_DATA.alliance;
+        const zName = ZONES[sel.zoneId]?.name || 'Lorencia';
+        const st = rosterState.stash || this.state.accountStash || { zen: 0, jewels: {}, items: [] };
+        const totalJewels = Object.values(st.jewels || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+        const stashItemCount = Array.isArray(st.items) ? st.items.length : 0;
+
+        rosterHeroDetail.innerHTML = `
+          <div class="roster-account-tag">Cuenta @${rosterState.accountKey} · ${chars.length}/${maxSlots} héroes</div>
+          <div class="hero-title">${cls.title}</div>
+          <h2 aria-live="polite" class="hero-class ${sel.playerName.length > 11 ? 'long' : ''}">${sel.playerName}</h2>
+          <div class="hero-role">${lineIcon(cls.skills[0].icon, 17)} ${cls.name}<i></i>${fac.name}</div>
+          <div class="roster-stats-grid">
+            <div class="roster-stat-card"><span>Nivel</span><b>Niv. ${sel.level}${sel.masterLevel ? ` · ML ${sel.masterLevel}` : ''}</b></div>
+            <div class="roster-stat-card"><span>Poder</span><b>iLvl ${sel.iLvl || 1}</b></div>
+            <div class="roster-stat-card"><span>Ubicación</span><b>${zName}</b></div>
+            <div class="roster-stat-card"><span>Zen personal</span><b>${(sel.zen || 0).toLocaleString()} Zen</b></div>
+          </div>
+          <div class="roster-stash-summary">
+            <div class="rss-title">Baúl Compartido de Cuenta (Mochila [B])</div>
+            <div class="rss-vals">
+              <span><b>${(st.zen || 0).toLocaleString()}</b> Zen</span>
+              <span><b>${stashItemCount}/${MAX_STASH_SLOTS}</b> objetos</span>
+              <span><b>${totalJewels}</b> joyas</span>
+            </div>
+          </div>
+        `;
+        choice.previewHero?.(sel.classId, sel.factionId);
+        if (btnRosterPlay) {
+          btnRosterPlay.disabled = false;
+          btnRosterPlay.textContent = `Entrar con ${sel.playerName}`;
+        }
+        if (btnRosterDelete) btnRosterDelete.disabled = false;
+      } else {
+        rosterHeroDetail.innerHTML = `<p class="hero-desc">No tienes personajes aún. Crea tu primer héroe para entrar a Lorencia.</p>`;
+        if (btnRosterPlay) btnRosterPlay.disabled = true;
+        if (btnRosterDelete) btnRosterDelete.disabled = true;
+      }
+
+      const remaining = Math.max(0, maxSlots - chars.length);
+      if (btnRosterCreate) {
+        btnRosterCreate.disabled = remaining <= 0;
+        btnRosterCreate.textContent = remaining > 0
+          ? `+ Crear nuevo héroe (${remaining} ${remaining === 1 ? 'ranura libre' : 'ranuras libres'})`
+          : `Ranuras completas (${maxSlots}/${maxSlots})`;
+      }
+    };
+
+    choice.onCycle = step => {
+      if (!startEl.classList.contains('roster-mode') || !rosterState?.characters?.length) return false;
+      const list = rosterState.characters;
+      const curIdx = Math.max(0, list.findIndex(c => c.charId === selectedRosterCharId));
+      const next = list[(curIdx + step + list.length) % list.length];
+      if (next) {
+        selectedRosterCharId = next.charId;
+        renderRosterView();
+        sound.playClick();
+      }
+      return true;
+    };
+
+    let lastRosterClickId = '';
+    let lastRosterClickAt = 0;
+    rosterSlotList?.addEventListener('click', e => {
+      const filled = e.target.closest('[data-roster-id]');
+      if (filled) {
+        const cid = filled.dataset.rosterId;
+        const now = performance.now();
+        const isDouble = lastRosterClickId === cid && (now - lastRosterClickAt) < 480;
+        lastRosterClickId = isDouble ? '' : cid;
+        lastRosterClickAt = now;
+        selectedRosterCharId = cid;
+        showAuthErr('');
+        renderRosterView();
+        sound.playClick();
+        if (isDouble) btnRosterPlay?.click();
+        return;
+      }
+      if (e.target.closest('[data-roster-empty]')) {
+        sound.playClick();
+        openCreateInAccount();
+      }
+    });
+
+    btnRosterPlay?.addEventListener('click', () => {
+      if (!selectedRosterCharId || !net?.connected) return;
+      showAuthErr('');
+      setBusy(true);
+      net.selectCharacter(selectedRosterCharId);
+    });
+    btnRosterCreate?.addEventListener('click', () => {
+      sound.playClick();
+      openCreateInAccount();
+    });
+    btnBackToRoster?.addEventListener('click', () => {
+      showAuthErr('');
+      creatingForAccount = false;
+      setStartView('roster');
+      renderRosterView();
+      sound.playClick();
+    });
+    btnRosterDelete?.addEventListener('click', async () => {
+      if (!rosterState || !selectedRosterCharId || !net?.connected) return;
+      const target = (rosterState.characters || []).find(c => c.charId === selectedRosterCharId);
+      if (!target) return;
+      const decision = await askAboutSave(
+        'Eliminar personaje',
+        `¿Seguro que deseas eliminar a ${target.playerName} (nivel ${target.level})? Su inventario personal se perderá, pero todo lo que guardaste en el Baúl Compartido permanecerá en tu cuenta @${rosterState.accountKey}.`,
+        `Eliminar a ${target.playerName}`
+      );
+      if (decision !== 'accept') return;
+      showAuthErr('');
+      setBusy(true);
+      net.deleteCharacter(target.charId);
+    });
+    const logoutAccountLobby = () => {
+      net?.clearSavedSession();
+      rosterState = null;
+      selectedRosterCharId = null;
+      creatingForAccount = false;
+      form.reset();
+      showAuthErr('');
+      setStartView('create');
+      refreshStartButtons();
+    };
+    btnRosterLogout?.addEventListener('click', () => {
+      logoutAccountLobby();
+      account.showModal();
+      user.focus();
+    });
+
     document.getElementById('accountOpen').onclick = () => {
+      if (rosterState && creatingForAccount) {
+        creatingForAccount = false;
+        setStartView('roster');
+        renderRosterView();
+        return;
+      }
       account.showModal();
       showAuthErr('');
       user.focus();
     };
     document.getElementById('btnLogoutSession').onclick = () => {
-      net?.clearSavedSession();
-      form.reset();
-      showAuthErr('');
-      refreshStartButtons();
+      logoutAccountLobby();
       user.focus();
     };
 
@@ -171,8 +419,44 @@ export class PanelManager {
           setBusy(false);
           showAuthErr('Se interrumpió la conexión. Intentá nuevamente.');
         }
+        // Automatically reopen 7-slot Character Select when player clicked "Cambiar personaje" in-game
+        if (online && !this.state.started && !autoRosterSent) {
+          let wantRoster = false;
+          try { wantRoster = sessionStorage.getItem('mu_open_roster') === '1'; } catch {}
+          if (wantRoster) {
+            autoRosterSent = true;
+            try { sessionStorage.removeItem('mu_open_roster'); } catch {}
+            const sess = net.getSavedSession();
+            if (sess?.token) {
+              request('auth_token', { token: sess.token, chooseChar: true });
+            }
+          }
+        }
       };
-      if (!net.ws) net.onStatusChange(false, 0);
+      net.onAccountRoster = pkt => {
+        setBusy(false);
+        account.close();
+        form.reset();
+        rosterState = {
+          accountKey: pkt.accountKey,
+          maxSlots: pkt.maxSlots || MAX_ACCOUNT_SLOTS,
+          activeCharId: pkt.activeCharId || null,
+          characters: Array.isArray(pkt.characters) ? pkt.characters : [],
+          stash: pkt.stash || this.state.accountStash
+        };
+        refreshStartButtons();
+        if (rosterState.characters.length === 0) {
+          creatingForAccount = true;
+          setStartView('create');
+        } else {
+          if (!rosterState.characters.some(c => c.charId === selectedRosterCharId)) {
+            selectedRosterCharId = rosterState.activeCharId || rosterState.characters[0].charId;
+          }
+          creatingForAccount = false;
+          setStartView('roster');
+          renderRosterView();
+        }
+      };
 
       net.onAuthResult = res => {
         setBusy(false);
@@ -193,13 +477,15 @@ export class PanelManager {
         }
         if (this.activePanel === 'auction') this.render();
       };
+      if (!net.ws) net.onStatusChange(false, 0);
+      else if (net.connected) net.onStatusChange(true, net.onlineCount);
     }
 
     contBtn.onclick = () => {
       showAuthErr('');
       const session = net?.getSavedSession();
       if (session) {
-        request('auth_token', { token: session.token });
+        request('auth_token', { token: session.token, chooseChar: true });
       } else if (this.state.loadSave()) {
         // A new online guest always starts at level 1. Keep a resumed local save offline.
         net?.stayLocal();
@@ -217,12 +503,25 @@ export class PanelManager {
     });
     startBtn.onclick = async () => {
       showAuthErr('');
+      const hero = selectedHero();
+      if (creatingForAccount && rosterState) {
+        if (!net?.connected) {
+          showAuthErr('Sin conexión con el servidor.');
+          return;
+        }
+        if (hero.name.trim().length < 2) {
+          showAuthErr('El nombre del héroe debe tener al menos 2 caracteres.');
+          return;
+        }
+        setBusy(true);
+        net.createCharacter(hero, true);
+        return;
+      }
       const saved = this.state.peekSave();
       if (saved) {
         const decision = await askAboutSave('Crear personaje', `Se reemplazará la partida local de ${saved.playerName} (nivel ${saved.level}).`, 'Crear desde nivel 1');
         if (decision !== 'accept') return;
       }
-      const hero = selectedHero();
       if (net?.connected) request('auth_guest', hero);
       else {
         net?.stayLocal();
@@ -233,7 +532,7 @@ export class PanelManager {
     form.onsubmit = e => {
       e.preventDefault();
       showAuthErr('');
-      request('auth_login', { username: user.value, password: pass.value });
+      request('auth_login', { username: user.value, password: pass.value, chooseChar: true });
     };
     document.getElementById('btnRegisterOnline').onclick = async () => {
       if (!form.reportValidity()) return;
@@ -632,8 +931,12 @@ export class PanelManager {
 
     this.bodyEl.querySelector('#btnSwitchChar')?.addEventListener('click', () => {
       s.save(true);
+      if (s.accountKey) {
+        s.net?.sendSaveBeacon(s.serializeClientPrefs());
+        try { sessionStorage.setItem('mu_open_roster', '1'); } catch {}
+      }
       this.close();
-      // Release the active multiplayer session and rebuild the preview from a clean state.
+      // Release the active multiplayer session and open the 7-slot character select screen cleanly.
       location.reload();
     });
   }
@@ -767,7 +1070,8 @@ export class PanelManager {
       </div>
     ` : '';
 
-    this.bodyEl.innerHTML = `
+    const stashCount = Array.isArray(s.accountStash?.items) ? s.accountStash.items.length : 0;
+    const heroHeaderHtml = `
       <div class="inv-hero-bar" style="border-color:${cls.color}66">
         <div class="ihb-id">
           <span class="ihb-crest" style="border-color:${cls.color};color:${cls.color}">${portrait(cls.id)}</span>
@@ -784,6 +1088,26 @@ export class PanelManager {
           <div class="ihs-pill"><span>CRIT</span><b style="color:#fde047">${c.crit}%</b></div>
         </div>
       </div>
+
+      <div class="inv-mode-tabs" role="tablist" aria-label="Inventario y Baúl Compartido">
+        <button class="inv-mode-tab ${this.invTab === 'bag' ? 'active' : ''}" data-inv-mode="bag" role="tab" aria-selected="${this.invTab === 'bag'}">
+          Mochila y Equipo <span class="inv-mode-badge">${bagItems.length}/32</span>
+        </button>
+        <button class="inv-mode-tab ${this.invTab === 'stash' ? 'active' : ''}" data-inv-mode="stash" role="tab" aria-selected="${this.invTab === 'stash'}">
+          Baúl Compartido (Cuenta) <span class="inv-mode-badge">${stashCount}/${MAX_STASH_SLOTS}</span>
+        </button>
+      </div>
+    `;
+
+    if (this.invTab === 'stash') {
+      this.renderAccountStash(heroHeaderHtml);
+      return;
+    }
+
+    const canStashSelected = !!(s.onlineMode && s.accountKey && sel && !isEquipped && (selIsBox || (sel.bind !== 'BoP' && !sel.bound)));
+
+    this.bodyEl.innerHTML = `
+      ${heroHeaderHtml}
 
       <div class="inv-vault-bar">
         <div class="zen-pill gold-medallion">${svgIcon('coins', 16, '#facc15')} <b>${s.zen.toLocaleString()}</b> <span>Zen</span></div>
@@ -841,6 +1165,7 @@ export class PanelManager {
               ${selIsBox ? `
                 <button class="btn-gold btn-open-box" id="actOpenBox">${svgIcon('sparkle', 16, '#1c1104')} ABRIR ${(sel.name || 'CAJA').toUpperCase()}</button>
                 <button class="btn-sub" id="actGoFusion">Fusionar 3x Cajas en Chaos Machine [G]</button>
+                ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
                 <button class="btn-danger" id="actSell">Vender Caja (${(sel.value || 350).toLocaleString()} Zen)</button>
               ` : `
                 ${!isEquipped
@@ -866,6 +1191,7 @@ export class PanelManager {
                 </div>
                 ${(s.jewels.harmony || 0) > 0 ? `<button class="btn-sub" id="actGoHarmony">★ Imbuir Opción Harmony Amarilla [G]</button>` : ''}
                 ${sel.plus >= 9 && sel.plus < 15 ? `<button class="btn-gold" id="actGoChaos">Subir +${sel.plus}→+${sel.plus + 1} en Chaos Machine [G]</button>` : ''}
+                ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
                 ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${(sel.value || 50).toLocaleString()} Zen)</button>` : ''}
               `}
             </div>
@@ -873,6 +1199,15 @@ export class PanelManager {
         </div>
       </div>
     `;
+
+    this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.invTab = b.dataset.invMode;
+        this.feedbackMsg = '';
+        sound.playClick();
+        this.render();
+      });
+    });
 
     this.bodyEl.querySelector('#btnCloseReveal')?.addEventListener('click', () => {
       this.lastBoxReveal = null;
@@ -1038,12 +1373,241 @@ export class PanelManager {
       sound.playClick();
       this.render();
     });
+    this.bodyEl.querySelector('#actStashDeposit')?.addEventListener('click', () => {
+      if (!sel) return;
+      const res = s.stashDepositItem(sel.uid);
+      this.selectedItemUid = null;
+      this.feedbackMsg = res.msg;
+      this.render();
+    });
     this.bodyEl.querySelector('#actSell')?.addEventListener('click', () => {
       const res = s.sellItem(sel.uid);
       this.selectedItemUid = null;
       this.selectedItemLoc = 'bag';
       this.feedbackMsg = res.msg;
       this.render();
+    });
+  }
+
+  renderAccountStash(heroHeaderHtml) {
+    const s = this.state;
+    const isRegisteredOnline = !!(s.onlineMode && s.accountKey);
+    const stash = s.accountStash || { zen: 0, jewels: { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 }, items: [] };
+    const stashItems = Array.isArray(stash.items) ? stash.items.filter(Boolean) : [];
+    const bagItems = Array.isArray(s.inventory) ? s.inventory.filter(Boolean) : [];
+
+    if (!isRegisteredOnline) {
+      this.bodyEl.innerHTML = `
+        ${heroHeaderHtml}
+        <div class="stash-guest-callout">
+          <h4>Baúl Compartido de Cuenta (hasta ${MAX_ACCOUNT_SLOTS} personajes)</h4>
+          <p>El Baúl Compartido te permite transferir equipo BoE, Cajas de Kundun, todas tus Joyas (Bless, Soul, Chaos, Life y Harmony) y Zen entre los hasta <b>${MAX_ACCOUNT_SLOTS} personajes</b> de tu misma cuenta.</p>
+          <p class="muted">Inicia sesión con una cuenta registrada para habilitar el Baúl Compartido y tus 7 ranuras de héroe en la nube.</p>
+          <button class="btn-gold" id="btnStashGoLogin">Ir a iniciar sesión / Crear cuenta</button>
+        </div>
+      `;
+      this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
+        b.addEventListener('click', () => {
+          this.invTab = b.dataset.invMode;
+          this.feedbackMsg = '';
+          sound.playClick();
+          this.render();
+        });
+      });
+      this.bodyEl.querySelector('#btnStashGoLogin')?.addEventListener('click', () => {
+        s.save(true);
+        location.reload();
+      });
+      return;
+    }
+
+    let sel = null;
+    let selFrom = this.stashSelLoc === 'bag' ? 'bag' : 'stash';
+    if (this.stashSelUid) {
+      if (selFrom === 'stash') sel = stashItems.find(i => i.uid === this.stashSelUid) || null;
+      else sel = bagItems.find(i => i.uid === this.stashSelUid) || null;
+    }
+    if (!sel) {
+      if (stashItems.length > 0) {
+        sel = stashItems[0];
+        selFrom = 'stash';
+      } else if (bagItems.length > 0) {
+        sel = bagItems[0];
+        selFrom = 'bag';
+      }
+    }
+    this.stashSelLoc = selFrom;
+    this.stashSelUid = sel ? sel.uid : null;
+
+    const selIsBox = !!(sel && (sel.isBox || sel.slot === 'box'));
+    const selIsBop = !!(sel && !selIsBox && (sel.bind === 'BoP' || sel.bound));
+    const emptyStashSlots = Math.max(0, MAX_STASH_SLOTS - stashItems.length);
+    const bagEmptySlots = Math.max(0, Math.max(8, Math.ceil(Math.max(1, bagItems.length) / 8) * 8) - bagItems.length);
+
+    const renderCell = (itm, loc) => {
+      const isBox = !!(itm.isBox || itm.slot === 'box');
+      const isBop = !isBox && (itm.bind === 'BoP' || itm.bound);
+      const rar = RARITIES[itm.rarity] || RARITIES.common;
+      const isSel = selFrom === loc && sel?.uid === itm.uid;
+      const ico = this.getItemIcon(itm, itm.slot);
+      const plusTxt = isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
+      const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name;
+      const hint = loc === 'stash'
+        ? `${getItemDisplayName(itm)} (doble clic para retirar a tu mochila)`
+        : (isBop ? `${getItemDisplayName(itm)} (Ligado al personaje — BoP)` : `${getItemDisplayName(itm)} (doble clic para guardar en el Baúl)`);
+      return `
+        <button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${isBop ? 'is-bop-locked' : ''} ${isSel ? 'selected' : ''}" data-stash-loc="${loc}" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${hint}">
+          ${isBop ? `<span class="bc-lock" title="Objeto ligado al personaje (BoP)">🔒</span>` : (isBox ? `<span class="bc-star">✦</span>` : '')}
+          ${plusTxt ? `<span class="bc-plus">${plusTxt}</span>` : ''}
+          ${itemArt(ico, 32)}
+          <span class="bc-lbl">${shortLbl}</span>
+        </button>
+      `;
+    };
+
+    const jewelTilesHtml = Object.values(JEWEL_INFO).map(j => {
+      const bagQty = s.jewels?.[j.id] || 0;
+      const stashQty = stash.jewels?.[j.id] || 0;
+      return `
+        <div class="stash-jewel-tile" style="border-color:${stashQty > 0 ? j.color + '88' : 'rgba(88, 96, 118, 0.48)'}" title="${j.name}">
+          ${itemArt(j.id, 22)}
+          <span class="sjt-name" style="color:${j.color}">${j.short}</span>
+          <div class="sjt-counts">Mochila: ${bagQty}<br>Baúl: <b>${stashQty}</b></div>
+          <div class="sjt-btns">
+            <button class="sjt-btn" data-stash-jact="withdraw" data-jkey="${j.id}" ${stashQty < 1 ? 'disabled' : ''} title="Retirar 1 ${j.name} a tu mochila">-1</button>
+            <button class="sjt-btn" data-stash-jact="deposit" data-jkey="${j.id}" ${bagQty < 1 ? 'disabled' : ''} title="Guardar 1 ${j.name} en el Baúl">+1</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    this.bodyEl.innerHTML = `
+      ${heroHeaderHtml}
+      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+
+      <div class="stash-currency-deck">
+        <div class="stash-zen-card">
+          <div class="stash-card-head">
+            <span>Zen Compartido <span class="stash-acc-pill">@${s.accountKey}</span></span>
+            ${svgIcon('coins', 15, '#facc15')}
+          </div>
+          <div class="stash-zen-balances">
+            <div class="szb-pill"><span>Mochila (${s.playerName})</span><b>${s.zen.toLocaleString()}</b></div>
+            <div class="szb-pill"><span>Baúl Compartido</span><b>${(stash.zen || 0).toLocaleString()}</b></div>
+          </div>
+          <div class="stash-zen-controls">
+            <input id="stashZenInput" class="stash-zen-input" type="number" min="1" max="50000000" value="${this.stashZenDraft}" aria-label="Cantidad de Zen">
+            <button class="mini-act-btn" id="btnStashZenDep" ${s.zen < 1 ? 'disabled' : ''}>Depositar</button>
+            <button class="mini-act-btn" id="btnStashZenWdr" ${(stash.zen || 0) < 1 ? 'disabled' : ''}>Retirar</button>
+          </div>
+        </div>
+
+        <div class="stash-jewels-card">
+          <div class="stash-card-head">
+            <span>Joyas Compartidas entre tus ${MAX_ACCOUNT_SLOTS} héroes</span>
+            <span class="muted" style="font-size:11px;font-family:var(--font-ui)">-1 Retira · +1 Deposita</span>
+          </div>
+          <div class="stash-jewels-grid">${jewelTilesHtml}</div>
+        </div>
+      </div>
+
+      <div class="stash-split">
+        <div class="stash-grids-col">
+          <div>
+            <div class="sec-label">Baúl Compartido de Cuenta (${stashItems.length}/${MAX_STASH_SLOTS}) — Doble clic para retirar</div>
+            <div class="mu-bag-grid">
+              ${stashItems.map(itm => renderCell(itm, 'stash')).join('')}
+              ${Array.from({ length: emptyStashSlots }, () => `<div class="bag-cell mu-slot empty-vault"></div>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="sec-label">Tu Mochila (${bagItems.length}/32) — Doble clic en objetos BoE o Cajas para guardar</div>
+            <div class="mu-bag-grid stash-bag-mini">
+              ${bagItems.map(itm => renderCell(itm, 'bag')).join('')}
+              ${Array.from({ length: bagEmptySlots }, () => `<div class="bag-cell mu-slot empty-vault"></div>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="inv-right">
+          ${this.renderItemTooltipHtml(sel, false)}
+          ${sel ? `
+            <div class="inv-actions">
+              ${selFrom === 'stash'
+                ? `<button class="btn-gold" id="actStashWithdrawBtn">← Retirar a la Mochila de ${s.playerName}</button>`
+                : (selIsBop
+                  ? `<div class="empty-tip" style="padding:10px;font-size:11.5px">🔒 Este objeto está Ligado al Recoger (BoP) y no puede transferirse entre personajes.</div>`
+                  : `<button class="btn-gold" id="actStashDepositBtn">→ Guardar en el Baúl Compartido</button>`)}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.invTab = b.dataset.invMode;
+        this.feedbackMsg = '';
+        sound.playClick();
+        this.render();
+      });
+    });
+
+    const zenInput = this.bodyEl.querySelector('#stashZenInput');
+    zenInput?.addEventListener('input', () => { this.stashZenDraft = zenInput.value; });
+    this.bodyEl.querySelector('#btnStashZenDep')?.addEventListener('click', () => {
+      const amt = Math.floor(Number(zenInput?.value) || 0);
+      this.stashZenDraft = String(amt || 500);
+      const res = s.stashTransferZen('deposit', amt);
+      if (!res.ok) { this.feedbackMsg = res.msg; this.render(); }
+    });
+    this.bodyEl.querySelector('#btnStashZenWdr')?.addEventListener('click', () => {
+      const amt = Math.floor(Number(zenInput?.value) || 0);
+      this.stashZenDraft = String(amt || 500);
+      const res = s.stashTransferZen('withdraw', amt);
+      if (!res.ok) { this.feedbackMsg = res.msg; this.render(); }
+    });
+
+    this.bodyEl.querySelectorAll('[data-stash-jact]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const res = s.stashTransferJewel(btn.dataset.stashJact, btn.dataset.jkey, 1);
+        if (!res.ok) { this.feedbackMsg = res.msg; this.render(); }
+      });
+    });
+
+    this.bodyEl.querySelectorAll('[data-stash-loc]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const loc = btn.dataset.stashLoc;
+        const uid = btn.dataset.uid;
+        const key = `st:${loc}:${uid}`;
+        const now = performance.now();
+        const isDouble = this.lastBagClickKey === key && (now - this.lastBagClickAt) < 520;
+        this.lastBagClickKey = isDouble ? '' : key;
+        this.lastBagClickAt = now;
+
+        this.stashSelLoc = loc;
+        this.stashSelUid = uid;
+        if (isDouble) {
+          const res = loc === 'stash' ? s.stashWithdrawItem(uid) : s.stashDepositItem(uid);
+          if (!res.ok) this.feedbackMsg = res.msg;
+          this.render();
+          return;
+        }
+        this.feedbackMsg = '';
+        sound.playClick();
+        this.render();
+      });
+    });
+
+    this.bodyEl.querySelector('#actStashWithdrawBtn')?.addEventListener('click', () => {
+      if (!sel) return;
+      const res = s.stashWithdrawItem(sel.uid);
+      if (!res.ok) { this.feedbackMsg = res.msg; this.render(); }
+    });
+    this.bodyEl.querySelector('#actStashDepositBtn')?.addEventListener('click', () => {
+      if (!sel) return;
+      const res = s.stashDepositItem(sel.uid);
+      if (!res.ok) { this.feedbackMsg = res.msg; this.render(); }
     });
   }
 

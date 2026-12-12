@@ -35,12 +35,17 @@
         <h2 id="classHeading" class="section-rule">Elige tu clase</h2>
         <div id="classSelectGrid"></div>
       </section>
+      <section class="roster-rail hidden" aria-labelledby="rosterHeading">
+        <h2 id="rosterHeading" class="section-rule">Tus héroes</h2>
+        <div id="rosterSlotList"></div>
+      </section>
       <div class="stage-controls">
         <button id="prevHero" class="icon-control" aria-label="Clase anterior"></button>
         <button id="toggleShowcase" aria-pressed="false"></button>
         <button id="nextHero" class="icon-control" aria-label="Clase siguiente"></button>
       </div>
       <section class="hero-sheet" aria-label="Crear personaje">
+        <button id="btnBackToRoster" class="btn-mini-link back-roster hidden" type="button">← Volver a mis personajes</button>
         <div id="classSelectDetail"></div>
         <div class="hero-customize">
           <div class="section-rule" id="factionHeading">Facción</div>
@@ -60,12 +65,24 @@
           </div>
         </div>
       </section>
+      <section class="roster-sheet hidden" aria-label="Seleccionar personaje">
+        <div id="rosterHeroDetail"></div>
+        <div id="rosterError" role="alert" class="auth-err hidden"></div>
+        <div class="start-actions">
+          <button id="btnRosterPlay" class="btn-gold">Entrar a Lorencia</button>
+          <button id="btnRosterCreate" class="btn-sub">+ Crear nuevo héroe</button>
+          <div class="roster-foot-links">
+            <button id="btnRosterDelete" class="btn-mini-link danger-link" type="button">Eliminar personaje</button>
+            <button id="btnRosterLogout" class="btn-mini-link" type="button">Cambiar cuenta</button>
+          </div>
+        </div>
+      </section>
     </div>
 
     <dialog id="accountDialog" aria-labelledby="accountTitle" class="realm-dialog">
       <button type="button" data-close class="dialog-x" aria-label="Cerrar">×</button>
       <h2 id="accountTitle">Mi cuenta</h2>
-      <p>Inicia sesión para recuperar a tu héroe. Las cuentas nuevas comienzan en nivel 1 con la clase y la facción que elijas.</p>
+      <p>Inicia sesión para acceder a tus hasta 7 héroes y tu Baúl Compartido. Las cuentas nuevas comienzan en nivel 1 con la clase y la facción que elijas.</p>
       <div id="savedSessionBanner" class="session-banner hidden">
         <span id="savedSessionText"></span>
         <button id="btnLogoutSession" class="btn-mini-link" type="button">Cambiar cuenta</button>

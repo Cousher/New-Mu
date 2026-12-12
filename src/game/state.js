@@ -20,6 +20,8 @@ import {
   VAULT_TRACKS,
   getVaultCycleKey,
   createDefaultVault,
+  createDefaultStash,
+  MAX_STASH_SLOTS,
   PARTY_SUPPORT_BY_CLASS
 } from '../../shared/rules.js';
 
@@ -156,6 +158,9 @@ export class GameState {
     this.onlineMode = false;
     this.myNetId = null;
     this.accountKey = null;
+    this.activeCharId = null;
+    this.accountCharacters = [];
+    this.accountStash = createDefaultStash();
     this.remotePlayers = new Map(); // id -> remote player entity
     this.roster = [];               // global online player summary
     this.party = null;              // { id, leaderId, members: [...] }
@@ -249,6 +254,68 @@ export class GameState {
     if (!this.vault.progress) this.vault.progress = { hunt: 0, boss: 0, events: 0 };
     if (!Array.isArray(this.vault.options)) this.vault.options = [];
     return this.vault;
+  }
+
+  applyStashSync(raw) {
+    const base = createDefaultStash();
+    if (!raw || typeof raw !== 'object') {
+      this.accountStash = base;
+      return this.accountStash;
+    }
+    const j = raw.jewels && typeof raw.jewels === 'object' ? raw.jewels : {};
+    this.accountStash = {
+      zen: Math.max(0, Math.floor(Number(raw.zen) || 0)),
+      jewels: {
+        bless: Math.max(0, Math.floor(Number(j.bless) || 0)),
+        soul: Math.max(0, Math.floor(Number(j.soul) || 0)),
+        chaos: Math.max(0, Math.floor(Number(j.chaos) || 0)),
+        life: Math.max(0, Math.floor(Number(j.life) || 0)),
+        harmony: Math.max(0, Math.floor(Number(j.harmony) || 0))
+      },
+      items: Array.isArray(raw.items) ? raw.items.filter(Boolean).slice(0, MAX_STASH_SLOTS) : []
+    };
+    return this.accountStash;
+  }
+
+  stashDepositItem(itemUid) {
+    if (!this.onlineMode || !this.accountKey || !this.net?.connected) {
+      return { ok: false, msg: 'Inicia sesión con una cuenta registrada en línea para usar el Baúl Compartido.' };
+    }
+    const itm = this.inventory.find(i => i && i.uid === itemUid);
+    if (!itm) return { ok: false, msg: 'El objeto no está en tu mochila.' };
+    if (!itm.isBox && itm.slot !== 'box' && (itm.bind === 'BoP' || itm.bound)) {
+      return { ok: false, msg: 'Los objetos Ligados al Recoger (BoP) no pueden guardarse en el Baúl Compartido.' };
+    }
+    this.net.sendStashAction({ action: 'deposit_item', itemUid });
+    return { ok: true, msg: 'Guardando objeto en el Baúl Compartido...' };
+  }
+
+  stashWithdrawItem(itemUid) {
+    if (!this.onlineMode || !this.accountKey || !this.net?.connected) {
+      return { ok: false, msg: 'Inicia sesión con una cuenta registrada en línea para usar el Baúl Compartido.' };
+    }
+    this.net.sendStashAction({ action: 'withdraw_item', itemUid });
+    return { ok: true, msg: 'Retirando objeto del Baúl Compartido...' };
+  }
+
+  stashTransferZen(mode, amount) {
+    if (!this.onlineMode || !this.accountKey || !this.net?.connected) {
+      return { ok: false, msg: 'Inicia sesión con una cuenta registrada en línea para transferir Zen.' };
+    }
+    const amt = Math.max(0, Math.floor(Number(amount) || 0));
+    if (amt < 1) return { ok: false, msg: 'Ingresa una cantidad de Zen mayor a 0.' };
+    const action = mode === 'withdraw' ? 'withdraw_zen' : 'deposit_zen';
+    this.net.sendStashAction({ action, amount: amt });
+    return { ok: true, msg: mode === 'withdraw' ? 'Retirando Zen del Baúl...' : 'Depositando Zen en el Baúl...' };
+  }
+
+  stashTransferJewel(mode, jewelKey, qty = 1) {
+    if (!this.onlineMode || !this.accountKey || !this.net?.connected) {
+      return { ok: false, msg: 'Inicia sesión con una cuenta registrada en línea para transferir Joyas.' };
+    }
+    const action = mode === 'withdraw' ? 'withdraw_jewel' : 'deposit_jewel';
+    this.net.sendStashAction({ action, jewelKey, qty: Math.max(1, Math.floor(Number(qty) || 1)) });
+    return { ok: true, msg: mode === 'withdraw' ? 'Retirando joya del Baúl...' : 'Depositando joya en el Baúl...' };
   }
 
   // Non-economic preferences & position snapshot sent to server save_char / /api/save
@@ -396,6 +463,7 @@ export class GameState {
       : Math.max(0, 15 + (lv - 1) * 5 - (cleanMu.str + cleanMu.agi + cleanMu.vit + cleanMu.ene + cleanMu.cmd));
 
     Object.assign(this, {
+      activeCharId: d.charId || this.activeCharId || null,
       playerName: d.playerName || 'Héroe',
       heroTitle: d.heroTitle || '',
       classId: CLASS_DATA[d.classId] ? d.classId : 'dk',

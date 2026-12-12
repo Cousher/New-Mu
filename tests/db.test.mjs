@@ -164,3 +164,154 @@ test('SQLite WAL DB: async register/login, atomic auctions (anti-duplication), a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('SQLite legacy single-char migration, 7-slot multi-character CRUD & atomic Shared Account Stash', async () => {
+  const dir = makeTempDir();
+  const dbFile = 'legacy_upgrade.sqlite';
+  const sqliteMod = await import('node:sqlite');
+
+  // 1. Seed a legacy single-character VPS SQLite schema (NO characters_json, active_char_id, or stash_json columns)
+  const rawSql = new sqliteMod.DatabaseSync(path.join(dir, dbFile));
+  rawSql.exec(`
+    CREATE TABLE accounts (
+      username TEXT PRIMARY KEY,
+      pass_hash TEXT NOT NULL,
+      session_token TEXT NOT NULL,
+      is_admin INTEGER NOT NULL DEFAULT 0,
+      banned_reason TEXT,
+      guild_id TEXT,
+      guild_rank TEXT DEFAULT 'member',
+      pending_zen INTEGER NOT NULL DEFAULT 0,
+      sales_log_json TEXT NOT NULL DEFAULT '[]',
+      character_json TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  const legacyChar = {
+    playerName: 'OldVeteran',
+    classId: 'dk',
+    factionId: 'alliance',
+    level: 28,
+    masterLevel: 0,
+    zen: 4200,
+    jewels: { bless: 5, soul: 2, chaos: 1, life: 1, harmony: 1 },
+    equipment: { weapon: { uid: 'leg_w', name: 'Knight Blade', slot: 'weapon', iLvl: 42, plus: 7 } },
+    inventory: [
+      { uid: 'leg_boe_1', name: 'Dragon Helm', slot: 'helm', rarity: 'epic', plus: 6, iLvl: 44, value: 450, bind: 'BoE' },
+      { uid: 'leg_bop_1', name: 'Reliquia BoP', slot: 'ring', rarity: 'epic', plus: 4, iLvl: 40, value: 300, bind: 'BoP' },
+      { uid: 'leg_box_1', name: 'Box of Kundun +2', slot: 'box', isBox: true, boxTier: 2, rarity: 'rare', value: 850 }
+    ]
+  };
+  rawSql.prepare(`
+    INSERT INTO accounts (username, pass_hash, session_token, is_admin, pending_zen, sales_log_json, character_json, created_at, updated_at)
+    VALUES ('veteran', 'deadbeef:deadbeef', '1234567890abcdef1234567890abcdef', 0, 0, '[]', ?, 1000, 1000)
+  `).run(JSON.stringify(legacyChar));
+  rawSql.close();
+
+  // 2. Open RealmDB -> must auto-upgrade schema and preserve 100% of OldVeteran in slot 0
+  const db = new RealmDB({ dataDir: dir, dbFileName: dbFile });
+  try {
+    const acc = db.getAccount('veteran');
+    assert.ok(acc, 'Migrated legacy account must load');
+    assert.equal(acc.characters.length, 1);
+    assert.equal(acc.character.playerName, 'OldVeteran');
+    assert.equal(acc.character.level, 28);
+    assert.equal(acc.character.zen, 4200);
+    assert.equal(acc.activeCharId, acc.characters[0].charId);
+    assert.equal(acc.stash.zen, 0);
+
+    // 3. Create 6 more characters to fill all 7 slots; reject duplicate name and 8th slot!
+    const dupName = db.createAccountCharacter('veteran', { playerName: 'oldveteran', classId: 'fe', factionId: 'alliance' });
+    assert.equal(dupName.ok, false, 'Duplicate hero name within same account must be rejected');
+
+    const extraClasses = [
+      { playerName: 'ElaraElf', classId: 'fe', factionId: 'alliance' },
+      { playerName: 'MerlinDW', classId: 'dw', factionId: 'alliance' },
+      { playerName: 'KaelenMG', classId: 'mg', factionId: 'legion' },
+      { playerName: 'VarkasDL', classId: 'dl', factionId: 'legion' },
+      { playerName: 'SeleneSum', classId: 'sum', factionId: 'alliance' },
+      { playerName: 'TorinRF', classId: 'rf', factionId: 'legion' }
+    ];
+    let elfId = null;
+    for (const hero of extraClasses) {
+      const cRes = db.createAccountCharacter('veteran', hero);
+      assert.equal(cRes.ok, true, `Should create ${hero.playerName}`);
+      assert.equal(cRes.character.level, 1, 'New slot starts authoritatively at Lv.1');
+      if (hero.playerName === 'ElaraElf') elfId = cRes.character.charId;
+    }
+    assert.equal(db.getAccount('veteran').characters.length, 7);
+
+    const eighth = db.createAccountCharacter('veteran', { playerName: 'EighthHero', classId: 'dk', factionId: 'alliance' });
+    assert.equal(eighth.ok, false, '8th character slot must be rejected');
+    assert.match(eighth.error, /7/);
+
+    // Leaderboard must show only 1 entry for veteran (OldVeteran Lv.28), not 7 entries
+    const lb = db.getLeaderboard(20);
+    assert.equal(lb.length, 1);
+    assert.equal(lb[0].name, 'OldVeteran');
+    assert.equal(lb[0].level, 28);
+
+    // 4. Switch back to OldVeteran (slot 0) and deposit BoE item, Box, Zen & Bless into Shared Stash
+    const vetId = db.getAccount('veteran').characters.find(c => c.playerName === 'OldVeteran').charId;
+    assert.equal(db.selectCharacter('veteran', vetId).ok, true);
+
+    // BoP must be rejected from Shared Stash
+    const bopRes = db.stashTransact('veteran', { action: 'deposit_item', itemUid: 'leg_bop_1' });
+    assert.equal(bopRes.ok, false, 'BoP item must be blocked from Shared Stash');
+
+    assert.equal(db.stashTransact('veteran', { action: 'deposit_item', itemUid: 'leg_boe_1' }).ok, true);
+    assert.equal(db.stashTransact('veteran', { action: 'deposit_item', itemUid: 'leg_box_1' }).ok, true);
+    assert.equal(db.stashTransact('veteran', { action: 'deposit_zen', amount: 1200 }).ok, true);
+    assert.equal(db.stashTransact('veteran', { action: 'deposit_jewel', jewelKey: 'bless', qty: 3 }).ok, true);
+
+    // Duplicate deposit attempt must fail
+    assert.equal(db.stashTransact('veteran', { action: 'deposit_item', itemUid: 'leg_boe_1' }).ok, false);
+    assert.equal(db.stashTransact('veteran', { action: 'deposit_zen', amount: 999999 }).ok, false);
+
+    const afterVetDep = db.getAccount('veteran');
+    assert.equal(afterVetDep.character.zen, 3000);
+    assert.equal(afterVetDep.character.jewels.bless, 2);
+    assert.equal(afterVetDep.stash.zen, 1200);
+    assert.equal(afterVetDep.stash.jewels.bless, 3);
+    assert.equal(afterVetDep.stash.items.length, 2);
+
+    // 5. Switch to ElaraElf (slot 1) and withdraw OldVeteran's BoE helm, Box, Zen & Bless!
+    assert.equal(db.selectCharacter('veteran', elfId).ok, true);
+    const elfBefore = db.getAccount('veteran').character;
+    const elfStartZen = elfBefore.zen;
+    const elfStartBless = elfBefore.jewels.bless;
+
+    assert.equal(db.stashTransact('veteran', { action: 'withdraw_item', itemUid: 'leg_boe_1' }).ok, true);
+    assert.equal(db.stashTransact('veteran', { action: 'withdraw_item', itemUid: 'leg_box_1' }).ok, true);
+    assert.equal(db.stashTransact('veteran', { action: 'withdraw_zen', amount: 700 }).ok, true);
+    assert.equal(db.stashTransact('veteran', { action: 'withdraw_jewel', jewelKey: 'bless', qty: 2 }).ok, true);
+
+    const afterElfWdr = db.getAccount('veteran');
+    assert.equal(afterElfWdr.character.playerName, 'ElaraElf');
+    assert.equal(afterElfWdr.character.zen, elfStartZen + 700);
+    assert.equal(afterElfWdr.character.jewels.bless, elfStartBless + 2);
+    assert.ok(afterElfWdr.character.inventory.some(i => i.uid === 'leg_boe_1'));
+    assert.ok(afterElfWdr.character.inventory.some(i => i.uid === 'leg_box_1'));
+    assert.equal(afterElfWdr.stash.zen, 500);
+    assert.equal(afterElfWdr.stash.jewels.bless, 1);
+    assert.equal(afterElfWdr.stash.items.length, 0);
+
+    // Verify OldVeteran kept his Lv.28 & remaining 3000 Zen untouched!
+    assert.equal(db.selectCharacter('veteran', vetId).ok, true);
+    const vetReopened = db.getAccount('veteran').character;
+    assert.equal(vetReopened.level, 28);
+    assert.equal(vetReopened.zen, 3000);
+    assert.equal(vetReopened.inventory.some(i => i.uid === 'leg_boe_1'), false, 'No item duplication across characters');
+
+    // 6. Delete a character -> frees slot without touching Shared Stash
+    const delRes = db.deleteAccountCharacter('veteran', elfId);
+    assert.equal(delRes.ok, true);
+    assert.equal(db.getAccount('veteran').characters.length, 6);
+    assert.equal(db.getAccount('veteran').stash.zen, 500);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

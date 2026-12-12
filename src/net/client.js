@@ -20,6 +20,7 @@ export class NetClient {
     this.pendingTeleportReason = '';
     this.onStatusChange = null;
     this.onAuthResult = null;
+    this.onAccountRoster = null;
     this.onAhResponse = null;
     this.authenticatedAsAccount = false;
 
@@ -68,7 +69,7 @@ export class NetClient {
     if (!sess || !sess.token || !character) return false;
     if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
     const url = `${this.getApiBase()}api/save`;
-    const body = JSON.stringify({ token: sess.token, character });
+    const body = JSON.stringify({ token: sess.token, charId: this.state.activeCharId || undefined, character });
     try {
       if (navigator.sendBeacon) {
         const blob = new Blob([body], { type: 'application/json' });
@@ -101,7 +102,13 @@ export class NetClient {
           const prefs = this.state.serializeClientPrefs ? this.state.serializeClientPrefs() : this.state.serializeCharacter();
           const sess = this.getSavedSession();
           if (this.authenticatedAsAccount && sess && sess.token) {
-            this.send({ t: 'auth_token', token: sess.token, resumeLive: true, character: prefs });
+            this.send({
+              t: 'auth_token',
+              token: sess.token,
+              charId: this.state.activeCharId || undefined,
+              resumeLive: true,
+              character: prefs
+            });
           } else {
             this.send({
               t: 'auth_guest',
@@ -150,6 +157,28 @@ export class NetClient {
     return this.send({ t: 'eco_action', action, ...payload });
   }
 
+  selectCharacter(charId) {
+    return this.send({ t: 'char_select', charId });
+  }
+
+  createCharacter(hero, enter = true) {
+    return this.send({
+      t: 'char_create',
+      name: hero?.name || 'Héroe',
+      classId: hero?.classId || 'dk',
+      factionId: hero?.factionId || 'alliance',
+      enter: enter !== false
+    });
+  }
+
+  deleteCharacter(charId) {
+    return this.send({ t: 'char_delete', charId });
+  }
+
+  sendStashAction(payload = {}) {
+    return this.send({ t: 'stash_action', ...payload });
+  }
+
   authenticate(mode, payload) {
     if (!this.connected) {
       this.onAuthResult?.({ ok: false, error: 'Servidor WebSocket no disponible. Jugando en modo local.' });
@@ -176,11 +205,28 @@ export class NetClient {
       return;
     }
 
+    if (msg.t === 'account_roster') {
+      s.accountKey = msg.accountKey || null;
+      s.isAdmin = !!msg.isAdmin;
+      s.activeCharId = msg.activeCharId || null;
+      s.accountCharacters = Array.isArray(msg.characters) ? msg.characters : [];
+      if (msg.stash && s.applyStashSync) s.applyStashSync(msg.stash);
+      this.authenticatedAsAccount = !!msg.accountKey;
+      if (msg.sessionToken && msg.accountKey) {
+        this.setSavedSession(msg.accountKey, msg.sessionToken);
+      }
+      this.onAccountRoster?.(msg);
+      return;
+    }
+
     if (msg.t === 'auth_ok') {
       this.myId = msg.id;
       s.onlineMode = true;
       s.myNetId = msg.id;
       s.accountKey = msg.accountKey || null;
+      s.activeCharId = msg.activeCharId || msg.character?.charId || null;
+      if (Array.isArray(msg.characters)) s.accountCharacters = msg.characters;
+      if (msg.stash && s.applyStashSync) s.applyStashSync(msg.stash);
       s.isAdmin = !!msg.isAdmin;
       if (msg.assignedName && !msg.accountKey) s.playerName = msg.assignedName;
       this.authenticatedAsAccount = !!msg.accountKey;
@@ -210,6 +256,23 @@ export class NetClient {
       }
 
       this.onAuthResult?.({ ok: true, character: msg.character, accountKey: msg.accountKey || null });
+      return;
+    }
+
+    if (msg.t === 'stash_res') {
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+      }
+      if (msg.stash && s.applyStashSync) {
+        s.applyStashSync(msg.stash);
+      }
+      if (msg.ok) {
+        sound.playClick();
+        if (msg.msg) s.addChat('loot', `🏛 [Baúl Compartido] ${msg.msg}`);
+      } else if (msg.error) {
+        s.addChat('system', `🏛 [Baúl Compartido] ${msg.error}`);
+      }
+      if (s.onUiNotify) s.onUiNotify('inventory', msg.ok ? (msg.msg || '') : (msg.error || ''));
       return;
     }
 

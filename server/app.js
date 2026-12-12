@@ -12,7 +12,7 @@ import { WorldSim } from './worldSim.js';
 import { TradeManager } from './trade.js';
 import { AuthRateLimiter, WsRateLimiter, resolveSafeStaticPath } from './security.js';
 import { validateClientMessage } from '../shared/protocol.js';
-import { validateMoveStep, createAuthoritativeStarterCharacter } from '../shared/rules.js';
+import { validateMoveStep, createAuthoritativeStarterCharacter, MAX_ACCOUNT_SLOTS } from '../shared/rules.js';
 import {
   applyServerMobReward,
   applyServerPvpReward,
@@ -423,10 +423,16 @@ export function createGameServer({
             res.end(JSON.stringify({ ok: false }));
             return;
           }
+          // Guard against stale pagehide beacon overwriting a different character slot after switching
+          if (body.charId && auth.account.activeCharId && body.charId !== auth.account.activeCharId) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, skipped: true }));
+            return;
+          }
           // Strictly non-economic preferences/position save; if live online, lock coordinates to server-validated position!
           const safePatch = { ...body.character };
           for (const p of onlinePlayers.values()) {
-            if (p.accountKey === auth.account.username) {
+            if (p.authenticated && p.accountKey === auth.account.username) {
               safePatch.zoneId = p.zoneId;
               safePatch.px = p.x;
               safePatch.pz = p.z;
@@ -515,6 +521,8 @@ export function createGameServer({
       ip: clientIp,
       authenticated: false,
       accountKey: null,
+      sessionToken: null,
+      charId: null,
       isAdmin: false,
       isGuest: false,
       guestZen: 950,
@@ -546,6 +554,98 @@ export function createGameServer({
       _deltaCache: null
     };
     onlinePlayers.set(ws.id, session);
+
+    const sendAccountRoster = account => {
+      if (!account) return;
+      ws.send({
+        t: 'account_roster',
+        accountKey: account.username,
+        isAdmin: !!account.isAdmin,
+        sessionToken: account.sessionToken,
+        maxSlots: MAX_ACCOUNT_SLOTS,
+        activeCharId: account.activeCharId,
+        characters: db.getCharacterSummaries(account),
+        stash: account.stash
+      });
+    };
+
+    const finishEnterWorld = ({ account, character, sessionToken, resumeLive = false, fallbackName = '', fallbackClassId = 'dk', fallbackFactionId = 'alliance' }) => {
+      session.authenticated = true;
+      session.charId = character?.charId || account?.activeCharId || null;
+      session.isAdmin = !!account?.isAdmin;
+      session.guildId = account?.guildId || null;
+      session.guildRank = account?.guildRank || 'member';
+      const guildSnap = session.guildId ? db.getGuildSnapshot(session.guildId) : null;
+      session.guildTag = guildSnap ? guildSnap.tag : '';
+      session.pendingDrops = new Map();
+
+      if (session.isGuest) {
+        session.name = character.playerName;
+        session.guestZen = character.zen;
+      } else {
+        session.name = String(character?.playerName || fallbackName || account?.username || 'Héroe').trim().slice(0, 18) || 'Héroe';
+      }
+      const cid = character?.classId || fallbackClassId;
+      const fid = character?.factionId || fallbackFactionId;
+      session.classId = CLASS_DATA[cid] ? cid : 'dk';
+      session.factionId = FACTION_DATA[fid] ? fid : 'alliance';
+      syncSessionFromChar(session, character);
+      session.hp = session.maxHp;
+      session.mp = session.maxMp;
+      session.sd = session.maxSd;
+
+      session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
+      const zDef = ZONES[session.zoneId];
+      session.x = Number.isFinite(character?.px) ? character.px : zDef.spawn.x;
+      session.z = Number.isFinite(character?.pz) ? character.pz : zDef.spawn.z;
+      session.lastMoveAt = Date.now();
+
+      const claimed = session.accountKey ? db.claimPendingSales(session.accountKey) : { zen: 0, logs: [] };
+      let finalAccount = account;
+      if (claimed.zen > 0 && session.accountKey) {
+        const refreshed = db.getAccount(session.accountKey);
+        if (refreshed?.character) {
+          finalAccount = refreshed;
+          character = refreshed.character;
+          syncSessionFromChar(session, character);
+        }
+      }
+
+      ws.send({
+        t: 'auth_ok',
+        id: session.id,
+        accountKey: session.accountKey,
+        isAdmin: session.isAdmin,
+        assignedName: session.name,
+        sessionToken,
+        resumeLive,
+        activeCharId: finalAccount?.activeCharId || character?.charId || null,
+        maxSlots: MAX_ACCOUNT_SLOTS,
+        characters: finalAccount ? db.getCharacterSummaries(finalAccount) : [],
+        stash: finalAccount?.stash || null,
+        character,
+        guild: guildSnap,
+        pendingZen: claimed.zen,
+        salesLog: claimed.logs,
+        auctions: db.getAuctions(),
+        auctionHistory: db.getAuctionHistory(30),
+        roster: getRosterSummary(),
+        goldenEvent: world.getGoldenState(),
+        crywolfEvent: world.getCrywolfState()
+      });
+
+      ws.send(world.getZoneSnapshot(session.zoneId, session));
+      if (session.guildId) syncGuildForAllMembers(session.guildId);
+      if (!resumeLive) {
+        const gPrefix = session.guildTag ? `[${session.guildTag}] ` : '';
+        broadcastAll({
+          t: 'chat',
+          channel: 'system',
+          text: `✦ ${gPrefix}${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
+        }, session.id);
+      }
+      broadcastRoster();
+    };
 
     ws.send({ t: 'hello', id: ws.id, online: [...onlinePlayers.values()].filter(p => p.authenticated).length });
 
@@ -598,6 +698,8 @@ export function createGameServer({
           authLimiter.clear(session.ip);
           account = res.account;
           session.accountKey = account.username;
+          session.sessionToken = account.sessionToken;
+          session.isAdmin = !!account.isAdmin;
           sessionToken = account.sessionToken;
           character = account.character;
         } else if (msg.t === 'auth_login') {
@@ -607,7 +709,17 @@ export function createGameServer({
           account = res.account;
           kickDuplicates(account.username);
           session.accountKey = account.username;
+          session.sessionToken = account.sessionToken;
+          session.isAdmin = !!account.isAdmin;
           sessionToken = account.sessionToken;
+          if (msg.chooseChar || !account.character) {
+            sendAccountRoster(account);
+            return;
+          }
+          if (msg.charId) {
+            const sel = db.selectCharacter(account.username, msg.charId);
+            if (sel.ok) account = sel.account;
+          }
           character = account.character;
         } else if (msg.t === 'auth_token') {
           const res = db.loginWithToken(msg.token);
@@ -616,7 +728,21 @@ export function createGameServer({
           account = res.account;
           kickDuplicates(account.username);
           session.accountKey = account.username;
+          session.sessionToken = account.sessionToken;
+          session.isAdmin = !!account.isAdmin;
           sessionToken = account.sessionToken;
+          if (msg.chooseChar && !resumeLive) {
+            sendAccountRoster(account);
+            return;
+          }
+          if (msg.charId && msg.charId !== account.activeCharId) {
+            const sel = db.selectCharacter(account.username, msg.charId);
+            if (sel.ok) account = sel.account;
+          }
+          if (!account.character) {
+            sendAccountRoster(account);
+            return;
+          }
           if (resumeLive && msg.character) {
             const saved = db.saveCharacter(account.username, msg.character);
             character = saved.character || account.character;
@@ -626,6 +752,7 @@ export function createGameServer({
         } else {
           session.isGuest = true;
           session.accountKey = null;
+          session.sessionToken = null;
           // Fixed authoritative Lv.1 starter character for guests (client stats/level/items are NEVER accepted!)
           const guestName = makeUniqueGuestName(msg.name || 'Viajero');
           character = createAuthoritativeStarterCharacter({
@@ -635,72 +762,64 @@ export function createGameServer({
           });
         }
 
-        session.authenticated = true;
-        session.isAdmin = !!account?.isAdmin;
-        session.guildId = account?.guildId || null;
-        session.guildRank = account?.guildRank || 'member';
-        const guildSnap = session.guildId ? db.getGuildSnapshot(session.guildId) : null;
-        session.guildTag = guildSnap ? guildSnap.tag : '';
-        session.pendingDrops = new Map();
-
-        if (session.isGuest) {
-          session.name = character.playerName;
-          session.guestZen = character.zen;
-        } else {
-          session.name = String(character?.playerName || msg.name || account?.username || 'Héroe').trim().slice(0, 18) || 'Héroe';
-        }
-        const cid = character?.classId || msg.classId;
-        const fid = character?.factionId || msg.factionId;
-        session.classId = CLASS_DATA[cid] ? cid : 'dk';
-        session.factionId = FACTION_DATA[fid] ? fid : 'alliance';
-        syncSessionFromChar(session, character);
-        session.hp = session.maxHp;
-        session.mp = session.maxMp;
-        session.sd = session.maxSd;
-
-        session.zoneId = ZONES[character?.zoneId] ? character.zoneId : 'lorencia';
-        const zDef = ZONES[session.zoneId];
-        session.x = Number.isFinite(character?.px) ? character.px : zDef.spawn.x;
-        session.z = Number.isFinite(character?.pz) ? character.pz : zDef.spawn.z;
-        session.lastMoveAt = Date.now();
-
-        const claimed = session.accountKey ? db.claimPendingSales(session.accountKey) : { zen: 0, logs: [] };
-        if (claimed.zen > 0) {
-          const refreshed = db.getAccount(session.accountKey);
-          if (refreshed?.character) { character = refreshed.character; syncSessionFromChar(session, character); }
-        }
-
-        ws.send({
-          t: 'auth_ok',
-          id: session.id,
-          accountKey: session.accountKey,
-          isAdmin: session.isAdmin,
-          assignedName: session.name,
+        finishEnterWorld({
+          account,
+          character,
           sessionToken,
           resumeLive,
-          character,
-          guild: guildSnap,
-          pendingZen: claimed.zen,
-          salesLog: claimed.logs,
-          auctions: db.getAuctions(),
-          auctionHistory: db.getAuctionHistory(30),
-          roster: getRosterSummary(),
-          goldenEvent: world.getGoldenState(),
-          crywolfEvent: world.getCrywolfState()
+          fallbackName: msg.name,
+          fallbackClassId: msg.classId,
+          fallbackFactionId: msg.factionId
         });
-
-        ws.send(world.getZoneSnapshot(session.zoneId, session));
-        if (session.guildId) syncGuildForAllMembers(session.guildId);
-        if (!resumeLive) {
-          const gPrefix = session.guildTag ? `[${session.guildTag}] ` : '';
-          broadcastAll({
-            t: 'chat',
-            channel: 'system',
-            text: `✦ ${gPrefix}${session.name} (${CLASS_DATA[session.classId].name} Niv.${session.level}) se ha conectado al reino.`
-          }, session.id);
-        }
-        broadcastRoster();
         return;
+      }
+
+      // 1B. MULTI-CHARACTER LOBBY ACTIONS (Requires authenticated account in lobby)
+      if (msg.t === 'char_select' || msg.t === 'char_create' || msg.t === 'char_delete') {
+        if (!session.accountKey) {
+          ws.send({ t: 'auth_err', error: 'Debes iniciar sesión con tu cuenta primero.' });
+          return;
+        }
+        if (session.authenticated) {
+          ws.send({ t: 'auth_err', error: 'Sal al selector de personajes para administrar tus héroes.' });
+          return;
+        }
+        if (msg.t === 'char_select') {
+          const res = db.selectCharacter(session.accountKey, msg.charId);
+          if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
+          finishEnterWorld({
+            account: res.account,
+            character: res.character,
+            sessionToken: res.account.sessionToken,
+            resumeLive: false
+          });
+          return;
+        }
+        if (msg.t === 'char_create') {
+          const res = db.createAccountCharacter(session.accountKey, {
+            playerName: msg.name,
+            classId: msg.classId,
+            factionId: msg.factionId
+          });
+          if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
+          if (msg.enter) {
+            finishEnterWorld({
+              account: res.account,
+              character: res.character,
+              sessionToken: res.account.sessionToken,
+              resumeLive: false
+            });
+          } else {
+            sendAccountRoster(res.account);
+          }
+          return;
+        }
+        if (msg.t === 'char_delete') {
+          const res = db.deleteAccountCharacter(session.accountKey, msg.charId);
+          if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
+          sendAccountRoster(res.account);
+          return;
+        }
       }
 
       if (!session.authenticated) return;
@@ -1093,6 +1212,33 @@ export function createGameServer({
           crywolfBlessing: world.isCrywolfBlessingActive()
         });
         ws.send({ t: 'eco_res', ...res });
+        return;
+      }
+
+      // 10C. AUTHORITATIVE SHARED ACCOUNT STASH (WARBAND / BAÚL COMPARTIDO)
+      if (msg.t === 'stash_action') {
+        if (session.isGuest || !session.accountKey) {
+          ws.send({
+            t: 'stash_res',
+            ok: false,
+            action: msg.action,
+            error: 'Inicia sesión con una cuenta registrada para usar el Baúl Compartido entre tus 7 personajes.'
+          });
+          return;
+        }
+        const res = db.stashTransact(session.accountKey, msg);
+        if (res.ok && res.character) {
+          syncSessionFromChar(session, res.character);
+        }
+        ws.send({
+          t: 'stash_res',
+          ok: !!res.ok,
+          action: msg.action,
+          msg: res.msg || '',
+          error: res.error || '',
+          character: res.character || null,
+          stash: res.stash || null
+        });
         return;
       }
 

@@ -200,3 +200,25 @@ test('Realistic world scale (+61.5%) and Lorencia Bar NPC/portal placement stay 
   assert.equal(insideBar, false, `to_elb portal must be outside Bar de Lorencia, got tile (${ptTile.tx.toFixed(1)}, ${ptTile.ty.toFixed(1)})`);
 });
 
+test('Protocol schema validates multi-character and stash_action payloads strictly', () => {
+  const loginRoster = validateClientMessage({ t: 'auth_login', username: 'player1', password: 'secret', chooseChar: true });
+  assert.equal(loginRoster.ok, true);
+  assert.equal(loginRoster.msg.chooseChar, true);
+
+  const create = validateClientMessage({ t: 'char_create', name: '  Sylva  ', classId: 'fe', factionId: 'alliance', enter: true });
+  assert.equal(create.ok, true);
+  assert.equal(create.msg.name, 'Sylva');
+  assert.equal(create.msg.classId, 'fe');
+
+  const okStash = validateClientMessage({ t: 'stash_action', action: 'deposit_jewel', jewelKey: 'bless', qty: 2 });
+  assert.equal(okStash.ok, true);
+  assert.equal(okStash.msg.jewelKey, 'bless');
+
+  const badStashAct = validateClientMessage({ t: 'stash_action', action: 'drop_table' });
+  assert.equal(badStashAct.ok, false);
+
+  const badStashJewel = validateClientMessage({ t: 'stash_action', action: 'deposit_jewel', jewelKey: 'diamond', qty: 1 });
+  assert.equal(badStashJewel.ok, false);
+});
+
+

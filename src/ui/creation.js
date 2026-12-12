@@ -76,7 +76,16 @@ export function setUpCreation(onChange) {
     onChange?.(id, choice.factionId);
   }
 
+  function previewHero(classId, factionId = choice.factionId) {
+    const id = CLASS_DATA[classId] ? classId : 'dk';
+    screen.dataset.hero = id;
+    art.hidden = id === 'dk';
+    if (!art.hidden) art.src = `./assets/ui/${id}.webp`;
+    onChange?.(id, FACTION_DATA[factionId] ? factionId : 'alliance');
+  }
+
   function cycle(step, focus = false) {
+    if (choice.onCycle?.(step)) return;
     const id = ids[(ids.indexOf(choice.classId) + step + ids.length) % ids.length];
     selectClass(id);
     if (focus) grid.querySelector('[aria-pressed="true"]').focus();
@@ -138,6 +147,9 @@ export function setUpCreation(onChange) {
       if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) dialog.close();
     });
   });
+  choice.selectClass = selectClass;
+  choice.previewHero = previewHero;
+  choice.onCycle = null;
   selectClass(choice.classId);
   return choice;
 }
