@@ -20,7 +20,7 @@ import {
   createAuthoritativeStarterCharacter,
   sanitizeCharacterSave
 } from '../shared/rules.js';
-import { isEnvAdmin } from './security.js';
+import { isEnvAdmin, isReservedAccountName } from './security.js';
 
 const scryptAsync = promisify(crypto.scrypt);
 const DEFAULT_DATA_DIR = path.resolve(import.meta.dirname, 'data');
@@ -190,8 +190,12 @@ export function formatAuctionLabel(listing) {
 }
 
 export class RealmDB {
-  constructor({ dataDir = DEFAULT_DATA_DIR, dbFileName = 'realm.sqlite', legacyJsonName = 'realm_db.json' } = {}) {
+  constructor({ dataDir = DEFAULT_DATA_DIR, dbFileName = 'realm.sqlite', legacyJsonName = 'realm_db.json', adminAccounts = [] } = {}) {
     this.dataDir = dataDir;
+    // Fase 5: admin role comes ONLY from explicit config (ADMIN_ACCOUNTS env or adminAccounts option).
+    // Stale is_admin flags written by the old 'admin,cousher' fallback are ignored (demoted).
+    this.adminSet = new Set((Array.isArray(adminAccounts) ? adminAccounts : String(adminAccounts || '').split(','))
+      .map(a => String(a || '').trim().toLowerCase()).filter(Boolean));
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.sqlitePath = path.join(this.dataDir, dbFileName);
     this.legacyJsonPath = path.join(this.dataDir, legacyJsonName);
@@ -360,7 +364,7 @@ export class RealmDB {
           acc.username,
           acc.passHash,
           acc.sessionToken || generateToken(),
-          isEnvAdmin(acc.username) ? 1 : 0,
+          isEnvAdmin(acc.username, this.adminSet) ? 1 : 0,
           Number(acc.pendingZen) || 0,
           JSON.stringify(acc.salesLog || []),
           norm.character ? JSON.stringify(norm.character) : null,
@@ -447,7 +451,7 @@ export class RealmDB {
       username: r.username,
       passHash: r.pass_hash,
       sessionToken: r.session_token,
-      isAdmin: !!(r.is_admin || isEnvAdmin(r.username)),
+      isAdmin: isEnvAdmin(r.username, this.adminSet),
       bannedReason: r.banned_reason || null,
       guildId: r.guild_id || null,
       guildRank: r.guild_rank || 'member',
@@ -474,7 +478,7 @@ export class RealmDB {
     const norm = normalizeAccountCharacters(a.characters, a.character, a.activeCharId);
     return {
       ...a,
-      isAdmin: !!(a.isAdmin || isEnvAdmin(a.username)),
+      isAdmin: isEnvAdmin(a.username, this.adminSet),
       character: norm.character,
       characters: norm.characters,
       activeCharId: norm.activeCharId,
@@ -563,6 +567,9 @@ export class RealmDB {
     const key = this.cleanUsername(usernameRaw);
     if (key.length < 3) return { ok: false, error: 'El usuario debe tener al menos 3 caracteres (letras/números).' };
     if (String(password || '').length < 4) return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres.' };
+    if (isReservedAccountName(key, this.adminSet)) {
+      return { ok: false, error: 'Ese nombre de cuenta está reservado por la administración del reino.' };
+    }
     if (this.getAccount(key)) return { ok: false, error: 'Ese nombre de cuenta ya existe. Usa Iniciar Sesión.' };
 
     const passHash = await hashPassword(password);
@@ -574,7 +581,7 @@ export class RealmDB {
     const activeCharId = safeChar ? safeChar.charId : null;
     const stash = createDefaultStash();
     stash.wardrobe = collectWardrobeFromChars(chars, []);
-    const isAdmin = isEnvAdmin(key) ? 1 : 0;
+    const isAdmin = isEnvAdmin(key, this.adminSet) ? 1 : 0;
 
     if (this.engine === 'sqlite') {
       this.sql.prepare(`

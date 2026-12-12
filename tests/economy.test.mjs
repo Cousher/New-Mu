@@ -273,7 +273,7 @@ test('Unified Box Fusion cost (3x Box + 1x Chaos + tier*400 Zen) & Crywolf +10% 
   assert.equal(w.plus, 10);
 });
 
-test('Quest acceptance supports accepting 6+ quests cleanly and credits retroactive open_box & talk_npc', () => {
+test('Quest acceptance supports accepting 6+ quests cleanly and credits retroactive open_box & talk_npc', async () => {
   const session = makeSession('dk');
   // Open starter box first -> retroactive credit for q_side_box
   const starterBox = session.authChar.inventory.find(i => i?.isBox);
@@ -295,7 +295,16 @@ test('Quest acceptance supports accepting 6+ quests cleanly and credits retroact
   assert.equal(session.authChar.completedQuests.q_side_box, true);
 
   // Talk to npc_rhea first, complete q_lor_1 prerequisite, then accept talk_npc quest q_main_2 -> immediately ready
-  executeEconomyAction(session, { action: 'npc_talk', npcId: 'npc_rhea' }, null);
+  const { ZONES } = await import('../src/data/world.js');
+  const rhea = ZONES.elbeland.npcs.find(n => n.id === 'npc_rhea');
+  const farTalk = executeEconomyAction(session, { action: 'npc_talk', npcId: 'npc_rhea' }, null);
+  assert.equal(farTalk.ok, false, 'npc_talk from another zone must be rejected (Fase 5 zero-trust)');
+  assert.equal(session.authChar.talkedNpcs.npc_rhea, undefined);
+  session.zoneId = 'elbeland';
+  session.x = rhea.x + 3;
+  session.z = rhea.z - 2;
+  const nearTalk = executeEconomyAction(session, { action: 'npc_talk', npcId: 'npc_rhea' }, null);
+  assert.equal(nearTalk.ok, true, `npc_talk next to the NPC must succeed: ${nearTalk.msg}`);
   session.authChar.completedQuests.q_lor_1 = true;
   delete session.authChar.activeQuests.q_lor_1;
   const talkQuestRes = executeEconomyAction(session, { action: 'quest_accept', questId: 'q_main_2' }, null);

@@ -271,6 +271,7 @@ function ensureCharContainers(char) {
   if (!char.discoveredStones || typeof char.discoveredStones !== 'object') char.discoveredStones = {};
   if (!char.visitedZones || typeof char.visitedZones !== 'object') char.visitedZones = { lorencia: true };
   if (!char.talkedNpcs || typeof char.talkedNpcs !== 'object') char.talkedNpcs = {};
+  if (!char.nodeCooldowns || typeof char.nodeCooldowns !== 'object') char.nodeCooldowns = {};
   if (!char.achievements || typeof char.achievements !== 'object') char.achievements = {};
   if (!char.records || typeof char.records !== 'object') {
     char.records = { kills: 0, bossKills: 0, goldenKills: 0, combos: 0, interrupts: 0, boxesOpened: 0, maxPlus: 3, dpsPeak: 0, bossIds: {} };
@@ -540,10 +541,12 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   const mentorInfo = session.accountKey && db ? db.getWarbandMentorInfo(session.accountKey) : { count: 0, xpBonus: 0 };
   const seasonal = getActiveSeasonalEvent();
   const seasonalXpBonus = opts.seasonalActive ? (seasonal?.xpBonus || 0) : 0;
+  const streakXpBonus = Math.max(0, Math.min(0.20, Number(opts.streakXpBonus) || 0));
+  const streakZenBonus = Math.max(0, Math.min(0.25, Number(opts.streakZenBonus) || 0));
 
-  const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0) + (mentorInfo.xpBonus || 0) + seasonalXpBonus;
+  const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0) + (mentorInfo.xpBonus || 0) + seasonalXpBonus + streakXpBonus;
   const xpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
-  const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0)) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
+  const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0) + streakZenBonus) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
 
   const lvlInfo = applyXpToChar(char, xpGain);
   char.zen += zenGain;
@@ -1282,13 +1285,18 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       }
       const now = Date.now();
       session.nodeCooldowns = session.nodeCooldowns || {};
-      const readyAt = session.nodeCooldowns[node.id] || 0;
+      char.nodeCooldowns = char.nodeCooldowns || {};
+      for (const [nid, ts] of Object.entries(char.nodeCooldowns)) {
+        if (!Number.isFinite(ts) || ts <= now) delete char.nodeCooldowns[nid];
+      }
+      const readyAt = Math.max(session.nodeCooldowns[node.id] || 0, char.nodeCooldowns[node.id] || 0);
       if (now < readyAt) {
         const sec = Math.ceil((readyAt - now) / 1000);
         return fail(`Este recurso se regenerará en ${sec}s.`);
       }
       const cooldownMs = 45000;
       session.nodeCooldowns[node.id] = now + cooldownMs;
+      char.nodeCooldowns[node.id] = now + cooldownMs;
 
       const isOre = node.kind === 'ore';
       const profKey = isOre ? 'mining' : 'herbalism';
@@ -1500,7 +1508,18 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         char.mpPots--;
         session.mp = Math.min(session.maxMp, (session.mp || 0) + Math.round(session.maxMp * 0.55));
       }
-      return ok('', { silent: true, potionKind: kind });
+      return ok('', {
+        silent: true,
+        potionKind: kind,
+        vitals: {
+          hp: Math.round(session.hp || 0),
+          maxHp: Math.round(session.maxHp || 100),
+          mp: Math.round(session.mp || 0),
+          maxMp: Math.round(session.maxMp || 100),
+          sd: Math.round(session.sd || 0),
+          maxSd: Math.round(session.maxSd || 100)
+        }
+      });
     }
 
     case 'invest_stat': {
@@ -1778,6 +1797,14 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
 
     case 'npc_talk': {
       if (!msg.npcId) return fail('NPC inválido.');
+      const curZone = session.zoneId ? ZONES[session.zoneId] : null;
+      if (curZone) {
+        const npc = (curZone.npcs || []).find(n => n.id === msg.npcId);
+        if (!npc) return fail('Ese personaje no se encuentra en esta zona.');
+        if (Number.isFinite(session.x) && Number.isFinite(session.z) && Math.hypot(npc.x - session.x, npc.z - session.z) > 32) {
+          return fail('Acércate al personaje para conversar con él.');
+        }
+      }
       char.talkedNpcs[msg.npcId] = true;
       const ready = advanceQuestType(char, 'talk_npc', (q) => (q.objective.targetNpc === msg.npcId ? q.objective.count : 0));
       return ok(ready.length ? `¡Misión lista para entregar: ${ready[0].title}!` : '', {

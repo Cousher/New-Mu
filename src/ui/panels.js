@@ -27,6 +27,8 @@ import { svgIcon } from './icons.js';
 import { askAboutSave, setUpCreation } from './creation.js';
 import { itemArt, landscape, lineIcon, portrait, sectionButtons, sections, skillArt } from './art.js';
 import { sound } from '../engine/audio.js';
+import { escapeHtml } from '../../shared/escape.js';
+import { filterBagItems, isSpecialBagItem } from './nduiFeatures.js';
 
 export class PanelManager {
   constructor(state, onGameStarted, onShowcaseChange = null) {
@@ -38,7 +40,8 @@ export class PanelManager {
     this.selectedItemLoc = 'bag'; // 'bag' | 'eq'
     this.selectedSlot = null;
     this.invTab = 'bag'; // 'bag' | 'stash' | 'wardrobe' | 'gremory'
-    this.invFilter = 'all'; // 'all' | 'gear' | 'boxes'
+    this.invFilter = 'all'; // 'all' | 'gear' | 'special' | 'boxes'
+    this.invSearch = '';
     this.stashSelLoc = 'stash'; // 'stash' | 'bag'
     this.stashSelUid = null;
     this.stashZenDraft = '500';
@@ -267,10 +270,10 @@ export class PanelManager {
           const cls = CLASS_DATA[ch.classId] || CLASS_DATA.dk;
           const isSel = sel && ch.charId === sel.charId;
           slotCards.push(`
-            <button class="roster-slot" data-roster-id="${ch.charId}" aria-pressed="${isSel ? 'true' : 'false'}" title="${ch.playerName} — ${cls.name} Niv.${ch.level} (doble clic para entrar)">
+            <button class="roster-slot" data-roster-id="${escapeHtml(ch.charId)}" aria-pressed="${isSel ? 'true' : 'false'}" title="${escapeHtml(ch.playerName)} — ${cls.name} Niv.${ch.level} (doble clic para entrar)">
               ${portrait(cls.id)}
               <span class="cc-meta">
-                <strong>${ch.playerName}</strong>
+                <strong>${escapeHtml(ch.playerName)}</strong>
                 <span>Niv.${ch.level}${ch.masterLevel ? ` · ML ${ch.masterLevel}` : ''} · ${cls.name}</span>
               </span>
               <span class="selection-gem" aria-hidden="true"></span>
@@ -299,9 +302,9 @@ export class PanelManager {
         const stashItemCount = Array.isArray(st.items) ? st.items.length : 0;
 
         rosterHeroDetail.innerHTML = `
-          <div class="roster-account-tag">Cuenta @${rosterState.accountKey} · ${chars.length}/${maxSlots} héroes</div>
+          <div class="roster-account-tag">Cuenta @${escapeHtml(rosterState.accountKey)} · ${chars.length}/${maxSlots} héroes</div>
           <div class="hero-title">${cls.title}</div>
-          <h2 aria-live="polite" class="hero-class ${sel.playerName.length > 11 ? 'long' : ''}">${sel.playerName}</h2>
+          <h2 aria-live="polite" class="hero-class ${sel.playerName.length > 11 ? 'long' : ''}">${escapeHtml(sel.playerName)}</h2>
           <div class="hero-role">${lineIcon(cls.skills[0].icon, 17)} ${cls.name}<i></i>${fac.name}</div>
           <div class="roster-stats-grid">
             <div class="roster-stat-card"><span>Nivel</span><b>Niv. ${sel.level}${sel.masterLevel ? ` · ML ${sel.masterLevel}` : ''}</b></div>
@@ -883,7 +886,7 @@ export class PanelManager {
           <div class="char-banner">
             ${portrait(cls.id)}
             <div>
-              <h3>${s.playerName} ${s.heroTitle ? `<span class="char-title-tag">&lt;${s.heroTitle}&gt;</span>` : ''}</h3>
+              <h3>${escapeHtml(s.playerName)} ${s.heroTitle ? `<span class="char-title-tag">&lt;${escapeHtml(s.heroTitle)}&gt;</span>` : ''}</h3>
               <div class="muted">${cls.name} (${cls.title}) • Niv.${s.level}/60 ${s.masterLevel > 0 ? `• ML ${s.masterLevel}/40` : ''} • ${s.factionData.name}</div>
               ${activeHeroic ? `<div style="font-size:11.5px;color:${activeHeroic.color};margin-top:2px">⚔ Senda Heroica: <b>${activeHeroic.name}</b>${s.apexPoints ? ` • ★ Ápice ${s.apexPoints}/4` : ''}</div>` : ''}
             </div>
@@ -1063,15 +1066,11 @@ export class PanelManager {
     const bagItems = s.inventory.filter(Boolean);
     const boxCount = bagItems.filter(i => i.isBox || i.slot === 'box').length;
     const gearCount = bagItems.length - boxCount;
+    const specialCount = bagItems.filter(isSpecialBagItem).length;
     const commonCount = bagItems.filter(i => !i.isBox && i.slot !== 'box' && i.rarity === 'common').length;
 
-    const shownBag = bagItems.filter(itm => {
-      const isBox = !!(itm.isBox || itm.slot === 'box');
-      if (this.invFilter === 'boxes') return isBox;
-      if (this.invFilter === 'gear') return !isBox;
-      return true;
-    });
-    const gridSlotsTotal = this.invFilter === 'all' ? 32 : Math.max(8, Math.ceil(Math.max(1, shownBag.length) / 8) * 8);
+    const shownBag = filterBagItems(bagItems, this.invFilter, this.invSearch);
+    const gridSlotsTotal = (this.invFilter === 'all' && !this.invSearch) ? 32 : Math.max(8, Math.ceil(Math.max(1, shownBag.length) / 8) * 8);
     const emptyCellsCount = Math.max(0, gridSlotsTotal - shownBag.length);
 
     const jewelDock = Object.values(JEWEL_INFO).map(j => {
@@ -1111,12 +1110,12 @@ export class PanelManager {
       const ico = this.getItemIcon(itm, sl.id);
       const tagClass = itm.harmonyOpt ? 'harm' : itm.ancientSet ? 'anc' : (itm.excOptions?.length ? 'exc' : '');
       return `
-        <button class="pd-slot equipped ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${itm.uid}" style="border-color:${rar.color};box-shadow:inset 0 0 12px ${rar.color}22" title="${getItemDisplayName(itm)} (doble clic para desequipar)">
+        <button class="pd-slot equipped ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${escapeHtml(itm.uid)}" style="border-color:${rar.color};box-shadow:inset 0 0 12px ${rar.color}22" title="${escapeHtml(getItemDisplayName(itm))} (doble clic para desequipar)">
           <span class="pd-top-lbl">${sl.name}</span>
           ${tagClass ? `<span class="pd-dot ${tagClass}"></span>` : ''}
           ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
           ${itemArt(ico, 35)}
-          <span class="bc-lbl">${itm.name}</span>
+          <span class="bc-lbl">${escapeHtml(itm.name)}</span>
         </button>
       `;
     }).join('');
@@ -1136,13 +1135,13 @@ export class PanelManager {
     const revealHtml = (r && (r.item || r.zen || r.jewel)) ? `
       <div class="inv-reveal-card">
         <div class="irc-head">
-          <div class="irc-title">${svgIcon('sparkle', 16, '#facc15')} ¡${revealBoxName} Abierta!</div>
+          <div class="irc-title">${svgIcon('sparkle', 16, '#facc15')} ¡${escapeHtml(revealBoxName)} Abierta!</div>
           <button class="irc-close" id="btnCloseReveal" title="Cerrar aviso">✕</button>
         </div>
         <div class="irc-drops">
-          ${r.item ? `<span class="irc-chip item" style="border-color:${(RARITIES[r.item.rarity] || RARITIES.common).color};color:${(RARITIES[r.item.rarity] || RARITIES.common).color}">${itemArt(this.getItemIcon(r.item), 22)} ${getItemDisplayName(r.item)}</span>` : ''}
+          ${r.item ? `<span class="irc-chip item" style="border-color:${(RARITIES[r.item.rarity] || RARITIES.common).color};color:${(RARITIES[r.item.rarity] || RARITIES.common).color}">${itemArt(this.getItemIcon(r.item), 22)} ${escapeHtml(getItemDisplayName(r.item))}</span>` : ''}
           ${r.zen ? `<span class="irc-chip zen">${svgIcon('coins', 13, '#facc15')} +${r.zen.toLocaleString()} Zen</span>` : ''}
-          ${r.jewel ? `<span class="irc-chip jewel" style="border-color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'};color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'}">${itemArt(r.jewel, 18)} +${r.jewelQty || 1}x ${JEWEL_INFO[r.jewel]?.name || r.jewel}</span>` : ''}
+          ${r.jewel ? `<span class="irc-chip jewel" style="border-color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'};color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'}">${itemArt(r.jewel, 18)} +${r.jewelQty || 1}x ${JEWEL_INFO[r.jewel]?.name || escapeHtml(r.jewel)}</span>` : ''}
         </div>
       </div>
     ` : '';
@@ -1154,7 +1153,7 @@ export class PanelManager {
         <div class="ihb-id">
           <span class="ihb-crest" style="border-color:${cls.color};color:${cls.color}">${portrait(cls.id)}</span>
           <div>
-            <div class="ihb-name" style="color:${cls.color}">${s.playerName} <span class="ihb-class">— ${cls.name}</span></div>
+            <div class="ihb-name" style="color:${cls.color}">${escapeHtml(s.playerName)} <span class="ihb-class">— ${cls.name}</span></div>
             <div class="ihb-sub">Nivel ${s.level}${s.masterLevel > 0 ? ` • Master ${s.masterLevel}` : ''} • ${c.activeSetBonus.length ? `<b style="color:#facc15">Set Activo (${c.activeSetBonus.length})</b>` : 'Arsenal de MU'}</div>
           </div>
         </div>
@@ -1208,7 +1207,7 @@ export class PanelManager {
       </div>
 
       ${revealHtml}
-      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+      ${this.feedbackMsg ? `<div class="feedback-bar">${escapeHtml(this.feedbackMsg)}</div>` : ''}
 
       <div class="inv-layout">
         <div class="inv-left">
@@ -1219,9 +1218,11 @@ export class PanelManager {
             <div class="inv-filter-tabs">
               <button class="inv-ftab ${this.invFilter === 'all' ? 'active' : ''}" data-invf="all">Todo (${bagItems.length}/32)</button>
               <button class="inv-ftab ${this.invFilter === 'gear' ? 'active' : ''}" data-invf="gear">Equipo (${gearCount})</button>
+              <button class="inv-ftab ${this.invFilter === 'special' ? 'active' : ''}" data-invf="special">★ Exc / Anc (${specialCount})</button>
               <button class="inv-ftab ${this.invFilter === 'boxes' ? 'active' : ''} ${boxCount > 0 ? 'has-boxes' : ''}" data-invf="boxes">${svgIcon('box', 12, '#facc15')} Cajas (${boxCount})</button>
             </div>
             <div class="bag-tools">
+              <input type="search" id="inpBagSearch" class="bag-search-input" value="${escapeHtml(this.invSearch)}" placeholder="🔍 Buscar ítem, Exc, set..." aria-label="Buscar en mochila" />
               ${bagItems.length > 1 ? `<button class="mini-act-btn" id="actSortBag" title="Ordenar cajas, rareza e iLvl">Ordenar</button>` : ''}
               ${commonCount > 0 ? `<button class="mini-act-btn danger" id="actSellCommons" title="Vender todos los objetos Comunes de la mochila">Vender Comunes (${commonCount})</button>` : ''}
             </div>
@@ -1238,16 +1239,16 @@ export class PanelManager {
               const ico = this.getItemIcon(itm, itm.slot);
               const plusTxt = isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
               const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name;
-              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${!canUse ? 'wrong-class' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${itm.uid}" style="border-color:${!canUse ? '#991b1b' : rar.color}" title="${getItemDisplayName(itm)} (${isBox ? 'doble clic para abrir' : canUse ? 'doble clic para equipar' : `Requiere: ${formatAllowedClasses(itm.allowedClasses)}`})">
+              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${!canUse ? 'wrong-class' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${escapeHtml(itm.uid)}" style="border-color:${!canUse ? '#991b1b' : rar.color}" title="${escapeHtml(getItemDisplayName(itm))} (${isBox ? 'doble clic para abrir' : canUse ? 'doble clic para equipar' : `Requiere: ${formatAllowedClasses(itm.allowedClasses)}`})">
                 ${isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : !canUse ? `<span class="bc-lock" title="Otra clase (${formatAllowedClasses(itm.allowedClasses)})">✕</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
                 ${plusTxt ? `<span class="bc-plus">${plusTxt}</span>` : ''}
                 ${itemArt(ico, 33)}
-                <span class="bc-lbl">${shortLbl}</span>
+                <span class="bc-lbl">${escapeHtml(shortLbl)}</span>
               </button>`;
             }).join('')}
             ${Array.from({ length: emptyCellsCount }, () => `<div class="bag-cell mu-slot empty-vault"></div>`).join('')}
           </div>
-          ${shownBag.length === 0 ? `<div class="empty-tip" style="margin-top:8px">${this.invFilter === 'boxes' ? 'No tienes Cajas de Kundun aún. ¡Derrota mobs o jefes en el campo!' : 'Tu mochila está vacía. ¡Recoge botín en el mapa [F] o [Z]!'}</div>` : ''}
+          ${shownBag.length === 0 ? `<div class="empty-tip" style="margin-top:8px">${this.invSearch ? `Sin resultados para “${escapeHtml(this.invSearch)}”.` : this.invFilter === 'boxes' ? 'No tienes Cajas de Kundun aún. ¡Derrota mobs o jefes en el campo!' : this.invFilter === 'special' ? 'Aún no tienes piezas Excellent, Ancient, Socket o Épicas en tu mochila.' : 'Tu mochila está vacía. ¡Recoge botín en el mapa [F] o [Z]!'}</div>` : ''}
         </div>
 
         <div class="inv-right">
@@ -1256,7 +1257,7 @@ export class PanelManager {
           ${sel ? `
             <div class="inv-actions">
               ${selIsBox ? `
-                <button class="btn-gold btn-open-box" id="actOpenBox" ${this.openingBoxUid === sel.uid ? 'disabled' : ''}>${svgIcon('sparkle', 16, '#1c1104')} ${this.openingBoxUid === sel.uid ? 'ABRIENDO CAJA...' : `ABRIR ${(sel.name || 'CAJA').toUpperCase()}`}</button>
+                <button class="btn-gold btn-open-box" id="actOpenBox" ${this.openingBoxUid === sel.uid ? 'disabled' : ''}>${svgIcon('sparkle', 16, '#1c1104')} ${this.openingBoxUid === sel.uid ? 'ABRIENDO CAJA...' : `ABRIR ${escapeHtml((sel.name || 'CAJA').toUpperCase())}`}</button>
                 <button class="btn-sub" id="actGoFusion">Fusionar 3x Cajas en Chaos Machine [G]</button>
                 ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
                 <button class="btn-danger" id="actSell">Vender Caja (${(sel.value || 350).toLocaleString()} Zen)</button>
@@ -1324,6 +1325,17 @@ export class PanelManager {
         sound.playClick();
         this.render();
       });
+    });
+
+    this.bodyEl.querySelector('#inpBagSearch')?.addEventListener('input', e => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      this.invSearch = e.target.value;
+      this.render();
+      const nextInp = this.bodyEl.querySelector('#inpBagSearch');
+      if (nextInp) {
+        nextInp.focus({ preventScroll: true });
+        try { nextInp.setSelectionRange(pos, pos); } catch {}
+      }
     });
 
     this.bodyEl.querySelector('#backToBag').onclick = () => {
@@ -3239,18 +3251,18 @@ export class PanelManager {
           <div class="ah-row">
             <div class="ah-info">
               <div class="ah-title-line">
-                <span style="color:${col};font-weight:700">${name}</span>
+                <span style="color:${col};font-weight:700">${escapeHtml(name)}</span>
                 ${badges}
                 ${own ? '<span class="ah-tag own">Tu Oferta</span>' : ''}
               </div>
-              <div class="muted">${meta} • Vendedor: ${a.seller}</div>
+              <div class="muted">${meta} • Vendedor: ${escapeHtml(a.seller)}</div>
             </div>
             <div class="ah-buy">
-              ${isItem ? `<button class="btn-sub ah-insp-btn ${inspected ? 'active' : ''}" data-inspect="${a.id}" title="Inspeccionar y comparar vs tu equipo">🔍 ${inspected ? 'Ocultar' : 'Comparar'}</button>` : ''}
+              ${isItem ? `<button class="btn-sub ah-insp-btn ${inspected ? 'active' : ''}" data-inspect="${escapeHtml(a.id)}" title="Inspeccionar y comparar vs tu equipo">🔍 ${inspected ? 'Ocultar' : 'Comparar'}</button>` : ''}
               <span class="ah-price">${(a.buyout || 0).toLocaleString()} Zen</span>
               ${own
-                ? `<button class="btn-sub ah-cancel-btn" data-cancel="${a.id}">Cancelar</button>`
-                : `<button class="${canAfford ? 'btn-gold' : 'btn-sub'}" data-buy="${a.id}" ${canAfford ? '' : 'disabled'}>Comprar Ya</button>`}
+                ? `<button class="btn-sub ah-cancel-btn" data-cancel="${escapeHtml(a.id)}">Cancelar</button>`
+                : `<button class="${canAfford ? 'btn-gold' : 'btn-sub'}" data-buy="${escapeHtml(a.id)}" ${canAfford ? '' : 'disabled'}>Comprar Ya</button>`}
             </div>
           </div>
           ${inspected ? `<div class="ah-inspect-box">${this.renderItemTooltipHtml(a.item, false)}</div>` : ''}
@@ -3268,7 +3280,7 @@ export class PanelManager {
           <button class="tab-btn ${this.ahTab === 'mine' ? 'active' : ''}" data-aht="mine">Mis ofertas (${ownActive.length})</button>
         </div>
       </div>
-      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+      ${this.feedbackMsg ? `<div class="feedback-bar">${escapeHtml(this.feedbackMsg)}</div>` : ''}
       ${this.ahTab === 'browse' ? `
         <div class="ah-toolbar">
           <input type="text" id="ahSearchInput" class="ah-search" value="${escAttr(this.ahSearch)}" placeholder="Buscar arma, set, joya o vendedor..." />
@@ -3296,13 +3308,13 @@ export class PanelManager {
             return `
               <div class="ah-row">
                 <div>
-                  <div style="color:${RARITIES[itm.rarity].color};font-weight:700">${getItemDisplayName(itm)}</div>
+                  <div style="color:${RARITIES[itm.rarity].color};font-weight:700">${escapeHtml(getItemDisplayName(itm))}</div>
                   <div class="muted">iLvl ${itm.iLvl} • ${getSlotLabel(itm)} • Valor base ${(itm.value || 50).toLocaleString()} Zen</div>
                 </div>
                 <div class="ah-buy">
-                  <input type="number" class="ah-price-input" min="50" max="5000000" step="50" value="${suggested}" data-price-for="${itm.uid}" aria-label="Precio en Zen" />
+                  <input type="number" class="ah-price-input" min="50" max="5000000" step="50" value="${suggested}" data-price-for="${escapeHtml(itm.uid)}" aria-label="Precio en Zen" />
                   <span class="muted" style="font-size:11px">Zen</span>
-                  <button class="btn-gold" data-post="${itm.uid}">Subastar</button>
+                  <button class="btn-gold" data-post="${escapeHtml(itm.uid)}">Subastar</button>
                 </div>
               </div>
             `;
@@ -3348,12 +3360,12 @@ export class PanelManager {
             return `
               <div class="ah-row">
                 <div>
-                  <div style="color:${col};font-weight:700">${label}</div>
+                  <div style="color:${col};font-weight:700">${escapeHtml(label)}</div>
                   <div class="muted">${isItem ? `iLvl ${m.item.iLvl} • ${getSlotLabel(m.item)}` : 'Pack de Joyas'} • En venta</div>
                 </div>
                 <div class="ah-buy">
                   <span class="ah-price">${(m.buyout || 0).toLocaleString()} Zen</span>
-                  <button class="btn-sub ah-cancel-btn" data-cancel="${m.id}">Cancelar y Recuperar</button>
+                  <button class="btn-sub ah-cancel-btn" data-cancel="${escapeHtml(m.id)}">Cancelar y Recuperar</button>
                 </div>
               </div>
             `;
@@ -3367,8 +3379,8 @@ export class PanelManager {
             return `
               <div class="ah-row ah-hist-row">
                 <div>
-                  <div style="color:${col};font-weight:700">${h.label}</div>
-                  <div class="muted">${h.seller} → <b>${h.buyer}</b> • ${fmtTime(h.soldAt)}</div>
+                  <div style="color:${col};font-weight:700">${escapeHtml(h.label)}</div>
+                  <div class="muted">${escapeHtml(h.seller)} → <b>${escapeHtml(h.buyer)}</b> • ${fmtTime(h.soldAt)}</div>
                 </div>
                 <span class="ah-price">${(h.buyout || 0).toLocaleString()} Zen</span>
               </div>
@@ -3872,17 +3884,17 @@ export class PanelManager {
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="tab-btn ${this.onlineTab === 'roster' ? 'active' : ''}" data-ot="roster">Jugadores y grupo (${list.length})</button>
           <button class="tab-btn ${this.onlineTab === 'lfg' ? 'active' : ''}" data-ot="lfg">📣 Buscador LFG (${lfgList.length})</button>
-          <button class="tab-btn ${this.onlineTab === 'guild' ? 'active' : ''}" data-ot="guild">Gremio ${guild ? `[${guild.tag}]` : ''}</button>
+          <button class="tab-btn ${this.onlineTab === 'guild' ? 'active' : ''}" data-ot="guild">Gremio ${guild ? `[${escapeHtml(guild.tag)}]` : ''}</button>
           <button class="tab-btn ${this.onlineTab === 'leaderboard' ? 'active' : ''}" data-ot="leaderboard">Salón de la Fama</button>
         </div>
         ${(s.isAdmin || !s.onlineMode) ? `<button class="mini-act-btn" id="btnTriggerInvasion" title="Invocar Invasión Dorada (Admin / Local)">★ Invocar Invasión Dorada</button>` : ''}
       </div>
-      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+      ${this.feedbackMsg ? `<div class="feedback-bar">${escapeHtml(this.feedbackMsg)}</div>` : ''}
 
       ${this.onlineTab === 'roster' ? `
         <div class="df-intro">
           Estado del Reino: <b style="color:${s.onlineMode ? '#4ade80' : '#f87171'}">${s.onlineMode ? 'CONECTADO EN TIEMPO REAL' : 'MODO LOCAL (OFFLINE)'}</b>
-          • Cuenta: <b>${s.accountKey ? '@' + s.accountKey + ' (Nube)' : 'Invitado Online'}</b>
+          • Cuenta: <b>${s.accountKey ? '@' + escapeHtml(s.accountKey) + ' (Nube)' : 'Invitado Online'}</b>
           ${s.isAdmin ? ' • <b style="color:#facc15">★ ADMIN</b>' : ''}
         </div>
 
@@ -3892,9 +3904,10 @@ export class PanelManager {
               <b style="color:#93c5fd">⚔ Grupo</b>
               <span class="muted"> • +25% XP Co-op, misiones compartidas, curas y auras • <b>Set Party +10% XP</b> con 3+ clases distintas</span>
             </div>
-            <div>
+            <div style="display:flex;gap:6px;align-items:center">
               ${party
-                ? `<button class="btn-danger" id="btnLeaveParty" style="padding:4px 10px;font-size:11.5px">Salir del Grupo</button>`
+                ? `<button class="btn-sub" id="btnPanelReadyCheck" style="padding:4px 10px;font-size:11.5px">✓ Ready Check</button>
+                   <button class="btn-danger" id="btnLeaveParty" style="padding:4px 10px;font-size:11.5px">Salir del Grupo</button>`
                 : `<button class="btn-gold" id="btnCreateParty" style="padding:5px 12px;font-size:12px" ${s.onlineMode ? '' : 'disabled'}>+ Crear Grupo (Party)</button>`}
             </div>
           </div>
@@ -3905,11 +3918,11 @@ export class PanelManager {
                 return `
                   <div class="ah-row">
                     <div>
-                      <b style="color:${mc.color}">${m.isLeader ? '👑 ' : ''}${m.name}</b>
-                      <span class="muted"> • Niv.${m.level} ${mc.name} • ${ZONES[m.zoneId]?.name || m.zoneId} • HP ${m.hp}/${m.maxHp} • SD ${m.sd || 0}/${m.maxSd || 100}</span>
+                      <b style="color:${mc.color}">${m.isLeader ? '👑 ' : ''}${escapeHtml(m.name)}</b>
+                      <span class="muted"> • Niv.${m.level} ${mc.name} • ${ZONES[m.zoneId]?.name || escapeHtml(m.zoneId)} • HP ${m.hp}/${m.maxHp} • SD ${m.sd || 0}/${m.maxSd || 100}</span>
                     </div>
                     <div class="ah-buy">
-                      ${isLeader && m.id !== s.myNetId ? `<button class="mini-act-btn danger" data-kick="${m.id}">Expulsar</button>` : ''}
+                      ${isLeader && m.id !== s.myNetId ? `<button class="mini-act-btn danger" data-kick="${escapeHtml(m.id)}">Expulsar</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -3929,16 +3942,16 @@ export class PanelManager {
               <div class="ah-row">
                 <div>
                   <div style="font-weight:700;color:${cls.color}">
-                    ${p.guildTag ? `<span class="guild-tag-pill">[${p.guildTag}]</span> ` : ''}${p.name} ${p.heroTitle ? `<span style="color:#fde68a;font-size:11px">&lt;${p.heroTitle}&gt;</span>` : ''} ${isMe ? '<span style="color:#facc15">(Tú)</span>' : ''}
+                    ${p.guildTag ? `<span class="guild-tag-pill">[${escapeHtml(p.guildTag)}]</span> ` : ''}${escapeHtml(p.name)} ${p.heroTitle ? `<span style="color:#fde68a;font-size:11px">&lt;${escapeHtml(p.heroTitle)}&gt;</span>` : ''} ${isMe ? '<span style="color:#facc15">(Tú)</span>' : ''}
                     <span style="color:#efe5cf;font-weight:600">• Niv.${p.level}${p.masterLevel ? ' ML ' + p.masterLevel : ''} ${cls.name}</span>
                   </div>
-                  <div class="muted"><span style="color:${fac.color}">${fac.name}</span> • Ubicación: <b>${z?.name || p.zoneId}</b></div>
+                  <div class="muted"><span style="color:${fac.color}">${fac.name}</span> • Ubicación: <b>${z?.name || escapeHtml(p.zoneId)}</b></div>
                 </div>
                 <div class="ah-buy" style="gap:5px">
-                  ${!isMe && !inMyParty && s.onlineMode ? `<button class="btn-sub" data-invite="${p.id}" style="padding:4px 8px;font-size:11.5px">+ Grupo</button>` : ''}
-                  ${!isMe && s.onlineMode && s.accountKey && p.zoneId === s.zoneId ? `<button class="btn-sub" data-trade="${p.id}" style="padding:4px 8px;font-size:11.5px">🤝 Comerciar</button>` : ''}
-                  ${!isMe && s.onlineMode && canManageGuild && !p.guildTag ? `<button class="btn-sub" data-ginvite="${p.id}" style="padding:4px 8px;font-size:11.5px">+ Gremio</button>` : ''}
-                  ${!isMe && p.zoneId !== s.zoneId ? `<button class="btn-gold" data-joinzone="${p.zoneId}" style="padding:4px 8px;font-size:11.5px">Ir a ${z?.name || p.zoneId}</button>` : `<span class="muted">${isMe ? 'En línea' : inMyParty ? 'En Grupo' : ''}</span>`}
+                  ${!isMe && !inMyParty && s.onlineMode ? `<button class="btn-sub" data-invite="${escapeHtml(p.id)}" style="padding:4px 8px;font-size:11.5px">+ Grupo</button>` : ''}
+                  ${!isMe && s.onlineMode && s.accountKey && p.zoneId === s.zoneId ? `<button class="btn-sub" data-trade="${escapeHtml(p.id)}" style="padding:4px 8px;font-size:11.5px">🤝 Comerciar</button>` : ''}
+                  ${!isMe && s.onlineMode && canManageGuild && !p.guildTag ? `<button class="btn-sub" data-ginvite="${escapeHtml(p.id)}" style="padding:4px 8px;font-size:11.5px">+ Gremio</button>` : ''}
+                  ${!isMe && p.zoneId !== s.zoneId ? `<button class="btn-gold" data-joinzone="${escapeHtml(p.zoneId)}" style="padding:4px 8px;font-size:11.5px">Ir a ${z?.name || escapeHtml(p.zoneId)}</button>` : `<span class="muted">${isMe ? 'En línea' : inMyParty ? 'En Grupo' : ''}</span>`}
                 </div>
               </div>
             `;
@@ -3959,7 +3972,7 @@ export class PanelManager {
               ${LFG_ACTIVITIES.map(a => `<option value="${a.id}" ${this.lfgActivity === a.id ? 'selected' : ''}>${a.label}</option>`).join('')}
             </select>
             <input id="inpLfgMinLv" class="wow-input" type="number" min="1" max="60" value="${this.lfgMinLv}" style="width:92px" title="Nivel mínimo" placeholder="Nv. mín" />
-            <input id="inpLfgNote" class="wow-input" maxlength="80" value="${String(this.lfgNote || '').replace(/"/g, '&quot;')}" placeholder="Nota (ej. Buscamos Elf soporte o DW para M+3)" style="flex:1;min-width:160px" />
+            <input id="inpLfgNote" class="wow-input" maxlength="80" value="${escapeHtml(this.lfgNote || '')}" placeholder="Nota (ej. Buscamos Elf soporte o DW para M+3)" style="flex:1;min-width:160px" />
             <button class="btn-gold" id="btnPostLfg" ${s.onlineMode ? '' : 'disabled'}>${myLfg ? 'Actualizar Anuncio' : '📣 Publicar Grupo'}</button>
             ${myLfg ? `<button class="btn-danger" id="btnLeaveLfg" style="padding:6px 10px;font-size:12px">Retirar</button>` : ''}
           </div>
@@ -3973,18 +3986,18 @@ export class PanelManager {
             const meetsLv = s.level >= (entry.minLv || 1);
             const classPills = (entry.members || []).map(m => {
               const mc = CLASS_DATA[m.classId] || CLASS_DATA.dk;
-              return `<span class="lfg-cls-pill" style="border-color:${mc.color}88;color:${mc.color}">${mc.short || m.classId.toUpperCase()} Nv.${m.level}</span>`;
+              return `<span class="lfg-cls-pill" style="border-color:${mc.color}88;color:${mc.color}">${mc.short || escapeHtml(String(m.classId || '').toUpperCase())} Nv.${m.level}</span>`;
             }).join('');
             return `
               <div class="ah-row">
                 <div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                    <b style="color:#f6d784">${actLabel(entry.activity)}</b>
+                    <b style="color:#f6d784">${escapeHtml(actLabel(entry.activity))}</b>
                     <span class="cp-chip">${(entry.members?.length || 1)}/5 héroes</span>
                     <span class="cp-chip">Nv.${entry.minLv || 1}+</span>
                     ${entry.setPartyReady ? `<span class="cp-chip ok">✦ Set Party +10% XP</span>` : `<span class="cp-chip">${entry.distinctClasses || 1}/3 clases</span>`}
                   </div>
-                  <div class="muted" style="margin-top:3px">Líder: <b>${entry.leaderName}</b>${entry.note ? ` — “${entry.note}”` : ''}</div>
+                  <div class="muted" style="margin-top:3px">Líder: <b>${escapeHtml(entry.leaderName)}</b>${entry.note ? ` — “${escapeHtml(entry.note)}”` : ''}</div>
                   <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${classPills}</div>
                 </div>
                 <div class="ah-buy">
@@ -3992,7 +4005,7 @@ export class PanelManager {
                     ? `<button class="mini-act-btn danger" id="btnLeaveLfgRow">Retirar</button>`
                     : inThisParty
                       ? `<span class="eq-tag" style="margin:0">✓ Tu Grupo</span>`
-                      : `<button class="btn-gold" data-lfgjoin="${entry.id}" ${(!s.onlineMode || full || !meetsLv) ? 'disabled' : ''} style="padding:5px 12px;font-size:12px">${full ? 'Lleno 5/5' : !meetsLv ? `Req. Nv.${entry.minLv}` : 'Unirse'}</button>`}
+                      : `<button class="btn-gold" data-lfgjoin="${escapeHtml(entry.id)}" ${(!s.onlineMode || full || !meetsLv) ? 'disabled' : ''} style="padding:5px 12px;font-size:12px">${full ? 'Lleno 5/5' : !meetsLv ? `Req. Nv.${entry.minLv}` : 'Unirse'}</button>`}
                 </div>
               </div>
             `;
@@ -4005,7 +4018,7 @@ export class PanelManager {
         ` : !guild ? `
           ${s.pendingGuildInvite ? `
             <div class="party-box" style="border-color:#d4af37">
-              <div><b>Invitación pendiente:</b> ${s.pendingGuildInvite.fromName} te invitó a unirte a <b>[${s.pendingGuildInvite.guildTag}] ${s.pendingGuildInvite.guildName}</b></div>
+              <div><b>Invitación pendiente:</b> ${escapeHtml(s.pendingGuildInvite.fromName)} te invitó a unirte a <b>[${escapeHtml(s.pendingGuildInvite.guildTag)}] ${escapeHtml(s.pendingGuildInvite.guildName)}</b></div>
               <div style="margin-top:8px;display:flex;gap:8px">
                 <button class="btn-gold" id="btnAcceptGuildPanel">Aceptar Invitación</button>
                 <button class="btn-sub" id="btnDeclineGuildPanel">Rechazar</button>
@@ -4025,7 +4038,7 @@ export class PanelManager {
           <div class="party-box">
             <div class="party-box-head">
               <div>
-                <b style="color:#f6d784;font-size:15px">[${guild.tag}] ${guild.name}</b>
+                <b style="color:#f6d784;font-size:15px">[${escapeHtml(guild.tag)}] ${escapeHtml(guild.name)}</b>
                 <span class="muted"> • ${guild.members.length}/30 miembros • Tu rango: <b>${myGuildRank === 'leader' ? '★ Maestro' : myGuildRank === 'officer' ? '◆ Oficial' : 'Miembro'}</b></span>
               </div>
               <button class="btn-danger" id="btnLeaveGuild" style="padding:4px 10px;font-size:11.5px">Salir del Gremio</button>
@@ -4041,7 +4054,7 @@ export class PanelManager {
                   ${canManageGuild ? `<button class="btn-sub" id="btnGuildWithdraw" style="padding:5px 10px;font-size:11.5px">Retirar</button>` : ''}
                 </div>
                 <div class="guild-log">
-                  ${(guild.log || []).slice(-6).reverse().map(line => `<div>• ${line}</div>`).join('')}
+                  ${(guild.log || []).slice(-6).reverse().map(line => `<div>• ${escapeHtml(line)}</div>`).join('')}
                 </div>
               </div>
 
@@ -4069,15 +4082,15 @@ export class PanelManager {
                   <div class="ah-row">
                     <div>
                       <span style="color:${m.online ? '#4ade80' : '#64748b'}">●</span>
-                      <b style="color:${mc.color}">${m.name}</b>
-                      <span class="muted"> (@${m.account}) • Niv.${m.level} ${mc.name} • <b>${rk}</b></span>
+                      <b style="color:${mc.color}">${escapeHtml(m.name)}</b>
+                      <span class="muted"> (@${escapeHtml(m.account)}) • Niv.${m.level} ${mc.name} • <b>${rk}</b></span>
                     </div>
                     <div class="ah-buy" style="gap:5px">
                       ${myGuildRank === 'leader' && m.account !== s.accountKey ? `
-                        <button class="mini-act-btn" data-grank="${m.account}" data-nextrank="${m.rank === 'officer' ? 'member' : 'officer'}">${m.rank === 'officer' ? 'Degradar' : 'Ascender'}</button>
+                        <button class="mini-act-btn" data-grank="${escapeHtml(m.account)}" data-nextrank="${m.rank === 'officer' ? 'member' : 'officer'}">${m.rank === 'officer' ? 'Degradar' : 'Ascender'}</button>
                       ` : ''}
                       ${canManageGuild && m.account !== s.accountKey && m.rank !== 'leader' && !(myGuildRank === 'officer' && m.rank === 'officer') ? `
-                        <button class="mini-act-btn danger" data-gkick="${m.account}">Expulsar</button>
+                        <button class="mini-act-btn danger" data-gkick="${escapeHtml(m.account)}">Expulsar</button>
                       ` : ''}
                     </div>
                   </div>
@@ -4102,7 +4115,7 @@ export class PanelManager {
                   <div style="display:flex;align-items:center;gap:10px">
                     <span class="lb-rank">${medal}</span>
                     <div>
-                      <div style="font-weight:700;color:${cls.color}">${row.playerName || row.name || 'Héroe'} <span style="color:#efe5cf;font-weight:600">• ${cls.name}</span></div>
+                      <div style="font-weight:700;color:${cls.color}">${escapeHtml(row.playerName || row.name || 'Héroe')} <span style="color:#efe5cf;font-weight:600">• ${cls.name}</span></div>
                       <div class="muted">Niv.${row.level || 1}${row.masterLevel ? ` • Master Lv.${row.masterLevel}` : ''} • PvP Kills: ${row.pvpKills || 0}</div>
                     </div>
                   </div>
@@ -4159,6 +4172,12 @@ export class PanelManager {
       s.net?.send({ t: 'party_create' });
       this.feedbackMsg = 'Creando Grupo de Banda...';
       this.render();
+    });
+    this.bodyEl.querySelector('#btnPanelReadyCheck')?.addEventListener('click', () => {
+      const res = s.startReadyCheck('Mazmorra / Evento');
+      this.feedbackMsg = res.msg;
+      if (res.ok) this.close();
+      else this.render();
     });
     this.bodyEl.querySelector('#btnLeaveParty')?.addEventListener('click', () => {
       s.net?.send({ t: 'party_leave' });
@@ -4252,12 +4271,12 @@ export class PanelManager {
 
     this.bodyEl.innerHTML = `
       <div class="df-intro">
-        Intercambio seguro con <b style="color:#f6d784">${tr.partnerName}</b> — Cualquier modificación cancela ambos bloqueos automáticamente (seguridad estilo MU Online).
+        Intercambio seguro con <b style="color:#f6d784">${escapeHtml(tr.partnerName)}</b> — Cualquier modificación cancela ambos bloqueos automáticamente (seguridad estilo MU Online).
       </div>
       <div class="trade-grid">
         <div class="trade-col ${mine.locked ? 'locked' : ''}">
           <div class="trade-head">
-            <b>Tu Oferta (${s.playerName})</b>
+            <b>Tu Oferta (${escapeHtml(s.playerName)})</b>
             <span class="trade-status ${mine.confirmed ? 'ok' : mine.locked ? 'lock' : ''}">${mine.confirmed ? '✓ CONFIRMADO' : mine.locked ? '🔒 BLOQUEADO' : 'Editando'}</span>
           </div>
           <div class="trade-zen-row">
@@ -4268,8 +4287,8 @@ export class PanelManager {
           <div class="trade-items">
             ${(mine.items || []).map(it => `
               <div class="trade-item-chip" style="border-color:${RARITIES[it.rarity]?.color || '#94a3b8'}">
-                <span>${getItemDisplayName(it)}</span>
-                <button class="mini-act-btn danger" data-trrem="${it.uid}">✕</button>
+                <span>${escapeHtml(getItemDisplayName(it))}</span>
+                <button class="mini-act-btn danger" data-trrem="${escapeHtml(it.uid)}">✕</button>
               </div>
             `).join('') || '<div class="muted">Sin objetos ofrecidos (selecciona debajo de tu mochila).</div>'}
           </div>
@@ -4277,14 +4296,14 @@ export class PanelManager {
 
         <div class="trade-col ${theirs.locked ? 'locked' : ''}">
           <div class="trade-head">
-            <b>Oferta de ${tr.partnerName}</b>
+            <b>Oferta de ${escapeHtml(tr.partnerName)}</b>
             <span class="trade-status ${theirs.confirmed ? 'ok' : theirs.locked ? 'lock' : ''}">${theirs.confirmed ? '✓ CONFIRMADO' : theirs.locked ? '🔒 BLOQUEADO' : 'Editando'}</span>
           </div>
           <div class="trade-zen-show">💰 ${(theirs.zen || 0).toLocaleString()} Zen</div>
           <div class="trade-items">
             ${(theirs.items || []).map(it => `
               <div class="trade-item-chip" style="border-color:${RARITIES[it.rarity]?.color || '#94a3b8'}">
-                <span>${getItemDisplayName(it)} (iLvl ${it.iLvl || 1})</span>
+                <span>${escapeHtml(getItemDisplayName(it))} (iLvl ${it.iLvl || 1})</span>
               </div>
             `).join('') || '<div class="muted">Sin objetos ofrecidos todavía.</div>'}
           </div>

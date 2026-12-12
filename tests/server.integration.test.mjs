@@ -37,7 +37,7 @@ function connectWs(url) {
 
 test('End-to-end hardened HTTP + WebSocket server security, authoritative combat, guilds & direct trade', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-srv-test-'));
-  const app = createGameServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir, dbFileName: 'int.sqlite', allowSourceFallback: false });
+  const app = createGameServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir, dbFileName: 'int.sqlite', allowSourceFallback: false, adminAccounts: ['admin'] });
   const { port } = await app.start();
   const baseHttp = `http://127.0.0.1:${port}`;
   const wsUrl = `ws://127.0.0.1:${port}/ws`;

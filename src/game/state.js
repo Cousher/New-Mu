@@ -211,7 +211,12 @@ export class GameState {
     this.roster = [];               // global online player summary
     this.party = null;              // { id, leaderId, members: [...] }
     this.pendingPartyInvite = null; // { fromId, fromName, partyId }
+    this.activeReadyCheck = null;   // NDui party ready check state
     this.lastPvpAttackerId = null;
+    this.killStreak = 0;
+    this.killStreakRemain = 0;
+    this.zenSessionEarned = 0;
+    this.sessionStartedAt = Date.now();
 
     // Snap player & offline mobs onto exact MU terrain height/walkability the instant terrain.bin loads!
     onMuTerrainReady(zId => {
@@ -1107,9 +1112,18 @@ export class GameState {
     }
   }
 
-  enterZone(zoneId) {
+  enterZone(zoneId, via = 'map') {
     const z = ZONES[zoneId];
-    if (!z) return;
+    if (!z) return false;
+    const minAllowedLv = Math.max(1, (z.minLv || 1) - 5);
+    if (this.onlineMode && !this.isAdmin && zoneId !== 'lorencia' && (this.level || 1) < minAllowedLv) {
+      const nearPortal = (ZONES[this.zoneId]?.portals || []).some(pt => pt.to === zoneId && Math.hypot(pt.x - this.player.x, pt.z - this.player.z) <= 18);
+      if (!nearPortal) {
+        this.addChat('system', `⛔ [${z.name}] Requiere al menos Nivel ${minAllowedLv} para viajar directamente.`);
+        this.pushBanner('Nivel Insuficiente', `${z.name} requiere Nivel ${minAllowedLv}+`, '#f87171');
+        return false;
+      }
+    }
     this.zoneId = zoneId;
     this.player.x = z.spawn.x;
     this.player.z = z.spawn.z;
@@ -1129,16 +1143,8 @@ export class GameState {
     this.capturePoints = (z.capturePoints || []).map(cp => ({ ...cp }));
     this.pvpScore = { ally: 0, enemy: 0 };
 
-    if (this.onlineMode && this.net) {
-      // Request immediate server snapshot for this zone
-      this.net.send({
-        t: 'move', zoneId,
-        x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw,
-        isMoving: false, attackAnim: 0, hp: Math.round(this.player.hp), maxHp: this.player.maxHp,
-        level: this.level, masterLevel: this.masterLevel,
-        wingsTier: this.equipment.wings?.wingsTier || 0, wingColor: this.equipment.wings?.wingColor || null,
-        vis: this.getVisualSummary()
-      });
+    if (this.onlineMode && this.net?.connected) {
+      this.net.sendZoneTravel(zoneId, via);
     } else {
       // Offline mode: spawn local mobs
       for (const sp of z.spawns) {
@@ -1867,16 +1873,24 @@ export class GameState {
       sound.playQuestComplete();
     }
 
-    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active + Pet Panda + Seasonal + Mentors!)
+    // Offline MU Kill Combo Streak (15s window)
+    if (this.killStreakRemain > 0) this.killStreak = (this.killStreak || 0) + 1;
+    else this.killStreak = 1;
+    this.killStreakRemain = 15.0;
+    const streakXp = this.killStreak >= 35 ? 0.15 : this.killStreak >= 20 ? 0.11 : this.killStreak >= 10 ? 0.07 : this.killStreak >= 5 ? 0.04 : 0;
+    const streakZen = this.killStreak >= 35 ? 0.20 : this.killStreak >= 20 ? 0.15 : this.killStreak >= 10 ? 0.10 : this.killStreak >= 5 ? 0.05 : 0;
+
+    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active + Pet Panda + Seasonal + Mentors + Kill Streak!)
     const helperOn = !!this.helper?.enabled;
     const seasonalXp = this.seasonalEvent?.xpBonus || 0;
     const mentorXp = this.warbandMentors?.xpBonus || 0;
-    const petXpMult = 1 + (this.computed?.xpBonus || 0) + seasonalXp + mentorXp;
-    const petZenBonus = this.computed?.zenBonus || 0;
+    const petXpMult = 1 + (this.computed?.xpBonus || 0) + seasonalXp + mentorXp + streakXp;
+    const petZenBonus = (this.computed?.zenBonus || 0) + streakZen;
     const xpGain = Math.max(1, Math.round(mob.xp * petXpMult * (helperOn ? HELPER_RATES.xpMult : 1)));
     const zenGain = Math.max(1, Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12 + petZenBonus) * (helperOn ? HELPER_RATES.zenMult : 1)));
     this.gainXp(xpGain);
     this.zen += zenGain;
+    this.zenSessionEarned = (this.zenSessionEarned || 0) + zenGain;
 
     // Offline Seasonal Boss & Prey Contract tracking
     if (mob.isSeasonalBoss || mob.tplId === 'winter_grinch') {
@@ -3072,6 +3086,47 @@ export class GameState {
     if (this.onlineMode && this.net?.connected) this.net.lfgList();
   }
 
+  startReadyCheck(label = 'Encuentro de Grupo') {
+    if (this.onlineMode && this.net?.connected) {
+      this.net.sendReadyCheck(label);
+      return { ok: true, msg: 'Comprobación de grupo enviada...' };
+    }
+    const members = this.party?.members?.length
+      ? this.party.members
+      : [{ id: this.myNetId || 'self', name: this.playerName }];
+    const states = {};
+    for (const m of members) {
+      states[m.id] = { name: m.name, status: 'ready' };
+    }
+    this.activeReadyCheck = {
+      id: 'rc_local_' + Date.now(),
+      initiatorId: this.myNetId || 'self',
+      initiatorName: this.playerName,
+      label,
+      startedAt: Date.now(),
+      expiresAt: Date.now() + 8000,
+      states,
+      done: true
+    };
+    this.pushBanner('⚔ ¡TODOS LISTOS! (3… 2… 1…)', `${label} — ¡A la carga!`, '#4ade80');
+    return { ok: true, msg: '¡Comprobación de grupo iniciada!' };
+  }
+
+  replyReadyCheck(ready = true) {
+    if (this.onlineMode && this.net?.connected) {
+      this.net.sendReadyReply(ready);
+      return { ok: true };
+    }
+    if (this.activeReadyCheck && this.activeReadyCheck.states) {
+      const k = this.myNetId || 'self';
+      if (this.activeReadyCheck.states[k]) {
+        this.activeReadyCheck.states[k].status = ready ? 'ready' : 'not_ready';
+      }
+      this.activeReadyCheck.done = true;
+    }
+    return { ok: true };
+  }
+
   fuseKundunBoxes(tier) {
     const t = Math.max(1, Math.min(4, Number(tier) || 1));
     const cost = calcBoxFusionCost(t);
@@ -3852,6 +3907,10 @@ export class GameState {
     if (p.raidUtilCd > 0) p.raidUtilCd = Math.max(0, p.raidUtilCd - dt);
     if (p.satedRemain > 0) p.satedRemain = Math.max(0, p.satedRemain - dt);
     if (p.battleRezRemain > 0) p.battleRezRemain = Math.max(0, p.battleRezRemain - dt);
+    if (this.killStreakRemain > 0) {
+      this.killStreakRemain = Math.max(0, this.killStreakRemain - dt);
+      if (this.killStreakRemain <= 0) this.killStreak = 0;
+    }
 
     if (p.combo && p.combo.step > 0) {
       p.combo.timer -= dt;

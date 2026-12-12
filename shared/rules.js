@@ -507,13 +507,13 @@ export function getMaxSkillReach(classId, skillIdx, isCombo = false, isReflect =
  * Validates movement step against physical max speed (returns { ok, maxDist, actualDist }).
  * Scales cleanly with Wings, Mounts (Uniria/Dinorant/Dark Horse/Fenrir), and speed buffs.
  */
-export function validateMoveStep(prevPos, nextPos, dtSec, { sprinting = false, teleportReason = '', moveSpdMult = 1.0 } = {}) {
+export function validateMoveStep(prevPos, nextPos, dtSec, { sprinting = false, teleportReason = '', moveSpdMult = 1.0, serverTeleportGrant = false } = {}) {
   if (!prevPos || !nextPos) return { ok: true, maxDist: 0, actualDist: 0 };
-  if (teleportReason === 'zone' || teleportReason === 'portal' || teleportReason === 'respawn' || teleportReason === 'blink') {
-    if (teleportReason === 'blink') {
-      const dist = Math.hypot(nextPos.x - prevPos.x, nextPos.z - prevPos.z);
-      return { ok: dist <= 20, maxDist: 20, actualDist: dist };
-    }
+  if (teleportReason === 'blink') {
+    const dist = Math.hypot(nextPos.x - prevPos.x, nextPos.z - prevPos.z);
+    return { ok: dist <= 20, maxDist: 20, actualDist: dist };
+  }
+  if (serverTeleportGrant && (teleportReason === 'zone' || teleportReason === 'portal' || teleportReason === 'respawn' || !teleportReason)) {
     return { ok: true, maxDist: Infinity, actualDist: 0 };
   }
   const dt = Math.max(0.05, Math.min(2.5, dtSec));
@@ -552,8 +552,8 @@ export function sanitizeItem(itm) {
  *   using ONLY playerName, classId, and factionId — completely ignoring client Zen/XP/level/jewels/items!
  * - For an existing account: preserves ALL server-authoritative economic & progression fields untouched
  *   (level, xp, masterLevel, masterXp, zen, honor, pvpKills, jewels, potions, statPoints, muStats,
- *   talents, inventory, equipment, reputations, quests, discoveredStones, achievements, records, tutorial)
- *   and merges ONLY non-economic client state (validated zone/position, unlocked cosmetic title, codex flags, UI prefs).
+ *   talents, inventory, equipment, reputations, quests, discoveredStones, achievements, records, tutorial, visitedZones)
+ *   and merges ONLY non-economic client state (bounded position in current zone, unlocked cosmetic title, codex flags).
  */
 export function sanitizeCharacterSave(prevChar, nextChar, _unusedBudget = null) {
   if (!prevChar) {
@@ -587,16 +587,11 @@ export function sanitizeCharacterSave(prevChar, nextChar, _unusedBudget = null) 
     }
   }
 
-  // Merge non-economic visited zones
+  // visitedZones is strictly server-owned (marked only by authoritative server zone transitions)
   const visitedZones = { lorencia: true, ...(prevChar.visitedZones || {}) };
-  if (nextChar.visitedZones && typeof nextChar.visitedZones === 'object') {
-    for (const zId of Object.keys(nextChar.visitedZones)) {
-      if (ZONES[zId]) visitedZones[zId] = true;
-    }
-  }
 
-  // Position & orientation (bounded; live online sessions further override with server-validated session.x/z/zoneId)
-  const zoneId = ZONES[nextChar.zoneId] ? nextChar.zoneId : (prevChar.zoneId || 'lorencia');
+  // Position & orientation (zoneId preserved from authoritative server state; coordinates clamped)
+  const zoneId = ZONES[prevChar.zoneId] ? prevChar.zoneId : 'lorencia';
   const clampCoord = (v, fb) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(-560, Math.min(560, +n.toFixed(2))) : fb;

@@ -1,13 +1,16 @@
 // Shared WebSocket Protocol Schema & Strict Validator (Client <-> Authoritative Server)
 // Single source of truth for all message types and field sanitization.
 
+import { sanitizePlainText } from './escape.js';
+
 export const CLIENT_MSG_TYPES = new Set([
   'auth_register', 'auth_login', 'auth_token', 'auth_guest',
   'char_select', 'char_create', 'char_delete', 'stash_action',
-  'move', 'cast_vfx', 'mob_hit', 'pvp_hit', 'ally_support',
+  'move', 'zone_travel', 'cast_vfx', 'mob_hit', 'pvp_hit', 'ally_support',
   'chat', 'save_char', 'eco_action',
   'ah_list', 'ah_post', 'ah_buy', 'ah_cancel', 'ah_history',
   'party_create', 'party_invite', 'party_accept', 'party_leave', 'party_kick',
+  'ready_check', 'ready_reply',
   'lfg_list', 'lfg_post', 'lfg_join', 'lfg_leave',
   'guild_create', 'guild_invite', 'guild_accept', 'guild_leave', 'guild_kick', 'guild_rank',
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
@@ -34,7 +37,7 @@ const ECO_ACTIONS = new Set([
   'claim_vault', 'helper_tick', 'phantom_buff'
 ]);
 
-const MAX_STR = (v, max = 64) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const MAX_STR = (v, max = 64) => sanitizePlainText(v, max);
 const FINITE = (v, fallback = 0) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
@@ -439,6 +442,22 @@ export function validateClientMessage(raw) {
 
     case 'mythic_teleport':
       return { ok: true, msg: { t, zoneId: MAX_STR(raw.zoneId, 24) } };
+
+    case 'zone_travel':
+      return {
+        ok: true,
+        msg: {
+          t,
+          zoneId: MAX_STR(raw.zoneId, 24),
+          via: MAX_STR(raw.via, 24)
+        }
+      };
+
+    case 'ready_check':
+      return { ok: true, msg: { t, label: MAX_STR(raw.label, 48) } };
+
+    case 'ready_reply':
+      return { ok: true, msg: { t, ready: Boolean(raw.ready) } };
 
     case 'raid_utility':
       return { ok: true, msg: { t, targetMobUid: MAX_STR(raw.targetMobUid, 32) } };

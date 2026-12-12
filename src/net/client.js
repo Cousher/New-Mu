@@ -201,6 +201,18 @@ export class NetClient {
     return this.send({ t: 'mythic_teleport', zoneId });
   }
 
+  sendZoneTravel(zoneId, via = 'map') {
+    return this.send({ t: 'zone_travel', zoneId, via });
+  }
+
+  sendReadyCheck(label = 'Encuentro de Grupo') {
+    return this.send({ t: 'ready_check', label });
+  }
+
+  sendReadyReply(ready = true) {
+    return this.send({ t: 'ready_reply', ready: !!ready });
+  }
+
   triggerSeasonalBoss() {
     return this.send({ t: 'trigger_seasonal_boss' });
   }
@@ -389,6 +401,11 @@ export class NetClient {
         s.pushBanner(`🏆 ¡LOGRO: ${ach.name.toUpperCase()}!`, `Título <${ach.title}> • +${ach.rewardZen} Zen`, '#facc15');
         s.addChat('system', `🏆 ¡Logro desbloqueado: [${ach.name}]! Título <${ach.title}> y +${ach.rewardZen} Zen.`);
       }
+      if (msg.vitals) {
+        if (Number.isFinite(msg.vitals.hp)) s.player.hp = msg.vitals.hp;
+        if (Number.isFinite(msg.vitals.mp)) s.player.mp = msg.vitals.mp;
+        if (Number.isFinite(msg.vitals.sd)) s.player.sd = msg.vitals.sd;
+      }
       if (msg.msg && !msg.silent) {
         const ch = (msg.topic === 'inventory' || msg.topic === 'shop' || msg.topic === 'chaos') ? 'loot' : 'system';
         s.addChat(ch, msg.msg);
@@ -398,9 +415,31 @@ export class NetClient {
     }
 
     if (msg.t === 'pos_correct') {
+      if (msg.zoneId && ZONES[msg.zoneId] && msg.zoneId !== s.zoneId) {
+        s.zoneId = msg.zoneId;
+        s.mobs = [];
+        s.drops = [];
+      }
       s.player.x = Number(msg.x) || s.player.x;
       s.player.y = Number(msg.y) || s.player.y;
       s.player.z = Number(msg.z) || s.player.z;
+      return;
+    }
+
+    if (msg.t === 'vitals_sync') {
+      if (Number.isFinite(msg.maxHp)) s.player.maxHp = msg.maxHp;
+      if (Number.isFinite(msg.maxMp)) s.player.maxMp = msg.maxMp;
+      if (Number.isFinite(msg.maxSd)) s.player.maxSd = msg.maxSd;
+      if (Number.isFinite(msg.hp)) s.player.hp = Math.min(s.player.maxHp, msg.hp);
+      if (Number.isFinite(msg.mp)) s.player.mp = Math.min(s.player.maxMp, msg.mp);
+      if (Number.isFinite(msg.sd)) s.player.sd = Math.min(s.player.maxSd, msg.sd);
+      return;
+    }
+
+    if (msg.t === 'ready_check_state') {
+      s.activeReadyCheck = msg.rc || null;
+      sound.playClick();
+      if (s.onUiNotify) s.onUiNotify('online');
       return;
     }
 
@@ -665,7 +704,48 @@ export class NetClient {
     }
 
     if (msg.t === 'mob_hit') {
-      s.damagePlayer(msg.dmg, msg.source || 'Monstruo', { pvp: false });
+      if (msg.dodged) {
+        s.spawnFloatingText(s.player.x, s.player.y, s.player.z, '¡ESQUIVADO!', '#38bdf8');
+        return;
+      }
+      if (Number.isFinite(msg.newHp) && Number.isFinite(msg.newSd)) {
+        const p = s.player;
+        const sdLost = Math.max(0, Math.round((p.sd || 0) - msg.newSd));
+        p.hp = msg.newHp;
+        p.sd = msg.newSd;
+        p.inCombat = 6;
+        p.hitFlash = 0.85;
+        p.camShake = Math.max(p.camShake, msg.shake || 0.35);
+        if (sdLost > 0 && !msg.died && !msg.battleRezTriggered) {
+          s.spawnFloatingText(p.x, p.y + 0.55, p.z, `-${sdLost} SD`, '#facc15');
+        }
+        s.spawnFloatingText(p.x, p.y, p.z, `-${msg.dmg}`, '#ff5252');
+        if (msg.battleRezTriggered) {
+          p.battleRezRemain = 0;
+          if (p.buffs?.battlerez_pact) delete p.buffs.battlerez_pact;
+          sound.playLevelUp();
+          s.pushBanner('✚ ¡RENACIMIENTO EN COMBATE!', 'Tu Pacto de Resurrección evitó la muerte (55% HP y Escudo SD)', '#4ade80');
+          s.addChat('combat', '✚ ¡Renacimiento en Combate activado! Resucitaste en el lugar con 55% HP y SD.');
+        } else if (msg.died) {
+          s.killStreak = 0;
+          s.killStreakRemain = 0;
+          p.stunTimer = 0;
+          p.combo.step = 0;
+          p.combo.timer = 0;
+          p.activeProc = null;
+          p.casting = null;
+          if (msg.respawnPos) {
+            p.x = msg.respawnPos.x;
+            p.y = msg.respawnPos.y;
+            p.z = msg.respawnPos.z;
+          }
+          s.telegraphs = [];
+          s.pushBanner('Has Caído en Combate', 'El Ángel de la Resurrección te restauró en el punto seguro', '#f87171');
+          s.addChat('combat', `Fuiste derrotado por ${msg.source || 'Monstruo'} y resucitado en la zona segura.`);
+        }
+      } else {
+        s.damagePlayer(msg.dmg, msg.source || 'Monstruo', { pvp: false });
+      }
       if (msg.shake) s.player.camShake = Math.max(s.player.camShake, msg.shake);
       if (s.computed.reflect > 0 && msg.mobUid) {
         this.send({ t: 'mob_hit', mobUid: msg.mobUid, skillIdx: 0, isReflect: true, threatMult: 0.7 });
@@ -867,7 +947,10 @@ export class NetClient {
         boxTier: sm.boxTier || tpl.boxTier || 1,
         phases: tpl.phases || [],
         phaseIdx: sm.phaseIdx || 0,
+        aggroId: sm.aggroId || '',
         aggroName: sm.aggroName || '',
+        evading: !!sm.evading,
+        auras: Array.isArray(sm.auras) ? sm.auras : [],
         shape: tpl.shape, wings: !!tpl.wings, scale: tpl.scale,
         bodyRgb: hexToRgb(tpl.bodyColor), accentRgb: hexToRgb(tpl.accentColor),
         x: sm.x, y: sm.y, z: sm.z, yaw: sm.yaw,
@@ -886,7 +969,10 @@ export class NetClient {
       m.hp = sm.hp; m.maxHp = sm.maxHp;
       m.dead = false;
       m.phaseIdx = sm.phaseIdx || 0;
+      m.aggroId = sm.aggroId || '';
       m.aggroName = sm.aggroName || '';
+      m.evading = !!sm.evading;
+      m.auras = Array.isArray(sm.auras) ? sm.auras : [];
       m.hitFlash = Math.max(m.hitFlash, sm.hitFlash || 0);
       m.swingAnim = Math.max(m.swingAnim, sm.swingAnim || 0);
       m.sunderTimer = sm.sunder ? 2 : 0;
@@ -988,6 +1074,14 @@ export class NetClient {
     const s = this.state;
     const pTag = msg.partyBonus > 0 ? ` (+${Math.round(msg.partyBonus * 100)}% Co-op!)` : '';
     const hTag = msg.helperActive ? ' [Helper 75%]' : '';
+    s.zenSessionEarned = (s.zenSessionEarned || 0) + Math.max(0, Number(msg.zen) || 0);
+    if (Number.isFinite(msg.killStreak) && msg.killStreak > 0) {
+      s.killStreak = msg.killStreak;
+      s.killStreakRemain = 15.0;
+      if (msg.killStreak === 10 || msg.killStreak === 20 || msg.killStreak === 35) {
+        s.pushBanner(`🔥 ¡RACHA DE CAZA ×${msg.killStreak}!`, msg.killStreak >= 20 ? '¡Fiebre de Kundun activa! (+XP y +Zen)' : '¡Sigue encadenando bajas para bonus!', '#facc15');
+      }
+    }
 
     if (msg.character && s.applyAuthoritativeSync) {
       const prevLv = s.level;

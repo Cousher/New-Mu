@@ -2,19 +2,41 @@
 import path from 'node:path';
 import fs from 'node:fs';
 
-// 1. Admin Account Set (configure via env ADMIN_ACCOUNTS="admin,cousher")
+// 1. Admin Account Set (STRICT: NO default admin accounts when ADMIN_ACCOUNTS is unset!)
 const ENV_ADMINS = new Set(
-  String(process.env.ADMIN_ACCOUNTS || 'admin,cousher')
+  String(process.env.ADMIN_ACCOUNTS || '')
     .split(',')
     .map(s => s.trim().toLowerCase())
     .filter(Boolean)
 );
 
-export function isEnvAdmin(username) {
-  return !!username && ENV_ADMINS.has(String(username).trim().toLowerCase());
+export const RESERVED_ACCOUNT_NAMES = new Set([
+  'admin', 'administrador', 'administrator', 'gm', 'gamemaster',
+  'system', 'sistema', 'root', 'moderator', 'moderador', 'webzen', 'blizzard'
+]);
+
+export function isEnvAdmin(username, extraSet = null) {
+  if (!username) return false;
+  const key = String(username).trim().toLowerCase();
+  if (extraSet && extraSet.has(key)) return true;
+  return ENV_ADMINS.has(key);
 }
 
-// 2. IP-Based Auth Rate Limiter (prevents password brute-force)
+export function isReservedAccountName(username, extraSet = null) {
+  if (!username) return false;
+  const key = String(username).trim().toLowerCase();
+  if (isEnvAdmin(key, extraSet)) return false;
+  return RESERVED_ACCOUNT_NAMES.has(key);
+}
+
+export const SECURITY_HEADERS = Object.freeze({
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ws: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin'
+});
+
+// 2. IP-Based Auth Rate Limiter (prevents password brute-force; trusts LAST X-Forwarded-For hop only from loopback reverse proxy)
 export class AuthRateLimiter {
   constructor({ maxAttempts = 8, windowMs = 10 * 60 * 1000, lockMs = 10 * 60 * 1000 } = {}) {
     this.maxAttempts = maxAttempts;
@@ -24,11 +46,16 @@ export class AuthRateLimiter {
   }
 
   getClientIp(req) {
+    const remote = String(req?.socket?.remoteAddress || 'unknown').slice(0, 64);
+    const isLoopbackProxy = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1' || process.env.TRUST_PROXY === '1';
     const fwd = req?.headers?.['x-forwarded-for'];
-    if (typeof fwd === 'string' && fwd.trim()) {
-      return fwd.split(',')[0].trim().slice(0, 64);
+    if (isLoopbackProxy && typeof fwd === 'string' && fwd.trim()) {
+      const hops = fwd.split(',').map(s => s.trim()).filter(Boolean);
+      if (hops.length > 0) {
+        return hops[hops.length - 1].slice(0, 64);
+      }
     }
-    return String(req?.socket?.remoteAddress || 'unknown').slice(0, 64);
+    return remote;
   }
 
   check(ip) {

@@ -5,12 +5,16 @@ import { ZONES, QUESTS, RESOURCE_NODES, MYTHIC_AFFIXES } from '../data/world.js'
 import { LORE_STONES } from '../data/lore.js';
 import { lineIcon, portrait, sectionButtons, skillArt } from './art.js';
 import { sound } from '../engine/audio.js';
+import { escapeHtml } from '../../shared/escape.js';
+import { AURA_DEFS } from '../../shared/auras.js';
+import { NduiHudController } from './nduiFeatures.js';
 
 export class HudManager {
   constructor(state, renderer, callbacks) {
     this.state = state;
     this.renderer = renderer;
     this.cb = callbacks; // { openPanel, interactNpc, enterZone }
+    this.ndui = new NduiHudController(state);
 
     this.overlay = document.getElementById('overlayCanvas');
     this.octx = this.overlay.getContext('2d');
@@ -477,28 +481,49 @@ export class HudManager {
 
       const isTarget = s.targetId === m.uid;
       const isHeroic = m.rank === 'boss' || m.golden;
+      const hasMyAggro = !!(s.myNetId ? m.aggroId === s.myNetId : m.aggro);
+      const hasOtherAggro = !hasMyAggro && !!m.aggroId;
       const bw = m.rank === 'boss' ? 136 : m.golden ? 122 : (m.rank === 'elite' || m.pvp) ? 102 : 80;
       const bh = isHeroic ? 8 : 6;
+
+      // Active Aura / DoT stack badges right above the nameplate title!
+      if (Array.isArray(m.auras) && m.auras.length > 0) {
+        const auraLabels = m.auras.slice(0, 4).map(a => {
+          const def = AURA_DEFS[a.id];
+          if (!def) return '';
+          return `${def.badge}${a.s > 1 ? `×${a.s}` : ''} ${Math.ceil(a.r)}s`;
+        }).filter(Boolean);
+        if (auraLabels.length) {
+          ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
+          const auraStr = auraLabels.join('  ');
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(4, 6, 10, 0.92)';
+          ctx.strokeText(auraStr, sc.x, sc.y - 21);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillText(auraStr, sc.x, sc.y - 21);
+        }
+      }
 
       ctx.font = isHeroic
         ? '700 12.5px Cinzel, Georgia, serif'
         : (isTarget ? '700 11.5px' : '600 10.5px') + ' "Plus Jakarta Sans", system-ui, sans-serif';
-      const tag = m.golden ? '★ ' : m.rank === 'boss' ? '♛ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : '';
+      const tag = m.evading ? '↺ EVADE ' : m.golden ? '★ ' : m.rank === 'boss' ? '♛ ' : m.rank === 'elite' ? '◆ ' : m.pvp ? '⚔ ' : hasMyAggro ? '🔥 ' : '';
       const title = `${tag}[${m.level}] ${m.name}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 10, 0.90)';
       ctx.strokeText(title, sc.x, sc.y - 8);
-      ctx.fillStyle = m.golden ? '#fde047' : m.rank === 'boss' ? '#fbbf24' : m.pvp ? '#ff7b7b' : isTarget ? '#fff3c4' : '#ede2cd';
+      ctx.fillStyle = m.evading ? '#38bdf8' : m.golden ? '#fde047' : m.rank === 'boss' ? '#fbbf24' : hasMyAggro ? '#fca5a5' : hasOtherAggro ? '#fdba74' : m.pvp ? '#ff7b7b' : isTarget ? '#fff3c4' : '#ede2cd';
       ctx.fillText(title, sc.x, sc.y - 8);
 
-      // Sleek beveled HP bar
+      // Sleek beveled HP bar with NDui Threat-Colored Border
       roundBox(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3, 3);
       ctx.fillStyle = 'rgba(8, 10, 15, 0.88)';
       ctx.fill();
       const pct = Math.max(0, Math.min(1, m.hp / m.maxHp));
       if (pct > 0) {
         const g = ctx.createLinearGradient(0, sc.y, 0, sc.y + bh);
-        if (m.golden) { g.addColorStop(0, '#fde047'); g.addColorStop(1, '#b45309'); }
+        if (m.evading) { g.addColorStop(0, '#38bdf8'); g.addColorStop(1, '#0369a1'); }
+        else if (m.golden) { g.addColorStop(0, '#fde047'); g.addColorStop(1, '#b45309'); }
         else if (m.rank === 'boss') { g.addColorStop(0, '#ef4444'); g.addColorStop(1, '#7f1d1d'); }
         else { g.addColorStop(0, '#dc2626'); g.addColorStop(1, '#881313'); }
         roundBox(sc.x - bw / 2, sc.y, Math.max(2, bw * pct), bh, 2);
@@ -506,8 +531,8 @@ export class HudManager {
         ctx.fill();
       }
       roundBox(sc.x - bw / 2 - 1.5, sc.y - 1.5, bw + 3, bh + 3, 3);
-      ctx.strokeStyle = isTarget ? '#fde047' : m.golden ? '#d97706' : 'rgba(180, 150, 92, 0.42)';
-      ctx.lineWidth = isTarget ? 1.5 : 1;
+      ctx.strokeStyle = m.evading ? '#38bdf8' : hasMyAggro ? '#ef4444' : hasOtherAggro ? '#f97316' : isTarget ? '#fde047' : m.golden ? '#d97706' : 'rgba(180, 150, 92, 0.42)';
+      ctx.lineWidth = (isTarget || hasMyAggro) ? 1.7 : 1;
       ctx.stroke();
 
       // Enemy Cast Bar right below nameplate!
@@ -947,15 +972,24 @@ export class HudManager {
     // Buffs strip
     const buffEl = document.getElementById('ufBuffs');
     const buffs = Object.values(p.buffs);
-    buffEl.innerHTML = buffs.map(b => `<span class="buff-pill">${b.name} ${Math.ceil(b.remain)}s</span>`).join('');
+    buffEl.innerHTML = buffs.map(b => `<span class="buff-pill">${escapeHtml(b.name)} ${Math.ceil(b.remain)}s</span>`).join('');
 
-      // WoW Party Unit Frames & Pending Party/Guild/Trade Invite Toast
+    // WoW Party Unit Frames & Pending Party/Guild/Trade Invite Toast (XSS-safe + Ready Check button!)
     const pfEl = document.getElementById('partyFrames');
     if (pfEl) {
+      if (!pfEl.dataset.rcBound) {
+        pfEl.dataset.rcBound = '1';
+        pfEl.addEventListener('click', e => {
+          if (e.target.closest('[data-party-rc]')) {
+            e.preventDefault();
+            s.startReadyCheck('Encuentro de Grupo');
+          }
+        });
+      }
       if (s.party && Array.isArray(s.party.members) && s.party.members.length > 0) {
         pfEl.classList.remove('hidden');
         const maxPartyDps = Math.max(1, ...s.party.members.map(m => Number(m.dps) || 0));
-        pfEl.innerHTML = `<div class="pf-head">Grupo (${s.party.members.length}/5) • +25% XP • DPS Server</div>` +
+        pfEl.innerHTML = `<div class="pf-head"><span>Grupo (${s.party.members.length}/5) • DPS</span><button type="button" class="pf-rc-btn" data-party-rc="1" title="Lanzar Ready Check de Grupo">✓ Listos</button></div>` +
           s.party.members.map(m => {
             const hpPct = Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100));
             const sdPct = Math.max(0, Math.min(100, ((m.sd || 0) / Math.max(1, m.maxSd || 100)) * 100));
@@ -965,13 +999,13 @@ export class HudManager {
             return `
               <div class="pf-card ${m.id === s.myNetId ? 'pf-me' : ''}">
                 <div class="pf-row">
-                  <span class="pf-name">${m.isLeader ? '👑 ' : ''}${m.name}</span>
-                  <span class="pf-lv">Nv.${m.level}</span>
+                  <span class="pf-name">${m.isLeader ? '👑 ' : ''}${escapeHtml(m.name)}</span>
+                  <span class="pf-lv">Nv.${Number(m.level) || 1}</span>
                 </div>
                 <div class="pf-bar"><div class="pf-hp" style="width:${hpPct}%"></div></div>
                 <div class="pf-bar pf-bar-sd"><div class="pf-sd" style="width:${sdPct}%"></div></div>
                 <div class="pf-dps-row">
-                  <span class="pf-zone">${zn}</span>
+                  <span class="pf-zone">${escapeHtml(zn)}</span>
                   <span class="pf-dps-val">⚡ ${dpsVal.toLocaleString()} DPS</span>
                 </div>
                 ${dpsVal > 0 ? `<div class="pf-bar pf-bar-dps"><div class="pf-dps-fill" style="width:${dpsPct}%"></div></div>` : ''}
@@ -991,7 +1025,7 @@ export class HudManager {
         if (invEl.dataset.pid !== key) {
           invEl.dataset.pid = key;
           invEl.innerHTML = `
-            <div class="pi-text">🤝 <b>${tr.fromName}</b> (Niv.${tr.fromLevel}) quiere comerciar contigo</div>
+            <div class="pi-text">🤝 <b>${escapeHtml(tr.fromName)}</b> (Niv.${Number(tr.fromLevel) || 1}) quiere comerciar contigo</div>
             <div class="pi-btns">
               <button id="btnAcceptTrade" class="btn-mini btn-gold">Comerciar</button>
               <button id="btnDeclineTrade" class="btn-mini">Rechazar</button>
@@ -1012,7 +1046,7 @@ export class HudManager {
         if (invEl.dataset.pid !== key) {
           invEl.dataset.pid = key;
           invEl.innerHTML = `
-            <div class="pi-text">🏰 <b>${gi.fromName}</b> te invita al Gremio <b>[${gi.guildTag}] ${gi.guildName}</b></div>
+            <div class="pi-text">🏰 <b>${escapeHtml(gi.fromName)}</b> te invita al Gremio <b>[${escapeHtml(gi.guildTag)}] ${escapeHtml(gi.guildName)}</b></div>
             <div class="pi-btns">
               <button id="btnAcceptGuild" class="btn-mini btn-gold">Unirme</button>
               <button id="btnDeclineGuild" class="btn-mini">Rechazar</button>
@@ -1032,7 +1066,7 @@ export class HudManager {
         if (invEl.dataset.pid !== inv.partyId) {
           invEl.dataset.pid = inv.partyId;
           invEl.innerHTML = `
-            <div class="pi-text">✦ <b>${inv.fromName}</b> (Niv.${inv.fromLevel}) te invita a su Grupo (+25% XP)</div>
+            <div class="pi-text">✦ <b>${escapeHtml(inv.fromName)}</b> (Niv.${Number(inv.fromLevel) || 1}) te invita a su Grupo (+25% XP)</div>
             <div class="pi-btns">
               <button id="btnAcceptParty" class="btn-mini btn-gold">Aceptar</button>
               <button id="btnDeclineParty" class="btn-mini">Rechazar</button>
@@ -1448,5 +1482,8 @@ export class HudManager {
     } else {
       bannerEl.classList.add('hidden');
     }
+
+    // NDui Suite (Tactical Infobar, MU Kill Combo Streak, Rare/Golden Scanner, Ready Check Toast)
+    this.ndui.update(this.renderer?.fps || 60);
   }
 }

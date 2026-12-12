@@ -10,8 +10,9 @@ import { attachWebSocketServer } from './ws.js';
 import { RealmDB, formatAuctionLabel } from './db.js';
 import { WorldSim } from './worldSim.js';
 import { TradeManager } from './trade.js';
-import { AuthRateLimiter, WsRateLimiter, resolveSafeStaticPath } from './security.js';
+import { AuthRateLimiter, WsRateLimiter, SECURITY_HEADERS, resolveSafeStaticPath } from './security.js';
 import { validateClientMessage } from '../shared/protocol.js';
+import { evaluateChatSpam } from '../shared/escape.js';
 import { validateMoveStep, createAuthoritativeStarterCharacter, MAX_ACCOUNT_SLOTS } from '../shared/rules.js';
 import {
   applyServerMobReward,
@@ -29,6 +30,7 @@ import { ZONES, MYTHIC_ZONES, getActiveSeasonalEvent } from '../src/data/world.j
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { createKundunBox, generateItem, getItemDisplayName, makeItemUid, SEED_SPHERE_KEYS } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
+import { terrainHeight } from '../src/engine/math.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
@@ -72,16 +74,18 @@ export function createGameServer({
   host = process.env.HOST || '0.0.0.0',
   dataDir = path.resolve(import.meta.dirname, 'data'),
   dbFileName = 'realm.sqlite',
-  allowSourceFallback = process.env.NODE_ENV !== 'production_strict'
+  allowSourceFallback = process.env.NODE_ENV !== 'production_strict',
+  adminAccounts = []
 } = {}) {
   loadAllMuTerrains();
 
-  const db = new RealmDB({ dataDir, dbFileName });
+  const db = new RealmDB({ dataDir, dbFileName, adminAccounts });
   const authLimiter = new AuthRateLimiter({ maxAttempts: 8, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 });
   const onlinePlayers = new Map(); // clientId -> session
-  const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set }
+  const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set, readyCheck?: object }
   const lfgListings = new Map();   // listingId -> { id, leaderId, partyId, activity, note, minLv, createdAt }
   const guildInvites = new Map();  // `${guildId}:${targetId}` -> { guildId, guildName, guildTag, fromName, createdAt }
+  const eventCooldowns = { devilSquareAt: 0, chaosCastleAt: 0 };
   let partySeq = 1;
   let lfgSeq = 1;
 
@@ -667,10 +671,10 @@ export function createGameServer({
           ? 'public, max-age=86400, must-revalidate'
           : (resolved.isHtml || resolved.isManifest || reqUrl === '/sw.js' ? 'no-cache' : 'public, max-age=300');
       const headers = {
+        ...SECURITY_HEADERS,
         'Content-Type': MIME[ext] || 'application/octet-stream',
         'ETag': etag,
         'Vary': 'Accept-Encoding',
-        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': cacheControl
       };
 
@@ -1019,7 +1023,59 @@ export function createGameServer({
 
       if (!session.authenticated) return;
 
-      // 2. MOVEMENT WITH SERVER-SIDE SPEED-HACK VALIDATION
+      // 2. AUTHORITATIVE ZONE TRAVEL & MOVEMENT WITH SERVER-OWNED VITALS & TELEPORT GRANTS
+      const executeValidatedZoneTransition = (targetZoneId, via = 'portal') => {
+        const zDef = ZONES[targetZoneId];
+        if (!zDef) return false;
+        const nowMs = Date.now();
+        const curDef = ZONES[session.zoneId];
+        const nearPortal = (curDef?.portals || []).some(pt => pt.to === targetZoneId && Math.hypot(pt.x - session.x, pt.z - session.z) <= 18);
+        const minAllowedLv = Math.max(1, (zDef.minLv || 1) - 5);
+
+        if (!session.isAdmin && targetZoneId !== 'lorencia') {
+          if ((session.level || 1) < minAllowedLv && !nearPortal) {
+            recordAntiCheat(session, 'zone_minlv', `zone=${targetZoneId} lv=${session.level} req=${minAllowedLv}`);
+            ws.send({
+              t: 'chat',
+              channel: 'system',
+              text: `⛔ [${zDef.name}] Requiere al menos Nivel ${minAllowedLv} para viajar directamente.`
+            });
+            ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
+            return false;
+          }
+          // Direct move packet without zone_travel must be near an actual portal in current zone
+          if (via === 'move_raw' && !nearPortal && !(session.allowTeleportUntil && nowMs < session.allowTeleportUntil)) {
+            recordAntiCheat(session, 'unauth_zone_jump', `from=${session.zoneId} to=${targetZoneId}`);
+            ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
+            return false;
+          }
+        }
+
+        const oldZone = session.zoneId;
+        if (oldZone !== targetZoneId) {
+          trades.cancelTradeForPlayer(session.id, 'Intercambio cancelado al cambiar de zona.');
+        }
+        session.zoneId = targetZoneId;
+        session.x = zDef.spawn.x;
+        session.z = zDef.spawn.z;
+        session.y = terrainHeight(targetZoneId, zDef.spawn.x, zDef.spawn.z);
+        session.allowTeleportUntil = nowMs + 4500;
+        session.lastMoveAt = nowMs;
+        session._deltaCache = null;
+        const updatedChar = onServerZoneVisited(session, session.zoneId, db);
+        if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
+        ws.send(world.getZoneSnapshot(session.zoneId, session));
+        if (session.partyId) syncParty(session.partyId);
+        broadcastRoster();
+        return true;
+      };
+
+      if (msg.t === 'zone_travel') {
+        if (!ZONES[msg.zoneId]) return;
+        executeValidatedZoneTransition(msg.zoneId, msg.via || 'map');
+        return;
+      }
+
       if (msg.t === 'move') {
         const now = Date.now();
         const dtSec = (now - session.lastMoveAt) / 1000;
@@ -1027,28 +1083,36 @@ export function createGameServer({
 
         const changedZone = ZONES[msg.zoneId] && msg.zoneId !== session.zoneId;
         if (changedZone) {
-          trades.cancelTradeForPlayer(session.id, 'Intercambio cancelado al cambiar de zona.');
-          session.zoneId = msg.zoneId;
-          const zSpawn = ZONES[session.zoneId].spawn;
-          session.x = Number.isFinite(msg.x) ? msg.x : zSpawn.x;
-          session.z = Number.isFinite(msg.z) ? msg.z : zSpawn.z;
-          session.y = Number.isFinite(msg.y) ? msg.y : 0;
-          session._deltaCache = null;
-          const updatedChar = onServerZoneVisited(session, session.zoneId, db);
-          if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
-          ws.send(world.getZoneSnapshot(session.zoneId, session));
-          broadcastRoster();
+          if (!executeValidatedZoneTransition(msg.zoneId, 'move_raw')) return;
         } else {
+          // Server-issued teleport grant (or Lorencia Town Portal back to current zone's safe spawn)
+          let hasServerGrant = Boolean(session.allowTeleportUntil && now < session.allowTeleportUntil);
+          const curSpawn = ZONES[session.zoneId]?.spawn;
+          if (!hasServerGrant && msg.teleportReason === 'portal' && curSpawn && Math.hypot(msg.x - curSpawn.x, msg.z - curSpawn.z) <= 5.0) {
+            if (!session._lastTownSnapAt || (now - session._lastTownSnapAt) >= 12000) {
+              session._lastTownSnapAt = now;
+              hasServerGrant = true;
+            }
+          }
           const spdCheck = validateMoveStep(
             { x: session.x, z: session.z },
             { x: msg.x, z: msg.z },
             dtSec,
-            { sprinting: msg.sprinting, teleportReason: msg.teleportReason, moveSpdMult: session.moveSpdMult || 1.0 }
+            {
+              sprinting: msg.sprinting,
+              teleportReason: msg.teleportReason,
+              moveSpdMult: session.moveSpdMult || 1.0,
+              serverTeleportGrant: hasServerGrant
+            }
           );
           if (!spdCheck.ok) {
-            recordAntiCheat(session, 'speed_hack', `dist=${spdCheck.actualDist.toFixed(1)} > max=${spdCheck.maxDist.toFixed(1)} in ${dtSec.toFixed(2)}s`);
-            ws.send({ t: 'pos_correct', x: session.x, y: session.y, z: session.z });
+            const alertKind = msg.teleportReason && msg.teleportReason !== 'blink' ? 'fake_teleport' : 'speed_hack';
+            recordAntiCheat(session, alertKind, `dist=${spdCheck.actualDist.toFixed(1)} > max=${spdCheck.maxDist.toFixed(1)} in ${dtSec.toFixed(2)}s`);
+            ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
             return;
+          }
+          if (hasServerGrant && Math.hypot(msg.x - session.x, msg.z - session.z) > 35) {
+            session.allowTeleportUntil = 0;
           }
           session.x = msg.x;
           session.y = msg.y;
@@ -1060,10 +1124,7 @@ export function createGameServer({
         session.sprinting = msg.sprinting;
         session.attackAnim = msg.attackAnim;
         if (msg.attackStyle) session.attackStyle = msg.attackStyle;
-        if (msg.hp !== undefined) session.hp = Math.max(0, Math.min(session.maxHp * 1.4, msg.hp));
-        if (msg.mp !== undefined) session.mp = Math.max(0, Math.min(session.maxMp * 1.4, msg.mp));
-        if (msg.sd !== undefined) session.sd = Math.max(0, Math.min(session.maxSd * 1.4, msg.sd));
-        // Note: level, masterLevel, heroTitle, wingsTier & wingColor are owned exclusively by session.authChar!
+        // SECURITY: Client-supplied msg.hp / msg.mp / msg.sd are NEVER trusted (100% owned by WorldSim & Economy!)
         if (msg.vis) session.vis = msg.vis;
         return;
       }
@@ -1105,8 +1166,15 @@ export function createGameServer({
       }
 
       if (msg.t === 'trigger_devilsquare') {
+        const nowMs = Date.now();
+        if (!session.isAdmin && eventCooldowns.devilSquareAt && (nowMs - eventCooldowns.devilSquareAt) < 90000 && !world.getDevilSquareState()?.active) {
+          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.devilSquareAt)) / 1000);
+          ws.send({ t: 'chat', channel: 'system', text: `😈 [DEVIL SQUARE] Las puertas se recargarán en ${waitSec}s.` });
+          return;
+        }
         const res = world.triggerDevilSquare();
         if (res.ok) {
+          eventCooldowns.devilSquareAt = nowMs;
           for (const p of getPlayersInZone('dungeon')) {
             p.ws.send(world.getZoneSnapshot('dungeon', p));
           }
@@ -1117,8 +1185,15 @@ export function createGameServer({
       }
 
       if (msg.t === 'trigger_chaoscastle') {
+        const nowMs = Date.now();
+        if (!session.isAdmin && eventCooldowns.chaosCastleAt && (nowMs - eventCooldowns.chaosCastleAt) < 90000 && !world.getChaosCastleState()?.active) {
+          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.chaosCastleAt)) / 1000);
+          ws.send({ t: 'chat', channel: 'system', text: `🏰 [CHAOS CASTLE] La fortaleza abrirá nuevamente en ${waitSec}s.` });
+          return;
+        }
         const res = world.triggerChaosCastle();
         if (res.ok) {
+          eventCooldowns.chaosCastleAt = nowMs;
           for (const p of getPlayersInZone('kalima')) {
             p.ws.send(world.getZoneSnapshot('kalima', p));
           }
@@ -1250,6 +1325,73 @@ export function createGameServer({
           target.ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Fuiste expulsado del grupo.' });
           broadcastRoster();
           broadcastLfg();
+        }
+        return;
+      }
+
+      if (msg.t === 'ready_check') {
+        const party = session.partyId ? parties.get(session.partyId) : null;
+        if (!party) {
+          ws.send({ t: 'chat', channel: 'system', text: '✓ [Listos] Forma un grupo primero para lanzar una comprobación.' });
+          return;
+        }
+        const nowMs = Date.now();
+        if (party.readyCheck && (nowMs - party.readyCheck.startedAt) < 10000 && !party.readyCheck.done) {
+          ws.send({ t: 'chat', channel: 'system', text: '✓ [Listos] Ya hay una comprobación en curso.' });
+          return;
+        }
+        const states = {};
+        for (const mid of party.memberIds) {
+          const mp = onlinePlayers.get(mid);
+          if (mp && mp.authenticated) {
+            states[mid] = { name: mp.name, status: mid === session.id ? 'ready' : 'pending' };
+          }
+        }
+        party.readyCheck = {
+          id: 'rc_' + nowMs,
+          initiatorId: session.id,
+          initiatorName: session.name,
+          label: msg.label || 'Encuentro de Grupo',
+          startedAt: nowMs,
+          expiresAt: nowMs + 15000,
+          states,
+          done: Object.values(states).every(x => x.status === 'ready')
+        };
+        for (const mid of Object.keys(states)) {
+          sendToPlayer(mid, { t: 'ready_check_state', rc: party.readyCheck });
+        }
+        if (party.readyCheck.done) {
+          for (const mid of Object.keys(states)) {
+            sendToPlayer(mid, {
+              t: 'banner',
+              title: '⚔ ¡GRUPO LISTO! (3… 2… 1…)',
+              sub: `${party.readyCheck.label} — ¡A la carga!`,
+              color: '#4ade80'
+            });
+          }
+        }
+        return;
+      }
+
+      if (msg.t === 'ready_reply' && session.partyId) {
+        const party = parties.get(session.partyId);
+        const rc = party?.readyCheck;
+        if (!rc || rc.done || Date.now() > rc.expiresAt || !rc.states[session.id]) return;
+        rc.states[session.id].status = msg.ready ? 'ready' : 'not_ready';
+        const vals = Object.values(rc.states);
+        const allAnswered = vals.every(x => x.status !== 'pending');
+        const allReady = vals.every(x => x.status === 'ready');
+        if (allAnswered) rc.done = true;
+        for (const mid of Object.keys(rc.states)) {
+          sendToPlayer(mid, { t: 'ready_check_state', rc });
+          if (allAnswered) {
+            sendToPlayer(mid, {
+              t: 'banner',
+              title: allReady ? '⚔ ¡TODOS LISTOS! (3… 2… 1…)' : '⚠ COMPROBACIÓN INCOMPLETA',
+              sub: allReady ? `${rc.label} — ¡Todos confirmaron!` : 'Un miembro del grupo aún no está listo.',
+              color: allReady ? '#4ade80' : '#f87171'
+            });
+          }
         }
         return;
       }
@@ -1439,10 +1581,16 @@ export function createGameServer({
 
       if (msg.t === 'guild_chat') {
         if (!session.guildId || !msg.text) return;
+        session._chatSpam = session._chatSpam || {};
+        const spamRes = evaluateChatSpam(session._chatSpam, msg.text, Date.now());
+        if (!spamRes.ok) {
+          if (spamRes.msg) ws.send({ t: 'chat', channel: 'system', text: spamRes.msg });
+          return;
+        }
         const rankTag = session.guildRank === 'leader' ? '★' : session.guildRank === 'officer' ? '◆' : '';
         broadcastGuild(session.guildId, {
           t: 'chat', channel: 'guild',
-          text: `[Gremio ${session.guildTag}] ${rankTag}${session.name}: ${msg.text}`
+          text: `[Gremio ${session.guildTag}] ${rankTag}${session.name}: ${spamRes.text}`
         });
         return;
       }
@@ -1534,6 +1682,8 @@ export function createGameServer({
         session.zoneId = zId;
         session.x = zDef.spawn.x;
         session.z = zDef.spawn.z;
+        session.y = terrainHeight(zId, zDef.spawn.x, zDef.spawn.z);
+        session.allowTeleportUntil = Date.now() + 4500;
         session.lastMoveAt = Date.now();
         session._deltaCache = null;
         const updatedChar = onServerZoneVisited(session, zId, db);
@@ -1546,15 +1696,21 @@ export function createGameServer({
         return;
       }
 
-      // 9. WORLD CHAT
+      // 9. WORLD CHAT (with NDui Anti-Spam Filter)
       if (msg.t === 'chat') {
         if (!msg.text) return;
+        session._chatSpam = session._chatSpam || {};
+        const spamCheck = evaluateChatSpam(session._chatSpam, msg.text);
+        if (!spamCheck.ok) {
+          if (spamCheck.msg) ws.send({ t: 'chat', channel: 'system', text: spamCheck.msg });
+          return;
+        }
         const fac = FACTION_DATA[session.factionId]?.short || 'Reino';
         const gTag = session.guildTag ? `[${session.guildTag}] ` : '';
         const titleTag = session.heroTitle ? ` <${session.heroTitle}>` : '';
         broadcastAll({
           t: 'chat', channel: 'world',
-          text: `[${fac}] ${gTag}${session.name}${titleTag}: ${msg.text}`
+          text: `[${fac}] ${gTag}${session.name}${titleTag}: ${spamCheck.text}`
         });
         return;
       }

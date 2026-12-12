@@ -15,6 +15,18 @@ import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
 import { computeHeroStats, computeServerHit, getMaxSkillReach, PARTY_SUPPORT_BY_CLASS } from '../shared/rules.js';
+import {
+  SKILL_AURA_PROCS,
+  applyAuraToEntity,
+  notifyEntityDamagedAuras,
+  tickEntityAuras,
+  getEntityAuraModifiers,
+  serializeEntityAuras,
+  applyPvpDiminishingReturns,
+  KILL_STREAK_WINDOW_MS,
+  calcKillStreakTier
+} from '../shared/auras.js';
+import { RealmHooks } from './hooks.js';
 import { WorldEventsManager } from './worldEvents.js';
 import { notifyDiscord } from './discord.js';
 
@@ -23,8 +35,10 @@ const AOI_RADIUS = 168;
 export class WorldSim {
   constructor(callbacks) {
     this.cb = callbacks; // { broadcastZone, broadcastAll, sendToPlayer, getPlayersInZone, getPlayerById, getPartyMemberIds, onAntiCheat }
+    this.hooks = new RealmHooks();
     this.zones = {};
     this.uidSeq = 1;
+    this._playerRegenAccum = 0;
     this.goldenEvent = { active: false, zoneId: null, mobUid: null, mobName: '', label: '', remain: 0, nextIn: 210 };
     this.mythicRuns = {}; // zoneId -> { active, zoneId, level, affixes, remain, totalSec, volcanicCd, sanguinePools, participants, completed }
 
@@ -409,7 +423,9 @@ export class WorldSim {
       golden: !!m.golden,
       boxTier: m.boxTier || 1,
       phaseIdx: m.phaseIdx || 0,
+      aggroId: m.aggroTarget || '',
       aggroName: m.aggroTarget ? (this.cb.getPlayerById(m.aggroTarget)?.name || '') : '',
+      evading: !!m.evading,
       hp: Math.max(0, Math.round(m.hp)),
       maxHp: m.maxHp,
       x: +m.x.toFixed(2),
@@ -421,6 +437,7 @@ export class WorldSim {
       slow: m.slowTimer > 0,
       sunder: m.sunderTimer > 0,
       weak: m.weakTimer > 0,
+      auras: serializeEntityAuras(m),
       hitFlash: +m.hitFlash.toFixed(2),
       swingAnim: +m.swingAnim.toFixed(2),
       casting: m.casting ? {
@@ -662,6 +679,167 @@ export class WorldSim {
     return true;
   }
 
+  /**
+   * Authoritative Server PvE Damage Application (Server owns player HP, MP & SD!).
+   * Applies armor mitigation, defensive buffs, 45% PvE SD absorption, Battle Rez pact (55% HP/SD), and PvE death/respawn.
+   */
+  applyMobDamageToPlayer(target, rawDmg, sourceName, extra = {}) {
+    if (!target || rawDmg <= 0) return null;
+    const now = Date.now();
+    const stats = this.getAttackerStats(target);
+    const maxHp = Math.max(100, target.maxHp || stats.maxHp || 200);
+    const maxSd = Math.max(60, target.maxSd || stats.maxSd || 100);
+    target.maxHp = maxHp;
+    target.maxSd = maxSd;
+    if (!Number.isFinite(target.hp)) target.hp = maxHp;
+    if (!Number.isFinite(target.sd)) target.sd = maxSd;
+
+    // AGI / Dodge check
+    const dodgePct = Math.min(42, stats.dodge || 0);
+    if (!extra.noDodge && Math.random() * 100 < dodgePct) {
+      this.cb.sendToPlayer(target.id, {
+        t: 'mob_hit',
+        dmg: 0,
+        dodged: true,
+        newHp: Math.round(target.hp),
+        newSd: Math.round(target.sd),
+        source: sourceName
+      });
+      return { dmg: 0, dodged: true };
+    }
+
+    const lv = Math.max(1, target.level || 1);
+    const armorMit = stats.armor / (stats.armor + 160 + lv * 12);
+    let dmgMult = (1 - armorMit) * (1 - Math.min(0.65, stats.dmgRed || 0));
+    if (target.bannerMitUntil && now < target.bannerMitUntil) dmgMult *= 0.85;
+    if (target.battleRezUntil && now < target.battleRezUntil) dmgMult *= 0.92;
+    const finalDmg = Math.max(2, Math.round(rawDmg * dmgMult));
+
+    // MU Online 45% PvE Shield Defense (SD) absorption
+    let hpDmg = finalDmg;
+    if (target.sd > 0) {
+      const sdAbsorb = Math.min(target.sd, Math.round(finalDmg * 0.45));
+      if (sdAbsorb > 0) {
+        target.sd = Math.max(0, target.sd - sdAbsorb);
+        hpDmg = Math.max(1, finalDmg - sdAbsorb);
+      }
+    }
+
+    target.hp = Math.max(0, target.hp - hpDmg);
+    target.lastCombatAt = now;
+    this.maybeTriggerDefensiveTrinket(target);
+
+    let died = false;
+    let battleRezTriggered = false;
+    let respawnPos = null;
+    if (target.hp <= 0) {
+      if (target.battleRezUntil && now < target.battleRezUntil) {
+        target.battleRezUntil = 0;
+        target.hp = Math.max(1, Math.round(maxHp * 0.55));
+        target.sd = Math.max(1, Math.round(maxSd * 0.55));
+        battleRezTriggered = true;
+        this.cb.broadcastZone(target.zoneId, {
+          t: 'vfx', kind: 'pillar', x: target.x, y: target.y, z: target.z,
+          color: '#4ade80', radius: 3.4, life: 1.0
+        });
+      } else {
+        died = true;
+        target.killStreak = 0;
+        target.hp = maxHp;
+        target.mp = Math.max(50, target.maxMp || stats.maxMp || 100);
+        target.sd = maxSd;
+        if (target.auras) target.auras.clear();
+        const sp = ZONES[target.zoneId]?.spawn || { x: 0, z: 0 };
+        target.x = sp.x;
+        target.z = sp.z;
+        target.y = terrainHeight(target.zoneId, sp.x, sp.z);
+        target.allowTeleportUntil = now + 4500;
+        respawnPos = { x: target.x, y: target.y, z: target.z };
+        const z = this.zones[target.zoneId];
+        if (z) {
+          for (const mm of z.mobs) {
+            mm.threatMap?.delete(target.id);
+            if (mm.aggroTarget === target.id) mm.aggroTarget = null;
+          }
+        }
+      }
+    }
+
+    this.cb.sendToPlayer(target.id, {
+      t: 'mob_hit',
+      dmg: finalDmg,
+      hpDmg,
+      newHp: Math.round(target.hp),
+      newSd: Math.round(target.sd),
+      died,
+      battleRezTriggered,
+      ...(respawnPos ? { respawnPos } : {}),
+      source: sourceName,
+      ...(extra.mobUid ? { mobUid: extra.mobUid } : {}),
+      ...(extra.shake ? { shake: extra.shake } : {})
+    });
+    return { dmg: finalDmg, died, battleRezTriggered };
+  }
+
+  /**
+   * Server-owned passive HP/MP/SD regeneration & player HoT/DoT aura ticks (runs at 1 Hz).
+   */
+  stepPlayersVitals(dt) {
+    this._playerRegenAccum += dt;
+    if (this._playerRegenAccum < 1.0) return;
+    const stepSec = this._playerRegenAccum;
+    this._playerRegenAccum = 0;
+    const now = Date.now();
+
+    for (const zId of Object.keys(this.zones)) {
+      const players = this.cb.getPlayersInZone(zId);
+      for (const p of players) {
+        const stats = this.getAttackerStats(p);
+        p.maxHp = Math.max(100, stats.maxHp || p.maxHp || 200);
+        p.maxMp = Math.max(40, stats.maxMp || p.maxMp || 100);
+        p.maxSd = Math.max(60, stats.maxSd || p.maxSd || 100);
+        if (!Number.isFinite(p.hp)) p.hp = p.maxHp;
+        if (!Number.isFinite(p.mp)) p.mp = p.maxMp;
+        if (!Number.isFinite(p.sd)) p.sd = p.maxSd;
+
+        const prevHp = Math.round(p.hp);
+        const prevMp = Math.round(p.mp);
+        const prevSd = Math.round(p.sd);
+
+        // Tick player HoTs / DoTs (e.g. Renovación de Noria)
+        tickEntityAuras(p, stepSec, ({ kind, amount }) => {
+          if (kind === 'hot') {
+            p.hp = Math.min(p.maxHp, p.hp + amount);
+          } else if (kind === 'dot') {
+            p.hp = Math.max(1, p.hp - amount);
+          }
+        });
+
+        const inSafe = isMuSafeZone(zId, p.x, p.z);
+        const outOfCombat = inSafe || !p.lastCombatAt || (now - p.lastCombatAt) > 6000;
+        const hpRate = inSafe ? 0.08 : outOfCombat ? 0.035 : 0.008;
+        const mpRate = inSafe ? 0.10 : outOfCombat ? 0.055 : 0.025;
+        const sdRate = inSafe ? 0.12 : outOfCombat ? 0.05 : 0.01;
+
+        if (p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * hpRate * stepSec);
+        if (p.mp < p.maxMp) p.mp = Math.min(p.maxMp, p.mp + p.maxMp * mpRate * stepSec);
+        if (p.sd < p.maxSd) p.sd = Math.min(p.maxSd, p.sd + p.maxSd * sdRate * stepSec);
+
+        if (Math.round(p.hp) !== prevHp || Math.round(p.mp) !== prevMp || Math.round(p.sd) !== prevSd) {
+          this.cb.sendToPlayer(p.id, {
+            t: 'vitals_sync',
+            hp: Math.round(p.hp),
+            maxHp: Math.round(p.maxHp),
+            mp: Math.round(p.mp),
+            maxMp: Math.round(p.maxMp),
+            sd: Math.round(p.sd),
+            maxSd: Math.round(p.maxSd)
+          });
+        }
+      }
+    }
+  }
+
   checkSkillCooldown(player, skillIdx, isCombo, isReflect, castSeq) {
     if (isReflect) return true;
     const now = Date.now();
@@ -691,6 +869,16 @@ export class WorldSim {
     if (!z) return { ok: false, reason: 'zone' };
     const mob = z.mobs.find(m => m.uid === msg.mobUid);
     if (!mob || mob.dead) return { ok: false, reason: 'dead' };
+    if (mob.evading) {
+      this.cb.sendToPlayer(player.id, {
+        t: 'float_text',
+        x: mob.x, y: mob.y + mob.scale * 0.8, z: mob.z,
+        text: '¡EVADE!',
+        color: '#38bdf8',
+        big: true
+      });
+      return { ok: false, reason: 'evading' };
+    }
 
     const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
     const isCombo = !!msg.isCombo;
@@ -711,6 +899,9 @@ export class WorldSim {
     }
 
     // 3. Authoritative Server Damage Calculation (client dmg is completely ignored!)
+    const now = Date.now();
+    player.lastCombatAt = now;
+    const wasIdle = !mob.aggroTarget && mob.threatMap.size === 0;
     const attackerStats = this.getAttackerStats(player);
     const hit = computeServerHit({
       attackerStats,
@@ -721,17 +912,23 @@ export class WorldSim {
       isPvp: false,
       rng
     });
+    // Deduct server MP cost when casting active skills
+    if (!isReflect && !isCombo && hit.skill?.mp > 0 && Number.isFinite(player.mp)) {
+      player.mp = Math.max(0, player.mp - hit.skill.mp * 0.5);
+    }
+
     // Authentic MU S6 Crywolf Realm Benefit: -15% effective HP on open-world monsters (+18% damage vs open-world mobs)
     const crywolfOpenBonus = this.events.isCrywolfBlessingActive() && ZONES[player.zoneId]?.type === 'open';
     let raidMult = crywolfOpenBonus ? 1.18 : 1.0;
     if (mob.physVulnTimer > 0 && attackerStats.ap >= attackerStats.sp) raidMult *= 1.08;
     if (mob.magicVulnTimer > 0 && attackerStats.sp >= attackerStats.ap) raidMult *= 1.08;
-    if (player.bloodlustUntil && Date.now() < player.bloodlustUntil) raidMult *= 1.15;
+    if (player.bloodlustUntil && now < player.bloodlustUntil) raidMult *= 1.15;
     const dmg = Math.max(5, Math.round(hit.dmg * raidMult));
 
-    this.recordPlayerDamage(player, dmg);
+    this.recordPlayerDamage(player, dmg, now);
     mob.hp -= dmg;
     mob.hitFlash = 0.22;
+    notifyEntityDamagedAuras(mob, dmg);
     mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + dmg);
     if (!mob.helperContributors) mob.helperContributors = new Map();
     mob.helperContributors.set(player.id, !!msg.helperActive);
@@ -739,6 +936,20 @@ export class WorldSim {
     if (mob.dsEvent && this.events.devilSquare.active) this.events.devilSquare.participants.add(player.id);
     if (mob.ccEvent && this.events.chaosCastle.active) this.events.chaosCastle.participants.add(player.id);
     if (this.mythicRuns[player.zoneId]?.active) this.mythicRuns[player.zoneId].participants.add(player.id);
+
+    // Social Pack Aggro ("Call for Help"): idle camp mates within 8u assist when attacked!
+    if (wasIdle && mob.rank !== 'boss' && !mob.golden && !mob.crywolfEvent && !mob.dsEvent && !mob.ccEvent) {
+      let alerted = 0;
+      for (const ally of z.mobs) {
+        if (alerted >= 2) break;
+        if (ally === mob || ally.dead || ally.evading || ally.aggroTarget || ally.tplId !== mob.tplId) continue;
+        if (Math.hypot(ally.x - mob.x, ally.z - mob.z) <= 8.0) {
+          ally.aggroTarget = player.id;
+          ally.threatMap.set(player.id, 40);
+          alerted++;
+        }
+      }
+    }
 
     // WoW Real Threat Table & Tank Taunt (only if skill actually has taunt!)
     const skillDef = hit.skill;
@@ -821,6 +1032,23 @@ export class WorldSim {
     if (skillDef?.raidDebuff === 'magic_vuln') mob.magicVulnTimer = Math.max(mob.magicVulnTimer || 0, 12);
     if (skillDef?.raidDebuff === 'weak_blows') mob.weakTimer = Math.max(mob.weakTimer || 0, 10);
 
+    // Data-Driven Skill Aura Proc (DoT, Root, Snare, Silence)
+    const auraProc = skillDef?.id ? SKILL_AURA_PROCS[skillDef.id] : null;
+    if (auraProc?.targetAura && mob.hp > 0) {
+      const auraRes = applyAuraToEntity(mob, auraProc.targetAura, {
+        casterId: player.id,
+        casterName: player.name,
+        ap: attackerStats.ap,
+        sp: attackerStats.sp,
+        isPvp: false,
+        isBoss: mob.rank === 'boss',
+        nowMs: now
+      });
+      if (auraRes.applied) {
+        this.hooks.emit('auraApplied', { target: mob, aura: auraRes.aura, caster: player });
+      }
+    }
+
     // Broadcast authoritative damage number to ALL players in zone (including attacker!)
     this.cb.broadcastZone(player.zoneId, {
       t: 'float_text',
@@ -892,9 +1120,11 @@ export class WorldSim {
   killMob(z, mob, killer) {
     mob.dead = true;
     mob.hp = 0;
+    mob.evading = false;
     mob.casting = null;
     mob.aggroTarget = null;
     mob.threatMap.clear();
+    if (mob.auras) mob.auras.clear();
     mob.respawnTimer = mob.noRespawn ? 1.5 : (mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8);
 
     const zoneDef = ZONES[z.id];
@@ -928,17 +1158,30 @@ export class WorldSim {
     const setPartyBonus = hasSetParty ? 0.10 : 0;
     const partyBonus = Math.min(0.65, baseCoopBonus + (hasPartyBoost ? 0.25 : 0) + setPartyBonus);
     const crywolfBlessing = this.events.isCrywolfBlessingActive();
+    const now = Date.now();
 
     for (const pid of recList) {
       const p = this.cb.getPlayerById(pid);
       if (!p || p.zoneId !== z.id) continue;
+
+      // Authoritative MU Kill Combo Streak (15s window)
+      if (p.killStreakAt && (now - p.killStreakAt) <= KILL_STREAK_WINDOW_MS) {
+        p.killStreak = (p.killStreak || 0) + 1;
+      } else {
+        p.killStreak = 1;
+      }
+      p.killStreakAt = now;
+      const streakInfo = calcKillStreakTier(p.killStreak);
+
       // Authoritative server reward & server-rolled personal drops!
       const ecoRes = this.cb.onMobKillReward
         ? this.cb.onMobKillReward(p, mob, zoneDef, partyBonus, {
             helperActive: !!helperMap.get(pid),
             crywolfBlessing,
             setPartyBonus: hasSetParty,
-            seasonalActive: true
+            seasonalActive: true,
+            streakXpBonus: streakInfo.xpBonus,
+            streakZenBonus: streakInfo.zenBonus
           })
         : null;
       this.cb.sendToPlayer(pid, {
@@ -958,6 +1201,8 @@ export class WorldSim {
         x: mob.x, z: mob.z,
         partyBonus,
         setPartyBonus: hasSetParty,
+        killStreak: p.killStreak,
+        streakTier: streakInfo.tier,
         drops: ecoRes?.drops || [],
         lvlInfo: ecoRes?.lvlInfo || null,
         unlockedAch: ecoRes?.unlockedAch?.map(a => ({ id: a.id, name: a.name, title: a.title, rewardZen: a.rewardZen })) || [],
@@ -1086,6 +1331,18 @@ export class WorldSim {
 
     const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
     const isCombo = !!msg.isCombo;
+    const atkAuraMods = getEntityAuraModifiers(attacker);
+    if (atkAuraMods.silenced && skillIdx > 0) {
+      this.cb.sendToPlayer(attacker.id, {
+        t: 'float_text',
+        x: attacker.x, y: attacker.y + 1.6, z: attacker.z,
+        text: '¡SILENCIADO!',
+        color: '#a855f7',
+        big: true
+      });
+      return { ok: false, reason: 'silenced' };
+    }
+
     const maxReach = getMaxSkillReach(attacker.classId, skillIdx, isCombo, false) + 2;
     const dist = Math.hypot(victim.x - attacker.x, victim.z - attacker.z);
     if (dist > maxReach) {
@@ -1097,6 +1354,9 @@ export class WorldSim {
       return { ok: false, reason: 'cooldown' };
     }
 
+    const now = Date.now();
+    attacker.lastCombatAt = now;
+    victim.lastCombatAt = now;
     const atkStats = this.getAttackerStats(attacker);
     const vicStats = this.getAttackerStats(victim);
     const hit = computeServerHit({
@@ -1116,7 +1376,39 @@ export class WorldSim {
       dmgToHp = Math.max(1, hit.dmg - sdAbsorb);
     }
     victim.hp = Math.max(0, (victim.hp || vicStats.maxHp) - dmgToHp);
+    notifyEntityDamagedAuras(victim, dmgToHp);
     const killed = victim.hp <= 0;
+
+    // PvP Crowd-Control Diminishing Returns (100% -> 50% -> 25% -> IMMUNE 18s!)
+    let stunDur = 0;
+    let drImmune = false;
+    if (!killed && hit.skill?.stun) {
+      const baseStun = Math.min(2.2, hit.skill.stun);
+      const dr = applyPvpDiminishingReturns(victim, 'stun', baseStun, now);
+      if (dr.immune) drImmune = true;
+      else stunDur = dr.duration;
+    }
+    const auraProc = !killed && hit.skill?.id ? SKILL_AURA_PROCS[hit.skill.id] : null;
+    if (auraProc?.targetAura) {
+      const auraRes = applyAuraToEntity(victim, auraProc.targetAura, {
+        casterId: attacker.id,
+        casterName: attacker.name,
+        ap: atkStats.ap,
+        sp: atkStats.sp,
+        isPvp: true,
+        nowMs: now
+      });
+      if (auraRes.reason === 'dr_immune') drImmune = true;
+    }
+    if (drImmune) {
+      this.cb.broadcastZone('loren_pvp', {
+        t: 'float_text',
+        x: victim.x, y: victim.y + 2.2, z: victim.z,
+        text: '¡INMUNE (DR)!',
+        color: '#38bdf8',
+        big: true
+      });
+    }
 
     this.cb.sendToPlayer(victim.id, {
       t: 'pvp_incoming',
@@ -1127,7 +1419,7 @@ export class WorldSim {
       newSd: Math.round(victim.sd || 0),
       died: killed,
       skillName: hit.skill?.name || msg.skillName || 'Ataque PvP',
-      stun: hit.skill?.stun ? Math.min(2.0, hit.skill.stun) : 0,
+      stun: stunDur,
       bypassSd
     });
 
@@ -1147,20 +1439,24 @@ export class WorldSim {
       this.events.creditSiegeMerit(attacker, 'kill', 1);
 
       const updatedChar = this.cb.onPvpKillReward?.(attacker, victim) || null;
-      // Reset victim HP/SD to respawn state on server
+      // Reset victim HP/SD to respawn state on server + grant teleport grace
       victim.hp = vicStats.maxHp;
       victim.sd = vicStats.maxSd;
+      victim.killStreak = 0;
+      if (victim.auras) victim.auras.clear();
       const sp = ZONES.loren_pvp.spawn;
       victim.x = sp.x;
       victim.z = sp.z;
+      victim.allowTeleportUntil = now + 4500;
 
+      this.hooks.emit('pvpKill', { attacker, victim });
       this.cb.sendToPlayer(attacker.id, { t: 'pvp_kill_credit', victimName: victim.name, honor: 120, character: updatedChar });
       this.cb.broadcastZone('loren_pvp', {
         t: 'chat', channel: 'combat',
         text: `⚔ [PvP] ¡${attacker.name} derrotó a ${victim.name} en el Valle de Loren! (+150 pts de Facción)`
       });
     }
-    return { ok: true, dmg: hit.dmg, killed };
+    return { ok: true, dmg: hit.dmg, killed, stunDur, drImmune };
   }
 
   /**
@@ -1191,6 +1487,10 @@ export class WorldSim {
     }
 
     caster._lastSupportAt = now;
+    if (healPct > 0) {
+      caster.hp = Math.min(caster.maxHp || 200, (caster.hp || 100) + Math.round((caster.maxHp || 200) * healPct));
+      if (caster.classId === 'fe') applyAuraToEntity(caster, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
+    }
     const partySet = new Set(this.cb.getPartyMemberIds?.(caster.id) || []);
     const allies = this.cb.getPlayersInZone(caster.zoneId)
       .filter(p => p.id !== caster.id && (partySet.has(p.id) || p.factionId === caster.factionId) && Math.hypot(p.x - caster.x, p.z - caster.z) <= 26);
@@ -1198,6 +1498,7 @@ export class WorldSim {
     for (const ally of allies) {
       if (healPct > 0) {
         ally.hp = Math.min(ally.maxHp || 200, (ally.hp || 100) + Math.round((ally.maxHp || 200) * healPct));
+        if (caster.classId === 'fe') applyAuraToEntity(ally, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
       }
       this.cb.sendToPlayer(ally.id, {
         t: 'ally_support_rx',
@@ -1419,7 +1720,6 @@ export class WorldSim {
 
         if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
         if (m.swingAnim > 0) m.swingAnim = Math.max(0, m.swingAnim - dt * 1.45);
-        if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
         if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
         if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);
         if (m.weakTimer > 0) m.weakTimer = Math.max(0, m.weakTimer - dt);
@@ -1427,6 +1727,60 @@ export class WorldSim {
         if (m.magicVulnTimer > 0) m.magicVulnTimer = Math.max(0, m.magicVulnTimer - dt);
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
+
+        // Tick periodic DoT auras on live mob
+        if (m.auras && m.auras.size > 0 && !m.evading) {
+          let killedByDot = false;
+          let dotKiller = null;
+          tickEntityAuras(m, dt, ({ kind, aura, def: aDef, amount }) => {
+            if (kind !== 'dot' || m.dead) return;
+            m.hp -= amount;
+            if (aura.casterId) {
+              m.contributors.set(aura.casterId, (m.contributors.get(aura.casterId) || 0) + amount);
+              const casterP = this.cb.getPlayerById(aura.casterId);
+              if (casterP) {
+                this.recordPlayerDamage(casterP, amount);
+                dotKiller = casterP;
+              }
+            }
+            this.cb.broadcastZone(zId, {
+              t: 'float_text',
+              x: m.x, y: m.y + m.scale * 0.85, z: m.z,
+              text: `${aDef.badge} ${amount}`,
+              color: aDef.color || '#fb923c',
+              big: false
+            });
+            if (m.hp <= 0) killedByDot = true;
+          });
+          if (killedByDot && !m.dead) {
+            this.killMob(z, m, dotKiller);
+            continue;
+          }
+        }
+
+        // Complete EVADE state: immune return to spawn + full heal when dragged past leash!
+        const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
+        if (m.evading) {
+          m.aggroTarget = null;
+          m.threatMap.clear();
+          m.casting = null;
+          m.hp = m.maxHp;
+          if (distHome <= Math.max(3.5, m.homeR * 0.5)) {
+            m.evading = false;
+          } else if (m.speed > 0) {
+            const wp = findNextWaypoint(zId, m.x, m.z, m.homeX, m.homeZ);
+            const hx = wp.x - m.x, hz = wp.z - m.z;
+            const hd = Math.hypot(hx, hz) || 1;
+            const pos = resolveObstacleCollision(zId, m.x + (hx / hd) * m.speed * 1.8 * dt, m.z + (hz / hd) * m.speed * 1.8 * dt, 0.75 * m.scale, m.x, m.z);
+            m.x = pos.x; m.z = pos.z;
+            m.yaw = Math.atan2(hx, hz);
+            m.y = terrainHeight(zId, m.x, m.z);
+          }
+          continue;
+        }
+
+        if (m.stunTimer > 0) { m.stunTimer = Math.max(0, m.stunTimer - dt); continue; }
+        const auraMod = getEntityAuraModifiers(m);
 
         // Authentic MU S6 Lord of Kundun passive dark regeneration during combat (suppressed by stun or weakness!)
         if (m.tplId === 'kundun_boss' && m.aggroTarget && m.hp < m.maxHp && m.weakTimer <= 0) {
@@ -1454,11 +1808,33 @@ export class WorldSim {
           if (target) m.aggroTarget = target.id;
         }
 
-        const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
-        if (!target || (distHome > 72 && m.rank !== 'boss' && !m.golden && !m.crywolfEvent && !m.dsEvent && !m.ccEvent)) {
+        const maxLeash = m.rank === 'boss' ? 96 : 72;
+        const leashExceeded = distHome > maxLeash && !m.golden && !m.crywolfEvent && !m.dsEvent && !m.ccEvent;
+        if (leashExceeded) {
+          m.evading = true;
+          m.aggroTarget = null;
+          m.threatMap.clear();
+          m.contributors.clear();
+          m.casting = null;
+          m.hp = m.maxHp;
+          if (m.auras) m.auras.clear();
+          this.cb.broadcastZone(zId, {
+            t: 'float_text',
+            x: m.x, y: m.y + m.scale * 0.9, z: m.z,
+            text: '¡EVADE!',
+            color: '#38bdf8',
+            big: true
+          });
+          continue;
+        }
+
+        if (!target) {
           m.aggroTarget = null;
           m.threatMap.clear();
           m.casting = null;
+          if (m.hp < m.maxHp && !m.crywolfEvent && !m.dsEvent && !m.ccEvent) {
+            m.hp = Math.min(m.maxHp, m.hp + m.maxHp * 0.08 * dt);
+          }
           if (!m.crywolfEvent && distHome > m.homeR + 3 && m.speed > 0) {
             const wp = findNextWaypoint(zId, m.x, m.z, m.homeX, m.homeZ);
             const hx = wp.x - m.x, hz = wp.z - m.z;
@@ -1485,15 +1861,14 @@ export class WorldSim {
               m.hp = Math.min(m.maxHp, m.hp + hAmt);
               this.cb.broadcastZone(zId, { t: 'float_text', x: m.x, y: m.y + 1.8, z: m.z, text: `+${hAmt} CURA`, color: '#4ade80', big: true });
             } else if (mech.type === 'cast_interrupt') {
-              this.maybeTriggerDefensiveTrinket(target);
-              this.cb.sendToPlayer(target.id, { t: 'mob_hit', dmg: Math.round(m.dmg * mech.dmgMult), source: `${m.name}: ${mech.name}` });
+              this.applyMobDamageToPlayer(target, Math.round(m.dmg * mech.dmgMult), `${m.name}: ${mech.name}`, { mobUid: m.uid });
               this.cb.broadcastZone(zId, { t: 'vfx', kind: 'pillar', x: target.x, y: target.y, z: target.z, color: mech.color, radius: 2.2, life: 0.55 });
             }
           }
           continue;
         }
 
-        if (m.mechanics.length && dist < 32) {
+        if (m.mechanics.length && dist < 32 && !auraMod.silenced) {
           for (const mech of m.mechanics) {
             if ((m.mechCds[mech.name] || 0) <= 0) {
               if (mech.type === 'heal_interrupt' && m.hp / m.maxHp > 0.72) continue;
@@ -1517,20 +1892,21 @@ export class WorldSim {
         }
 
         if (dist > m.range && m.speed > 0) {
-          const spd = m.speed * (m.slowTimer > 0 ? 0.5 : 1.0);
-          const wp = findNextWaypoint(zId, m.x, m.z, target.x, target.z);
-          const wx = wp.x - m.x, wz = wp.z - m.z;
-          const wd = Math.hypot(wx, wz) || 1;
-          const pos = resolveObstacleCollision(zId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale, m.x, m.z);
-          m.x = pos.x; m.z = pos.z;
-          m.yaw = Math.atan2(wx, wz);
-          m.y = terrainHeight(zId, m.x, m.z);
-        } else if (m.atkCd <= 0) {
+          const spd = m.speed * (m.slowTimer > 0 ? 0.5 : 1.0) * auraMod.slowMult;
+          if (spd > 0.01) {
+            const wp = findNextWaypoint(zId, m.x, m.z, target.x, target.z);
+            const wx = wp.x - m.x, wz = wp.z - m.z;
+            const wd = Math.hypot(wx, wz) || 1;
+            const pos = resolveObstacleCollision(zId, m.x + (wx / wd) * spd * dt, m.z + (wz / wd) * spd * dt, 0.75 * m.scale, m.x, m.z);
+            m.x = pos.x; m.z = pos.z;
+            m.yaw = Math.atan2(wx, wz);
+            m.y = terrainHeight(zId, m.x, m.z);
+          }
+        } else if (dist <= m.range && m.atkCd <= 0) {
           m.atkCd = 1.65;
           m.swingAnim = 1.0;
           const raw = Math.round(m.dmg * (m.weakTimer > 0 ? 0.72 : 1.0) * (0.88 + Math.random() * 0.24));
-          this.maybeTriggerDefensiveTrinket(target);
-          this.cb.sendToPlayer(target.id, { t: 'mob_hit', dmg: raw, source: m.name, mobUid: m.uid });
+          this.applyMobDamageToPlayer(target, raw, m.name, { mobUid: m.uid });
         }
       }
 
@@ -1579,7 +1955,7 @@ export class WorldSim {
               for (const p of players) {
                 if (Math.hypot(p.x - pool.x, p.z - pool.z) <= pool.radius) {
                   const dmg = Math.max(12, Math.round((p.maxHp || 240) * 0.06));
-                  this.cb.sendToPlayer(p.id, { t: 'mob_hit', dmg, source: 'Icor Sanguino (M+)' });
+                  this.applyMobDamageToPlayer(p, dmg, 'Icor Sanguino (M+)', { noDodge: true });
                 }
               }
             }
@@ -1599,13 +1975,15 @@ export class WorldSim {
           });
           for (const p of players) {
             if (Math.hypot(p.x - tg.x, p.z - tg.z) <= tg.radius) {
-              this.maybeTriggerDefensiveTrinket(p);
-              this.cb.sendToPlayer(p.id, { t: 'mob_hit', dmg: tg.dmg, source: tg.name, shake: 0.85 });
+              this.applyMobDamageToPlayer(p, tg.dmg, tg.name, { shake: 0.85, noDodge: true });
             }
           }
         }
       }
     }
+
+    // Step Authoritative Player Vitals (Regen + HoTs)
+    if (anyOnline) this.stepPlayersVitals(dt);
 
     // Step Collective Events (Crywolf + Devil Square + Chaos Castle + Loren Siege)
     this.events.step(dt, anyOnline);
