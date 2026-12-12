@@ -79,13 +79,21 @@ export class NetClient {
     } catch { return false; }
   }
 
+  stayLocal() {
+    this.localOnly = true;
+    this.connected = false;
+    this.ws?.close();
+  }
+
   connect() {
+    if (this.localOnly) return;
     if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
     try {
       const ws = new WebSocket(this.getWsUrl());
       this.ws = ws;
 
       ws.onopen = () => {
+        if (this.localOnly) return;
         this.connected = true;
         this.lastStaticSig = '';
         this.onStatusChange?.(true, this.onlineCount);
@@ -107,12 +115,14 @@ export class NetClient {
       };
 
       ws.onmessage = e => {
+        if (this.localOnly) return;
         let msg;
         try { msg = JSON.parse(e.data); } catch { return; }
         this.handleMessage(msg);
       };
 
       ws.onclose = () => {
+        if (this.localOnly) return;
         const wasAuth = this.state.onlineMode;
         this.connected = false;
         this.state.onlineMode = false;

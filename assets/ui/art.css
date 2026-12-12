@@ -1,0 +1,32 @@
+@font-face {
+  font-family: Cinzel;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./fonts/cinzel.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/plus-jakarta-sans.woff2") format("woff2");
+}
+
+.item-art, .spell-art {
+  display: inline-block;
+  width: var(--art-size, 100%);
+  flex-shrink: 0;
+  aspect-ratio: 1;
+  vertical-align: middle;
+  background-repeat: no-repeat;
+  background-position: var(--art-x) var(--art-y);
+}
+.item-art {
+  background-image: url("./items.webp");
+  background-size: 500% 500%;
+  mix-blend-mode: screen;
+}
+.spell-art {
+  background-image: url("./skills.webp");
+  background-size: 600% 600%;
+}
+.portrait { object-fit: cover; aspect-ratio: 1; }

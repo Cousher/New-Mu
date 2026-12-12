@@ -55,6 +55,7 @@ const MIME = {
   '.jpg':  'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
   '.glb':  'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.bin':  'application/octet-stream',

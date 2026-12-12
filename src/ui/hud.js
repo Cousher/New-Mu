@@ -3,7 +3,7 @@ import { projectToScreen, terrainHeight } from '../engine/math.js';
 import { worldToMuTile, MU_TILE_SCALE, MU_WORLD_SCALE_RATIO } from '../engine/muMapData.js';
 import { ZONES, QUESTS } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
-import { svgIcon } from './icons.js';
+import { lineIcon, portrait, sectionButtons, skillArt } from './art.js';
 import { sound } from '../engine/audio.js';
 
 export class HudManager {
@@ -26,7 +26,30 @@ export class HudManager {
     this.bindControls();
   }
 
+  closeTrays() {
+    const open = document.querySelectorAll('.hud-trigger[aria-expanded="true"]');
+    for (const button of open) button.setAttribute('aria-expanded', 'false');
+    return open.length > 0;
+  }
+
   bindControls() {
+    document.querySelector('.micro-menu').innerHTML = sectionButtons(true);
+    const settings = document.getElementById('hudSettings');
+    const chat = document.getElementById('hudChat');
+    settings.innerHTML = lineIcon('settings');
+    chat.innerHTML = lineIcon('chat');
+    for (const button of [settings, chat]) {
+      button.onclick = () => {
+        const wasOpen = button.getAttribute('aria-expanded') === 'true';
+        this.closeTrays();
+        button.setAttribute('aria-expanded', String(!wasOpen));
+        if (!wasOpen && button === chat) document.getElementById('chatInput').focus();
+      };
+    }
+    document.addEventListener('pointerdown', e => {
+      if (!e.target.closest('.hud-trigger, .sys-toolbar, .chat-box')) this.closeTrays();
+    });
+
     // Chat filter tabs
     document.querySelectorAll('.chat-tab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -51,6 +74,7 @@ export class HudManager {
           this.handleChatCommand(val);
         } else if (e.key === 'Escape') {
           chatInput.blur();
+          this.closeTrays();
         }
       });
     }
@@ -82,41 +106,47 @@ export class HudManager {
 
     // Micro menu buttons
     document.querySelectorAll('[data-panel]').forEach(btn => {
-      btn.addEventListener('click', () => this.cb.openPanel(btn.dataset.panel));
+      btn.addEventListener('click', () => {
+        this.closeTrays();
+        if (btn.hasAttribute('aria-current')) return;
+        this.cb.openPanel(btn.dataset.panel);
+        if (btn.dataset.panel === 'inventory') this.state.advanceTutorial('bag');
+        if (['map', 'lore'].includes(btn.dataset.panel)) this.state.advanceTutorial('lore');
+      });
     });
 
     // Mute & Camera toggle (1ª Persona -> 3ª Persona -> MU Clásica)
     const syncMuteUi = () => {
-      const mBtn = document.getElementById('btnMute');
-      if (mBtn) mBtn.textContent = sound.muted ? 'Audio: OFF' : 'Audio: ON';
-      const tmBtn = document.getElementById('btnTouchMute');
-      if (tmBtn) tmBtn.textContent = sound.muted ? '🔇' : '🔊';
+      const action = sound.muted ? 'Activar audio' : 'Silenciar audio';
+      for (const id of ['startSound', 'btnMute']) {
+        const button = document.getElementById(id);
+        button.title = action;
+        button.setAttribute('aria-label', action);
+        button.innerHTML = lineIcon(sound.muted ? 'muted' : 'audio', 18);
+        if (id === 'btnMute') button.append(sound.muted ? ' Activar audio' : ' Silenciar audio');
+      }
     };
-    document.getElementById('btnMute')?.addEventListener('click', () => {
-      sound.muted = !sound.muted;
-      syncMuteUi();
-    });
-    document.getElementById('btnTouchMute')?.addEventListener('click', () => {
-      sound.muted = !sound.muted;
-      syncMuteUi();
-    });
+    for (const id of ['startSound', 'btnMute']) {
+      document.getElementById(id).onclick = () => {
+        sound.muted = !sound.muted;
+        syncMuteUi();
+        sound.playClick();
+      };
+    }
+    syncMuteUi();
     const cycleCam = () => {
       this.state.cycleCameraMode();
       sound.playClick();
     };
     document.getElementById('btnCamMode')?.addEventListener('click', cycleCam);
-    document.getElementById('btnTouchCam')?.addEventListener('click', cycleCam);
     const cycleQuality = () => {
       const q = this.renderer.toggleQuality();
       const qTxt = q === 'ultra' ? 'ULTRA' : q === 'medium' ? 'MEDIO' : 'BAJO';
       const btn = document.getElementById('btnGfxQuality');
       if (btn) btn.textContent = `Gráficos: ${qTxt}`;
-      const tBtn = document.getElementById('btnTouchQuality');
-      if (tBtn) tBtn.textContent = `GFX: ${qTxt}`;
       sound.playClick();
     };
     document.getElementById('btnGfxQuality')?.addEventListener('click', cycleQuality);
-    document.getElementById('btnTouchQuality')?.addEventListener('click', cycleQuality);
 
     // Interactive [F] / Touch Prompt Button (NPCs, Lore Obelisks, Portals, Drops!)
     document.getElementById('interactPrompt')?.addEventListener('click', e => {
@@ -200,11 +230,12 @@ export class HudManager {
   rebuildSkillBar() {
     const cls = this.state.classData;
     this.lastClassId = cls.id;
+    document.getElementById('ufCrest').innerHTML = portrait(cls.id);
     const bar = document.getElementById('skillSlots');
     bar.innerHTML = cls.skills.map((sk, i) => `
-      <button class="skill-btn" id="skBtn_${i}" data-skill="${i}" style="--sk-col:${sk.color}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
+      <button class="skill-btn" id="skBtn_${i}" data-skill="${i}" aria-label="${sk.name}" style="--sk-col:${sk.color}" title="${sk.name} — ${sk.desc} (${sk.mp} MP, CD ${sk.cd}s)">
         <span class="sk-key">${sk.key}</span>
-        <span class="sk-ico">${svgIcon(sk.icon, 24, sk.color)}</span>
+        <span class="sk-ico">${skillArt(cls.id, i)}</span>
         <span class="sk-mp">${sk.mp}</span>
         <span class="sk-cd" id="skCd_${i}"></span>
         <span class="sk-name">${sk.name.split(' ')[0]}</span>
@@ -749,7 +780,6 @@ export class HudManager {
     }
     document.getElementById('ufClass').textContent = `${cls.name} • ${s.factionData.short}`;
     document.getElementById('ufLevel').textContent = s.masterLevel > 0 ? `M${s.masterLevel}` : s.level;
-    document.getElementById('ufCrest').innerHTML = svgIcon(cls.skills[0].icon, 22, cls.color);
     const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
     const mpPct = Math.max(0, Math.min(100, (p.mp / Math.max(1, p.maxMp)) * 100));
     document.getElementById('ufHpBar').style.width = `${hpPct}%`;
@@ -782,7 +812,7 @@ export class HudManager {
     if (orbMpVal) orbMpVal.textContent = Math.round(p.mp);
     const orbMpTag = document.querySelector('#btnMpPot .orb-tag');
     if (orbMpTag) {
-      orbMpTag.textContent = cls.id === 'dk' ? 'FURIA' : cls.id === 'dl' ? 'CMD' : cls.id === 'rf' ? 'CHI' : cls.id === 'elf' ? 'ENE' : 'MP';
+      orbMpTag.textContent = cls.id === 'dk' ? 'FURIA' : cls.id === 'dl' ? 'CMD' : cls.id === 'rf' ? 'CHI' : cls.id === 'fe' ? 'ENE' : 'MP';
     }
     const orbSdFill = document.getElementById('orbSdFill');
     if (orbSdFill) orbSdFill.style.height = `${sdPct}%`;
@@ -797,12 +827,12 @@ export class HudManager {
 
     const onlineBtn = document.getElementById('btnOnlineRoster');
     if (onlineBtn) {
-      onlineBtn.textContent = s.onlineMode ? `● Online: ${Math.max(1, s.roster.length)}` : '○ Local';
+      onlineBtn.textContent = s.onlineMode ? `En línea · ${Math.max(1, s.roster.length)}` : '○ Local';
       onlineBtn.style.borderColor = s.onlineMode ? '#22c55e' : '#64748b';
     }
     const helperBtn = document.getElementById('btnMuHelper');
     if (helperBtn) {
-      helperBtn.textContent = s.helper?.enabled ? '⚙ Helper: ON (75%)' : '⚙ Helper: OFF';
+      helperBtn.textContent = s.helper?.enabled ? 'Helper · 75%' : 'Helper inactivo';
       helperBtn.classList.toggle('helper-on', !!s.helper?.enabled);
     }
     const portalBtn = document.getElementById('btnTownPortal');
@@ -811,18 +841,13 @@ export class HudManager {
       portalBtn.textContent = cd > 0 ? `✦ Portal (${cd}s)` : '✦ Portal [T]';
     }
     const camIdx = p.cameraMode || (p.thirdPerson ? 1 : 0);
-    const camLabels = ['1ª Pers. [V]', '3ª Pers. [V]', 'MU Clásica [V]'];
-    const touchCamLabels = ['Cám: 1ª', 'Cám: 3ª', 'Cám: Iso'];
+    const camLabels = ['Primera persona', 'Tercera persona', 'MU clásica'];
     const camBtn = document.getElementById('btnCamMode');
-    if (camBtn) camBtn.textContent = camLabels[camIdx];
-    const touchCamBtn = document.getElementById('btnTouchCam');
-    if (touchCamBtn) touchCamBtn.textContent = touchCamLabels[camIdx];
+    if (camBtn) camBtn.textContent = 'Cámara · ' + camLabels[camIdx];
     const gfxBtn = document.getElementById('btnGfxQuality');
     if (this.renderer) {
       const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : this.renderer.quality === 'medium' ? 'MEDIO' : 'BAJO';
-      if (gfxBtn) gfxBtn.textContent = `${qLabel} • ${this.renderer.fps || 60} FPS`;
-      const touchGfxBtn = document.getElementById('btnTouchQuality');
-      if (touchGfxBtn) touchGfxBtn.textContent = `GFX: ${qLabel}`;
+      if (gfxBtn) gfxBtn.textContent = `Gráficos · ${qLabel}${this.renderer.fps ? " · " + this.renderer.fps + " FPS" : ""}`;
     }
 
     // Live GPU Performance Telemetry [F3]
@@ -851,8 +876,16 @@ export class HudManager {
         const cur = steps[s.tutorial.step];
         if (cur) {
           tutEl.classList.remove('hidden');
-          const sig = `${s.tutorial.step}`;
+          const touch = window.matchMedia('(pointer: coarse)').matches;
+          const sig = [s.tutorial.step, touch].join('-');
           if (tutEl.dataset.step !== sig) {
+            const hints = {
+              move: 'Usa el control izquierdo para moverte y arrastra a la derecha para girar la cámara.',
+              npc: 'Acércate al Comandante Liam o a Lumen y toca el botón Hablar.',
+              kill: 'Sal por la puerta este. Toca las habilidades de la barra inferior para derrotar a un Budge Dragon.',
+              bag: 'Abre Mochila en la barra inferior. Toca un objeto para ver qué puedes hacer con él.',
+              lore: 'Toca una Piedra de Lore cercana o desliza el menú inferior hasta Mapa.'
+            };
             tutEl.dataset.step = sig;
             tutEl.innerHTML = `
               <div class="tut-head">
@@ -860,7 +893,7 @@ export class HudManager {
                 <button id="btnDismissTut" class="tut-skip" title="Omitir tutorial">Omitir ✕</button>
               </div>
               <div class="tut-title">${cur.title}</div>
-              <div class="tut-hint">${cur.hint}</div>
+              <div class="tut-hint">${touch ? hints[cur.id] || cur.hint : cur.hint}</div>
               <div class="tut-pips">${steps.map((_, i) => `<span class="${i < s.tutorial.step ? 'done' : i === s.tutorial.step ? 'cur' : ''}"></span>`).join('')}</div>
             `;
             tutEl.querySelector('#btnDismissTut')?.addEventListener('click', () => {
@@ -1082,7 +1115,7 @@ export class HudManager {
       const procHtml = p.activeProc
         ? `<span class="proc-banner">✦ PROC: ${p.activeProc.name} [${cls.skills[p.activeProc.slot]?.key}] (${p.activeProc.remain.toFixed(1)}s)</span>`
         : '';
-      comboEl.innerHTML = `<span class="combo-lbl">COMBO MU</span>${orbs}${procHtml}`;
+      comboEl.innerHTML = `<span class="combo-lbl">COMBO</span>${orbs}${procHtml}`;
     }
 
     // Skill Cooldowns (radial clock-sweep!), WoW Proc Glow & Potions
@@ -1117,8 +1150,8 @@ export class HudManager {
       ? 'linear-gradient(90deg, #0369a1, #38bdf8 55%, #fde047)'
       : 'linear-gradient(90deg, #78480e, #c89128 55%, #f5cf6b)';
     document.getElementById('xpBarText').textContent = isMaster
-      ? `MASTER LEVEL ${s.masterLevel}/40 — ${xpCur} / ${xpMax} Master XP (Sin Resets)`
-      : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP (Progresión WoW Sin Resets)`;
+      ? `MASTER LEVEL ${s.masterLevel}/40 — ${xpCur} / ${xpMax} Master XP`
+      : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP`;
 
     // Minimap Header (authentic MU Online tile coordinates!)
     const muCoord = worldToMuTile(s.zoneId, p.x, p.z);
@@ -1198,23 +1231,26 @@ export class HudManager {
         const aq = s.activeQuests[qId];
         const done = aq.progress >= q.objective.count;
         html += `
-          <div class="qt-item ${done ? 'done' : ''}" data-open-quest="${qId}">
+          <button class="qt-item ${done ? 'done' : ''}" data-open-quest="${qId}">
             <div class="qt-title">${done ? '✓ ' : '• '}${q.title}</div>
             <div class="qt-obj">${q.objective.label}: <b>${aq.progress}/${q.objective.count}</b></div>
             ${done ? '<div class="qt-ready">¡Lista! Pulsa [L] para reclamar</div>' : ''}
-          </div>
+          </button>
         `;
       }
     } else {
       html += `<div class="qt-empty">Habla con NPCs con <b>!</b> o abre [L] Misiones</div>`;
     }
     if (vaultReady) {
-      html += `<div class="qt-item done" data-open-quest="vault"><div class="qt-title">🏛 Bóveda del Reino lista</div><div class="qt-ready">Abre [L] → Bóveda para elegir recompensa</div></div>`;
+      html += `<button class="qt-item done" data-open-quest="vault"><div class="qt-title">Bóveda del Reino lista</div><div class="qt-ready">Abre [L] → Bóveda para elegir recompensa</div></button>`;
     }
-    tracker.innerHTML = html;
-    tracker.querySelectorAll('[data-open-quest]').forEach(el => {
-      el.addEventListener('click', () => this.cb.openPanel('quests', el.dataset.openQuest === 'vault' ? { tab: 'vault' } : null));
-    });
+    if (this.lastQuestHtml !== html) {
+      tracker.innerHTML = html;
+      this.lastQuestHtml = html;
+      tracker.querySelectorAll('[data-open-quest]').forEach(el => {
+        el.addEventListener('click', () => this.cb.openPanel('quests', { tab: el.dataset.openQuest === 'vault' ? 'vault' : 'quests' }));
+      });
+    }
 
     // Nearby Interact Prompt
     const near = this.findNearbyInteractable();

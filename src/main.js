@@ -4,30 +4,38 @@ import { GameState } from './game/state.js';
 import { NetClient } from './net/client.js';
 import { HudManager } from './ui/hud.js';
 import { PanelManager } from './ui/panels.js';
+import { showGalleryOnly } from './ui/creation.js';
 import { projectToScreen } from './engine/math.js';
 import { sound } from './engine/audio.js';
 
 const canvas = document.getElementById('glCanvas');
 const state = new GameState();
-state.net = new NetClient(state);
-const renderer = new GameRenderer(canvas);
+let renderer;
+try {
+  renderer = new GameRenderer(canvas);
+} catch (error) {
+  console.error('No se pudo iniciar la vista 3D', error);
+}
+if (renderer) state.net = new NetClient(state);
 
 // Preview Lorencia & Live 3D Hero Showcase behind character creation screen!
 state.enterZone('lorencia');
 state.started = false;
-renderer.setShowcaseHero('dk', 'alliance');
 
 const panels = new PanelManager(state, () => {
   hud.rebuildSkillBar();
   onResize();
 }, (clsId, facId) => {
-  renderer.setShowcaseHero(clsId, facId);
+  renderer?.setShowcaseHero(clsId, facId);
 });
 
 const hud = new HudManager(state, renderer, {
   openPanel: (name, opts) => panels.open(name, opts),
   interact: () => interactNearest()
 });
+
+if (!renderer) showGalleryOnly();
+document.getElementById('startScreen').classList.remove('starting');
 
 state.onBoxReveal = reveal => {
   panels.lastBoxReveal = reveal;
@@ -88,10 +96,12 @@ document.addEventListener('visibilitychange', () => {
 function onResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  renderer.resize(w, h);
+  // The mobile showcase only fills the illustrated part of the page.
+  renderer?.resize(w, state.started ? h : canvas.clientHeight);
   hud.resize(w, h);
 }
 window.addEventListener('resize', onResize);
+document.getElementById('toggleShowcase').addEventListener('click', onResize);
 onResize();
 
 // Input Handling (First-Person WASD + Mouse Look + Pointer Lock + Mobile Touch + WoW Hotkeys)
@@ -281,12 +291,16 @@ document.getElementById('btnPointerLock')?.addEventListener('click', () => {
 window.addEventListener('keydown', e => {
   if (!state.started) return;
   const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (e.key === 'Escape' && panels.isOpen()) panels.close();
+    return;
+  }
+  if (e.code === 'Space' && tag === 'BUTTON' && document.activeElement.matches(':focus-visible')) return;
 
   const k = e.key.toLowerCase();
   if (k === 'escape') {
     if (panels.isOpen()) panels.close();
-    else if (document.pointerLockElement) document.exitPointerLock?.();
+    else if (!hud.closeTrays() && document.pointerLockElement) document.exitPointerLock?.();
     return;
   }
   if (e.key === 'F3') { e.preventDefault(); hud.togglePerfOverlay(); return; }
@@ -348,8 +362,7 @@ function frame(now) {
   const timeSec = now / 1000;
 
   if (!state.started) {
-    // Live 3D Hero Showcase right in Golden-Hour Lorencia Plaza!
-    renderer.render(state, timeSec);
+    if (panels.creation.is3D) renderer.render(state, timeSec);
   } else {
     state.update(dt, input);
     renderer.render(state, timeSec);
@@ -357,4 +370,4 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+if (renderer) requestAnimationFrame(frame);

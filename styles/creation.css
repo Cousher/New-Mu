@@ -1,0 +1,467 @@
+/* Character selection and account dialogs */
+button, input, select { font-family: inherit; }
+button { touch-action: manipulation; }
+button:disabled { cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid #ffe1a4;
+  outline-offset: 3px;
+}
+input, textarea { user-select: text; }
+#startScreen {
+  --gutter: clamp(32px, 5.3vw, 126px);
+  --space: clamp(13px, 2.55vh, 34px);
+  --edge: #bc965f;
+  --label: #e4c18b;
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  color: #f3eee4;
+  padding: 0 var(--gutter);
+  scrollbar-width: thin;
+}
+#startScreen::before, .hero-art {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.hero-art { z-index: -2; background: #080c12; }
+.hero-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% top; }
+#startScreen::before {
+  content: "";
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #05090ff7, #060b12b8 16%, #070c1521 35%, transparent 52%, #070b1238 62%, #060a10df 76%, #05090ff7),
+    linear-gradient(180deg, #02060ce0, transparent 19%, transparent 69%, #04070bec);
+}
+#startScreen:not([data-hero="dk"]) .realm-scene { filter: brightness(.44) saturate(.7); }
+#classArt {
+  width: min(64vw, 78vh);
+  margin: 0 auto;
+  mask-image: linear-gradient(90deg, transparent, black 24%, black 75%, transparent);
+  animation: unveil .32s ease-out;
+}
+@keyframes unveil { from { opacity: .4; } }
+.preview-3d .hero-art { visibility: hidden; }
+#startScreen.preview-3d::before {
+  background: linear-gradient(90deg,#03060bf2, #03060bba 20%,transparent 36%,transparent 59%,#03060bdd 74%,#03060bfa),
+    linear-gradient(#010307de,transparent 25%,transparent 60%,#010307dc);
+}
+.realm-header, .realm-status, .realm-brand, .stage-controls, .account-open, .hero-role, .name-field {
+  display: flex;
+  align-items: center;
+}
+.realm-header {
+  justify-content: space-between;
+  min-height: clamp(74px, 11vh, 120px);
+  position: relative;
+}
+.realm-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: linear-gradient(90deg, #c7a46880, #bc996331 25%, transparent 39% 56%, #bc996331 70%, #c7a46880);
+}
+.realm-brand { font-family: var(--font-display); line-height: 1; }
+.realm-brand span {
+  position: relative;
+  padding-right: .16em;
+  letter-spacing: -.105em;
+  font-size: clamp(44px, 4.1vw, 74px);
+  font-weight: 900;
+  transform: scaleY(1.12);
+  background: linear-gradient(#ae7735 6%, #fff7ce 30%, #e8c386 52%, #a97533 74%, #ffdf98 92%);
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 1px #1b0f04);
+}
+.realm-brand b {
+  border-left: 1px solid #b5925f80;
+  padding: .36em 0 .36em 1.1em;
+  margin-left: .85em;
+  font-size: clamp(15px, 1.3vw, 26px);
+  font-weight: 600;
+  letter-spacing: .09em;
+  color: #efdebe;
+}
+.realm-status { gap: 20px; }
+.srv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #c6c9ca;
+}
+.srv-badge::before {
+  content: '';
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  color: #e6bb7d;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+.srv-badge.online::before { color: #79d3a1; }
+.icon-control, .account-open, #toggleShowcase, #guideOpen, .btn-mini-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--label, #dfc188);
+  gap: 9px;
+  font: 600 13px var(--font-ui);
+}
+.icon-control { width: 40px; height: 40px; }
+.account-open, #toggleShowcase {
+  min-height: 40px;
+  border: 1px solid #9d82598c;
+  background: #090e16a8;
+  color: #efdec0;
+  padding: 0 18px;
+}
+.account-open:hover, #toggleShowcase:hover { border-color: #ebc98f; background: #42341e70; }
+.icon-control:hover, #guideOpen:hover, .btn-mini-link:hover { color: #fff5dd; }
+.start-stage {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: clamp(216px, 19vw, 342px) minmax(0,1fr) clamp(316px, 25.2vw, 462px);
+  align-items: center;
+  padding: calc(var(--space) * 1.45) 0 calc(var(--space) * 2);
+  min-width: 0;
+}
+.section-rule, .hero-title, #guideOpen {
+  color: var(--label);
+  font: 700 11px/1.5 var(--font-ui);
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.section-rule::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, #b68b527f, #b68b5216);
+}
+.class-rail .section-rule {
+  margin-bottom: min(2.6vh, 27px);
+  color: #f6e4c3;
+  font: 600 clamp(17px, 1.4vw, 25px) var(--font-display);
+  letter-spacing: .1em;
+}
+#classSelectGrid { display: grid; gap: clamp(5px, 1.1vh, 12px); }
+.cls-card {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.1vw, 22px);
+  height: clamp(54px, 8.35vh, 95px);
+  padding: 3px 14px 3px 3px;
+  background: linear-gradient(90deg, #0a101ae6, #0c111bbc 64%, #0c111b33);
+  border: 1px solid transparent;
+  border-image: linear-gradient(90deg, #c7ad7847, #eee1c515 65%, transparent) 1;
+  color: #e2e0dc;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  transition: background-color .2s, transform .2s;
+}
+.cls-card .portrait {
+  height: 100%;
+  flex-shrink: 0;
+  filter: saturate(.7) brightness(.9);
+  border: 1px solid #a8875055;
+}
+.cc-meta { display: grid; gap: 3px; }
+.cc-meta strong { font: 600 clamp(13px, 1.07vw, 20px) var(--font-display); }
+.cc-meta span { font-size: clamp(11px, .87vw, 15px); color: #b7bcc3; }
+.cls-card:hover { background-color: #ae8c473b; transform: translateX(3px); }
+.cls-card[aria-pressed="true"] {
+  border-image: none;
+  border-color: #c8a063;
+  background: linear-gradient(90deg, #54442cf0, #392c1ed9 65%, #261b12b3);
+  box-shadow: inset 0 0 18px #d99d4722, 0 0 22px #c28e341c;
+  color: #ffe5b5;
+}
+.cls-card[aria-pressed="true"] .cc-meta span { color: #dec9a6; }
+.cls-card:is(:hover, [aria-pressed="true"]) .portrait { filter: none; }
+.selection-gem, .hero-role i, .hero-title::before {
+  width: 6px; height: 6px;
+  transform: rotate(45deg);
+  background: var(--edge);
+}
+.cls-card[aria-pressed="false"] .selection-gem { display: none; }
+.selection-gem {
+  margin-left: auto;
+  background: #ffdd96;
+  outline: 1px solid #e9bc74;
+  outline-offset: 3px;
+  box-shadow: 0 0 12px #eea531;
+}
+.stage-controls {
+  justify-self: center;
+  align-self: end;
+  position: relative;
+  left: 11%;
+  gap: 12px;
+}
+#toggleShowcase { font-weight: 500; backdrop-filter: blur(7px); white-space: nowrap; }
+.stage-controls .icon-control { color: #fee2af; filter: drop-shadow(0 1px 2px #000); }
+.hero-sheet { min-width: 0; }
+.hero-title { letter-spacing: .23em; font-weight: 600; }
+.hero-title::before { content: ''; margin-left: 3px; background: #e0b97d; outline: 1px solid #ffc7788a; outline-offset: 2px; }
+.hero-class {
+  font: 600 clamp(40px, 3.38vw, 66px)/1.15 var(--font-display);
+  color: #f8ecd6;
+  margin: .19em 0 .18em -.035em;
+  letter-spacing: -.035em;
+  text-shadow: 0 2px 18px #020509;
+}
+.hero-class.long { font-size: clamp(30px, 2.55vw, 47px); }
+.hero-role { color: #dfc497; font-size: clamp(12px, .94vw, 16px); font-weight: 600; gap: 9px; }
+.hero-role i { width: 4px; height: 4px; margin: 0 2px; }
+.hero-desc { font-size: clamp(13px, 1vw, 17px); line-height: 1.7; margin: calc(var(--space) * .8) 0 var(--space); color: #c4c9ce; text-wrap: pretty; }
+.hero-sheet .section-rule { margin-bottom: calc(var(--space) * .5); }
+.preview-spells { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: clamp(6px,.68vw,13px); }
+.preview-spells button {
+  display: flex;
+  cursor: pointer;
+  aspect-ratio: 1;
+  background: #090c13;
+  padding: 2px;
+  border: 1px solid #ad8d5c;
+  box-shadow: 0 2px 7px #0008;
+  transition: transform .17s, border-color .2s;
+}
+.preview-spells button:hover { border-color: #ffdf96; transform: translateY(-3px); }
+.hero-customize { margin-top: calc(var(--space) * 1.28); }
+.faction-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: var(--space); }
+.faction-btn {
+  --faction: #8cbff0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: clamp(54px, 7.6vh, 82px);
+  cursor: pointer;
+  text-align: left;
+  padding: 6px;
+  position: relative;
+  background: #0f141cd6;
+  color: #d5d7dd;
+  border: 1px solid #565760;
+  font: 600 clamp(12px, .95vw, 16px)/1.36 var(--font-ui);
+}
+.faction-btn[data-faction="legion"] { --faction: #ed8376; }
+.faction-btn [class="item-art"] { width: min(38%, 52px); }
+.faction-btn span:last-child { max-width: 6em; }
+.faction-btn:hover { border-color: var(--faction); }
+.faction-btn[aria-pressed="true"] {
+  background: linear-gradient(100deg, #172532, #0d141e);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--faction) 21%, #07101d), #0c1019);
+  border-color: var(--faction);
+  color: #f2f5fc;
+}
+.faction-btn[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  width: 5px; height: 5px;
+  bottom: -3px;
+  transform: rotate(45deg);
+  background: var(--faction);
+}
+.name-field, .realm-dialog input {
+  background: #080e16d6;
+  border: 1px solid #766853;
+  height: clamp(44px, 5.6vh, 61px);
+  padding: 0 6px 0 15px;
+}
+.name-field:focus-within, .realm-dialog input:focus { border-color: #f2cb86; box-shadow: 0 0 12px #e3ab451f; }
+.name-field input, .realm-dialog input { min-width: 0; width: 100%; color: #f5ecda; font: 500 15px var(--font-ui); outline: 0; }
+.name-field input { background: none; border: 0; height: 100%; }
+#rollName { flex-shrink: 0; }
+#rollName svg { transform: rotate(-19deg); transition: transform .24s; }
+#rollName:hover svg { transform: rotate(16deg); }
+.start-actions { margin-top: var(--space); display: grid; gap: 9px; }
+#startScreen :is(.btn-gold, .btn-sub) { min-height: 43px; width: 100%; border-radius: 1px; }
+#startScreen .btn-gold {
+  position: relative;
+  border: 1px solid #ffe3a7;
+  background: var(--grain-uri), linear-gradient(105deg, #ae7739, #f3d298 43%, #dbad67 87%, #ac7639);
+  color: #231608;
+  text-shadow: 0 1px #fedf9a;
+  font: 800 clamp(15px, 1.15vw, 21px) var(--font-display);
+  letter-spacing: .065em;
+  min-height: clamp(52px, 7vh, 72px);
+  box-shadow: inset 0 0 0 3px #c19d64, inset 0 0 0 4px #81582b, 0 5px 24px #c686331f;
+}
+#startScreen .btn-gold::before, #startScreen .btn-gold::after {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%) rotate(45deg);
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: #69451f;
+  outline: 1px solid #73512c;
+  outline-offset: 3px;
+}
+#startScreen .btn-gold::before { left: 19px; }
+#startScreen .btn-gold::after { right: 19px; }
+#startScreen[aria-busy=true] .start-actions button, #startScreen[aria-busy=true] #accountForm button { opacity: .65; cursor: wait; }
+#startScreen #btnContinueGame { padding-inline: 38px; overflow-wrap: anywhere; font-size: 14px; }
+.realm-dialog {
+  margin: auto;
+  width: min(420px, 92vw);
+  max-height: 89dvh;
+  overflow-y: auto;
+  color: #e8e5dd;
+  padding: 30px;
+  border: 1px solid #ba9864;
+  background: var(--grain-uri), linear-gradient(145deg, #18222d, #090d14 85%);
+  box-shadow: inset 0 0 0 4px #0b1017, inset 0 0 0 5px #a786544d, 0 18px 90px #000;
+}
+.realm-dialog::backdrop { background: #02050abf; backdrop-filter: blur(7px); }
+.realm-dialog h2 { font: 600 25px var(--font-display); margin: 0 27px 9px 0; color: #f9deb0; }
+.realm-dialog form, .session-banner { display: grid; gap: 12px; margin-top: 16px; }
+.realm-dialog p { line-height: 1.6; color: #c5cbd4; margin-top: 6px; }
+.realm-dialog b, .realm-dialog strong { color: var(--label); }
+.realm-dialog button.dialog-x { position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; font-size: 26px; color: var(--label); background: transparent; border: none; cursor: pointer; }
+#accountForm label { margin-bottom: -6px; font-weight: 600; }
+#accountForm .btn-gold { margin-top: 8px; }
+.auth-err { padding: 9px; color: #ffb5a5; background: #471b1b88; }
+#classGuide { width: min(560px, 94vw); }
+.guide-skills { margin-block: 14px; border-bottom: 1px solid #99846740; }
+.guide-skill { display: flex; align-items: center; gap: 16px; border-top: 1px solid #99846740; padding: 10px; }
+.guide-skill.highlight { background: #d2a75518; box-shadow: inset 2px 0 #d8b977; }
+.guide-skill > span { width: 44px; border: 1px solid #977b50; }
+.guide-skill p { margin-top: 3px; font-size: 12px; }
+.guide-skill small { color: #b5c4de; margin-left: 6px; }
+
+/* Keep the centre clear for the hero, including the live 3D preview. */
+@media (max-width: 1120px), (max-height: 740px) {
+  #startScreen { --gutter: 3.4vw; --space: min(1.85vh, 17px); }
+  .start-stage { grid-template-columns: min(24vw, 244px) minmax(0, 1fr) clamp(286px, 28vw, 332px); }
+  .realm-header { min-height: clamp(56px, 9.8vh, 84px); }
+  .cc-meta strong { font-size: 12px; }
+  .cls-card { height: clamp(46px, 8.6vh, 68px); gap: 9px; padding-right: 10px; }
+  .hero-class { font-size: 36px; }
+  .hero-class.long { font-size: 27px; }
+  .hero-desc { line-height: 1.55; }
+  .faction-btn [class="item-art"] { width: 39px; }
+  .stage-controls { gap: 2px; }
+}
+@media (max-height: 628px) and (min-width: 741px) {
+  #startScreen { --space: 8px; --gutter: 2.5vw; }
+  .realm-brand span { font-size: 36px; }
+  .realm-brand b { font-size: 12px; }
+  .start-stage { padding-block: 8px; grid-template-columns: min(25vw, 210px) 1fr 265px; }
+  .class-rail .section-rule, .hero-desc, .hero-title { display: none; }
+  #classSelectGrid { gap: 3px; }
+  .cls-card { height: clamp(37px, 10.2vh, 57px); }
+  .cc-meta { gap: 0; }
+  .cc-meta span { font-size: 10px; }
+  .hero-class { font-size: 27px; margin: 0; }
+  .hero-role { margin-block: 4px; }
+  .hero-sheet .section-rule { font-size: 10px; margin-bottom: 3px; }
+  .faction-btn { min-height: 42px; padding: 3px; font-size: 11px; }
+  .faction-btn [class="item-art"] { width: 34px; }
+  .name-field, #startScreen :is(.btn-gold, .btn-sub) { min-height: 38px; height: auto; }
+  #startScreen .btn-gold { font-size: 13px; }
+  #rollName { height: 34px; }
+}
+@media (min-width: 741px) and (max-width: 930px) {
+  .cc-meta strong { font-size: 11px; }
+  .selection-gem { display: none; }
+  .realm-brand b { font-size: 12px; }
+  .realm-status { gap: 8px; }
+  .stage-controls { left: 7%; }
+  .hero-desc { font-size: 12px; }
+  .cls-card { height: clamp(36px, 9.8vh, 52px); }
+  #startScreen::before { background: linear-gradient(90deg,#05090fc9, transparent 38%, #070b128c 59%, #05090ff2 78%); }
+}
+@media (max-width: 740px) {
+  #startScreen {
+    --gutter: 4.2vw;
+    --space: 12px;
+    --scene-height: clamp(250px, 36svh, 420px);
+    background: #080d15;
+  }
+  #startScreen.preview-3d { background: transparent; }
+  #startScreen::before, .hero-art { position: absolute; bottom: auto; height: var(--scene-height); }
+  #startScreen::before, #startScreen.preview-3d::before {
+    background: linear-gradient(180deg, #030812e0, #03081208 26%, transparent 65%, #080d15);
+  }
+  #startScreen.preview-3d::before { box-shadow: 0 100vh #080d15, 0 200vh #080d15; height: 100%; background: linear-gradient(transparent calc(var(--scene-height) - 60px), #080d15 var(--scene-height)); }
+  body:has(#startScreen.preview-3d:not(.hidden)) #glCanvas { height: clamp(250px, 36svh, 420px); object-fit: cover; }
+  .hero-art { overflow: hidden; }
+  .hero-art .realm-scene { transform-origin: center 7%; transform: translateY(5%) scale(1.24); }
+  #classArt { top: 32px; width: min(100%, 410px); }
+  .realm-header { min-height: 55px; }
+  .realm-brand span { font-size: 34px; }
+  .realm-status { gap: 4px; }
+  .srv-badge { font-size: 10px; gap: 6px; }
+  .realm-brand b { display: none; }
+  .account-open { min-height: 36px; padding-inline: 9px; font-size: 12px; gap: 6px; }
+  #accountLabel { max-width: 24vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .start-stage {
+    display: flex; flex-direction: column; padding: 0 0 20px;
+    width: 100%; max-width: 428px; margin: 0 auto;
+  }
+  .stage-controls { order: -1; left: 0; align-self: center; margin: calc(var(--scene-height) - 118px) 0 12px; gap: 10px; }
+  #toggleShowcase { min-height: 35px; font-size: 12px; }
+  .class-rail, .hero-sheet { width: 100%; }
+  .class-rail .section-rule, .cc-meta, .selection-gem, .hero-title { display: none; }
+  #classSelectGrid { grid-template-columns: repeat(7, minmax(0,1fr)); gap: 5px; }
+  .cls-card { width: 100%; height: auto; aspect-ratio: 1; padding: 2px; border-image: none; border-color: #8f7b5b66; }
+  .cls-card .portrait { width: 100%; }
+  .cls-card[aria-pressed=true] { outline: 1px solid #edc283; }
+  .cls-card:hover { transform: none; }
+  .hero-class, .hero-class.long { font-size: clamp(25px, 7.4vw, 35px); margin: 14px 0 4px; text-align: center; }
+  .hero-role { justify-content: center; font-size: 12px; margin-bottom: 12px; }
+  .hero-desc { display: none; }
+  .hero-sheet .section-rule { font-size: 10px; margin-bottom: 6px; }
+  .preview-spells { gap: 9px; }
+  .faction-btn { min-height: 48px; }
+  .faction-btn [class="item-art"] { width: 38px; }
+  .name-field { height: 44px; }
+  .name-field input, .realm-dialog input { font-size: 16px; }
+  #startScreen .btn-gold { min-height: 50px; }
+  .realm-dialog { padding: 21px; }
+  .guide-skill { padding: 9px 3px; gap: 11px; }
+}
+@media (max-width: 740px) and (max-height: 740px) {
+  #startScreen { --space: 9px; --scene-height: clamp(185px, 30svh, 221px); }
+  body:has(#startScreen.preview-3d:not(.hidden)) #glCanvas { height: clamp(185px, 30svh, 221px); }
+  .hero-role { margin-bottom: 6px; }
+  .hero-class, .hero-class.long { margin-top: 8px; }
+  .hero-customize { margin-top: 9px; }
+  .realm-header { min-height: 46px; }
+  .stage-controls { margin-bottom: 5px; margin-top: calc(var(--scene-height) - 98px); }
+}
+@media (max-width: 360px) {
+  .realm-status .srv-badge { font-size: 0; gap: 0; }
+  .faction-btn { font-size: 11px; }
+}
+
+
+@media (max-width: 740px) and (min-height: 800px) {
+  .hero-desc { display: block; font-size: 12px; line-height: 1.5; text-align: center; text-wrap: balance; }
+}
+
+
+#startLoading { display: none; }
+#startScreen.starting :is(.start-stage, .realm-status) { visibility: hidden; }
+#startScreen.starting #startLoading {
+  display: block; position: fixed; bottom: 9%; inset-inline: 0; text-align: center;
+  color: #f6deb4; font: 600 17px var(--font-display); letter-spacing: .09em; text-shadow: 0 2px 5px #000;
+}
+#startScreen.gallery-only :is(#accountOpen, #toggleShowcase, #btnContinueGame, .name-field, label[for=heroNameInput]) { display: none; }
+#startScreen .auth-err { margin-top: 12px; line-height: 1.5; }
+@media (max-width: 360px) and (max-height: 600px) {
+  .start-stage { padding-bottom: 8px; }
+}

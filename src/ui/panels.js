@@ -12,6 +12,8 @@ import {
   VAULT_TRACKS
 } from '../../shared/rules.js';
 import { svgIcon } from './icons.js';
+import { askAboutSave, setUpCreation } from './creation.js';
+import { itemArt, landscape, lineIcon, portrait, sectionButtons, sections, skillArt } from './art.js';
 import { sound } from '../engine/audio.js';
 
 export class PanelManager {
@@ -59,6 +61,19 @@ export class PanelManager {
       if (e.target === this.modalEl) this.close();
     });
 
+    this.modalEl.addEventListener('keydown', event => {
+      if (event.key !== 'Tab') return;
+      const controls = [...this.modalWinEl.querySelectorAll('button:enabled,input:enabled,select:enabled,textarea:enabled,[tabindex="0"]')]
+        .filter(node => node.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (event.shiftKey ? event.target === first : event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    });
+    this.nav = document.getElementById('panelNav');
+    this.nav.innerHTML = sectionButtons(false);
     this.initStartScreen();
   }
 
@@ -76,229 +91,167 @@ export class PanelManager {
 
   initStartScreen() {
     const startEl = document.getElementById('startScreen');
-    const classGrid = document.getElementById('classSelectGrid');
-    const detailEl = document.getElementById('classSelectDetail');
     const startBtn = document.getElementById('btnStartGame');
     const contBtn = document.getElementById('btnContinueGame');
     const statusBadge = document.getElementById('serverStatusBadge');
-    const authErrEl = document.getElementById('authErrorMsg');
-    const sessBanner = document.getElementById('savedSessionBanner');
-    const sessText = document.getElementById('savedSessionText');
-    const logoutBtn = document.getElementById('btnLogoutSession');
+    const account = document.getElementById('accountDialog');
+    const form = document.getElementById('accountForm');
+    const user = document.getElementById('accUserInput');
+    const pass = document.getElementById('accPassInput');
+    const net = this.state.net;
+    const choice = setUpCreation(this.onShowcaseChange);
+    this.creation = choice;
 
-    let chosenClass = 'dk';
-    let chosenFaction = 'alliance';
-    let pendingAuthIntent = null; // { mode, name, classId, factionId }
-
+    const selectedHero = () => ({
+      name: document.getElementById('heroNameInput').value.trim() || 'Aldric',
+      classId: choice.classId,
+      factionId: choice.factionId
+    });
     const refreshStartButtons = () => {
-      const savedSess = this.state.net?.getSavedSession?.() || null;
-      const savedChar = this.state.peekSave();
-      const charTag = savedChar
-        ? `${savedChar.playerName} (${CLASS_DATA[savedChar.classId]?.name || 'Héroe'} Niv.${savedChar.level}${savedChar.masterLevel ? ' ML ' + savedChar.masterLevel : ''})`
-        : '';
-
-      if (savedSess) {
-        sessBanner?.classList.remove('hidden');
-        if (sessText) sessText.textContent = `☁ Cuenta recordada: @${savedSess.username} (guardado en la nube)`;
-        contBtn.classList.remove('hidden');
-        contBtn.className = 'btn-gold';
-        contBtn.textContent = charTag
-          ? `▶ Continuar: ${charTag} • @${savedSess.username}`
-          : `▶ Continuar Cuenta @${savedSess.username} (Nube)`;
-        startBtn.className = 'btn-sub';
-        startBtn.textContent = 'Nuevo Personaje (Invitado)';
-      } else if (savedChar) {
-        sessBanner?.classList.add('hidden');
-        contBtn.classList.remove('hidden');
-        contBtn.className = 'btn-gold';
-        contBtn.textContent = `▶ Continuar: ${charTag}`;
-        startBtn.className = 'btn-sub';
-        startBtn.textContent = 'Crear Nuevo Personaje';
-      } else {
-        sessBanner?.classList.add('hidden');
-        contBtn.classList.add('hidden');
-        startBtn.className = 'btn-gold';
-        startBtn.textContent = 'Entrar a Lorencia';
-      }
+      const session = net?.getSavedSession();
+      const saved = this.state.peekSave();
+      const canContinue = !!(session || saved);
+      const label = session ? `@${session.username}` : 'Mi cuenta';
+      document.getElementById('accountLabel').textContent = label;
+      document.getElementById('savedSessionBanner').classList.toggle('hidden', !session);
+      document.getElementById('savedSessionText').textContent = label;
+      contBtn.classList.toggle('hidden', !canContinue);
+      contBtn.textContent = session ? `Continuar · ${label}` : `Continuar local · ${saved?.playerName}`;
+      contBtn.title = session ? 'Recuperar partida del servidor' : 'Continuar en este dispositivo, en modo local';
+      startBtn.className = canContinue ? 'btn-sub' : 'btn-gold';
+      startBtn.textContent = canContinue ? 'Nuevo invitado' : 'Entrar a Lorencia';
     };
-
     refreshStartButtons();
 
+    const showAuthErr = msg => {
+      const error = document.getElementById(account.open ? 'authErrorMsg' : 'entryError');
+      error.textContent = msg;
+      error.classList.toggle('hidden', !msg);
+    };
+    const setBusy = busy => {
+      for (const button of startEl.querySelectorAll('.start-actions button, #accountForm button, #accountOpen')) {
+        button.disabled = busy;
+      }
+      startEl.setAttribute('aria-busy', String(busy));
+    };
+    const request = (method, data) => {
+      if (!net?.connected || !net.authenticate(method, data)) {
+        showAuthErr('Esperando conexión con el servidor. Volvé a intentarlo en unos segundos.');
+        return;
+      }
+      setBusy(true);
+    };
     const enterGameUi = () => {
+      account.close();
+      form.reset();
       startEl.classList.add('hidden');
       document.getElementById('gameHud').classList.remove('hidden');
       this.onGameStarted();
     };
 
-    const showAuthErr = msg => {
-      if (!authErrEl) return;
-      authErrEl.textContent = msg || '';
-      authErrEl.classList.toggle('hidden', !msg);
+    document.getElementById('accountOpen').onclick = () => {
+      account.showModal();
+      showAuthErr('');
+      user.focus();
     };
-
-    logoutBtn?.addEventListener('click', () => {
-      this.state.net?.clearSavedSession?.();
+    document.getElementById('btnLogoutSession').onclick = () => {
+      net?.clearSavedSession();
+      form.reset();
       showAuthErr('');
       refreshStartButtons();
-      sound.playClick();
-    });
+      user.focus();
+    };
 
-    // Wire live server status & auth callback
-    if (this.state.net) {
-      this.state.net.onStatusChange = (online, count) => {
-        if (!statusBadge) return;
-        if (online) {
-          statusBadge.className = 'srv-badge online';
-          statusBadge.textContent = `● Servidor Multijugador Online — ${count} jugador${count === 1 ? '' : 'es'} conectado${count === 1 ? '' : 's'}`;
-        } else {
-          statusBadge.className = 'srv-badge offline';
-          statusBadge.textContent = '○ Conectando al servidor... (puedes entrar en modo local)';
+    if (net) {
+      net.onStatusChange = (online, count) => {
+        statusBadge.className = online ? 'srv-badge online' : 'srv-badge offline';
+        statusBadge.textContent = online ? 'Servidor en línea' : 'Modo local';
+        statusBadge.title = online ? `${count} en línea` : 'Reconectando al servidor';
+        if (!online && startEl.getAttribute('aria-busy') === 'true') {
+          setBusy(false);
+          showAuthErr('Se interrumpió la conexión. Intentá nuevamente.');
         }
       };
+      if (!net.ws) net.onStatusChange(false, 0);
 
-      this.state.net.onAuthResult = res => {
+      net.onAuthResult = res => {
+        setBusy(false);
         if (!res.ok) {
           if (res.tokenInvalid) refreshStartButtons();
           showAuthErr(res.error);
           return;
         }
-        showAuthErr('');
-        if (res.character) {
-          this.state.applyCharacterData(res.character);
-        } else {
-          const init = pendingAuthIntent || { name: 'Aldric', classId: chosenClass, factionId: chosenFaction };
-          this.state.newGame(init);
-        }
+        if (res.character) this.state.applyCharacterData(res.character);
+        else this.state.newGame(selectedHero());
         enterGameUi();
       };
-
-      this.state.net.onAhResponse = res => {
+      net.onAhResponse = res => {
         if (res.t === 'ah_cancel_res') {
-          this.feedbackMsg = res.ok ? '¡Oferta cancelada y devuelta a tu inventario!' : (res.error || 'No se pudo cancelar la oferta.');
+          this.feedbackMsg = res.ok ? 'Oferta cancelada y devuelta al inventario.' : (res.error || 'No se pudo cancelar la oferta.');
         } else {
-          this.feedbackMsg = res.ok ? '¡Operación confirmada por el servidor!' : (res.error || 'No se pudo completar la operación.');
+          this.feedbackMsg = res.ok ? 'Operación confirmada por el servidor.' : (res.error || 'No se pudo completar la operación.');
         }
         if (this.activePanel === 'auction') this.render();
       };
     }
 
-    const renderClassDetail = () => {
-      const c = CLASS_DATA[chosenClass];
-      detailEl.innerHTML = `
-        <div class="cs-head">
-          <div class="cs-icon" style="border-color:${c.color}">${svgIcon(c.skills[0].icon, 28, c.color)}</div>
-          <div>
-            <h3 style="color:${c.color}">${c.name} <span class="cs-sub">(${c.title})</span></h3>
-            <div class="cs-meta">${c.role} • ${c.armorType} • Recurso: ${c.resource}</div>
-          </div>
-        </div>
-        <p class="cs-desc">${c.description}</p>
-        <div class="cs-skills">
-          ${c.skills.map(sk => `<span class="cs-sk-pill">${svgIcon(sk.icon, 14, sk.color)} ${sk.name}</span>`).join('')}
-        </div>
-        <div class="cs-trees">
-          Ramas WoW: <b>${c.trees.map(t => t.name).join(' • ')}</b>
-          ${c.combo ? ` &nbsp;|&nbsp; Combo MU: <b style="color:#38bdf8">${c.combo.name}</b>` : ''}
-          ${c.proc ? ` &nbsp;|&nbsp; Proc WoW: <b style="color:#fde047">${c.proc.name}</b>` : ''}
-        </div>
-      `;
-    };
-
-    const renderGrid = () => {
-      classGrid.innerHTML = Object.values(CLASS_DATA).map(c => `
-        <button class="cls-card ${c.id === chosenClass ? 'selected' : ''}" data-cls="${c.id}" style="--cls-col:${c.color}">
-          <span class="cc-ico">${svgIcon(c.skills[0].icon, 20, c.color)}</span>
-          <span class="cc-meta"><span class="cc-name">${c.name}</span><span class="cc-role">${c.role.split('/')[0].trim()}</span></span>
-        </button>
-      `).join('');
-      classGrid.querySelectorAll('.cls-card').forEach(btn => {
-        btn.addEventListener('click', () => {
-          chosenClass = btn.dataset.cls;
-          sound.playClick();
-          renderGrid();
-          renderClassDetail();
-          this.onShowcaseChange?.(chosenClass, chosenFaction);
-        });
-      });
-    };
-
-    document.querySelectorAll('.faction-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        chosenFaction = btn.dataset.faction;
-        document.querySelectorAll('.faction-btn').forEach(b => b.classList.remove('selected'));
-        btn.classList.add('selected');
-        sound.playClick();
-        this.onShowcaseChange?.(chosenClass, chosenFaction);
-      });
-    });
-
-    // 1. Continue Saved Character (Cloud session token first, or local save synced online!)
-    contBtn.addEventListener('click', () => {
+    contBtn.onclick = () => {
       showAuthErr('');
-      const savedSess = this.state.net?.getSavedSession?.() || null;
-      if (savedSess && this.state.net?.connected) {
-        this.state.net.authenticate('auth_token', { token: savedSess.token });
-        return;
-      }
-      const savedChar = this.state.peekSave();
-      if (savedChar) {
-        if (this.state.net?.connected) {
-          this.state.net.authenticate('auth_guest', { name: savedChar.playerName, classId: savedChar.classId, factionId: savedChar.factionId, character: savedChar });
-        } else if (this.state.loadSave()) {
-          enterGameUi();
-        }
-      } else if (savedSess) {
-        showAuthErr('Esperando conexión con el servidor para cargar tu cuenta en la nube...');
-      }
-    });
-
-    // 2. Create New Character (Guest) — confirms before replacing an existing local save!
-    startBtn.addEventListener('click', () => {
-      showAuthErr('');
-      const savedChar = this.state.peekSave();
-      if (savedChar) {
-        const ok = window.confirm(`¿Crear un personaje nuevo desde Nivel 1?\nEsto reemplazará tu guardado local de ${savedChar.playerName} (Niv.${savedChar.level}).`);
-        if (!ok) return;
-      }
-      const name = document.getElementById('heroNameInput').value || 'Aldric';
-      pendingAuthIntent = { name, classId: chosenClass, factionId: chosenFaction };
-      if (this.state.net?.connected) {
-        this.state.net.authenticate('auth_guest', { name, classId: chosenClass, factionId: chosenFaction, character: null });
+      const session = net?.getSavedSession();
+      if (session) {
+        request('auth_token', { token: session.token });
+      } else if (this.state.loadSave()) {
+        // A new online guest always starts at level 1. Keep a resumed local save offline.
+        net?.stayLocal();
+        enterGameUi();
       } else {
-        this.state.newGame(pendingAuthIntent);
+        showAuthErr('No se pudo recuperar la partida de este dispositivo.');
+      }
+    };
+
+    document.getElementById('heroNameInput').addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        startBtn.click();
+      }
+    });
+    startBtn.onclick = async () => {
+      showAuthErr('');
+      const saved = this.state.peekSave();
+      if (saved) {
+        const decision = await askAboutSave('Crear personaje', `Se reemplazará la partida local de ${saved.playerName} (nivel ${saved.level}).`, 'Crear desde nivel 1');
+        if (decision !== 'accept') return;
+      }
+      const hero = selectedHero();
+      if (net?.connected) request('auth_guest', hero);
+      else {
+        net?.stayLocal();
+        this.state.newGame(hero);
         enterGameUi();
       }
-    });
-
-    // 3. Register Persistent Server Account (optionally migrates existing local hero progress!)
-    document.getElementById('btnRegisterOnline')?.addEventListener('click', () => {
+    };
+    form.onsubmit = e => {
+      e.preventDefault();
       showAuthErr('');
-      const username = document.getElementById('accUserInput')?.value || '';
-      const password = document.getElementById('accPassInput')?.value || '';
-      const name = document.getElementById('heroNameInput').value || username || 'Aldric';
-      pendingAuthIntent = { name, classId: chosenClass, factionId: chosenFaction };
-      if (!this.state.net?.connected) { showAuthErr('El servidor online no está conectado.'); return; }
-      let importChar = null;
-      const savedChar = this.state.peekSave();
-      const hasProgress = savedChar && (savedChar.level > 1 || savedChar.xp > 0 || Object.keys(savedChar.completedQuests || {}).length > 0);
-      if (hasProgress && window.confirm(`¿Guardar tu héroe local (${savedChar.playerName} Niv.${savedChar.level}) en esta nueva cuenta online?\nPulsa Cancelar para empezar un héroe nuevo desde Nivel 1.`)) {
-        importChar = savedChar;
+      request('auth_login', { username: user.value, password: pass.value });
+    };
+    document.getElementById('btnRegisterOnline').onclick = async () => {
+      if (!form.reportValidity()) return;
+      showAuthErr('');
+      const hero = selectedHero();
+      const saved = this.state.peekSave();
+      if (saved) {
+        const decision = await askAboutSave('Crear cuenta', `El servidor crea héroes de nivel 1. Tu partida local de ${saved.playerName} será reemplazada. Elegí qué nombre, clase y facción usar.`, `Usar a ${saved.playerName}`, `Usar la selección actual (${hero.name})`);
+        if (decision === 'cancel') return;
+        if (decision === 'accept') Object.assign(hero, { name: saved.playerName, classId: saved.classId, factionId: saved.factionId });
       }
-      this.state.net.authenticate('auth_register', { username, password, name, classId: chosenClass, factionId: chosenFaction, character: importChar });
-    });
-
-    // 4. Login Persistent Server Account
-    document.getElementById('btnLoginOnline')?.addEventListener('click', () => {
-      showAuthErr('');
-      const username = document.getElementById('accUserInput')?.value || '';
-      const password = document.getElementById('accPassInput')?.value || '';
-      if (!this.state.net?.connected) { showAuthErr('El servidor online no está conectado.'); return; }
-      this.state.net.authenticate('auth_login', { username, password });
-    });
-
-    renderGrid();
-    renderClassDetail();
+      request('auth_register', {
+        username: user.value, password: pass.value, ...hero,
+        character: { playerName: hero.name, classId: hero.classId, factionId: hero.factionId }
+      });
+    };
   }
+
 
   open(panelName, opts = null) {
     if (!this.state.started) return;
@@ -354,6 +307,10 @@ export class PanelManager {
     this.lastBoxReveal = null;
     this.modalWinEl?.classList.remove('wide-inv');
     this.modalEl.classList.add('hidden');
+    delete this.modalWinEl.dataset.section;
+    document.getElementById('gameHud').inert = false;
+    if (this.returnFocus?.isConnected) this.returnFocus.focus({ preventScroll: true });
+    this.returnFocus = null;
   }
 
   isOpen() {
@@ -378,7 +335,7 @@ export class PanelManager {
       return `
         <div class="wow-tip is-box-tip" style="border-color:${rar.color}">
           <div class="tip-head">
-            <div class="tip-icon is-box" style="border-color:${rar.color}">${svgIcon(ico, 28, '#facc15')}</div>
+            <div class="tip-icon is-box" style="border-color:${rar.color}">${itemArt(ico, 42)}</div>
             <div>
               <div class="wt-name" style="color:${rar.color}">${item.name}</div>
               <div class="wt-sub">${rar.name} • Caja de Botín • <b>Tier +${t}</b></div>
@@ -447,7 +404,7 @@ export class PanelManager {
     return `
       <div class="wow-tip" style="border-color:${rar.color}">
         <div class="tip-head">
-          <div class="tip-icon" style="border-color:${rar.color};box-shadow:inset 0 0 14px ${rar.color}33">${svgIcon(ico, 28, rar.color)}</div>
+          <div class="tip-icon" style="border-color:${rar.color};box-shadow:inset 0 0 14px ${rar.color}33">${itemArt(ico, 42)}</div>
           <div>
             <div class="wt-name" style="color:${rar.color}">${getItemDisplayName(item)}</div>
             <div class="wt-sub">${rar.name} • ${getSlotLabel(item)} • <b>iLvl ${item.iLvl}</b></div>
@@ -468,24 +425,37 @@ export class PanelManager {
 
   render() {
     if (!this.activePanel) return;
-    const prevScroll = this.bodyEl.scrollTop;
-    this.modalWinEl?.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction'].includes(this.activePanel));
+    const changed = this.modalWinEl.dataset.section !== this.activePanel;
+    const prevScroll = changed ? 0 : this.bodyEl.scrollTop;
+    this.modalWinEl.dataset.section = this.activePanel;
+    this.modalWinEl.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction', 'dungeon'].includes(this.activePanel));
+    const section = sections.find(([id]) => this.activePanel === id);
     const titles = {
-      character:  'Personaje, Atributos MU & Bonos de Set (S6 × WoW)',
-      inventory:  'Arsenal & Bóveda de MU (Equipo, Cajas de Kundun y Joyas)',
-      talents:    'Árbol de Talentos WoW & Master Skill Tree S6',
-      quests:     'Campaña, Misiones, Bóveda del Reino, Reputaciones y Logros',
-      dungeon:    'Buscador de Mazmorras, Bandas, Crywolf y Valle de Loren',
-      chaos:      'Chaos Machine — Forja Transparente, Harmony y Fusión',
-      auction:    'Casa de Subastas del Reino 2.0 — Equipo, Joyas e Historial',
-      shop:       'Tienda del Reino — Pociones HP/MP/SD y Frascos WoW',
-      map:        'Atlas del Continente de MU — 13 Reinos (Viaje Rápido)',
-      lore:       'Códice de Lore — Crónicas del Continente de MU',
-      npc_dialog: this.activeNpc ? `${this.activeNpc.name} — ${this.activeNpc.title}` : 'Diálogo',
-      online:     'Reino Multijugador — Grupo, Gremio y Ranking',
-      trade:      'Comercio Directo entre Jugadores (Doble Confirmación MU)'
+      quests: 'Diario de misiones', dungeon: 'Mazmorras y eventos', chaos: 'Forja del Caos',
+      auction: 'Casa de subastas', map: 'Atlas del reino', lore: 'Códice de Lorencia',
+      npc_dialog: this.activeNpc?.name || 'Diálogo', trade: 'Intercambio'
     };
-    this.titleEl.textContent = titles[this.activePanel] || 'Panel';
+    this.titleEl.textContent = titles[this.activePanel] || section?.[1] || 'Panel';
+    if (changed) {
+      if (!document.getElementById('gameHud').inert) {
+        this.returnFocus = document.activeElement;
+      }
+      const scenes = {
+        inventory: 'forge', chaos: 'forge', shop: 'elbeland', talents: 'icarus', online: 'lorencia',
+        quests: 'noria', auction: 'devias', dungeon: 'bloodcastle', map: 'tarkan', lore: 'losttower'
+      };
+      this.modalWinEl.querySelector('.modal-head .landscape')?.remove();
+      this.modalWinEl.querySelector('.modal-head').insertAdjacentHTML('afterbegin', landscape(scenes[this.activePanel] || this.state.zoneId));
+      this.nav.hidden = !section;
+      document.getElementById('modalSeal').innerHTML = lineIcon(section?.[3] || 'scroll', 24);
+      for (const button of this.nav.children) {
+        if (button.dataset.panel === this.activePanel) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      }
+      this.nav.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      this.modalEl.querySelector('#modalClose').focus({ preventScroll: true });
+    }
+    document.getElementById('gameHud').inert = true;
 
     switch (this.activePanel) {
       case 'character':  this.renderCharacter(); break;
@@ -525,14 +495,14 @@ export class PanelManager {
       const itm = s.equipment[sl.id];
       const rar = itm ? (RARITIES[itm.rarity] || RARITIES.common) : null;
       return `
-        <div class="eq-slot ${itm ? 'clickable' : ''}" style="${rar ? `border-color:${rar.color}` : ''}" data-eq-slot="${sl.id}" title="${itm ? 'Clic para inspeccionar, mejorar o desequipar en Mochila [B]' : 'Ranura vacía'}">
-          <div class="eq-ico">${svgIcon(sl.icon, 20, rar ? rar.color : '#64748b')}</div>
+        <button ${itm ? '' : 'disabled'} class="eq-slot ${itm ? 'clickable' : ''}" style="${rar ? `border-color:${rar.color}` : ''}" data-eq-slot="${sl.id}" title="${itm ? 'Clic para inspeccionar, mejorar o desequipar en Mochila [B]' : 'Ranura vacía'}">
+          <div class="eq-ico">${itm ? itemArt(this.getItemIcon(itm, sl.id), 32) : svgIcon(sl.icon, 20, '#64748b')}</div>
           <div class="eq-info">
             <div class="eq-label">${sl.name}</div>
             <div class="eq-name" style="color:${rar ? rar.color : '#64748b'}">${itm ? getItemDisplayName(itm) : 'Vacío'}</div>
             ${itm ? `<div class="eq-ilvl">iLvl ${itm.iLvl}${itm.harmonyOpt ? ' • <span style="color:#facc15">★H</span>' : ''}</div>` : ''}
           </div>
-        </div>
+        </button>
       `;
     }).join('');
 
@@ -540,9 +510,10 @@ export class PanelManager {
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       <div class="char-layout">
         <div class="char-left">
-          <div class="char-banner" style="border-color:${cls.color}">
+          <div class="char-banner">
+            ${portrait(cls.id)}
             <div>
-              <h3 style="color:${cls.color}">${s.playerName} ${s.heroTitle ? `<span class="char-title-tag">&lt;${s.heroTitle}&gt;</span>` : ''}</h3>
+              <h3>${s.playerName} ${s.heroTitle ? `<span class="char-title-tag">&lt;${s.heroTitle}&gt;</span>` : ''}</h3>
               <div class="muted">${cls.name} (${cls.title}) • Niv.${s.level}/60 ${s.masterLevel > 0 ? `• ML ${s.masterLevel}/40` : ''} • ${s.factionData.name}</div>
             </div>
             <div class="ilvl-badge">iLvl <b>${c.iLvl}</b></div>
@@ -552,7 +523,7 @@ export class PanelManager {
           <div class="mu-stats-panel">
             <div class="msp-head">
               <div>
-                <b>Atributos MU Online</b>
+                <b>Atributos</b>
                 <span class="msp-pts ${s.statPoints > 0 ? 'has-pts' : ''}">Puntos disponibles: <b>${s.statPoints || 0}</b></span>
               </div>
               <div class="msp-tools">
@@ -611,8 +582,8 @@ export class PanelManager {
           </div>
 
           <div class="char-actions">
-            <button class="btn-sub" id="btnOpenAch">🏆 Ver Logros & Títulos</button>
-            <button class="btn-gold" id="btnSwitchChar">Cambiar Clase / Nuevo Héroe</button>
+            <button class="btn-sub" id="btnOpenAch">Ver Logros</button>
+            <button class="btn-gold" id="btnSwitchChar">Cambiar personaje</button>
           </div>
         </div>
       </div>
@@ -662,8 +633,8 @@ export class PanelManager {
     this.bodyEl.querySelector('#btnSwitchChar')?.addEventListener('click', () => {
       s.save(true);
       this.close();
-      document.getElementById('startScreen').classList.remove('hidden');
-      document.getElementById('gameHud').classList.add('hidden');
+      // Release the active multiplayer session and rebuild the preview from a clean state.
+      location.reload();
     });
   }
 
@@ -730,7 +701,7 @@ export class PanelManager {
       const qty = s.jewels[j.id] || 0;
       return `
         <div class="jewel-dock-cell ${qty > 0 ? 'has-stock' : ''}" title="${j.name}: ${j.desc}" style="border-color:${qty > 0 ? j.color : '#323746'}">
-          ${svgIcon('gem', 14, qty > 0 ? j.color : '#64748b')}
+          ${itemArt(j.id, 18)}
           <span class="jd-name" style="color:${qty > 0 ? j.color : '#94a3b8'}">${j.short}</span>
           <b class="jd-qty">${qty}</b>
         </div>
@@ -767,8 +738,8 @@ export class PanelManager {
           <span class="pd-top-lbl">${sl.name}</span>
           ${tagClass ? `<span class="pd-dot ${tagClass}"></span>` : ''}
           ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
-          ${svgIcon(ico, 20, rar.color)}
-          <span class="bc-lbl">${itm.name.slice(0, 12)}</span>
+          ${itemArt(ico, 35)}
+          <span class="bc-lbl">${itm.name}</span>
         </button>
       `;
     }).join('');
@@ -789,9 +760,9 @@ export class PanelManager {
           <button class="irc-close" id="btnCloseReveal" title="Cerrar aviso">✕</button>
         </div>
         <div class="irc-drops">
-          ${r.item ? `<span class="irc-chip item" style="border-color:${(RARITIES[r.item.rarity] || RARITIES.common).color};color:${(RARITIES[r.item.rarity] || RARITIES.common).color}">${svgIcon(this.getItemIcon(r.item), 13, (RARITIES[r.item.rarity] || RARITIES.common).color)} ${getItemDisplayName(r.item)}</span>` : ''}
+          ${r.item ? `<span class="irc-chip item" style="border-color:${(RARITIES[r.item.rarity] || RARITIES.common).color};color:${(RARITIES[r.item.rarity] || RARITIES.common).color}">${itemArt(this.getItemIcon(r.item), 22)} ${getItemDisplayName(r.item)}</span>` : ''}
           ${r.zen ? `<span class="irc-chip zen">${svgIcon('coins', 13, '#facc15')} +${r.zen.toLocaleString()} Zen</span>` : ''}
-          ${r.jewel ? `<span class="irc-chip jewel" style="border-color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'};color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'}">${svgIcon('gem', 13, JEWEL_INFO[r.jewel]?.color || '#c084fc')} +${r.jewelQty || 1}x ${JEWEL_INFO[r.jewel]?.name || r.jewel}</span>` : ''}
+          ${r.jewel ? `<span class="irc-chip jewel" style="border-color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'};color:${JEWEL_INFO[r.jewel]?.color || '#c084fc'}">${itemArt(r.jewel, 18)} +${r.jewelQty || 1}x ${JEWEL_INFO[r.jewel]?.name || r.jewel}</span>` : ''}
         </div>
       </div>
     ` : '';
@@ -799,7 +770,7 @@ export class PanelManager {
     this.bodyEl.innerHTML = `
       <div class="inv-hero-bar" style="border-color:${cls.color}66">
         <div class="ihb-id">
-          <span class="ihb-crest" style="border-color:${cls.color};color:${cls.color}">${svgIcon(cls.skills?.[0]?.icon || 'sword', 16, cls.color)}</span>
+          <span class="ihb-crest" style="border-color:${cls.color};color:${cls.color}">${portrait(cls.id)}</span>
           <div>
             <div class="ihb-name" style="color:${cls.color}">${s.playerName} <span class="ihb-class">— ${cls.name}</span></div>
             <div class="ihb-sub">Nivel ${s.level}${s.masterLevel > 0 ? ` • Master ${s.masterLevel}` : ''} • ${c.activeSetBonus.length ? `<b style="color:#c084fc">Ancient Activo</b>` : c.muSetBonus?.length ? `<b style="color:#facc15">Set MU Activo</b>` : 'Arsenal de MU'}</div>
@@ -817,7 +788,7 @@ export class PanelManager {
       <div class="inv-vault-bar">
         <div class="zen-pill gold-medallion">${svgIcon('coins', 16, '#facc15')} <b>${s.zen.toLocaleString()}</b> <span>Zen</span></div>
         <div class="jewel-dock">${jewelDock}</div>
-        <button class="mini-act-btn" id="actOpenShopFromInv" title="Comprar Pociones HP/MP/SD y Frascos WoW">🧪 Tienda</button>
+        <button class="mini-act-btn" id="actOpenShopFromInv" title="Comprar Pociones HP/MP/SD y Frascos WoW">Tienda</button>
       </div>
 
       ${revealHtml}
@@ -825,7 +796,7 @@ export class PanelManager {
 
       <div class="inv-layout">
         <div class="inv-left">
-          <div class="sec-label">Armadura & Ranuras del Héroe (doble clic para desequipar)</div>
+          <div class="sec-label">Equipo del héroe</div>
           <div class="mu-paperdoll">${paperdollHtml}</div>
 
           <div class="bag-head-row">
@@ -849,11 +820,11 @@ export class PanelManager {
               const isUpgrade = !isBox && (!eqMatch || (itm.iLvl || 0) > (eqMatch.iLvl || 0));
               const ico = this.getItemIcon(itm, itm.slot);
               const plusTxt = isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
-              const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name.slice(0, 10);
+              const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name;
               return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (${isBox ? 'doble clic para abrir' : 'doble clic para equipar'})">
                 ${isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
                 ${plusTxt ? `<span class="bc-plus">${plusTxt}</span>` : ''}
-                ${svgIcon(ico, 20, isBox ? '#fde047' : rar.color)}
+                ${itemArt(ico, 33)}
                 <span class="bc-lbl">${shortLbl}</span>
               </button>`;
             }).join('')}
@@ -863,6 +834,7 @@ export class PanelManager {
         </div>
 
         <div class="inv-right">
+          <button class="btn-sub" id="backToBag">Volver al equipo y la mochila</button>
           ${this.renderItemTooltipHtml(sel, isEquipped)}
           ${sel ? `
             <div class="inv-actions">
@@ -920,6 +892,16 @@ export class PanelManager {
         this.render();
       });
     });
+
+    this.bodyEl.querySelector('#backToBag').onclick = () => {
+      const selected = this.bodyEl.querySelector('[data-loc].selected');
+      if (selected) {
+        selected.focus({ preventScroll: true });
+        selected.scrollIntoView({ block: 'center' });
+      } else {
+        this.bodyEl.querySelector('.inv-left').scrollIntoView({ block: 'start' });
+      }
+    };
 
     const handleOpenBox = uid => {
       const res = s.openBox(uid);
@@ -979,6 +961,10 @@ export class PanelManager {
         this.feedbackMsg = '';
         sound.playClick();
         this.render();
+        if (window.matchMedia('(max-width: 880px)').matches) {
+          this.bodyEl.querySelector('.inv-right').scrollIntoView({ block: 'start' });
+          this.bodyEl.querySelector('#backToBag').focus({ preventScroll: true });
+        }
       });
     });
 
@@ -1071,24 +1057,24 @@ export class PanelManager {
       <div class="tab-strip" style="justify-content:space-between;align-items:center">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="tab-btn ${this.talentTab === 'class' ? 'active' : ''}" data-tt="class">Árboles de ${cls.name} (Pts: ${s.talentPoints})</button>
-          <button class="tab-btn ${this.talentTab === 'master' ? 'active' : ''}" data-tt="master">Master Skill Tree S6 (Pts: ${s.masterPoints})</button>
+          <button class="tab-btn ${this.talentTab === 'master' ? 'active' : ''}" data-tt="master">Maestría (pts. ${s.masterPoints})</button>
         </div>
         <button class="mini-act-btn" id="btnRespecTalents" title="Devuelve todos los puntos de talento invertidos">↺ Reiniciar Talentos (${respecCost})</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${cls.combo || cls.proc ? `
         <div class="class-mech-banner">
-          ${cls.combo ? `<div><b style="color:#38bdf8">★ COMBO MU (${cls.combo.name}):</b> ${comboSeqTxt} → <span style="color:#fde047">Explosión AoE (+115% daño + 16% MP)</span></div>` : ''}
-          ${cls.proc ? `<div><b style="color:#fde047">✦ PROC REACTIVO WoW (${cls.proc.name}):</b> ${cls.proc.desc} (${cls.proc.dur}s)</div>` : ''}
+          ${cls.combo ? `<div><b style="color:#38bdf8">★ COMBO (${cls.combo.name}):</b> ${comboSeqTxt} → <span style="color:#fde047">Explosión AoE (+115% daño + 16% MP)</span></div>` : ''}
+          ${cls.proc ? `<div><b style="color:#fde047">✦ EFECTO (${cls.proc.name}):</b> ${cls.proc.desc} (${cls.proc.dur}s)</div>` : ''}
         </div>
       ` : ''}
       ${this.talentTab === 'class' ? `
         <div class="talent-grid">
-          ${cls.trees.map(tree => {
+          ${cls.trees.map((tree, index) => {
             const total = tree.nodes.reduce((a, n) => a + (s.talents[n.id] || 0), 0);
             return `
               <div class="talent-col">
-                <div class="tc-head"><b>${tree.name}</b> <span>${total} pts</span></div>
+                <div class="tc-head">${skillArt(cls.id, index * 2)}<b>${tree.name}</b> <span>${total} pts</span></div>
                 ${tree.nodes.map(n => {
                   const cur = s.talents[n.id] || 0;
                   const locked = n.req && total < n.req;
@@ -1202,7 +1188,7 @@ export class PanelManager {
     const renderVaultHtml = () => `
       <div class="vault-banner">
         <div>
-          <div class="vb-title">🏛 Bóveda del Reino — Ciclo Diario (${vault.cycleKey || 'Hoy'})</div>
+          <div class="vb-title">Bóveda del Reino — Ciclo Diario (${vault.cycleKey || 'Hoy'})</div>
           <div class="vb-sub">Progresa en <b>Caza Activa</b> (sin MU Helper), <b>Jefes/Mazmorras</b> y <b>Misiones/Eventos</b> para desbloquear hasta 3 opciones de recompensa y elegir <b>1 cada día</b>.</div>
         </div>
         <div class="vb-status ${vault.claimed ? 'claimed' : vaultUnlocked > 0 ? 'ready' : ''}">
@@ -1275,9 +1261,9 @@ export class PanelManager {
     this.bodyEl.innerHTML = `
       <div class="tab-strip">
         <button class="tab-btn ${this.questTab === 'quests' ? 'active' : ''}" data-qt="quests">Misiones (${allActive.length} activas / ${allAvail.length} disp.)</button>
-        <button class="tab-btn ${this.questTab === 'vault' ? 'active' : ''} ${!vault.claimed && vaultUnlocked > 0 ? 'vault-ready-tab' : ''}" data-qt="vault">🏛 Bóveda del Reino${vaultBadge}</button>
-        <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones & Intendente (8)</button>
-        <button class="tab-btn ${this.questTab === 'achievements' ? 'active' : ''}" data-qt="achievements">🏆 Logros & Títulos (${unlockedCount}/${ACHIEVEMENTS.length})</button>
+        <button class="tab-btn ${this.questTab === 'vault' ? 'active' : ''} ${!vault.claimed && vaultUnlocked > 0 ? 'vault-ready-tab' : ''}" data-qt="vault">Bóveda del Reino${vaultBadge}</button>
+        <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones</button>
+        <button class="tab-btn ${this.questTab === 'achievements' ? 'active' : ''}" data-qt="achievements">Logros (${unlockedCount}/${ACHIEVEMENTS.length})</button>
         <button class="tab-btn" id="btnJumpLoreTab">📜 Códice de Lore (${loreCount}/${totalLore}) [J]</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
@@ -1346,7 +1332,7 @@ export class PanelManager {
               <div class="ach-card ${done ? 'done' : ''}">
                 <div>
                   <div class="ach-head">
-                    <b style="color:${done ? '#fde047' : '#cbd5e1'}">${done ? '🏆 ' : '🔒 '}${a.name}</b>
+                    <b style="color:${done ? '#fde047' : '#cbd5e1'}">${done ? '' : '🔒 '}${a.name}</b>
                     <span class="ach-title-pill">&lt;${a.title}&gt;</span>
                   </div>
                   <div class="muted" style="margin-top:4px">${a.desc}</div>
@@ -1403,8 +1389,8 @@ export class PanelManager {
 
     const instances = [
       {
-        id: 'lorencia', tag: 'EVENTO COOPERATIVO DEL REINO (1–5+ JUG.)', color: '#38bdf8',
-        title: '🐺 Defensa Cooperativa de Crywolf',
+        id: 'lorencia', tag: 'DEFENSA COOPERATIVA', color: '#38bdf8',
+        title: 'Defensa de Crywolf',
         boss: '3 Oleadas (Balram, Dark Elf) + Balgass (Jefe de Guerra)',
         mech: 'Defiende los 2 Altares del Lobo en Lorencia. Victoria otorga 30 min de Bendición del Reino (+10% Chaos Machine +10% Drop Joyas) y progreso de Bóveda.',
         loot: 'Joyas Bless/Soul/Chaos, Box of Kundun +2, Zen y Bendición Global de Crywolf.',
@@ -1413,14 +1399,14 @@ export class PanelManager {
         isCrywolf: true
       },
       {
-        id: 'loren_pvp', tag: 'ASEDIO COMPACTO PvP & MÉRITOS POR ROL', color: '#f59e0b',
+        id: 'loren_pvp', tag: 'ASEDIO · PvP', color: '#f59e0b',
         boss: 'Alianza de la Luz vs Legión de Kundun (Switch → Sello Real)',
         mech: 'Captura Switch Norte y Switch Sur (o solo 1 si hay < 4 jugadores) para desbloquear el Altar del Sello Real (0→100%). Recompensa Méritos por Switches, Sello, Interrupciones, Curas y Bajas.',
         loot: 'Puntos de Honor, Zen por Mérito de Rol, Progreso de Bóveda y Equipo PvP Épico.',
         status: siegeLine
       },
       {
-        id: 'bloodcastle', tag: 'MAZMORRA (5-MAN REIMAGINADA)', color: '#ef4444',
+        id: 'bloodcastle', tag: 'MAZMORRA · 5 JUGADORES', color: '#ef4444',
         boss: 'Puerta de Cristal & Guardián del Puente (2 Fases)',
         mech: '¡Destruye primero la Puerta de Cristal para romper el escudo -50% del Ángel Caído! Esquiva Pilares de Sangre e interrumpe con [4].',
         loot: 'Equipo Épico +7, Box of Kundun, Joyas Bless/Soul/Chaos, Rep Orden del Arcángel.'
@@ -1440,13 +1426,14 @@ export class PanelManager {
     ];
 
     this.bodyEl.innerHTML = `
-      <div class="df-intro">Selecciona un Evento Cooperativo, Mazmorra, Banda de Raid o el Asedio Compacto del Valle de Loren para teletransportarte al instante.</div>
+
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       <div class="df-grid">
         ${instances.map(inst => {
           const z = ZONES[inst.id];
           return `
-            <div class="df-card" style="border-left:4px solid ${inst.color}">
+            <div class="df-card">
+              ${landscape(inst.isCrywolf ? 'crywolf' : inst.id)}
               <div class="df-tag" style="color:${inst.color}">${inst.tag}</div>
               <h4>${inst.title || z.name}</h4>
               ${inst.status ? `<div class="df-status-pill">${inst.status}</div>` : ''}
@@ -1454,8 +1441,8 @@ export class PanelManager {
               <div class="df-row"><b>Mecánicas:</b> ${inst.mech}</div>
               <div class="df-row"><b>Recompensas:</b> ${inst.loot}</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                <button class="btn-gold" data-enter="${inst.id}">${inst.btnLabel || 'Entrar Ahora (Teletransporte)'}</button>
-                ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">🐺 Iniciar Crywolf (Admin)</button>` : ''}
+                <button class="btn-gold" data-enter="${inst.id}">${inst.btnLabel || 'Viajar al encuentro'}</button>
+                ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">Iniciar Crywolf (Admin)</button>` : ''}
               </div>
             </div>
           `;
@@ -1469,7 +1456,7 @@ export class PanelManager {
     }));
     this.bodyEl.querySelector('#btnTriggerCrywolf')?.addEventListener('click', () => {
       s.triggerCrywolf();
-      this.feedbackMsg = '🐺 Señal de Defensa de Crywolf enviada al servidor.';
+      this.feedbackMsg = 'Señal de Defensa de Crywolf enviada al servidor.';
       this.render();
     });
   }
@@ -1521,7 +1508,7 @@ export class PanelManager {
               <div class="cp-chips">
                 <span class="cp-chip">Base +${target.plus}→+${target.plus + 1}: <b>${baseRate}%</b></span>
                 <span class="cp-chip ${target.luck ? 'ok' : ''}">${target.luck ? '✦ Luck: +12%' : 'Sin Luck (+0%)'}</span>
-                ${crywolfBonus > 0 ? `<span class="cp-chip ok">🐺 Crywolf: +${crywolfBonus}%</span>` : ''}
+                ${crywolfBonus > 0 ? `<span class="cp-chip ok">Crywolf: +${crywolfBonus}%</span>` : ''}
               </div>
             </div>
             <div class="cp-row">
@@ -1550,23 +1537,23 @@ export class PanelManager {
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
         <div class="zen-pill">${svgIcon('coins', 15, '#facc15')} <b>${s.zen.toLocaleString()} Zen</b></div>
-        ${Object.values(JEWEL_INFO).map(j => `<div class="jewel-pill" style="border-color:${j.color}">${svgIcon('gem', 13, j.color)} ${j.short}: <b>${s.jewels[j.id] || 0}</b></div>`).join('')}
+        ${Object.values(JEWEL_INFO).map(j => `<div class="jewel-pill" style="border-color:${j.color}">${itemArt(j.id, 19)} ${j.short}: <b>${s.jewels[j.id] || 0}</b></div>`).join('')}
       </div>
-      ${crywolfBonus > 0 ? `<div class="crywolf-chaos-note">🐺 <b>Bendición de Crywolf Activa:</b> +10% de éxito en mejoras +9→+15 en Chaos Machine y +10% drop de Joyas en todo el reino.</div>` : ''}
+      ${crywolfBonus > 0 ? `<div class="crywolf-chaos-note"><b>Bendición de Crywolf Activa:</b> +10% de éxito en mejoras +9→+15 en Chaos Machine y +10% drop de Joyas en todo el reino.</div>` : ''}
       <div class="tab-strip">
-        <button class="tab-btn ${this.chaosTab === 'recipes' ? 'active' : ''}" data-ct="recipes">Alas Lv.1–Lv.3, Arcángel & Fruta</button>
+        <button class="tab-btn ${this.chaosTab === 'recipes' ? 'active' : ''}" data-ct="recipes">Recetas</button>
         <button class="tab-btn ${this.chaosTab === 'upgrade' ? 'active' : ''}" data-ct="upgrade">Subir Equipo +9 → +15</button>
-        <button class="tab-btn ${this.chaosTab === 'harmony' ? 'active' : ''}" data-ct="harmony">★ Harmony Amarilla & Fusión de Cajas</button>
+        <button class="tab-btn ${this.chaosTab === 'harmony' ? 'active' : ''}" data-ct="harmony">Harmony y fusión de cajas</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${this.chaosTab === 'recipes' ? `
         <div class="chaos-grid">
           ${CHAOS_RECIPES.map(r => `
             <div class="chaos-card">
-              <h4>${r.name}</h4>
+              <h4>${itemArt(r.id.startsWith('wings') ? 'wings' : r.id === 'archangel' ? 'sword' : 'chaos', 38)} ${r.name}</h4>
               <p class="muted">${r.desc}</p>
               <div class="cc-cost">Coste: ${Object.entries(r.cost).map(([k, v]) => `<b>${v} ${k === 'zen' ? 'Zen' : JEWEL_INFO[k].short}</b>`).join(' + ')} • Éxito: <b style="color:#4ade80">${r.chance}%</b></div>
-              <button class="btn-gold" data-craft="${r.id}">Combinar en Chaos Machine</button>
+              <button class="btn-gold" data-craft="${r.id}">Combinar</button>
             </div>
           `).join('')}
         </div>
@@ -1578,9 +1565,9 @@ export class PanelManager {
               ${eligible.map(itm => {
                 const rar = RARITIES[itm.rarity];
                 return `<button class="bag-cell ${target?.uid === itm.uid ? 'selected' : ''}" data-ctgt="${itm.uid}" style="border-color:${rar.color}">
-                  ${svgIcon(SLOTS[itm.slot]?.icon || 'orb', 18, rar.color)}
+                  ${itemArt(this.getItemIcon(itm), 30)}
                   <span class="bc-plus">+${itm.plus}</span>
-                  <span class="bc-lbl">${itm.name.slice(0, 11)}</span>
+                  <span class="bc-lbl">${itm.name}</span>
                 </button>`;
               }).join('')}
             </div>
@@ -1598,8 +1585,8 @@ export class PanelManager {
                 return `<button class="bag-cell ${harmTarget?.uid === itm.uid ? 'selected' : ''}" data-htgt="${itm.uid}" style="border-color:${rar.color}">
                   ${itm.harmonyOpt ? `<span class="bc-star" title="Tiene Harmony">★</span>` : ''}
                   ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
-                  ${svgIcon(this.getItemIcon(itm, itm.slot), 18, rar.color)}
-                  <span class="bc-lbl">${itm.name.slice(0, 10)}</span>
+                  ${itemArt(this.getItemIcon(itm), 30)}
+                  <span class="bc-lbl">${itm.name}</span>
                 </button>`;
               }).join('')}
             </div>
@@ -1671,7 +1658,7 @@ export class PanelManager {
         <div class="jewel-pill" style="border-color:#60a5fa">Pociones MP [E]: <b>${s.mpPots}</b></div>
         <div class="jewel-pill" style="border-color:#facc15">Pociones SD [R]: <b>${s.sdPots ?? 0}</b></div>
       </div>
-      <div class="df-intro">Lumen la Mercader de Lorencia te abastece de <b>Pociones HP/MP/SD</b> y <b>Frascos de Banda de 5 minutos estilo World of Warcraft</b>.</div>
+
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       <div class="shop-grid">
         ${SHOP_CATALOG.map(item => {
@@ -1679,7 +1666,7 @@ export class PanelManager {
           return `
             <div class="shop-card">
               <div class="sc-head">
-                <div class="sc-ico" style="border-color:${item.color}">${svgIcon(item.icon, 20, item.color)}</div>
+                <div class="sc-ico" style="border-color:${item.color}">${itemArt(item.id, 47)}</div>
                 <div>
                   <div style="font-weight:700;color:${item.color}">${item.name}</div>
                   <div class="muted">${item.desc}</div>
@@ -1796,8 +1783,8 @@ export class PanelManager {
         <div class="tab-strip" style="margin:0">
           <button class="tab-btn ${this.ahTab === 'browse' ? 'active' : ''}" data-aht="browse">Comprar (${(s.auctionListings || []).length})</button>
           <button class="tab-btn ${this.ahTab === 'sell' ? 'active' : ''}" data-aht="sell">Vender BoE (${boeBag.length})</button>
-          <button class="tab-btn ${this.ahTab === 'jewels' ? 'active' : ''}" data-aht="jewels">💎 Vender Joyas</button>
-          <button class="tab-btn ${this.ahTab === 'mine' ? 'active' : ''}" data-aht="mine">Mis Ofertas & Historial (${ownActive.length})</button>
+          <button class="tab-btn ${this.ahTab === 'jewels' ? 'active' : ''}" data-aht="jewels">Vender Joyas</button>
+          <button class="tab-btn ${this.ahTab === 'mine' ? 'active' : ''}" data-aht="mine">Mis ofertas (${ownActive.length})</button>
         </div>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
@@ -1849,7 +1836,7 @@ export class PanelManager {
               const stk = s.jewels[k] || 0;
               return `
                 <button class="ah-jbtn ${this.ahSellJewel === k ? 'active' : ''} ${stk <= 0 ? 'empty' : ''}" data-pickj="${k}" style="border-color:${this.ahSellJewel === k ? j.color : ''}">
-                  ${svgIcon('gem', 15, j.color)}
+                  ${itemArt(j.id, 22)}
                   <span style="color:${j.color};font-weight:700">${j.short}</span>
                   <span class="muted">Stock: <b>${stk}</b></span>
                 </button>
@@ -1977,7 +1964,7 @@ export class PanelManager {
 
     this.bodyEl.innerHTML = `
       <div class="lore-progress-bar">
-        <div><b>Atlas del Continente de MU</b> — Viaje rápido tipo Grifo / Portal entre los <b>13 Reinos 3D</b></div>
+        <div>Viaje rápido · <b>${ZONES[s.zoneId].name}</b></div>
         <div style="color:#fde68a;font-family:var(--font-mono)">Reinos explorados: <b>${visitedCount}/${allZones.length}</b></div>
       </div>
       <div class="ah-filters" style="margin-bottom:10px">
@@ -1995,6 +1982,7 @@ export class PanelManager {
           const npcCount = (z.npcs || []).length;
           return `
             <div class="map-card ${isCur ? 'current' : ''}">
+              ${landscape(z.id)}
               <div class="mc-head-row">
                 <span class="mc-type">${z.type === 'open' ? 'REINO ABIERTO' : z.type === 'dungeon' ? 'MAZMORRA' : z.type === 'raid' ? 'BANDA / RAID' : 'CAMPO PvP'}</span>
                 <span class="mc-badge ${visited ? 'visited' : 'unvisited'}">${visited ? '✓ Explorado' : '★ Nuevo'}</span>
@@ -2008,13 +1996,13 @@ export class PanelManager {
                 </div>
               ` : ''}
               <div class="mc-meta-strip">
-                <span>👤 ${npcCount} NPC${npcCount === 1 ? '' : 's'}</span>
-                ${stones.length ? `<span>📜 Lore ${stonesRead}/${stones.length}</span>` : ''}
+                <span>${npcCount} NPC${npcCount === 1 ? '' : 's'}</span>
+                ${stones.length ? `<span>Códice ${stonesRead}/${stones.length}</span>` : ''}
                 ${z.bossName ? `<span style="color:#fca5a5">☠ ${z.bossName}</span>` : ''}
               </div>
               <div class="mc-rep">Facción: ${REPUTATIONS[z.repId]?.name || '—'}</div>
-              <button class="${isCur ? 'btn-sub' : 'btn-gold'}" data-travel="${z.id}" style="margin-top:8px;width:100%">
-                ${isCur ? 'Ubicación Actual (Reiniciar)' : `Viajar a ${z.name}`}
+              <button class="${isCur ? 'btn-sub' : 'btn-gold'}" data-travel="${z.id}" style="width:100%">
+                ${isCur ? 'Volver al inicio de la zona' : `Viajar a ${z.name}`}
               </button>
             </div>
           `;
@@ -2066,13 +2054,14 @@ export class PanelManager {
             const ok = !!s.discoveredLore?.[e.id];
             return `
               <button class="lore-item ${sel.id === e.id ? 'active' : ''} ${ok ? '' : 'locked'}" data-le="${e.id}">
-                <div class="li-title">${ok ? '📜 ' : '🔒 '}${ok ? e.title : 'Crónica sin descubrir'}</div>
+                <div class="li-title">${ok ? '◆ ' : '◇ '}${ok ? e.title : 'Crónica sin descubrir'}</div>
                 <div class="li-sub">${ok ? e.subtitle : `Pista: ${e.source}`}</div>
               </button>
             `;
           }).join('')}
         </div>
         <div class="lore-reader">
+          ${landscape(s.zoneId)}
           ${selUnlocked ? `
             <div class="lr-cat" style="color:${selCat?.color || '#f6d784'}">${selCat?.name || 'Crónica de MU'}</div>
             <div class="lr-title">${sel.title}</div>
@@ -2083,7 +2072,7 @@ export class PanelManager {
             <div class="lr-source">✦ Fuente registrada: <b>${sel.source}</b></div>
           ` : `
             <div class="lr-cat" style="color:#94a3b8">${selCat?.name || 'Crónica Sellada'}</div>
-            <div class="lr-title" style="color:#94a3b8">🔒 Capítulo Aún No Descubierto</div>
+            <div class="lr-title" style="color:#94a3b8">Capítulo sin descubrir</div>
             <div class="lr-sub">Las páginas de esta crónica siguen perdidas en el Continente de MU.</div>
             <div class="lr-body">
               <p>Explora los 13 reinos, conversa con sus habitantes o busca las <b>Piedras de Lore luminosas</b> marcadas con un rombo dorado en tu minimapa para descifrar este capítulo.</p>
@@ -2164,6 +2153,7 @@ export class PanelManager {
 
     this.bodyEl.innerHTML = `
       <div class="npc-dialog-head">
+          ${landscape(s.zoneId)}
         <div class="npc-crest" style="border-color:${npc.color || '#d4af37'}">${svgIcon(roleIcon, 26, npc.color || '#f6d784')}</div>
         <div>
           <div class="npc-d-name">${npc.name}</div>
@@ -2296,9 +2286,9 @@ export class PanelManager {
     this.bodyEl.innerHTML = `
       <div class="tab-strip" style="justify-content:space-between;align-items:center">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button class="tab-btn ${this.onlineTab === 'roster' ? 'active' : ''}" data-ot="roster">Jugadores & Grupo (${list.length})</button>
-          <button class="tab-btn ${this.onlineTab === 'guild' ? 'active' : ''}" data-ot="guild">🏰 Gremio ${guild ? `[${guild.tag}]` : ''}</button>
-          <button class="tab-btn ${this.onlineTab === 'leaderboard' ? 'active' : ''}" data-ot="leaderboard">🏆 Salón de la Fama</button>
+          <button class="tab-btn ${this.onlineTab === 'roster' ? 'active' : ''}" data-ot="roster">Jugadores y grupo (${list.length})</button>
+          <button class="tab-btn ${this.onlineTab === 'guild' ? 'active' : ''}" data-ot="guild">Gremio ${guild ? `[${guild.tag}]` : ''}</button>
+          <button class="tab-btn ${this.onlineTab === 'leaderboard' ? 'active' : ''}" data-ot="leaderboard">Salón de la Fama</button>
         </div>
         ${(s.isAdmin || !s.onlineMode) ? `<button class="mini-act-btn" id="btnTriggerInvasion" title="Invocar Invasión Dorada (Admin / Local)">★ Invocar Invasión Dorada</button>` : ''}
       </div>
@@ -2314,7 +2304,7 @@ export class PanelManager {
         <div class="party-box">
           <div class="party-box-head">
             <div>
-              <b style="color:#93c5fd">⚔ Grupo Cooperativo (Party WoW)</b>
+              <b style="color:#93c5fd">⚔ Grupo</b>
               <span class="muted"> • +25% XP Co-op, misiones compartidas, curas y auras en grupo</span>
             </div>
             <div>
@@ -2376,7 +2366,7 @@ export class PanelManager {
         ` : !guild ? `
           ${s.pendingGuildInvite ? `
             <div class="party-box" style="border-color:#d4af37">
-              <div><b>🏰 Invitación pendiente:</b> ${s.pendingGuildInvite.fromName} te invitó a unirte a <b>[${s.pendingGuildInvite.guildTag}] ${s.pendingGuildInvite.guildName}</b></div>
+              <div><b>Invitación pendiente:</b> ${s.pendingGuildInvite.fromName} te invitó a unirte a <b>[${s.pendingGuildInvite.guildTag}] ${s.pendingGuildInvite.guildName}</b></div>
               <div style="margin-top:8px;display:flex;gap:8px">
                 <button class="btn-gold" id="btnAcceptGuildPanel">Aceptar Invitación</button>
                 <button class="btn-sub" id="btnDeclineGuildPanel">Rechazar</button>
@@ -2384,7 +2374,7 @@ export class PanelManager {
             </div>
           ` : ''}
           <div class="party-box">
-            <h4 style="margin:0 0 6px;color:#f6d784">🏰 Fundar un Nuevo Gremio (Costo: 500 Zen)</h4>
+            <h4 style="margin:0 0 6px;color:#f6d784">Fundar un Nuevo Gremio (Costo: 500 Zen)</h4>
             <p class="muted" style="margin:0 0 10px">Un Gremio otorga etiqueta <b>[TAG]</b> compartida, Chat de Gremio (<code>/g mensaje</code>), Rangos (Maestro / Oficial / Miembro) y un <b>Banco de Zen Compartido</b> persistido en el servidor.</p>
             <div class="guild-form-row">
               <input id="inpGuildName" class="wow-input" maxlength="26" placeholder="Nombre del Gremio (ej. Orden de Lorencia)" />
@@ -2396,7 +2386,7 @@ export class PanelManager {
           <div class="party-box">
             <div class="party-box-head">
               <div>
-                <b style="color:#f6d784;font-size:15px">🏰 [${guild.tag}] ${guild.name}</b>
+                <b style="color:#f6d784;font-size:15px">[${guild.tag}] ${guild.name}</b>
                 <span class="muted"> • ${guild.members.length}/30 miembros • Tu rango: <b>${myGuildRank === 'leader' ? '★ Maestro' : myGuildRank === 'officer' ? '◆ Oficial' : 'Miembro'}</b></span>
               </div>
               <button class="btn-danger" id="btnLeaveGuild" style="padding:4px 10px;font-size:11.5px">Salir del Gremio</button>

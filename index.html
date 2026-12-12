@@ -3,12 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MU: Crónicas de Lorencia — Season 6 × World of Warcraft</title>
+  <title>MU · Crónicas de Lorencia</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23101218'/%3E%3Cpath d='M12 2l7 6-7 14L5 8z' fill='%23e8c266'/%3E%3C/svg%3E" />
   <meta name="description" content="MMORPG 3D en navegador que fusiona MU Online Season 6 (7 clases, Lorencia, Noria, Devias, Blood Castle, Kalima/Kundun, Kanturu/Selupan, Chaos Machine, Harmony y Alas) con World of Warcraft (sin resets, talentos, procs, raids multi-fase, party y PvP)." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="preload" href="./assets/ui/fonts/cinzel.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./assets/ui/art.css" />
   <link rel="stylesheet" href="./styles/main.css" />
 </head>
 <body>
@@ -16,85 +15,96 @@
   <canvas id="glCanvas"></canvas>
   <canvas id="overlayCanvas"></canvas>
 
-  <!-- ==================== LIVE-3D CHARACTER CREATION THEATER ==================== -->
-  <div id="startScreen">
-    <div class="start-top-crest">
-      <div class="crest-ornament"><span></span><i>✦</i><span></span></div>
-      <h1>MU: CRÓNICAS DE LORENCIA</h1>
-      <div class="start-sub">MU Online Season 6 × World of Warcraft • 13 Reinos 3D • Campaña, NPCs y Códice de Lore</div>
-      <div id="serverStatusBadge" class="srv-badge offline">○ Conectando al servidor multijugador...</div>
+  <main id="startScreen" data-hero="dk" class="starting">
+    <div class="hero-art" aria-hidden="true">
+      <img class="realm-scene" src="./assets/ui/dk.webp" alt="" fetchpriority="high">
+      <img id="classArt" alt="" hidden>
     </div>
-
-    <div class="start-stage">
-      <!-- Left Obsidian Drawer: Identity, Faction & 7 Classes -->
-      <aside class="start-wing start-wing-left wow-panel">
-        <div class="wing-section">
-          <label class="field-label" for="heroNameInput">Nombre del Héroe</label>
-          <input id="heroNameInput" type="text" value="Aldric" maxlength="18" placeholder="Nombre de tu héroe..." />
-        </div>
-
-        <div class="wing-section">
-          <span class="field-label">Facción PvP — Valle de Loren</span>
-          <div class="faction-row">
-            <button class="faction-btn selected" data-faction="alliance">
-              <div class="fb-title" style="color:#60a5fa">Alianza de la Luz</div>
-              <div class="fb-sub">Arcángel • Lorencia y Noria</div>
-            </button>
-            <button class="faction-btn" data-faction="legion">
-              <div class="fb-title" style="color:#f87171">Legión de Kundun</div>
-              <div class="fb-sub">Sombras • Devias y Kalima</div>
-            </button>
-          </div>
-        </div>
-
-        <div class="wing-section wing-grow">
-          <span class="field-label">7 Clases MU Season 6 (Vista 3D en Vivo)</span>
-          <div id="classSelectGrid" class="class-grid"></div>
-        </div>
-      </aside>
-
-      <!-- Center Open Stage: Unobstructed Live 3D Hero in Golden-Hour Lorencia Plaza -->
-      <div class="start-center-stage" aria-hidden="true">
-        <div class="stage-caption">
-          <span class="stage-cap-tag">VISTA EN VIVO 3D • EQUIPO +13 Y ALAS S6</span>
-        </div>
+    <header class="realm-header">
+      <h1 class="realm-brand"><span>MU</span><b>Crónicas de Lorencia</b></h1>
+      <div class="realm-status">
+        <span id="serverStatusBadge" class="srv-badge offline" role="status">Conectando</span>
+        <button id="startSound" class="icon-control" aria-label="Silenciar audio" title="Silenciar audio"></button>
+        <button id="accountOpen" class="account-open" aria-haspopup="dialog"><span id="accountLabel">Mi cuenta</span></button>
       </div>
+    </header>
 
-      <!-- Right Obsidian Drawer: Class Lore, Cloud Account & Enter CTA -->
-      <aside class="start-wing start-wing-right wow-panel">
-        <div id="classSelectDetail" class="class-detail"></div>
-
-        <div class="auth-box">
-          <div class="field-label" style="margin-bottom:6px">Cuenta Online (Guardado en la Nube)</div>
-          <div id="savedSessionBanner" class="session-banner hidden">
-            <span id="savedSessionText">☁ Cuenta guardada</span>
-            <button id="btnLogoutSession" class="btn-mini-link" type="button">Cambiar</button>
+    <div id="startLoading" role="status">Preparando Lorencia…</div>
+    <div class="start-stage">
+      <section class="class-rail" aria-labelledby="classHeading">
+        <h2 id="classHeading" class="section-rule">Elige tu clase</h2>
+        <div id="classSelectGrid"></div>
+      </section>
+      <div class="stage-controls">
+        <button id="prevHero" class="icon-control" aria-label="Clase anterior"></button>
+        <button id="toggleShowcase" aria-pressed="false"></button>
+        <button id="nextHero" class="icon-control" aria-label="Clase siguiente"></button>
+      </div>
+      <section class="hero-sheet" aria-label="Crear personaje">
+        <div id="classSelectDetail"></div>
+        <div class="hero-customize">
+          <div class="section-rule" id="factionHeading">Facción</div>
+          <div class="faction-row" role="group" aria-labelledby="factionHeading">
+            <button class="faction-btn" data-faction="alliance" aria-pressed="true">Alianza de la Luz</button>
+            <button class="faction-btn" data-faction="legion" aria-pressed="false">Legión de Kundun</button>
           </div>
-          <div class="auth-inputs">
-            <input id="accUserInput" type="text" maxlength="18" placeholder="Usuario" autocomplete="username" />
-            <input id="accPassInput" type="password" maxlength="32" placeholder="Contraseña (4+)" autocomplete="current-password" />
-            <button id="btnLoginOnline" class="btn-sub" type="button">Entrar</button>
-            <button id="btnRegisterOnline" class="btn-sub" type="button">Crear Cuenta</button>
+          <label class="section-rule" for="heroNameInput">Nombre del héroe</label>
+          <div class="name-field">
+            <input id="heroNameInput" type="text" value="Aldric" maxlength="18" autocomplete="off" spellcheck="false" placeholder="Nombre del héroe">
+            <button id="rollName" class="icon-control" aria-label="Generar otro nombre" title="Generar otro nombre"></button>
           </div>
-          <div id="authErrorMsg" class="auth-err hidden"></div>
+          <div id="entryError" role="alert" class="auth-err hidden"></div>
+          <div class="start-actions">
+            <button id="btnContinueGame" class="btn-gold hidden">Continuar</button>
+            <button id="btnStartGame" class="btn-gold">Entrar a Lorencia</button>
+          </div>
         </div>
-
-        <div class="start-actions">
-          <button id="btnContinueGame" class="btn-gold hidden">▶ Continuar Partida Guardada</button>
-          <button id="btnStartGame" class="btn-gold">Entrar a Lorencia</button>
-        </div>
-      </aside>
+      </section>
     </div>
-  </div>
+
+    <dialog id="accountDialog" aria-labelledby="accountTitle" class="realm-dialog">
+      <button type="button" data-close class="dialog-x" aria-label="Cerrar">×</button>
+      <h2 id="accountTitle">Mi cuenta</h2>
+      <p>Inicia sesión para recuperar a tu héroe. Las cuentas nuevas comienzan en nivel 1 con la clase y la facción que elijas.</p>
+      <div id="savedSessionBanner" class="session-banner hidden">
+        <span id="savedSessionText"></span>
+        <button id="btnLogoutSession" class="btn-mini-link" type="button">Cambiar cuenta</button>
+      </div>
+      <form id="accountForm">
+        <label for="accUserInput">Usuario</label>
+        <input id="accUserInput" type="text" maxlength="18" placeholder="Nombre de usuario" autocomplete="username" required autofocus>
+        <label for="accPassInput">Contraseña</label>
+        <input id="accPassInput" type="password" maxlength="32" placeholder="Mínimo 4 caracteres" autocomplete="current-password" required>
+        <div id="authErrorMsg" role="alert" class="auth-err hidden"></div>
+        <button id="btnLoginOnline" class="btn-gold" type="submit">Iniciar sesión</button>
+        <button id="btnRegisterOnline" class="btn-sub" type="button">Crear cuenta con este héroe</button>
+      </form>
+    </dialog>
+    <dialog id="saveDecision" class="realm-dialog" aria-labelledby="decisionTitle">
+      <h2 id="decisionTitle"></h2>
+      <p id="decisionMessage"></p>
+      <form method="dialog">
+        <button value="accept" class="btn-gold"></button>
+        <button value="decline" class="btn-sub hidden"></button>
+        <button value="cancel" class="btn-mini-link" autofocus>Cancelar</button>
+      </form>
+    </dialog>
+    <dialog id="classGuide" class="realm-dialog" aria-labelledby="guideTitle">
+      <button type="button" data-close class="dialog-x" aria-label="Cerrar">×</button>
+      <div id="guideBody"></div>
+    </dialog>
+  </main>
+
 
   <!-- ==================== IN-GAME AAA DARK-FANTASY HUD ==================== -->
   <div id="gameHud" class="hidden">
     <!-- Sleek Whisper-Quiet Top Utility Bar (declutters the Hero Unit Frame!) -->
-    <div class="sys-toolbar">
-      <button id="btnCamMode" class="sys-pill" title="Alternar cámara: 1ª Persona / 3ª Persona / MU Clásica [V]">1ª Pers. [V]</button>
-      <button id="btnGfxQuality" class="sys-pill" title="Motor WebGL2: Alternar ULTRA (Bloom + CAS + Sombras 2048px) / MEDIO">ULTRA • 60 FPS</button>
-      <button id="btnPointerLock" class="sys-pill" title="Bloquea el ratón estilo FPS (ESC para soltar)">Ratón FPS</button>
-      <button id="btnMute" class="sys-pill" title="Silenciar o activar audio">Audio: ON</button>
+    <button id="hudSettings" class="hud-trigger" aria-expanded="false" aria-controls="gameSettings" title="Ajustes" aria-label="Ajustes"></button>
+    <div class="sys-toolbar" id="gameSettings">
+      <button id="btnCamMode" class="sys-pill" title="Alternar cámara: 1ª Persona / 3ª Persona / MU Clásica [V]">Cámara en primera persona</button>
+      <button id="btnGfxQuality" class="sys-pill" title="Cambiar la calidad gráfica entre ultra, media y baja">Calidad gráfica</button>
+      <button id="btnPointerLock" class="sys-pill" title="Bloquea el ratón estilo FPS (ESC para soltar)">Bloquear ratón</button>
+      <button id="btnMute" class="sys-pill" title="Silenciar o activar audio">Silenciar audio</button>
       <button id="btnSaveNow" class="sys-pill" title="Auto-guardado activo — clic para guardar ahora">✓ Guardado</button>
     </div>
 
@@ -135,8 +145,8 @@
         </div>
 
         <div class="uf-controls">
-          <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Jugadores conectados, Grupo/Party y Salón de la Fama [O]">● Online: 1</button>
-          <button id="btnMuHelper" class="mini-ctrl" title="MU Helper S6: Auto-Caza, Combos, Interrupciones, Pociones y Auto-Loot [Home]">⚙ Helper: OFF</button>
+          <button id="btnOnlineRoster" class="mini-ctrl" data-panel="online" title="Jugadores conectados, Grupo/Party y Salón de la Fama [O]">En línea</button>
+          <button id="btnMuHelper" class="mini-ctrl" title="MU Helper S6: Auto-Caza, Combos, Interrupciones, Pociones y Auto-Loot [Home]">Helper inactivo</button>
           <button id="btnTownPortal" class="mini-ctrl" title="Portal / Piedra de Hogar a Lorencia [T]">✦ Portal [T]</button>
           <button id="btnOpenShop" class="mini-ctrl" data-panel="shop" title="Tienda de Pociones HP/MP/SD y Frascos WoW [K]">Tienda [K]</button>
         </div>
@@ -144,8 +154,8 @@
       </div>
 
       <!-- Golden Invasion & Crywolf Cooperative Defense Pills -->
-      <div id="goldenEventPill" class="golden-pill hidden" title="¡Evento Invasión de Dragones Dorados activo! Clic para viajar"></div>
-      <div id="crywolfPill" class="crywolf-pill hidden" title="Defensa de Crywolf y Bendición del Reino (+10% Chaos Machine)"></div>
+      <button id="goldenEventPill" class="golden-pill hidden" title="¡Evento Invasión de Dragones Dorados activo! Clic para viajar"></button>
+      <button id="crywolfPill" class="crywolf-pill hidden" title="Defensa de Crywolf y Bendición del Reino (+10% Chaos Machine)"></button>
 
       <!-- WoW Party / Raid Group Frames -->
       <div id="partyFrames" class="party-frames hidden"></div>
@@ -209,21 +219,16 @@
         </div>
         <div class="mini-btns mini-btns-3">
           <button class="mini-ctrl" data-panel="map" title="Atlas de los 13 Reinos [M]">Mapa [M]</button>
-          <button class="mini-ctrl" data-panel="lore" title="Códice de Lore y Crónicas de MU [J]">Lore [J]</button>
-          <button class="mini-ctrl" data-panel="dungeon" title="Mazmorras, Bandas y Valle de Loren PvP [I]">Raids [I]</button>
+          <button class="mini-ctrl" data-panel="lore" title="Códice de Lore y Crónicas de MU [J]">Códice [J]</button>
+          <button class="mini-ctrl" data-panel="dungeon" title="Mazmorras, Bandas y Valle de Loren PvP [I]">Eventos [I]</button>
         </div>
-      </div>
-      <!-- Compact Mobile / Touch Controls (Camera, Graphics & Audio — shown on <= 880px / coarse pointer) -->
-      <div class="mobile-quick-bar">
-        <button id="btnTouchCam" type="button" class="mini-ctrl" title="Cambiar vista de cámara">Cám: 1ª</button>
-        <button id="btnTouchQuality" type="button" class="mini-ctrl" title="Cambiar calidad gráfica">GFX: MEDIO</button>
-        <button id="btnTouchMute" type="button" class="mini-ctrl" title="Silenciar o activar audio">🔊</button>
       </div>
       <div id="questTracker" class="quest-tracker wow-panel"></div>
     </div>
 
     <!-- Chat & Combat Log (Bottom-Left) -->
-    <div class="chat-box wow-panel">
+    <button id="hudChat" class="hud-trigger" aria-expanded="false" aria-controls="gameChat" aria-label="Chat"></button>
+    <div id="gameChat" class="chat-box wow-panel">
       <div class="chat-tabs">
         <button class="chat-tab active" data-channel="all">Todo</button>
         <button class="chat-tab" data-channel="combat">Combate</button>
@@ -231,7 +236,7 @@
         <button class="chat-tab" data-channel="world">Mundo</button>
       </div>
       <div id="chatMessages"></div>
-      <input id="chatInput" type="text" placeholder="Chatea o usa /invasion, /helper, /portal, /invite, /help..." />
+      <input id="chatInput" type="text" aria-label="Mensaje o comando" placeholder="Mensaje o /help" />
     </div>
 
     <!-- Bottom Sculpted MU Season 6 × WoW Liquid Orbs & Action Dock -->
@@ -296,30 +301,19 @@
         <div id="xpBarText">NIVEL 1/60 — Progresión Sin Resets</div>
       </div>
 
-      <!-- Sculpted Micro-Menu Bar -->
-      <div class="micro-menu">
-        <button class="mm-btn" data-panel="character"><span class="mm-k">C</span> Personaje <span id="badgeCharStats" class="mm-badge mm-badge-gold hidden"></span></button>
-        <button class="mm-btn" data-panel="inventory"><span class="mm-k">B</span> Mochila <span id="badgeBoxes" class="mm-badge mm-badge-gold hidden"></span></button>
-        <button class="mm-btn" data-panel="talents"><span class="mm-k">N</span> Talentos <span id="badgeTalents" class="mm-badge hidden"></span></button>
-        <button class="mm-btn" data-panel="quests"><span class="mm-k">L</span> Misiones <span id="badgeQuests" class="mm-badge hidden"></span></button>
-        <button class="mm-btn" data-panel="dungeon"><span class="mm-k">I</span> Raids</button>
-        <button class="mm-btn" data-panel="chaos"><span class="mm-k">G</span> Chaos</button>
-        <button class="mm-btn" data-panel="auction"><span class="mm-k">H</span> Subastas</button>
-        <button class="mm-btn" data-panel="shop"><span class="mm-k">K</span> Tienda</button>
-        <button class="mm-btn" data-panel="online"><span class="mm-k">O</span> Online</button>
-        <button class="mm-btn" data-panel="map"><span class="mm-k">M</span> Mapa</button>
-      </div>
+      <nav class="micro-menu" aria-label="Menú del héroe"></nav>
     </div>
     <div id="touchJoy" class="touch-joy" aria-hidden="true"><div id="touchStick" class="touch-stick"></div></div>
   </div>
 
   <!-- ==================== MODAL CONTAINER ==================== -->
   <div id="modalBackdrop" class="hidden">
-    <div class="modal-window wow-panel">
+    <div class="modal-window wow-panel" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-head">
-        <h2 id="modalTitle">Panel</h2>
-        <button id="modalClose" aria-label="Cerrar">✕</button>
+        <span id="modalSeal" aria-hidden="true"></span><h2 id="modalTitle">Panel</h2>
+        <button id="modalClose" aria-label="Cerrar" title="Cerrar (Esc)">×</button>
       </div>
+      <nav id="panelNav" aria-label="Secciones del juego"></nav>
       <div id="modalBody"></div>
     </div>
   </div>

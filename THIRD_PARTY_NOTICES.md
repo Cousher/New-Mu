@@ -61,3 +61,10 @@ SOFTWARE.
 - **Repository:** https://github.com/donmccurdy/glTF-Transform
 - **License:** MIT License
 - **Copyright:** Copyright © 2020–2026 Don McCurdy
+
+---
+
+## 5. Interface typography
+
+- Cinzel, copyright 2020 The Cinzel Project Authors. [SIL Open Font License 1.1](assets/ui/fonts/cinzel-LICENSE.txt).
+- Plus Jakarta Sans, copyright 2020 The Plus Jakarta Sans Project Authors. [SIL Open Font License 1.1](assets/ui/fonts/plus-jakarta-sans-LICENSE.txt).
