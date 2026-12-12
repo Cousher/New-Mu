@@ -5,6 +5,13 @@
 // - Authentic MU Chrome01 / Chrome02 / Chrome07 / Shiny01 world-normal scrolling +7..+15 / Excellent / Ancient / Archangel shaders!
 import { THREE } from '../../vendor/three-engine.js';
 
+// With additive blending even a black texel adds the fog color, revealing the
+// full quad at a distance. Fade emission to black at Three's usual fog rate.
+const additiveFog = THREE.ShaderChunk.fog_fragment.replace(/\bfogColor\b/g, 'vec3(0.0)');
+export function fadeAdditiveFog(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', additiveFog);
+}
+
 function getBasePath() {
   return (location.pathname.endsWith('/')
     ? location.pathname

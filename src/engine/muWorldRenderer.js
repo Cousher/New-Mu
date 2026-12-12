@@ -3,7 +3,7 @@
 // - GPU-Instanced World Objects (Object1/3/4/12/25/31/38/*.glb) with exact MU AngleMatrix rotation & TerrainLight tinting
 // - GPU vertex-shader wind sway on trees/foliage & real MU TerrainLight/Walkability Minimap generator
 import { THREE, GLTFLoader } from '../../vendor/three-engine.js';
-import { getMuFxTextures } from './muDetailMaps.js';
+import { fadeAdditiveFog, getMuFxTextures } from './muDetailMaps.js';
 import {
   MU_BASE_TILE_SCALE,
   MU_TILE_SCALE,
@@ -112,6 +112,12 @@ float vnoise(vec2 p) {
   );
 }
 
+#ifdef TARKAN_SAND
+float sandWeight(int tile) {
+  return (tile == 0 || tile == 5 || tile == 7 || tile == 10) ? 1.0 : 0.0;
+}
+#endif
+
 // Compute crisp 3D relief normal perturbation directly from MU tile luminance gradients!
 vec2 sampleReliefGrad(vec2 uv, float layerIdx, float eps) {
   float hL = luma(texture(uTileArray, vec3(uv - vec2(eps, 0.0), layerIdx)).rgb);
@@ -157,6 +163,20 @@ void main() {
   float grain = (vnoise(vWorldPos.xz * 2.85) * 0.65 + vnoise(vWorldPos.xz * 8.2) * 0.35) - 0.5;
   col *= (1.0 + grain * 0.16 * distFade);
 
+  #ifdef TARKAN_SAND
+    // Static world-space ripples across tile boundaries. Filter out subpixel
+    // ridges in steep views and leave the roads, rubble and rock untouched.
+    float sand = mix(valid1 ? sandWeight(i1) : 0.0, sandWeight(i2), valid2 ? mixA : 0.0);
+    vec2 wind = normalize(vec2(4.0, 1.0));
+    float drift = vnoise(vWorldPos.xz * 0.18);
+    float ridge = dot(vWorldPos.xz, wind) * 13.0 + drift * 9.0;
+    float relief = (1.0 - smoothstep(0.8, 2.9, fwidth(ridge))) * distFade * sand;
+    float ripple = sin(ridge) * relief;
+    grad += vec2(wind.x, -wind.y) * ripple * 0.052;
+    col *= mix(vec3(1.0), vec3(1.04, 0.90, 0.74) * (0.90 + drift * 0.21), sand);
+    col *= 1.0 + ripple * 0.045;
+  #endif
+
   vec3 N = normalize(vNormalW);
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
@@ -200,6 +220,9 @@ void main() {
     float ridgeMask = clamp(luma(col) * 1.6 + length(grad) * 2.4, 0.0, 1.0);
     float specPow = mix(22.0, 52.0, uZoneSpec);
     float specStr = mix(0.11, 0.34, uZoneSpec) * ridgeMask * distFade;
+    #ifdef TARKAN_SAND
+      specStr *= 1.0 - 0.86 * sand;
+    #endif
     float spec = pow(max(dot(N, H), 0.0), specPow) * specStr;
     lit += sunLin * spec * (0.45 + 0.55 * bakedLin);
   }
@@ -314,6 +337,7 @@ export class MuWorldRenderer {
                 map: srcMat.map || null,
                 color: 0xffffff,
                 blending: THREE.AdditiveBlending,
+                onBeforeCompile: fadeAdditiveFog,
                 transparent: true,
                 depthWrite: false,
                 side: THREE.DoubleSide,
@@ -388,7 +412,9 @@ export class MuWorldRenderer {
     ]);
     if (!terrain || !objRes || !tilePixels) return null;
 
-    const minimapCanvas = this.buildMinimapCanvas(zoneId, terrain, lightPixels);
+    // The legacy importer tags layer 5 as water everywhere. In World9 it is dune sand.
+    if (zoneId === 'tarkan') objRes.waterLayer = -1;
+    const minimapCanvas = this.buildMinimapCanvas(zoneId, terrain, lightPixels, objRes.waterLayer);
     this.minimapCanvases.set(zoneId, minimapCanvas);
 
     const bundle = { terrain, objectsJson: objRes, lightPixels, tilePixels, minimapCanvas };
@@ -396,7 +422,7 @@ export class MuWorldRenderer {
     return bundle;
   }
 
-  buildMinimapCanvas(zoneId, terrain, lightPixels) {
+  buildMinimapCanvas(zoneId, terrain, lightPixels, waterLayer = 5) {
     const c = document.createElement('canvas');
     c.width = 256; c.height = 256;
     const ctx = c.getContext('2d');
@@ -423,7 +449,7 @@ export class MuWorldRenderer {
         const noGround = (fl & MU_TW_NOGROUND) !== 0;
         const noMove = (fl & MU_TW_NOMOVE) !== 0;
         const safe = (fl & MU_TW_SAFEZONE) !== 0;
-        const water = (fl & MU_TW_WATER) !== 0 || l1 === 5;
+        const water = (fl & MU_TW_WATER) !== 0 || l1 === waterLayer;
 
         if (noGround) {
           d[o] = isBlood ? 55 : 8;
@@ -449,6 +475,8 @@ export class MuWorldRenderer {
           r = isSnow ? 64 : isBlood ? 62 : 36;
           g = isSnow ? 78 : isBlood ? 24 : 40;
           b = isSnow ? 98 : isBlood ? 28 : 38;
+        } else if (zoneId === 'tarkan' && (l1 === 0 || l1 === 5 || l1 === 7 || l1 === 10)) {
+          r = 184; g = 136; b = 84;
         } else if (l1 >= 2 && l1 <= 4) {
           // Roads & dirt paths
           r = isSnow ? 132 : isKanturu ? 114 : isKalima ? 88 : 138;
@@ -646,6 +674,7 @@ export class MuWorldRenderer {
 
     const mat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
+      defines: zone.id === 'tarkan' ? { TARKAN_SAND: 1 } : {},
       vertexShader: TERRAIN_VS,
       fragmentShader: TERRAIN_FS,
       uniforms
@@ -1025,6 +1054,7 @@ export class MuWorldRenderer {
         transparent: true,
         opacity: initOn ? baseCoreOp : 0,
         blending: THREE.AdditiveBlending,
+        onBeforeCompile: fadeAdditiveFog,
         depthWrite: false,
         toneMapped: false
       });
@@ -1043,6 +1073,7 @@ export class MuWorldRenderer {
         transparent: true,
         opacity: initOn ? baseHaloOp : 0,
         blending: THREE.AdditiveBlending,
+        onBeforeCompile: fadeAdditiveFog,
         depthWrite: false
       });
       const spHalo = new THREE.Sprite(spHaloMat);
@@ -1155,6 +1186,7 @@ export class MuWorldRenderer {
         const asset = list[0].asset;
         for (const prim of asset.prims) {
           const roomMat = prim.material.clone();
+          if (prim.isAdditive) roomMat.onBeforeCompile = fadeAdditiveFog;
           roomMat.transparent = false;
           roomMat.opacity = 1.0;
           roomMat.depthWrite = !prim.isAdditive;

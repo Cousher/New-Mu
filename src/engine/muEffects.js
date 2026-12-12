@@ -2,7 +2,8 @@
 // Directly adapts OpenMu-Client-Babylon's wings.ts, wingObject.ts, weaponSprites.ts, blur.ts, feathers.ts,
 // itemSparkle.ts, itemCrackle.ts, spiritSwarm.ts, ambientWeather.ts & skills/* into high-FPS Three.js WebGL2!
 import { THREE } from '../../vendor/three-engine.js';
-import { getMuFxTextures } from './muDetailMaps.js';
+import { addAmbientLayer } from './ambientParticles.js';
+import { fadeAdditiveFog, getMuFxTextures } from './muDetailMaps.js';
 import { resolveSkillVfxTag } from '../../shared/vfxTags.js';
 
 const _vA = new THREE.Vector3();
@@ -16,6 +17,7 @@ function makeAdditiveSprite(tex, colorHex, opacity = 0.9) {
     transparent: true,
     opacity,
     blending: THREE.AdditiveBlending,
+    onBeforeCompile: fadeAdditiveFog,
     depthWrite: false,
     toneMapped: false
   });
@@ -495,6 +497,7 @@ export function createWeaponFx(itemScene, heroWrapper, itemKey = '', plus = 0, i
       transparent: true,
       opacity: 0.9,
       blending: THREE.AdditiveBlending,
+      onBeforeCompile: fadeAdditiveFog,
       depthWrite: false,
       side: THREE.DoubleSide,
       toneMapped: false
@@ -654,6 +657,7 @@ export class MuSkillVfxRenderer {
       transparent: true,
       opacity,
       blending: THREE.AdditiveBlending,
+      onBeforeCompile: fadeAdditiveFog,
       depthWrite: false,
       side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
       toneMapped: false
@@ -1181,8 +1185,7 @@ export class MuSkillVfxRenderer {
 // =========================================================================
 // 5. AUTHENTIC OPENMU MAP AMBIENT EFFECTS (All 13 MU Season 6 Maps!)
 // =========================================================================
-export function buildMuMapAmbientFx(zone, zoneGroup) {
-  const fx = getMuFxTextures();
+export function buildMuMapAmbientFx(zone, zoneGroup, fx = getMuFxTextures()) {
   const root = new THREE.Group();
   root.name = `MU_MapAmbient_${zone.id}`;
   root.userData.zoneOwned = true;
@@ -1191,73 +1194,7 @@ export function buildMuMapAmbientFx(zone, zoneGroup) {
   const zid = zone.id;
   const updaters = [];
 
-  // Helper to spawn a textured Points ambient particle layer around the player
-  const addParticleLayer = ({
-    count = 240,
-    tex,
-    color = 0xffffff,
-    size = 0.45,
-    opacity = 0.85,
-    additive = true,
-    boxX = 76,
-    boxY = 18,
-    minY = 0.4,
-    vx = 0,
-    vy = -0.6,
-    vz = 0,
-    sway = 0.65,
-    gusts = false
-  }) => {
-    const positions = new Float32Array(count * 3);
-    const speeds = new Float32Array(count);
-    const phases = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3]     = (Math.random() - 0.5) * boxX;
-      positions[i * 3 + 1] = minY + Math.random() * boxY;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * boxX;
-      speeds[i] = 0.65 + Math.random() * 0.9;
-      phases[i] = Math.random() * Math.PI * 2;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      map: tex,
-      color,
-      size,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      alphaTest: additive ? 0.0 : 0.15,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
-    });
-    const pts = new THREE.Points(geo, mat);
-    pts.frustumCulled = false;
-    pts.userData.zoneOwned = true;
-    root.add(pts);
-
-    const halfX = boxX * 0.5;
-    updaters.push((dt, timeSec, focusX, focusZ) => {
-      // OpenMU scheduled wind gusts (leaves/snow swell and calm organically!)
-      const gust = gusts ? (0.55 + 0.45 * Math.sin(timeSec * 0.18)) : 1.0;
-      const arr = geo.attributes.position.array;
-      for (let i = 0; i < count; i++) {
-        const sp = speeds[i] * gust;
-        const ph = phases[i];
-        let y = arr[i * 3 + 1] + (vy * sp + Math.sin(timeSec * 1.4 + ph) * sway * 0.25) * dt;
-        if (y < minY) y += boxY;
-        if (y > minY + boxY) y -= boxY;
-        arr[i * 3 + 1] = y;
-
-        let dx = arr[i * 3] - focusX + (vx * sp + Math.sin(timeSec * 1.2 + ph) * sway) * dt;
-        let dz = arr[i * 3 + 2] - focusZ + (vz * sp + Math.cos(timeSec * 1.1 + ph) * sway * 0.7) * dt;
-        if (dx > halfX) dx -= boxX; if (dx < -halfX) dx += boxX;
-        if (dz > halfX) dz -= boxX; if (dz < -halfX) dz += boxX;
-        arr[i * 3] = focusX + dx;
-        arr[i * 3 + 2] = focusZ + dz;
-      }
-      geo.attributes.position.needsUpdate = true;
-    });
-  };
+  const addParticleLayer = spec => updaters.push(addAmbientLayer(root, zid, spec));
 
   // --- ZONE-SPECIFIC AUTHENTIC OPENMU RECIPES ---
   if (zid === 'lorencia') {
@@ -1285,6 +1222,7 @@ export function buildMuMapAmbientFx(zone, zoneGroup) {
       transparent: true,
       opacity: 0.14,
       blending: THREE.AdditiveBlending,
+      onBeforeCompile: fadeAdditiveFog,
       depthWrite: false,
       side: THREE.DoubleSide
     });
@@ -1317,6 +1255,7 @@ export function buildMuMapAmbientFx(zone, zoneGroup) {
       transparent: true,
       opacity: 0.22,
       blending: THREE.AdditiveBlending,
+      onBeforeCompile: fadeAdditiveFog,
       depthWrite: false,
       side: THREE.DoubleSide
     });
@@ -1338,13 +1277,15 @@ export function buildMuMapAmbientFx(zone, zoneGroup) {
       }
     });
   } else if (zid === 'tarkan') {
-    // Tarkan: sweeping golden sand gusts + glowing desert heat embers
-    addParticleLayer({ count: 280, tex: fx.smoke, color: 0xe6a852, size: 1.45, opacity: 0.22, additive: false, vx: 4.8, vy: 0.12, vz: 1.2, sway: 0.75, gusts: true });
-    addParticleLayer({ count: 160, tex: fx.spark01, color: 0xfbbf24, size: 0.36, opacity: 0.72, additive: true, vx: 3.6, vy: 0.28, vz: 0.8, sway: 0.65 });
+    // Low wind-driven sand sheets and much smaller sunlit grains share a gust cycle.
+    addParticleLayer({ kind: 'sand', count: 128, tex: fx.smoke, color: 0xe6ad66, size: 6.2, opacity: 0.40,
+      additive: false, boxX: 68, boxY: 2.4, minY: 0.18, vx: 4.8, vy: 0.08, vz: 1.2, sway: 0.57, gusts: true });
+    addParticleLayer({ count: 210, tex: fx.flare, color: 0xffd28b, size: 0.22, opacity: 0.64,
+      boxX: 56, boxY: 7.5, vx: 5.6, vy: 0.14, vz: 1.4, sway: 0.86, gusts: true });
   } else if (zid === 'dungeon' || zid === 'losttower' || zid === 'bloodcastle' || zid === 'loren_pvp') {
     // Volcanic/crypt rising molten embers (Spark01) + drifting dark smoke wisps (MAP_SMOKE1)
     addParticleLayer({ count: 220, tex: fx.spark01, color: 0xff7b28, size: 0.38, opacity: 0.88, additive: true, vx: 0.35, vy: 1.15, vz: -0.25, sway: 0.75 });
-    addParticleLayer({ count: 95, tex: fx.smoke, color: 0x3b2c2a, size: 1.85, opacity: 0.24, additive: false, vx: 0.4, vy: 0.55, vz: 0.2, sway: 0.45 });
+    addParticleLayer({ kind: 'smoke', count: 95, tex: fx.smoke, color: 0x503734, size: 2.8, opacity: 0.35, boxY: 9, additive: false, vx: 0.4, vy: 0.55, vz: 0.2, sway: 0.45 });
   } else if (zid === 'elbeland') {
     // Elbeland: violet-rose drifting petals + arcane starlight spores
     addParticleLayer({ count: 170, tex: fx.leafNoria, color: 0xf0abfc, size: 0.44, opacity: 0.88, additive: false, vx: -1.4, vy: -0.32, vz: 0.35, sway: 0.85, gusts: true });
@@ -1358,8 +1299,8 @@ export function buildMuMapAmbientFx(zone, zoneGroup) {
 
   return {
     root,
-    update(dt, timeSec, focusX, focusZ) {
-      for (const fn of updaters) fn(dt, timeSec, focusX, focusZ);
+    update(dt, timeSec, focusX, focusZ, quality) {
+      for (const fn of updaters) fn(dt, timeSec, focusX, focusZ, quality);
     },
     dispose() {
       const seenGeos = new Set();

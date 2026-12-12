@@ -40,7 +40,7 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uTime;
-uniform float uAuroraMode; // 0=twilight, 1=fairy_aurora, 2=arctic_aurora, 3=arcane_nebula, 4=infernal, 5=underwater
+uniform float uAuroraMode; // 0=twilight, 1=fairy_aurora, 2=arctic_aurora, 3=arcane_nebula, 4=infernal, 5=underwater, 6=desert
 varying vec3 vWorldDir;
 
 float hash21(vec2 p) {
@@ -68,6 +68,33 @@ float fbm(vec2 p) {
   return v;
 }
 
+// Tarkan: windblown veils over two stationary ridges, continuous across the sky seam.
+vec3 desertSky(vec3 dir, vec3 zenith, vec3 horizon, vec3 sunlight) {
+  float h = max(dir.y, 0.0);
+  float sun = max(dot(dir, normalize(uSunDir)), 0.0);
+  vec3 color = mix(horizon, vec3(0.42, 0.145, 0.083), smoothstep(0.00, 0.27, h));
+  color = mix(color, zenith, smoothstep(0.18, 0.88, h));
+  vec2 drift = vec2(1.0, 0.25) * uTime * 0.017;
+  vec2 uv = dir.xz / (h + 0.28) - drift;
+  float veil = fbm(uv * vec2(1.2, 2.4) + h * 3.0);
+  float haze = smoothstep(0.33, 0.78, veil) * (1.0 - smoothstep(0.12, 0.75, h));
+  color = mix(color, horizon * 1.2, haze * 0.46);
+  color += sunlight * (0.38 * pow(sun, 9.0) + 0.70 * pow(sun, 165.0));
+  color += sunlight * 2.2 * smoothstep(0.9990, 0.9995, sun);
+  if (dir.y < 0.19) {
+    vec2 bearing = dir.xz / max(length(dir.xz), 0.001);
+    float crest = fbm(bearing * 4.8);
+    float mesas = 0.045 + crest * 0.05 + 0.09 * smoothstep(0.43, 0.58, crest);
+    float nearRidge = 0.025 + fbm(bearing * 8.4 + 5.3) * 0.085;
+    float farMask = 1.0 - smoothstep(mesas - 0.006, mesas + 0.006, dir.y);
+    float nearMask = 1.0 - smoothstep(nearRidge - 0.003, nearRidge + 0.003, dir.y);
+    color = mix(color, vec3(0.56, 0.245, 0.135), farMask * 0.66);
+    color = mix(color, vec3(0.36, 0.14, 0.065), nearMask * 0.72);
+    color = mix(color, horizon, (0.48 + 0.32 * haze) * (1.0 - smoothstep(0.0, 0.14, h)));
+  }
+  return color;
+}
+
 void main() {
   vec3 dir = normalize(vWorldDir);
   float h = clamp(dir.y, 0.0, 1.0);
@@ -76,6 +103,12 @@ void main() {
   vec3 topLin = pow(uSkyTop, vec3(2.0));
   vec3 horLin = pow(uSkyHorizon, vec3(2.0));
   vec3 sunLin = pow(uSunColor, vec3(1.9));
+  if (uAuroraMode > 5.5) {
+    gl_FragColor = vec4(desertSky(dir, topLin, horLin, sunLin), 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   vec3 midLin = mix(horLin, topLin, 0.42) + vec3(0.04, 0.025, 0.06) * (1.0 - step(0.5, uAuroraMode));
   vec3 col = mix(horLin, midLin, smoothstep(0.0, 0.24, h));
   col = mix(col, topLin, smoothstep(0.18, 0.85, h));
@@ -92,7 +125,7 @@ void main() {
   if (dir.y > 0.04 && uAuroraMode > 0.5) {
     vec2 aUv = dir.xz / (dir.y + 0.34);
     float wave = sin(aUv.x * 2.8 + uTime * 0.28 + fbm(aUv * 1.4 + uTime * 0.05) * 3.6);
-    float ribbon = smoothstep(0.25, 0.95, 1.0 - abs(wave)) * smoothstep(0.05, 0.28, dir.y) * smoothstep(0.88, 0.30, dir.y);
+    float ribbon = smoothstep(0.25, 0.95, 1.0 - abs(wave)) * smoothstep(0.05, 0.28, dir.y) * (1.0 - smoothstep(0.30, 0.88, dir.y));
     float shimmer = 0.55 + 0.45 * fbm(vec2(aUv.x * 4.5 - uTime * 0.14, aUv.y * 2.2));
     vec3 aurCol = vec3(0.15, 0.95, 0.62);
     if (uAuroraMode > 1.5 && uAuroraMode < 2.5) {
@@ -116,7 +149,7 @@ void main() {
     float c1 = fbm(cloudUv);
     float c2 = fbm(cloudUv * 2.15 - vec2(uTime * 0.006, 0.0));
     float density = smoothstep(0.42, 0.82, c1 * 0.70 + c2 * 0.38);
-    float fade = smoothstep(0.015, 0.16, dir.y) * smoothstep(0.98, 0.60, dir.y);
+    float fade = smoothstep(0.015, 0.16, dir.y) * (1.0 - smoothstep(0.60, 0.98, dir.y));
     float cloud = density * fade;
     // Sample slight offset toward sun for volumetric self-shadowing & backlit silver-lining!
     float cSun = fbm(cloudUv + sunD.xz * 0.14);
@@ -136,7 +169,7 @@ void main() {
     if (rnd > 0.968) {
       vec2 jitter = vec2(hash21(cell + 13.7), hash21(cell + 29.1)) - 0.5;
       float d = length(f - jitter * 0.55);
-      float dotStar = smoothstep(0.085, 0.010, d);
+      float dotStar = 1.0 - smoothstep(0.010, 0.085, d);
       float twinkle = 0.58 + 0.42 * sin(uTime * (2.2 + rnd * 3.8) + rnd * 40.0);
       vec3 starTint = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.92, 0.78), fract(rnd * 17.3));
       float starVis = smoothstep(0.12, 0.42, dir.y) * (1.0 - smoothstep(0.65, 0.96, sunAmt));
@@ -671,8 +704,6 @@ export class GameRenderer {
     this.deviasMuPropGroup = null;
     this.deviasFallbackIce = null;
     this.zoneMuPlaced = new Set();
-    this.weatherPoints = null;
-    this.weatherData = null;
 
     // Entity Rig Pools
     this.mobRigs = new Map();
@@ -1081,7 +1112,7 @@ export class GameRenderer {
     this.skyUniforms.uSkyHorizon.value.setRGB(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]);
     this.skyUniforms.uSunDir.value.set(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize();
     this.skyUniforms.uSunColor.value.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]);
-    const auroraMap = { twilight: 0, fairy_aurora: 1, arctic_aurora: 2, arcane_nebula: 3, infernal: 4, underwater: 5 };
+    const auroraMap = { twilight: 0, fairy_aurora: 1, arctic_aurora: 2, arcane_nebula: 3, infernal: 4, underwater: 5, desert: 6 };
     this.skyUniforms.uAuroraMode.value = auroraMap[zone.skyStyle] ?? 0;
 
     this.sunLight.color.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2], THREE.SRGBColorSpace);
@@ -1269,8 +1300,6 @@ export class GameRenderer {
     }
 
     // 3. Authentic OpenMU Per-Map Ambient VFX (Leaves, Petals, Snow Squalls, Atlans Bubbles/Caustics, Icarus Clouds, Volcanic Embers!)
-    this.weatherPoints = null;
-    this.weatherData = null;
     this.mapAmbientFx = buildMuMapAmbientFx(zone, this.zoneGroup);
   }
 
@@ -2329,42 +2358,6 @@ export class GameRenderer {
     this.zoneGroup.add(siegeArch);
   }
 
-  buildWeatherParticles(zone) {
-    const count = 360;
-    const positions = new Float32Array(count * 3);
-    const speeds = new Float32Array(count);
-    const phases = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3]     = (Math.random() - 0.5) * 90;
-      positions[i * 3 + 1] = Math.random() * 20;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 90;
-      speeds[i] = 0.65 + Math.random() * 1.4;
-      phases[i] = Math.random() * Math.PI * 2;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-    const colorHex = zone.weather === 'snow' ? 0xeef6ff
-                   : zone.weather === 'pollen' ? 0x6ee7b7
-                   : zone.weather === 'arcane' ? 0xd8b4fe
-                   : zone.weather === 'bubbles' ? 0x67e8f9
-                   : zone.weather === 'sand' ? 0xfbbf24
-                   : 0xffb347;
-
-    const mat = new THREE.PointsMaterial({
-      color: colorHex,
-      map: this.particleSprite,
-      size: zone.weather === 'snow' ? 0.42 : zone.weather === 'bubbles' ? 0.48 : 0.36,
-      transparent: true,
-      opacity: zone.weather === 'bubbles' ? 0.65 : 0.78,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    });
-    this.weatherPoints = new THREE.Points(geo, mat);
-    this.weatherData = { count, speeds, phases, weather: zone.weather };
-    this.zoneGroup.add(this.weatherPoints);
-  }
-
   // =========================================================================
   // ENTITY RIG SYNC (GLB Models OR High-Detail Three.js Articulated Rigs)
   // =========================================================================
@@ -2920,7 +2913,7 @@ export class GameRenderer {
 
     // Animate Authentic OpenMU Map Ambient Particles (Leaves, Petals, Snow, Bubbles, Caustic Shafts, Icarus Clouds, Embers!)
     if (this.mapAmbientFx) {
-      this.mapAmbientFx.update(dt, timeSec, focusX, focusZ);
+      this.mapAmbientFx.update(dt, timeSec, focusX, focusZ, this.quality);
     }
 
     // 1B. Sync Ancient 3D Lore Obelisks (hide on start screen; bright gold when unread, calm sapphire once discovered!)
