@@ -10,7 +10,12 @@ import {
   SHOP_CATALOG,
   REP_REWARDS,
   ACHIEVEMENTS,
+  canClassEquipItem,
+  formatAllowedClasses,
+  rollOpenWorldDropClass,
   createKundunBox,
+  createPetItem,
+  createTrinketItem,
   createWingsItem,
   generateItem,
   getItemDisplayName,
@@ -49,6 +54,14 @@ const BOSS_LORE_MAP = {
   kundun_boss: 'lore_boss_kundun_selupan',
   maya_nightmare: 'lore_boss_kundun_selupan',
   selupan_boss: 'lore_boss_kundun_selupan'
+};
+
+const BOSS_TRINKET_DROPS = {
+  balrog_boss: 'balrog_heart',
+  hydra_boss: 'hydra_scale',
+  kundun_boss: 'kundun_eye',
+  phoenix_boss: 'phoenix_feather',
+  selupan_boss: 'selupan_seal'
 };
 
 // Differentiated hunting spot reward profiles (gives each sector a distinct farming role)
@@ -90,7 +103,7 @@ function getTrackUnlockedTier(trackId, progressVal) {
 function buildVaultOptionForTrack(char, trackId, tier) {
   const lv = Math.max(4, Math.min(MAX_HERO_LEVEL, (char.level || 1) + 2));
   if (trackId === 'hunt') {
-    const slots = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'ring'];
+    const slots = ['weapon', 'armor', 'pants', 'helm', 'gloves', 'boots', 'ring', 'trinket'];
     const slot = slots[(char.level + tier) % slots.length];
     const rarity = tier >= 2 ? 'epic' : 'rare';
     const plus = tier >= 3 ? 8 : tier === 2 ? 6 : 4;
@@ -223,6 +236,7 @@ export function syncSessionFromChar(session, char) {
   session.maxHp = derived.maxHp;
   session.maxMp = derived.maxMp;
   session.maxSd = derived.maxSd;
+  session.moveSpdMult = derived.moveSpd || 1.0;
   if (session.hp > session.maxHp * 1.4) session.hp = session.maxHp;
   if (session.mp > session.maxMp * 1.4) session.mp = session.maxMp;
   if (session.sd > session.maxSd * 1.4) session.sd = session.maxSd;
@@ -352,10 +366,11 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   const helperActive = !!opts.helperActive;
   const crywolfBlessing = !!opts.crywolfBlessing;
   const spot = SPOT_REWARD_PROFILES[mob.tplId] || { zenMult: 1, potBonus: 0, jewelBonus: 0, boxBonus: 0, gearBonus: 0 };
+  const derived = computeHeroStats(char);
 
-  const bonus = 1 + (partyBonus || 0);
+  const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0);
   const xpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
-  const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
+  const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0)) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
 
   const lvlInfo = applyXpToChar(char, xpGain);
   char.zen += zenGain;
@@ -433,22 +448,45 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     drops.push(drop);
   }
 
-  // 2. Direct gear drop
+  // 2. Hybrid MU × WoW Gear Drop:
+  //    - Bosses, Elites & Golden Invaders: 100% Smart Loot for player's class (WoW style) + Signature Boss Trinkets!
+  //    - Normal open-world mobs: 60% player's class / 40% other 6 classes (BoE tradeable for Shared Stash & Auction House!)
+  const isSmartLoot = mob.rank === 'boss' || mob.rank === 'elite' || !!mob.golden;
   const gearChance = Math.min(0.95, ((mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.62 : 0.30) + spot.gearBonus);
   if (rng() < gearChance) {
-    const forcedRar = mob.rank === 'boss'
-      ? (rng() < 0.38 ? 'legendary' : 'epic')
-      : mob.golden
-        ? (rng() < 0.35 ? 'epic' : 'rare')
-        : mob.rank === 'elite'
-          ? (rng() < 0.32 ? 'epic' : 'rare')
-          : undefined;
-    const itm = generateItem({
-      level: mob.level,
-      classId: char.classId,
-      rarity: forcedRar,
-      plus: mob.rank === 'boss' ? 7 : mob.golden ? 6 : mob.rank === 'elite' ? 4 : 0
-    });
+    let itm = null;
+    const bossTrinketId = mob.rank === 'boss' ? BOSS_TRINKET_DROPS[mob.tplId] : null;
+    if (bossTrinketId && rng() < 0.38) {
+      itm = createTrinketItem(bossTrinketId, { bind: 'BoP', plus: 5, rng });
+    } else if (isSmartLoot && rng() < 0.14) {
+      itm = generateItem({ level: mob.level, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', rng });
+    } else if (!isSmartLoot && rng() < 0.11) {
+      const specialSlot = rng() < 0.62 ? 'trinket' : 'pet';
+      if (specialSlot === 'pet') {
+        const starterPets = ['guardian_angel', 'imp', 'uniria', 'panda'];
+        itm = createPetItem(starterPets[Math.floor(rng() * starterPets.length)], { bind: 'BoE' });
+      } else {
+        itm = generateItem({ level: mob.level, classId: char.classId, slot: 'trinket', bind: 'BoE', rng });
+      }
+    } else {
+      const forcedRar = mob.rank === 'boss'
+        ? (rng() < 0.38 ? 'legendary' : 'epic')
+        : mob.golden
+          ? (rng() < 0.35 ? 'epic' : 'rare')
+          : mob.rank === 'elite'
+            ? (rng() < 0.32 ? 'epic' : 'rare')
+            : undefined;
+      const dropClassId = isSmartLoot ? char.classId : rollOpenWorldDropClass(char.classId, rng);
+      const dropBind = !isSmartLoot && dropClassId !== char.classId ? 'BoE' : null;
+      itm = generateItem({
+        level: mob.level,
+        classId: dropClassId,
+        rarity: forcedRar,
+        bind: dropBind,
+        plus: mob.rank === 'boss' ? 7 : mob.golden ? 6 : mob.rank === 'elite' ? 4 : 0,
+        rng
+      });
+    }
     itm.uid = 'srv_' + makeItemUid();
     const uid = makeDropUid();
     const [dx, dz] = scatterPos();
@@ -610,6 +648,9 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       }
       const slot = SLOTS[itm.slot] ? itm.slot : null;
       if (!slot) return fail('Este objeto no se puede equipar.', 'inventory');
+      if (!canClassEquipItem(itm, char.classId)) {
+        return fail(`Tu clase no puede equipar [${itm.name}] (Requiere: ${formatAllowedClasses(itm.allowedClasses)}). Guárdalo en el Baúl Compartido [B] o véndelo en la Subasta [H].`, 'inventory');
+      }
       const prev = char.equipment[slot] || null;
       char.inventory.splice(idx, 1);
       if (prev) char.inventory.splice(idx, 0, prev);
@@ -790,7 +831,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       const found = findOwnedItem(char, msg.itemUid);
       if (!found) return fail('Selecciona un arma o pieza de armadura.', 'chaos');
       const item = found.item;
-      if (item.isBox || item.slot === 'box' || item.slot === 'ring' || item.slot === 'wings') {
+      if (item.isBox || item.slot === 'box' || item.slot === 'ring' || item.slot === 'wings' || item.slot === 'pet' || item.slot === 'trinket') {
         return fail('Las opciones Harmony se imbuyen en armas, escudos y armaduras.', 'chaos');
       }
       if ((char.jewels.harmony || 0) < 1) return fail('Necesitas 1x Jewel of Harmony.', 'chaos');
@@ -1145,6 +1186,33 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         topic: 'quests',
         sound: 'levelup',
         banner: { title: '🏛 ¡BÓVEDA DEL REINO!', sub: opt.title, color: '#facc15' }
+      });
+    }
+
+    case 'phantom_buff': {
+      const zDef = session.zoneId ? ZONES[session.zoneId] : null;
+      if (zDef && !(zDef.npcs || []).some(n => n.role === 'phantom_buff')) {
+        return fail('Habla con el Soldado Fantasma en Lorencia, Elbeland o Noria para recibir su bendición.', 'npc_dialog');
+      }
+      if ((char.level || 1) > 25) {
+        return fail('La Bendición del Soldado Fantasma es solo para aventureros de Nivel 1 a 25. ¡Ya eres un héroe veterano!', 'npc_dialog');
+      }
+      const dur = 900; // 15 min
+      session.phantomBuffUntil = Date.now() + dur * 1000;
+      const buff = {
+        id: 'phantom_bless',
+        name: 'Bendición del Soldado Fantasma',
+        dur,
+        dmgMult: 1.14,
+        armorMult: 1.18,
+        dmgTakenMult: 0.92
+      };
+      return ok('✨ ¡Recibiste la Bendición del Soldado Fantasma (+14% Daño, +18% DEF, -8% Daño Recibido durante 15m)!', {
+        topic: 'npc_dialog',
+        sound: 'quest',
+        buff,
+        buffColor: '#67e8f9',
+        banner: { title: '✨ BENDICIÓN DEL FANTASMA', sub: '+14% Daño • +18% DEF • 15 minutos', color: '#67e8f9' }
       });
     }
 

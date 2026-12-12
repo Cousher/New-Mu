@@ -2975,8 +2975,8 @@ export class GameRenderer {
       const rVis = rv ? {
         classId: rp.classId || 'dk',
         baseSet: rBase,
-        helmSet: rv.h || rBase, armorSet: rv.a || rBase, glovesSet: rv.g || rBase, bootsSet: rv.b || rBase,
-        helmPlus: rv.hp || 0, armorPlus: rv.ap || 0, glovesPlus: rv.gp || 0, bootsPlus: rv.bp || 0,
+        helmSet: rv.h || rBase, armorSet: rv.a || rBase, pantsSet: rv.p || rv.a || rBase, glovesSet: rv.g || rBase, bootsSet: rv.b || rBase,
+        helmPlus: rv.hp || 0, armorPlus: rv.ap || 0, pantsPlus: rv.pp ?? rv.ap ?? 0, glovesPlus: rv.gp || 0, bootsPlus: rv.bp || 0,
         weaponKey: rv.w || null, weaponKind: rv.wk || 'unarmed', weaponPlus: rv.wp || 0,
         offhandKey: rv.o || null, offhandPlus: rv.op || 0,
         wingKey: rv.wg || ((rp.wingsTier || 0) >= 3 ? 'wing_storm' : (rp.wingsTier || 0) > 0 ? 'wing_dragon' : null),
@@ -2985,8 +2985,8 @@ export class GameRenderer {
       } : {
         classId: rp.classId || 'dk',
         baseSet: rBase,
-        helmSet: rBase, armorSet: rBase, glovesSet: rBase, bootsSet: rBase,
-        helmPlus: 0, armorPlus: 0, glovesPlus: 0, bootsPlus: 0,
+        helmSet: rBase, armorSet: rBase, pantsSet: rBase, glovesSet: rBase, bootsSet: rBase,
+        helmPlus: 0, armorPlus: 0, pantsPlus: 0, glovesPlus: 0, bootsPlus: 0,
         weaponKey: null, weaponKind: 'unarmed', weaponPlus: 0,
         offhandKey: null, offhandPlus: 0,
         wingKey: (rp.wingsTier || 0) >= 3 ? 'wing_storm' : (rp.wingsTier || 0) > 0 ? 'wing_dragon' : null,
@@ -2994,7 +2994,7 @@ export class GameRenderer {
         wingColor: rp.wingColor || null
       };
       const hasWings = !!rVis.wingKey;
-      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}|${rVis.offhandKey || ''}|${rVis.wingKey || ''}|e${this._visualAssetEpoch}`;
+      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}|${rVis.offhandKey || ''}|${rVis.wingKey || ''}|e${this._visualAssetEpoch}`;
       let rig = this.remoteRigs.get(rp.id);
       if (!rig || rig.sig !== sig) {
         if (rig) {
@@ -3188,9 +3188,9 @@ export class GameRenderer {
         const sVis = {
           classId: cid,
           baseSet: preset.baseSet,
-          helmSet: preset.set, armorSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
-          helmPlus: 13, armorPlus: 13, glovesPlus: 13, bootsPlus: 13,
-          helmRarity: 'epic', armorRarity: 'epic', glovesRarity: 'epic', bootsRarity: 'epic',
+          helmSet: preset.set, armorSet: preset.set, pantsSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
+          helmPlus: 13, armorPlus: 13, pantsPlus: 13, glovesPlus: 13, bootsPlus: 13,
+          helmRarity: 'epic', armorRarity: 'epic', pantsRarity: 'epic', glovesRarity: 'epic', bootsRarity: 'epic',
           weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13, weaponRarity: 'legendary',
           offhandKey: preset.offhandKey, offhandPlus: 13, offhandRarity: 'epic',
           wingKey: preset.wingKey, wingsTier: 3, wingColor: preset.wingColor
@@ -3253,6 +3253,7 @@ export class GameRenderer {
       this.models.ensureSet(localVis.baseSet);
       this.models.ensureSet(localVis.helmSet);
       this.models.ensureSet(localVis.armorSet);
+      this.models.ensureSet(localVis.pantsSet);
       this.models.ensureSet(localVis.glovesSet);
       this.models.ensureSet(localVis.bootsSet);
       if (localVis.weaponKey) this.models.ensureItem(localVis.weaponKey);
@@ -3265,12 +3266,13 @@ export class GameRenderer {
         && this.models.hasSet(localVis.baseSet)
         && this.models.hasSet(localVis.helmSet)
         && this.models.hasSet(localVis.armorSet)
+        && this.models.hasSet(localVis.pantsSet)
         && this.models.hasSet(localVis.glovesSet)
         && this.models.hasSet(localVis.bootsSet)
         && (!localVis.weaponKey || this.models.hasItem(localVis.weaponKey))
         && (!localVis.offhandKey || this.models.hasItem(localVis.offhandKey))
         && (!localVis.wingKey || this.models.hasItem(localVis.wingKey));
-      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.glovesSet}:${localVis.glovesPlus}|${localVis.bootsSet}:${localVis.bootsPlus}|${localVis.weaponKey || ''}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}|${localVis.wingKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}|${localVis.bootsSet}:${localVis.bootsPlus}|${localVis.weaponKey || ''}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}|${localVis.wingKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
       if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {

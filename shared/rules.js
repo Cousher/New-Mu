@@ -3,6 +3,7 @@ import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import {
   SLOTS,
   ACHIEVEMENTS,
+  canClassEquipItem,
   createKundunBox,
   generateItem,
   getItemEffectiveStats,
@@ -221,10 +222,13 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
       offhand: generateItem({ level: 2, classId: safeClass, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
       helm: generateItem({ level: 1, classId: safeClass, slot: 'helm', rarity: 'common', bind: 'BoP' }),
       armor: generateItem({ level: 2, classId: safeClass, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoP' }),
+      pants: generateItem({ level: 1, classId: safeClass, slot: 'pants', rarity: 'common', bind: 'BoP' }),
       gloves: null,
       boots: null,
       ring: null,
-      wings: null
+      trinket: null,
+      wings: null,
+      pet: null
     },
     inventory: [
       createKundunBox(1),
@@ -281,6 +285,12 @@ export function computeHeroStats(char) {
   let crit = cls.baseStats.crit + (lv - 1) * cls.perLevel.crit + aAgi * 0.14 + aCmd * 0.16;
   let excRate = 6;
   let skillDmg = 1.0 + aEne * 0.004;
+  let equipDmgBonus = 0;
+  let dmgRed = 0;
+  let hpPct = 0;
+  let moveSpd = 1.0;
+  let xpBonus = 0;
+  let zenBonus = 0;
 
   if (classId === 'dl') {
     ap += aCmd * 0.85;
@@ -288,8 +298,11 @@ export function computeHeroStats(char) {
   }
 
   const eq = char?.equipment && typeof char.equipment === 'object' ? char.equipment : {};
-  for (const itm of Object.values(eq)) {
+  const validEq = {};
+  for (const [slotKey, itm] of Object.entries(eq)) {
     if (!itm || typeof itm !== 'object') continue;
+    if (!canClassEquipItem(itm, classId)) continue;
+    validEq[slotKey] = itm;
     const es = getItemEffectiveStats(itm);
     ap += es.ap || 0;
     sp += es.sp || 0;
@@ -300,15 +313,26 @@ export function computeHeroStats(char) {
     crit += es.crit || 0;
     excRate += es.excRate || 0;
     skillDmg += es.skillDmg || 0;
+    equipDmgBonus += es.dmgMult || 0;
+    dmgRed += es.dmgRed || 0;
+    hpPct += es.hpPct || 0;
+    moveSpd += es.moveSpd || 0;
+    xpBonus += es.xpBonus || 0;
+    zenBonus += es.zenBonus || 0;
   }
 
-  const muSet = getArmorSetBonuses(eq);
+  const muSet = getArmorSetBonuses(validEq);
   const masterScale = 1 + mlv * 0.015;
-  ap = Math.round(ap * masterScale * (muSet.dmgMult || 1));
-  sp = Math.round(sp * masterScale * (muSet.dmgMult || 1));
+  const totalDmgScale = masterScale * (muSet.dmgMult || 1) * (1 + Math.min(0.45, equipDmgBonus));
+  ap = Math.round(ap * totalDmgScale);
+  sp = Math.round(sp * totalDmgScale);
   armor = Math.round(armor * (1 + (muSet.armorPct || 0)));
-  maxHp = Math.round(maxHp * (1 + (muSet.hpPct || 0)));
+  maxHp = Math.round(maxHp * (1 + hpPct + (muSet.hpPct || 0)));
   maxSd = Math.round((maxSd + armor * 1.4) * (1 + (muSet.sdPct || 0)));
+  crit += muSet.critFlat || 0;
+  excRate += muSet.excRate || 0;
+
+  const trinketProc = validEq.trinket?.proc ? { ...validEq.trinket.proc } : null;
 
   return {
     classId,
@@ -322,7 +346,12 @@ export function computeHeroStats(char) {
     armor: Math.max(10, armor),
     crit: Math.min(85, Math.round(crit * 10) / 10),
     excRate: Math.min(78, Math.round(excRate)),
-    skillDmg: Math.min(2.6, skillDmg)
+    skillDmg: Math.min(2.6, skillDmg),
+    dmgRed: Math.min(0.68, Math.round(dmgRed * 1000) / 1000),
+    moveSpd: Math.min(1.85, Math.round(moveSpd * 100) / 100),
+    xpBonus: Math.min(1.0, Math.round(xpBonus * 100) / 100),
+    zenBonus: Math.min(1.0, Math.round(zenBonus * 100) / 100),
+    trinketProc
   };
 }
 
@@ -403,8 +432,9 @@ export function getMaxSkillReach(classId, skillIdx, isCombo = false, isReflect =
 
 /**
  * Validates movement step against physical max speed (returns { ok, maxDist, actualDist }).
+ * Scales cleanly with Wings, Mounts (Uniria/Dinorant/Dark Horse/Fenrir), and speed buffs.
  */
-export function validateMoveStep(prevPos, nextPos, dtSec, { sprinting = false, teleportReason = '' } = {}) {
+export function validateMoveStep(prevPos, nextPos, dtSec, { sprinting = false, teleportReason = '', moveSpdMult = 1.0 } = {}) {
   if (!prevPos || !nextPos) return { ok: true, maxDist: 0, actualDist: 0 };
   if (teleportReason === 'zone' || teleportReason === 'portal' || teleportReason === 'respawn' || teleportReason === 'blink') {
     if (teleportReason === 'blink') {
@@ -414,7 +444,8 @@ export function validateMoveStep(prevPos, nextPos, dtSec, { sprinting = false, t
     return { ok: true, maxDist: Infinity, actualDist: 0 };
   }
   const dt = Math.max(0.05, Math.min(2.5, dtSec));
-  const maxSpeed = sprinting ? 26 : 21;
+  const spdScale = Math.max(1.0, Math.min(1.9, Number(moveSpdMult) || 1.0));
+  const maxSpeed = (sprinting ? 26 : 21) * spdScale;
   const maxDist = maxSpeed * dt + 6.5;
   const actualDist = Math.hypot(nextPos.x - prevPos.x, nextPos.z - prevPos.z);
   return { ok: actualDist <= maxDist, maxDist, actualDist };
@@ -427,11 +458,15 @@ export function sanitizeItem(itm) {
   if (!itm || typeof itm !== 'object') return null;
   const plus = Math.max(0, Math.min(MAX_PLUS_LEVEL, Math.floor(Number(itm.plus) || 0)));
   const iLvl = Math.max(1, Math.min(180, Math.floor(Number(itm.iLvl ?? itm.ilvl) || 1)));
+  const allowedClasses = Array.isArray(itm.allowedClasses)
+    ? itm.allowedClasses.filter(c => typeof c === 'string' && CLASS_DATA[c])
+    : null;
   return {
     ...itm,
     uid: String(itm.uid || '').slice(0, 64),
     name: String(itm.name || 'Objeto').slice(0, 64),
     slot: itm.isBox || itm.slot === 'box' ? 'box' : (SLOTS[itm.slot] ? itm.slot : 'ring'),
+    allowedClasses: allowedClasses && allowedClasses.length ? allowedClasses : null,
     plus,
     iLvl,
     value: Math.max(0, Math.min(500000, Math.round(Number(itm.value) || 0)))

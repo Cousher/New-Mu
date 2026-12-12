@@ -79,6 +79,9 @@ const PATHS = {
   armor:
     '<path d="M6 4l6 3 6-3 3.2 4.2-3.2 3v9.3H6v-9.3L2.8 8.2 6 4z"/>' +
     '<path d="M12 7v11.5M8.5 10.5h7" stroke="#fff" stroke-opacity="0.38" stroke-width="1.3" stroke-linecap="round"/>',
+  pants:
+    '<path d="M6 3.5h12l1.4 17H14l-2-9.2-2 9.2H4.6l1.4-17z"/>' +
+    '<path d="M7.2 6.8h9.6" stroke="#fff" stroke-opacity="0.42" stroke-width="1.4" stroke-linecap="round"/>',
   gloves:
     '<path d="M7 11V5h2v5h1V4h2v6h1V5h2v6h1V8h2v7a5 5 0 0 1-5 5H9a4 4 0 0 1-2-7z"/>' +
     '<path d="M8.5 16.5h7" stroke="#fff" stroke-opacity="0.35" stroke-width="1.3" stroke-linecap="round"/>',
@@ -89,6 +92,13 @@ const PATHS = {
     '<circle cx="12" cy="13.5" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/>' +
     '<polygon points="12,3 15.2,6 12,9.2 8.8,6"/>' +
     '<polygon points="12,4.2 13.8,6 12,7.6 10.2,6" fill="#fff" fill-opacity="0.6"/>',
+  trinket:
+    '<path d="M7 3.5C8.5 7 10 8.5 12 8.5S15.5 7 17 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
+    '<polygon points="12,8.5 17.2,14.2 12,21 6.8,14.2"/>' +
+    '<polygon points="12,10.8 14.8,14.2 12,18 9.2,14.2" fill="#fff" fill-opacity="0.55"/>',
+  pet:
+    '<path d="M5 17.5c0-4 2.5-6.8 7-6.8s7 2.8 7 6.8c0 1.8-1.5 3-3.5 3h-7c-2 0-3.5-1.2-3.5-3z"/>' +
+    '<circle cx="6.2" cy="8.2" r="2.1"/><circle cx="10.2" cy="5.6" r="2.1"/><circle cx="14.2" cy="5.6" r="2.1"/><circle cx="18.2" cy="8.2" r="2.1"/>',
   skull:
     '<path d="M12 2.8a8 8 0 0 0-8 8c0 3 1.6 5.2 3.5 6.4V20.5h9v-3.3c1.9-1.2 3.5-3.4 3.5-6.4a8 8 0 0 0-8-8zm-3 9.2a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm6 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z"/>',
   bag:

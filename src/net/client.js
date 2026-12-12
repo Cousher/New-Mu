@@ -595,6 +595,29 @@ export class NetClient {
       return;
     }
 
+    if (msg.t === 'trinket_proc') {
+      const col = msg.color || '#38bdf8';
+      if (msg.healPct > 0) {
+        const amt = Math.round(s.player.maxHp * msg.healPct);
+        s.player.hp = Math.min(s.player.maxHp, s.player.hp + amt);
+        s.spawnFloatingText(s.player.x, s.player.y + 0.3, s.player.z, `+${amt} HP (${msg.label || 'Abalorio'})`, '#4ade80', true);
+      }
+      if (msg.sdRestorePct > 0) {
+        const amt = Math.round(s.player.maxSd * msg.sdRestorePct);
+        s.player.sd = Math.min(s.player.maxSd, s.player.sd + amt);
+        s.spawnFloatingText(s.player.x, s.player.y + 0.5, s.player.z, `+${amt} SD (${msg.label || 'Barrera'})`, col, true);
+        s.addChat('combat', `✦ [Abalorio] ¡${msg.label || 'Barrera Abisal'} restauró +${amt} Escudo SD!`);
+      }
+      if (msg.buff) {
+        s.player.buffs[msg.buff.id] = { ...msg.buff, remain: msg.buff.dur };
+        s.recalcStats(false);
+        s.spawnFloatingText(s.player.x, s.player.y + 0.6, s.player.z, `✦ ${msg.buff.name}!`, col, true);
+        s.addChat('combat', `✦ [Abalorio] ¡Se activó [${msg.buff.name}] durante ${msg.buff.dur}s!`);
+      }
+      s.spawnVfx('ring', s.player.x, s.player.y, s.player.z, col, { radius: 3.4, life: 0.55 });
+      return;
+    }
+
     if (msg.t === 'ah_sync') {
       s.auctionListings = msg.auctions || [];
       if (Array.isArray(msg.history)) s.auctionHistory = msg.history;

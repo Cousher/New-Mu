@@ -219,6 +219,89 @@ test('Protocol schema validates multi-character and stash_action payloads strict
 
   const badStashJewel = validateClientMessage({ t: 'stash_action', action: 'deposit_jewel', jewelKey: 'diamond', qty: 1 });
   assert.equal(badStashJewel.ok, false);
+
+  const okPhantom = validateClientMessage({ t: 'eco_action', action: 'phantom_buff' });
+  assert.equal(okPhantom.ok, true);
+  assert.equal(okPhantom.msg.action, 'phantom_buff');
 });
 
+test('Phase 1 MU S6 × WoW: 7-class allowedClasses, 5-piece + Ancient sets, Pet/Trinket stats & mount speed validation', async () => {
+  const {
+    SLOTS,
+    canClassEquipItem,
+    createWingsItem,
+    createPetItem,
+    createTrinketItem,
+    generateItem,
+    getArmorSetBonuses
+  } = await import('../src/data/items.js');
+  const { ZONES } = await import('../src/data/world.js');
+  const { createAuthoritativeStarterCharacter } = await import('../shared/rules.js');
 
+  // 11 Paperdoll slots including pants, trinket & pet
+  assert.equal(Object.keys(SLOTS).length, 11);
+  assert.ok(SLOTS.pants && SLOTS.trinket && SLOTS.pet);
+
+  // Authentic 7-class wings & class restrictions
+  const dlCape = createWingsItem(1, 'dl');
+  assert.match(dlCape.name, /Cape of Lord/i);
+  assert.equal(canClassEquipItem(dlCape, 'dl'), true);
+  assert.equal(canClassEquipItem(dlCape, 'dk'), false);
+
+  const sumWing = createWingsItem(1, 'sum');
+  assert.match(sumWing.name, /Wing of Curse/i);
+  assert.equal(canClassEquipItem(sumWing, 'sum'), true);
+  assert.equal(canClassEquipItem(sumWing, 'dw'), false);
+
+  // Dark Horse is DL-only; Guardian Angel & Trinkets & Legacy items (no allowedClasses) are universal
+  const horse = createPetItem('dark_horse');
+  assert.equal(canClassEquipItem(horse, 'dl'), true);
+  assert.equal(canClassEquipItem(horse, 'dk'), false);
+  const angel = createPetItem('guardian_angel');
+  assert.equal(canClassEquipItem(angel, 'dk'), true);
+  const trinket = createTrinketItem('balrog_heart');
+  assert.equal(canClassEquipItem(trinket, 'fe'), true);
+  assert.equal(canClassEquipItem({ name: 'Legacy Dragon Armor', slot: 'armor' }, 'dw'), true, 'Legacy items without allowedClasses remain equippable');
+
+  // Summoner authentic armor prefix
+  const sumArmor = generateItem({ level: 1, classId: 'sum', slot: 'armor', rarity: 'common' });
+  assert.match(sumArmor.name, /Violent Wind/i);
+  assert.equal(canClassEquipItem(sumArmor, 'sum'), true);
+  assert.equal(canClassEquipItem(sumArmor, 'dk'), false);
+
+  // 5-piece Armor Set (+pants) & Ancient Set bonuses
+  const fullDragonEq = {
+    helm:   { slot: 'helm',   setId: 'set_dragon', plus: 13, ancientSet: 'Hyon' },
+    armor:  { slot: 'armor',  setId: 'set_dragon', plus: 13, ancientSet: 'Hyon' },
+    pants:  { slot: 'pants',  setId: 'set_dragon', plus: 13, ancientSet: 'Hyon' },
+    gloves: { slot: 'gloves', setId: 'set_dragon', plus: 13, ancientSet: 'Hyon' },
+    boots:  { slot: 'boots',  setId: 'set_dragon', plus: 13 }
+  };
+  const setBonus = getArmorSetBonuses(fullDragonEq);
+  assert.ok(setBonus.dmgMult > 1.25, `5/5 +13 + 4p Ancient should stack dmgMult > 1.25, got ${setBonus.dmgMult}`);
+  assert.ok(setBonus.critFlat >= 5 && setBonus.excRate >= 8, 'Ancient 4p should add crit & excRate');
+  assert.ok(setBonus.labels.some(l => l.includes('5/5 +13')), 'Labels should include 5/5 +13 set tier');
+
+  // Pet Panda & Fenrir derived stats + mount speed validation
+  const baseChar = createAuthoritativeStarterCharacter({ playerName: 'TestDK', classId: 'dk' });
+  assert.ok(baseChar.equipment.pants, 'Starter character must start with pants equipped');
+  const baseStats = computeHeroStats(baseChar);
+  baseChar.equipment.pet = createPetItem('panda');
+  baseChar.equipment.trinket = createTrinketItem('balrog_heart');
+  const petStats = computeHeroStats(baseChar);
+  assert.equal(petStats.xpBonus, 0.18);
+  assert.equal(petStats.zenBonus, 0.18);
+  assert.equal(petStats.trinketProc?.id, 'balrog_nova');
+  assert.ok(petStats.ap > baseStats.ap);
+
+  // Mount + Wings speed tolerance in validateMoveStep (Fenrir + Wings Lv3 ~ 1.52x)
+  const fastMove = validateMoveStep({ x: 0, z: 0 }, { x: 35, z: 0 }, 1.0, { sprinting: true, moveSpdMult: 1.52 });
+  assert.equal(fastMove.ok, true, 'Mounted + winged sprint must not trigger false speed-hack');
+  const hackMove = validateMoveStep({ x: 0, z: 0 }, { x: 95, z: 0 }, 1.0, { sprinting: true, moveSpdMult: 1.52 });
+  assert.equal(hackMove.ok, false, 'Extreme speed hack must still be blocked');
+
+  // Shadow Phantom Soldier NPC placed in Lorencia, Elbeland & Noria
+  for (const zId of ['lorencia', 'elbeland', 'noria']) {
+    assert.ok(ZONES[zId].npcs.some(n => n.id === 'npc_phantom' && n.role === 'phantom_buff'), `npc_phantom must exist in ${zId}`);
+  }
+});

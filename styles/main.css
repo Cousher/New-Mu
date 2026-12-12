@@ -826,7 +826,10 @@ html, body {
 }
 .bc-plus { position: absolute; top: 2px; right: 3px; font-family: var(--font-mono); font-size: 9px; font-weight: 800; color: #facc15; text-shadow: 0 1px 2px #000; }
 .bc-up { position: absolute; top: 2px; left: 3px; font-size: 9px; font-weight: 900; color: #4ade80; text-shadow: 0 1px 2px #000; }
+.bc-lock { position: absolute; top: 2px; left: 3px; font-size: 9px; font-weight: 900; color: #f87171; text-shadow: 0 1px 2px #000; }
 .bc-star { position: absolute; top: 2px; left: 3px; font-size: 9.5px; color: #fde047; text-shadow: 0 1px 3px #000; }
+.mu-slot.wrong-class { background: linear-gradient(180deg, #211217, #120b0e); opacity: 0.84; }
+.mu-slot.wrong-class:hover { opacity: 1; }
 .bc-lbl {
   font-size: 10px; text-align: center; width: 100%; line-height: 1.2;
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
@@ -843,6 +846,26 @@ html, body {
 }
 .wow-tip.is-box-tip { background: radial-gradient(circle at 18% 12%, rgba(250, 204, 21, 0.15), #0b0d13 70%); }
 .tip-head { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+.wt-cls {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 4px;
+  padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: 700;
+}
+.wt-cls.ok { background: rgba(34, 197, 94, 0.13); border: 1px solid rgba(74, 222, 128, 0.45); color: #86efac; }
+.wt-cls.blocked { background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(248, 113, 113, 0.55); color: #fca5a5; }
+.wt-proc {
+  margin: 7px 0; padding: 8px 10px; border-radius: 5px; font-size: 11.5px; line-height: 1.4;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(168, 85, 247, 0.12));
+  border: 1px solid rgba(56, 189, 248, 0.45); color: #e0f2fe;
+}
+.wt-proc b { color: #67e8f9; }
+.wt-pet {
+  margin: 6px 0; padding: 6px 9px; border-radius: 5px; font-size: 11px; font-weight: 600;
+  background: rgba(250, 204, 21, 0.10); border: 1px solid rgba(250, 204, 21, 0.35); color: #fde68a;
+}
+.class-lock-tip {
+  padding: 7px 9px; border-radius: 5px; font-size: 11px; line-height: 1.35;
+  background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(248, 113, 113, 0.42); color: #fecaca;
+}
 .tip-icon {
   width: 46px; height: 46px; flex-shrink: 0; border-radius: 3px;
   display: flex; align-items: center; justify-content: center;

@@ -3,7 +3,8 @@ import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, getRepTier } from '../data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../data/lore.js';
 import {
-  generateItem, createWingsItem, createKundunBox, rollKundunBoxReward,
+  generateItem, createWingsItem, createPetItem, createKundunBox, rollKundunBoxReward,
+  canClassEquipItem, formatAllowedClasses, rollOpenWorldDropClass,
   makeItemUid, getItemEffectiveStats, getArmorSetBonuses, rollHarmonyOption,
   getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO,
   CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings
@@ -78,7 +79,7 @@ export class GameState {
     this.masterTalents = {};
 
     this.jewels = { bless: 3, soul: 1, chaos: 2, life: 1, harmony: 1 };
-    this.equipment = { weapon: null, offhand: null, helm: null, armor: null, gloves: null, boots: null, ring: null, wings: null };
+    this.equipment = { weapon: null, offhand: null, helm: null, armor: null, pants: null, gloves: null, boots: null, ring: null, trinket: null, wings: null, pet: null };
     this.inventory = [];
 
     this.reputations = DEFAULT_REPS();
@@ -113,7 +114,7 @@ export class GameState {
       yaw: Math.PI * 0.5, facingYaw: Math.PI * 0.5, pitch: -0.04,
       hp: 220, maxHp: 220, mp: 90, maxMp: 90, sd: 140, maxSd: 140,
       grounded: true, isMoving: false, sprinting: false, inSafeZone: true, hitFlash: 0,
-      stunTimer: 0, townPortalCd: 0,
+      stunTimer: 0, townPortalCd: 0, trinketProcAt: 0, trinketDefProcAt: 0,
       walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
       cameraMode: 0,
       thirdPerson: false,
@@ -194,8 +195,8 @@ export class GameState {
   getVisualSummary() {
     const v = getEquipmentVisuals(this.equipment, this.classId);
     return {
-      h: v.helmSet, a: v.armorSet, g: v.glovesSet, b: v.bootsSet,
-      hp: v.helmPlus, ap: v.armorPlus, gp: v.glovesPlus, bp: v.bootsPlus,
+      h: v.helmSet, a: v.armorSet, p: v.pantsSet, g: v.glovesSet, b: v.bootsSet,
+      hp: v.helmPlus, ap: v.armorPlus, pp: v.pantsPlus, gp: v.glovesPlus, bp: v.bootsPlus,
       w: v.weaponKey, wk: v.weaponKind, wp: v.weaponPlus,
       o: v.offhandKey, op: v.offhandPlus,
       wg: v.wingKey, wt: v.wingsTier, wc: v.wingColor
@@ -598,7 +599,8 @@ export class GameState {
       offhand: generateItem({ level: 2, classId: this.classId, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
       helm: generateItem({ level: 1, classId: this.classId, slot: 'helm', rarity: 'common', bind: 'BoP' }),
       armor: generateItem({ level: 2, classId: this.classId, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoP' }),
-      gloves: null, boots: null, ring: null, wings: null
+      pants: generateItem({ level: 1, classId: this.classId, slot: 'pants', rarity: 'common', bind: 'BoP' }),
+      gloves: null, boots: null, ring: null, trinket: null, wings: null, pet: null
     };
     this.inventory = [
       createKundunBox(1),
@@ -784,13 +786,15 @@ export class GameState {
     let sdRegen = 0;
     let sdBypass = 0;
     let hpPct = 0, mpPct = 0, sdPct = 0, apPct = 0, spPct = 0, armorPct = 0;
+    let equipDmgBonus = 0, xpBonus = 0, zenBonus = 0;
     let iLvlSum = 0, eqCount = 0;
-    const ancientCounts = {};
+    const validEq = {};
 
-    // Equipment + Harmony Yellow Options bonuses
+    // Equipment + Harmony Yellow Options + Pets & Trinkets bonuses (strict allowedClasses check)
     for (const slot of Object.keys(this.equipment)) {
       const itm = this.equipment[slot];
-      if (!itm) continue;
+      if (!itm || !canClassEquipItem(itm, this.classId)) continue;
+      validEq[slot] = itm;
       eqCount++;
       iLvlSum += itm.iLvl || 1;
       const es = getItemEffectiveStats(itm);
@@ -798,33 +802,25 @@ export class GameState {
       crit += es.crit; haste += es.haste; excRate += es.excRate;
       dmgRed += es.dmgRed; hpPct += es.hpPct; leech += es.leech;
       moveSpd += es.moveSpd;
+      equipDmgBonus += es.dmgMult || 0;
+      xpBonus += es.xpBonus || 0;
+      zenBonus += es.zenBonus || 0;
       maxSd += es.sdMax || 0;
       sdRegen += es.sdRegen || 0;
       sdBypass += es.sdBypass || 0;
       critDmg += es.critDmg || 0;
       skillDmg += es.skillDmg || 0;
       dodge += es.dodge || 0;
-      if (itm.ancientSet) ancientCounts[itm.ancientSet] = (ancientCounts[itm.ancientSet] || 0) + 1;
     }
 
-    // MU Online Full Armor Set Bonus (2p / 4p / +9 / +13)
-    const muSet = getArmorSetBonuses(this.equipment);
+    // MU Online 5-Piece Armor Set + Ancient Set Bonuses (2/5, 4/5, 5/5 +9/+13 & Ancient 2p/4p)
+    const muSet = getArmorSetBonuses(validEq);
     armorPct += muSet.armorPct;
     hpPct += muSet.hpPct;
     sdPct += muSet.sdPct;
-
-    // Ancient Set Bonuses (2p / 4p)
-    let activeSetBonus = [...muSet.labels];
-    for (const [setName, count] of Object.entries(ancientCounts)) {
-      if (count >= 2) {
-        excRate += 10; apPct += 0.10; spPct += 0.10;
-        activeSetBonus.push(`Ancient ${setName} (2p): +10% Poder, +10% Exc`);
-      }
-      if (count >= 4) {
-        doubleRate += 12; crit += 10;
-        activeSetBonus.push(`Ancient ${setName} (4p): +12% Doble Daño, +10% Crítico`);
-      }
-    }
+    crit += muSet.critFlat || 0;
+    excRate += muSet.excRate || 0;
+    const activeSetBonus = [...muSet.labels];
 
     // Helper to apply any talent stat cleanly (fixes all multi-stat & conditional talents!)
     const applyTalStat = (stat, v, pts) => {
@@ -871,8 +867,8 @@ export class GameState {
       if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; sdRegen += 0.015 * pts; }
     }
 
-    // Active Buffs (including WoW Flasks & MU Auras)
-    let dmgMult = muSet.dmgMult, dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
+    // Active Buffs (including WoW Flasks, Shadow Phantom Blessing, Trinket Procs & MU Auras)
+    let dmgMult = muSet.dmgMult * (1 + Math.min(0.45, equipDmgBonus)), dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
     for (const bf of Object.values(this.player.buffs)) {
       if (bf.hpMult) maxHp *= bf.hpMult;
       if (bf.armorMult) armor *= bf.armorMult;
@@ -906,6 +902,9 @@ export class GameState {
       leech: Math.min(0.35, leech),
       cdr: Math.min(0.45, cdr),
       moveSpd: Math.min(1.85, moveSpd),
+      xpBonus: Math.min(1.0, Math.round(xpBonus * 100) / 100),
+      zenBonus: Math.min(1.0, Math.round(zenBonus * 100) / 100),
+      trinketProc: validEq.trinket?.proc ? { ...validEq.trinket.proc } : null,
       skillDmg, healBonus, executeBonus, ccBonus, bossDmg, lowHpDmg, swellBonus,
       iLvl: eqCount ? Math.round(iLvlSum / Math.max(4, eqCount)) : 1,
       activeSetBonus,
@@ -1507,6 +1506,34 @@ export class GameState {
       if (skill.slow) mob.slowTimer = Math.max(mob.slowTimer, skill.slow);
       if (skill.debuff === 'sunder') mob.sunderTimer = 8;
       if (skill.debuff === 'weakness') mob.weakTimer = 8;
+
+      // Offline WoW-Style Trinket On-Hit Proc
+      const tProc = c.trinketProc;
+      if (tProc && tProc.trigger === 'hit') {
+        const nowMs = Date.now();
+        if ((!p.trinketProcAt || (nowMs - p.trinketProcAt) >= (tProc.cd || 6) * 1000) && Math.random() < (tProc.chance || 0.16)) {
+          p.trinketProcAt = nowMs;
+          if (tProc.dmgScale) {
+            const procDmg = Math.max(8, Math.round(power * tProc.dmgScale));
+            mob.hp -= procDmg;
+            this.recordDamage(procDmg);
+            this.spawnFloatingText(mob.x, mob.y + mob.scale * 1.0, mob.z, `✦ ${procDmg} ${tProc.label}`, tProc.color || '#38bdf8', true);
+            this.spawnVfx('pillar', mob.x, mob.y, mob.z, tProc.color || '#38bdf8', { radius: 2.0, life: 0.45 });
+          }
+          if (tProc.slow) mob.slowTimer = Math.max(mob.slowTimer, tProc.slow);
+          if (tProc.healPct) {
+            const hAmt = Math.round(p.maxHp * tProc.healPct);
+            p.hp = Math.min(p.maxHp, p.hp + hAmt);
+            this.spawnFloatingText(p.x, p.y + 0.3, p.z, `+${hAmt} HP`, '#4ade80', true);
+          }
+          if (tProc.buffDur) {
+            p.buffs[tProc.id] = { id: tProc.id, name: tProc.label, dur: tProc.buffDur, remain: tProc.buffDur, dmgMult: tProc.dmgMult || 1.18, hasteFlat: tProc.hasteFlat || 15 };
+            this.recalcStats(false);
+            this.addChat('combat', `✦ [Abalorio] ¡Se activó [${tProc.label}] durante ${tProc.buffDur}s!`);
+          }
+        }
+      }
+
       if (mob.hp <= 0) this.onMobKilled(mob);
     }
 
@@ -1592,6 +1619,12 @@ export class GameState {
   }
 
   useTownPortal() {
+    // MU S6 GameServerInfo rule: DisableTeleportImmobilized = 1
+    if ((this.player.stunTimer || 0) > 0) {
+      this.spawnFloatingText(this.player.x, this.player.y, this.player.z, '¡Inmovilizado!', '#f87171', true);
+      this.addChat('combat', '⛔ No puedes teletransportarte mientras estás aturdido o inmovilizado.');
+      return false;
+    }
     if (this.player.townPortalCd > 0) {
       this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `Portal en ${Math.ceil(this.player.townPortalCd)}s`, '#93c5fd');
       return false;
@@ -1648,10 +1681,12 @@ export class GameState {
       sound.playQuestComplete();
     }
 
-    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active!)
+    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active + Pet Panda XP/Zen bonus!)
     const helperOn = !!this.helper?.enabled;
-    const xpGain = Math.max(1, Math.round(mob.xp * (helperOn ? HELPER_RATES.xpMult : 1)));
-    const zenGain = Math.max(1, Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12) * (helperOn ? HELPER_RATES.zenMult : 1)));
+    const petXpMult = 1 + (this.computed?.xpBonus || 0);
+    const petZenBonus = this.computed?.zenBonus || 0;
+    const xpGain = Math.max(1, Math.round(mob.xp * petXpMult * (helperOn ? HELPER_RATES.xpMult : 1)));
+    const zenGain = Math.max(1, Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12 + petZenBonus) * (helperOn ? HELPER_RATES.zenMult : 1)));
     this.gainXp(xpGain);
     this.zen += zenGain;
 
@@ -1760,20 +1795,34 @@ export class GameState {
       this.addChat('loot', `✦ ¡Cayó [${box.name}] de ${mobName}! Recógela y ábrela en tu Mochila [B].`);
     }
 
-    // 2. Direct Equipment Drop (glowing weapon/shield model or rarity crystal in 3D!)
+    // 2. Hybrid MU × WoW Direct Equipment Drop (60/40 open-world BoE vs 100% Smart Loot on Boss/Elite/Golden)
+    const isSmartLoot = rank === 'boss' || rank === 'elite' || isGolden;
     const itemChance = (rank === 'boss' || isGolden) ? 0.88 : (rank === 'elite' || pvp) ? 0.55 : 0.32;
     if (Math.random() < itemChance) {
-      const forcedRar = rank === 'boss'
-        ? (Math.random() < 0.45 ? 'legendary' : 'epic')
-        : (isGolden || rank === 'elite' || pvp)
-          ? (Math.random() < 0.40 ? 'epic' : 'rare')
-          : null;
-      const itm = generateItem({
-        level,
-        classId: this.classId,
-        rarity: forcedRar,
-        plus: rank === 'boss' ? 7 : isGolden ? 6 : rank === 'elite' ? 4 : 0
-      });
+      let itm;
+      if (Math.random() < (isSmartLoot ? 0.14 : 0.11)) {
+        if (Math.random() < 0.62) {
+          itm = generateItem({ level, classId: this.classId, slot: 'trinket', bind: 'BoE' });
+        } else {
+          const starterPets = ['guardian_angel', 'imp', 'uniria', 'panda'];
+          itm = createPetItem(starterPets[Math.floor(Math.random() * starterPets.length)], { bind: 'BoE' });
+        }
+      } else {
+        const forcedRar = rank === 'boss'
+          ? (Math.random() < 0.45 ? 'legendary' : 'epic')
+          : (isGolden || rank === 'elite' || pvp)
+            ? (Math.random() < 0.40 ? 'epic' : 'rare')
+            : null;
+        const dropClassId = isSmartLoot ? this.classId : rollOpenWorldDropClass(this.classId);
+        const dropBind = !isSmartLoot && dropClassId !== this.classId ? 'BoE' : null;
+        itm = generateItem({
+          level,
+          classId: dropClassId,
+          rarity: forcedRar,
+          bind: dropBind,
+          plus: rank === 'boss' ? 7 : isGolden ? 6 : rank === 'elite' ? 4 : 0
+        });
+      }
       const id = nextDropUid();
       const [dx, dz] = scatterPos();
       this.drops.push({
@@ -2229,6 +2278,34 @@ export class GameState {
     return null;
   }
 
+  requestPhantomBuff() {
+    if (this.level > 25) {
+      return { ok: false, msg: 'La Bendición del Soldado Fantasma es solo para aventureros de Nivel 1 a 25.' };
+    }
+    if (this.onlineMode && this.net) {
+      if (!this.net.sendEcoAction('phantom_buff')) {
+        return { ok: false, msg: 'Sin conexión con el servidor. Intenta de nuevo en un instante.' };
+      }
+      return { ok: true, pending: true, msg: 'Solicitando Bendición del Soldado Fantasma...' };
+    }
+    const buff = {
+      id: 'phantom_bless',
+      name: 'Bendición del Soldado Fantasma',
+      dur: 900,
+      remain: 900,
+      dmgMult: 1.14,
+      armorMult: 1.18,
+      dmgTakenMult: 0.92
+    };
+    this.player.buffs[buff.id] = buff;
+    this.recalcStats(false);
+    this.broadcastVfx('ring', this.player.x, this.player.y, this.player.z, '#67e8f9', { radius: 4.0, life: 0.65 });
+    sound.playQuestComplete();
+    this.pushBanner('✨ BENDICIÓN DEL FANTASMA', '+14% Daño • +18% DEF • 15 minutos', '#67e8f9');
+    this.addChat('system', '✨ ¡Recibiste la Bendición del Soldado Fantasma (+14% Daño, +18% DEF, -8% Daño Recibido durante 15m)!');
+    return { ok: true, msg: '✨ ¡Bendición del Soldado Fantasma activada (15m)!' };
+  }
+
   // Equipment & Jewels
   equipItem(uid) {
     const idx = this.inventory.findIndex(i => i && i.uid === uid);
@@ -2237,6 +2314,12 @@ export class GameState {
     if (itm.isBox || itm.slot === 'box') return this.openBox(uid);
     const slot = SLOTS[itm.slot] ? itm.slot : null;
     if (!slot) return { ok: false, msg: 'Este objeto no se puede equipar.' };
+    if (!canClassEquipItem(itm, this.classId)) {
+      return {
+        ok: false,
+        msg: `Tu clase no puede equipar [${itm.name}] (Requiere: ${formatAllowedClasses(itm.allowedClasses)}). Guárdalo en el Baúl Compartido [B] o véndelo en la Subasta [H].`
+      };
+    }
     if (this.onlineMode && this.net) {
       if (!this.net.sendEcoAction('equip_item', { itemUid: uid })) {
         return { ok: false, msg: 'Sin conexión con el servidor. Intenta equipar nuevamente en un instante.' };
@@ -2463,7 +2546,7 @@ export class GameState {
 
   applyHarmonyOption(item) {
     if (!item || item.isBox || item.slot === 'box') return { ok: false, msg: 'Selecciona un arma o pieza de armadura.' };
-    if (item.slot === 'ring' || item.slot === 'wings') return { ok: false, msg: 'Las opciones Harmony se imbuyen en armas, escudos y armaduras.' };
+    if (item.slot === 'ring' || item.slot === 'wings' || item.slot === 'pet' || item.slot === 'trinket') return { ok: false, msg: 'Las opciones Harmony se imbuyen en armas, escudos y armaduras.' };
     if ((this.jewels.harmony || 0) < 1) return { ok: false, msg: 'Necesitas 1x Jewel of Harmony.' };
     if (this.zen < 400) return { ok: false, msg: 'Necesitas 400 Zen para refinar Harmony.' };
     if (this.onlineMode && this.net) {
@@ -3193,6 +3276,7 @@ export class GameState {
         if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);
         if (m.weakTimer > 0) m.weakTimer = Math.max(0, m.weakTimer - dt);
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
+        if (!m.mechCds) m.mechCds = {};
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
 
         const dx = p.x - m.x, dz = p.z - m.z;
@@ -3224,7 +3308,7 @@ export class GameState {
 
         if (m.aggro) {
           m.yaw = Math.atan2(dx, dz);
-          if (m.mechanics.length && dist < 24) {
+          if (m.mechanics?.length && dist < 24) {
             for (const mech of m.mechanics) {
               if ((m.mechCds[mech.name] || 0) <= 0) {
                 if (mech.type === 'heal_interrupt' && m.hp / m.maxHp > 0.72) continue;
@@ -3403,6 +3487,20 @@ export class GameState {
     p.hitFlash = 0.85;
     p.camShake = Math.max(p.camShake, 0.35);
     this.spawnFloatingText(p.x, p.y, p.z, `-${hpDmg}`, '#ff5252');
+
+    // Offline Defensive Trinket Proc (e.g. Escama de la Hidra SD Barrier on low HP)
+    if (!this.onlineMode && p.hp > 0 && c.trinketProc?.trigger === 'low_hp') {
+      const tp = c.trinketProc;
+      const nowMs = Date.now();
+      if (p.hp / Math.max(1, p.maxHp) <= (tp.threshold || 0.38) && (!p.trinketDefProcAt || (nowMs - p.trinketDefProcAt) >= (tp.cd || 26) * 1000)) {
+        p.trinketDefProcAt = nowMs;
+        const sdAmt = Math.round(p.maxSd * (tp.sdRestorePct || 0.45));
+        p.sd = Math.min(p.maxSd, (p.sd || 0) + sdAmt);
+        this.spawnFloatingText(p.x, p.y + 0.5, p.z, `+${sdAmt} SD (${tp.label})`, tp.color || '#22d3ee', true);
+        this.spawnVfx('ring', p.x, p.y, p.z, tp.color || '#22d3ee', { radius: 3.4, life: 0.55 });
+        this.addChat('combat', `✦ [Abalorio] ¡${tp.label} restauró +${sdAmt} Escudo SD!`);
+      }
+    }
 
     if (p.hp <= 0) {
       this.lastPvpAttackerId = null;

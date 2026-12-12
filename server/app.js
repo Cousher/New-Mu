@@ -848,7 +848,7 @@ export function createGameServer({
             { x: session.x, z: session.z },
             { x: msg.x, z: msg.z },
             dtSec,
-            { sprinting: msg.sprinting, teleportReason: msg.teleportReason }
+            { sprinting: msg.sprinting, teleportReason: msg.teleportReason, moveSpdMult: session.moveSpdMult || 1.0 }
           );
           if (!spdCheck.ok) {
             recordAntiCheat(session, 'speed_hack', `dist=${spdCheck.actualDist.toFixed(1)} > max=${spdCheck.maxDist.toFixed(1)} in ${dtSec.toFixed(2)}s`);

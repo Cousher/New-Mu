@@ -26,7 +26,7 @@ const ECO_ACTIONS = new Set([
   'invest_talent', 'invest_master', 'respec_talents',
   'quest_accept', 'quest_complete', 'npc_talk', 'discover_stone',
   'tutorial_step', 'tutorial_dismiss', 'equip_title',
-  'claim_vault', 'helper_tick'
+  'claim_vault', 'helper_tick', 'phantom_buff'
 ]);
 
 const MAX_STR = (v, max = 64) => (typeof v === 'string' ? v.trim().slice(0, max) : '');

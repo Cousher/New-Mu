@@ -16,8 +16,17 @@ function tile(kind, columns, index, size) {
   return `<span aria-hidden="true" class="${kind}-art" style="${dimension}--art-x:${x}%;--art-y:${y}%"></span>`;
 }
 
+const ITEM_ART_ALIASES = {
+  box_k1: 'box',
+  pants: 'armor',
+  trinket: 'chaos',
+  pet: 'alliance',
+  pet_dark: 'legion'
+};
+
 export function itemArt(icon, size) {
-  const index = inventoryArt.indexOf(icon === 'box_k1' ? 'box' : icon);
+  const key = ITEM_ART_ALIASES[icon] || icon;
+  const index = inventoryArt.indexOf(key);
   if (index < 0) return svgIcon(icon, size);
   return tile('item', 5, index, size);
 }

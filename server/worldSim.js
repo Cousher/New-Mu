@@ -371,12 +371,60 @@ export class WorldSim {
   }
 
   getAttackerStats(player) {
-    if (player.authChar) return computeHeroStats(player.authChar);
-    return computeHeroStats({
-      classId: player.classId,
-      level: player.level,
-      masterLevel: player.masterLevel || 0
+    const base = player.authChar
+      ? computeHeroStats(player.authChar)
+      : computeHeroStats({
+          classId: player.classId,
+          level: player.level,
+          masterLevel: player.masterLevel || 0
+        });
+    const now = Date.now();
+    let dmgMult = 1.0;
+    let armorMult = 1.0;
+    if (player.phantomBuffUntil && now < player.phantomBuffUntil) {
+      dmgMult *= 1.14;
+      armorMult *= 1.18;
+    }
+    if (player.phoenixBuffUntil && now < player.phoenixBuffUntil) {
+      dmgMult *= 1.18;
+    }
+    if (dmgMult !== 1.0 || armorMult !== 1.0) {
+      return {
+        ...base,
+        ap: Math.round(base.ap * dmgMult),
+        sp: Math.round(base.sp * dmgMult),
+        armor: Math.round(base.armor * armorMult)
+      };
+    }
+    return base;
+  }
+
+  maybeTriggerDefensiveTrinket(player) {
+    if (!player) return false;
+    const stats = this.getAttackerStats(player);
+    const proc = stats.trinketProc;
+    if (!proc || proc.trigger !== 'low_hp') return false;
+    const maxHp = Math.max(1, player.maxHp || stats.maxHp || 100);
+    const curHp = Number.isFinite(player.hp) ? player.hp : maxHp;
+    if (curHp / maxHp > (proc.threshold || 0.38)) return false;
+    const now = Date.now();
+    const cdMs = (proc.cd || 26) * 1000;
+    if (player.trinketDefProcAt && (now - player.trinketDefProcAt) < cdMs) return false;
+    player.trinketDefProcAt = now;
+    const sdPct = proc.sdRestorePct || 0.45;
+    const maxSd = Math.max(80, player.maxSd || stats.maxSd || 100);
+    player.sd = Math.min(maxSd, (player.sd || 0) + Math.round(maxSd * sdPct));
+    this.cb.sendToPlayer(player.id, {
+      t: 'trinket_proc',
+      label: proc.label || 'Barrera Abisal',
+      color: proc.color || '#22d3ee',
+      sdRestorePct: sdPct
     });
+    this.cb.broadcastZone(player.zoneId, {
+      t: 'vfx', kind: 'ring', x: player.x, y: player.y, z: player.z,
+      color: proc.color || '#22d3ee', radius: 3.6, life: 0.6
+    });
+    return true;
   }
 
   checkSkillCooldown(player, skillIdx, isCombo, isReflect, castSeq) {
@@ -403,7 +451,7 @@ export class WorldSim {
   }
 
   // Authoritative Server-Calculated Damage against Shared World Mob or Raid Boss!
-  handleMobDamage(player, msg) {
+  handleMobDamage(player, msg, rng = Math.random) {
     const z = this.zones[player.zoneId];
     if (!z) return { ok: false, reason: 'zone' };
     const mob = z.mobs.find(m => m.uid === msg.mobUid);
@@ -435,7 +483,8 @@ export class WorldSim {
       isCombo,
       isReflect,
       targetSundered: mob.sunderTimer > 0,
-      isPvp: false
+      isPvp: false,
+      rng
     });
     const dmg = hit.dmg;
 
@@ -522,10 +571,62 @@ export class WorldSim {
       big: hit.big
     });
 
+    // 4. Authoritative WoW-Style Trinket On-Hit Proc!
+    let procTriggered = null;
+    const proc = attackerStats.trinketProc;
+    if (!isReflect && proc && proc.trigger === 'hit') {
+      const now = Date.now();
+      const cdMs = (proc.cd || 6) * 1000;
+      if ((!player.trinketProcAt || (now - player.trinketProcAt) >= cdMs) && rng() < (proc.chance || 0.16)) {
+        player.trinketProcAt = now;
+        procTriggered = proc.id;
+        let procDmg = 0;
+        if (proc.dmgScale) {
+          const pwr = Math.max(attackerStats.ap, attackerStats.sp);
+          procDmg = Math.max(8, Math.round(pwr * proc.dmgScale));
+          mob.hp -= procDmg;
+          mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + procDmg);
+          this.cb.broadcastZone(player.zoneId, {
+            t: 'float_text',
+            x: mob.x, y: mob.y + mob.scale * 1.05, z: mob.z,
+            text: `✦ ${procDmg} ${proc.label}`,
+            color: proc.color || '#38bdf8',
+            big: true
+          });
+          this.cb.broadcastZone(player.zoneId, {
+            t: 'vfx', kind: 'pillar', x: mob.x, y: mob.y, z: mob.z,
+            color: proc.color || '#38bdf8', radius: 2.0, life: 0.45
+          });
+        }
+        if (proc.slow) {
+          mob.slowTimer = Math.max(mob.slowTimer, proc.slow);
+        }
+        if (proc.healPct || proc.buffDur) {
+          const payload = { t: 'trinket_proc', label: proc.label, color: proc.color || '#c084fc' };
+          if (proc.healPct) {
+            const maxHp = Math.max(100, player.maxHp || attackerStats.maxHp);
+            player.hp = Math.min(maxHp, (player.hp || maxHp) + Math.round(maxHp * proc.healPct));
+            payload.healPct = proc.healPct;
+          }
+          if (proc.buffDur) {
+            player.phoenixBuffUntil = now + proc.buffDur * 1000;
+            payload.buff = {
+              id: proc.id,
+              name: proc.label,
+              dur: proc.buffDur,
+              dmgMult: proc.dmgMult || 1.18,
+              hasteFlat: proc.hasteFlat || 15
+            };
+          }
+          this.cb.sendToPlayer(player.id, payload);
+        }
+      }
+    }
+
     if (mob.hp <= 0) {
       this.killMob(z, mob, player);
     }
-    return { ok: true, dmg, killed: mob.dead };
+    return { ok: true, dmg, killed: mob.dead, procTriggered };
   }
 
   killMob(z, mob, killer) {
@@ -541,17 +642,22 @@ export class WorldSim {
     if (killer) recipients.add(killer.id);
     const snapshotIds = [...recipients];
     let hasPartyBoost = false;
+    let hasSetParty = false;
     for (const pid of snapshotIds) {
       const partyMembers = this.cb.getPartyMemberIds?.(pid) || [];
       let inZoneCount = 0;
+      const partyClasses = new Set();
       for (const mId of partyMembers) {
         const mp = this.cb.getPlayerById(mId);
         if (mp && mp.zoneId === z.id) {
           recipients.add(mId);
           inZoneCount++;
+          if (mp.classId) partyClasses.add(mp.classId);
         }
       }
       if (inZoneCount > 1) hasPartyBoost = true;
+      // MU Season 6 Set Party Bonus (GameServerInfo - Common.txt): +10% extra XP when 3+ distinct classes hunt together!
+      if (partyClasses.size >= 3) hasSetParty = true;
     }
     const helperMap = mob.helperContributors || new Map();
     mob.contributors.clear();
@@ -559,7 +665,8 @@ export class WorldSim {
 
     const recList = [...recipients];
     const baseCoopBonus = recList.length > 1 ? Math.min(0.35, (recList.length - 1) * 0.15) : 0;
-    const partyBonus = Math.min(0.55, baseCoopBonus + (hasPartyBoost ? 0.25 : 0));
+    const setPartyBonus = hasSetParty ? 0.10 : 0;
+    const partyBonus = Math.min(0.65, baseCoopBonus + (hasPartyBoost ? 0.25 : 0) + setPartyBonus);
     const crywolfBlessing = this.events.isCrywolfBlessingActive();
 
     for (const pid of recList) {
@@ -569,7 +676,8 @@ export class WorldSim {
       const ecoRes = this.cb.onMobKillReward
         ? this.cb.onMobKillReward(p, mob, zoneDef, partyBonus, {
             helperActive: !!helperMap.get(pid),
-            crywolfBlessing
+            crywolfBlessing,
+            setPartyBonus: hasSetParty
           })
         : null;
       this.cb.sendToPlayer(pid, {
@@ -588,6 +696,7 @@ export class WorldSim {
         repId: zoneDef.repId,
         x: mob.x, z: mob.z,
         partyBonus,
+        setPartyBonus: hasSetParty,
         drops: ecoRes?.drops || [],
         lvlInfo: ecoRes?.lvlInfo || null,
         unlockedAch: ecoRes?.unlockedAch?.map(a => ({ id: a.id, name: a.name, title: a.title, rewardZen: a.rewardZen })) || [],
@@ -918,6 +1027,7 @@ export class WorldSim {
               m.hp = Math.min(m.maxHp, m.hp + hAmt);
               this.cb.broadcastZone(zId, { t: 'float_text', x: m.x, y: m.y + 1.8, z: m.z, text: `+${hAmt} CURA`, color: '#4ade80', big: true });
             } else if (mech.type === 'cast_interrupt') {
+              this.maybeTriggerDefensiveTrinket(target);
               this.cb.sendToPlayer(target.id, { t: 'mob_hit', dmg: Math.round(m.dmg * mech.dmgMult), source: `${m.name}: ${mech.name}` });
               this.cb.broadcastZone(zId, { t: 'vfx', kind: 'pillar', x: target.x, y: target.y, z: target.z, color: mech.color, radius: 2.2, life: 0.55 });
             }
@@ -961,6 +1071,7 @@ export class WorldSim {
           m.atkCd = 1.65;
           m.swingAnim = 1.0;
           const raw = Math.round(m.dmg * (m.weakTimer > 0 ? 0.72 : 1.0) * (0.88 + Math.random() * 0.24));
+          this.maybeTriggerDefensiveTrinket(target);
           this.cb.sendToPlayer(target.id, { t: 'mob_hit', dmg: raw, source: m.name, mobUid: m.uid });
         }
       }
@@ -980,6 +1091,7 @@ export class WorldSim {
           });
           for (const p of players) {
             if (Math.hypot(p.x - tg.x, p.z - tg.z) <= tg.radius) {
+              this.maybeTriggerDefensiveTrinket(p);
               this.cb.sendToPlayer(p.id, { t: 'mob_hit', dmg: tg.dmg, source: tg.name, shake: 0.85 });
             }
           }

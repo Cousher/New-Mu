@@ -85,7 +85,8 @@ export const ZONES = {
       { id: 'npc_auction',     name: 'Subastador Hans',       title: 'Casa de Subastas',            ...P('lorencia', 142, 135), role: 'auction', modelKey: 'npc_auction',      color: '#60a5fa', quests: [] },
       { id: 'npc_lugard',      name: 'Archivista Lugard',     title: 'Cronista del Continente MU',  ...P('lorencia', 137, 137), role: 'lore',    modelKey: 'npc_lugard',       color: '#fde047', quests: ['q_lore_1', 'q_lore_2', 'q_lore_3'] },
       { id: 'npc_archangel',   name: 'Mensajero del Arcángel',title: 'Buscador de Bandas & Raids',  ...P('lorencia', 145, 123), role: 'dungeon', modelKey: 'npc_archangel',    color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
-      { id: 'npc_battlemaster',name: 'Mariscal de Loren',     title: 'Campo de Batalla PvP',        ...P('lorencia', 130, 121), role: 'pvp',     modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1'] }
+      { id: 'npc_battlemaster',name: 'Mariscal de Loren',     title: 'Campo de Batalla PvP',        ...P('lorencia', 130, 121), role: 'pvp',          modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1'] },
+      { id: 'npc_phantom',     name: 'Soldado Fantasma',      title: 'Bendición de Inicio (Nv. 1–25)', ...P('lorencia', 135, 126), role: 'phantom_buff', modelKey: 'npc_elf',          color: '#67e8f9', quests: [] }
     ],
     spotHints: [
       { name: 'Pradera Este & Sur (Budge / Bull)', bonus: '+25% Zen y Pociones', color: '#facc15' },
@@ -139,7 +140,8 @@ export const ZONES = {
       { id: 'npc_rhea',      name: 'Sacerdotisa Rhea',    title: 'Hermandad de Elbeland',   ...P('elbeland', 58, 199), role: 'quest',     modelKey: 'npc_christine', color: '#c084fc', quests: ['q_elb_1', 'q_elb_2', 'q_main_elb'] },
       { id: 'npc_marce',     name: 'Erudito Marce',       title: 'Sellos Antiguos',         ...P('elbeland', 61, 205), role: 'quest',     modelKey: 'npc_wizard',    color: '#818cf8', quests: ['q_elb_3'] },
       { id: 'npc_silvia',    name: 'Silvia la Mercader',  title: 'Pociones de Elbeland',    ...P('elbeland', 58, 205), role: 'shop',      modelKey: 'npc_elf_merchant', color: '#38bdf8', quests: [] },
-      { id: 'npc_vault_elb', name: 'Guardián del Baúl',   title: 'Bóveda de Elbeland',      ...P('elbeland', 56, 199), role: 'inventory', modelKey: 'npc_vault',     color: '#facc15', quests: [] }
+      { id: 'npc_vault_elb', name: 'Guardián del Baúl',   title: 'Bóveda de Elbeland',             ...P('elbeland', 56, 199), role: 'inventory',    modelKey: 'npc_vault', color: '#facc15', quests: [] },
+      { id: 'npc_phantom',   name: 'Soldado Fantasma',    title: 'Bendición de Inicio (Nv. 1–25)', ...P('elbeland', 64, 200), role: 'phantom_buff', modelKey: 'npc_elf',   color: '#67e8f9', quests: [] }
     ],
     spawns: [
       S('elbeland', 52,  160, 11, 'strange_rabbit',     7),
@@ -229,7 +231,8 @@ export const ZONES = {
       { id: 'npc_eo',          name: 'Centinela Eo',          title: 'Cónclave de Noria',       ...P('noria', 176, 119), role: 'quest', modelKey: 'npc_eo',           color: '#4ade80', quests: ['q_nor_1', 'q_nor_2', 'q_main_5'] },
       { id: 'npc_lumen_nor',   name: 'Mercader Élfica Lala',  title: 'Pociones y Botánica',     ...P('noria', 172, 117), role: 'shop',  modelKey: 'npc_elf_merchant', color: '#38bdf8', quests: [] },
       { id: 'npc_lyra',        name: 'Anciana Lyra',          title: 'Guardiana del Árbol',     ...P('noria', 178, 123), role: 'lore',  modelKey: 'npc_elf',          color: '#86efac', quests: ['q_nor_3'] },
-      { id: 'npc_goblin_noria',name: 'Chaos Goblin Ancestral',title: 'Forja de Alas S6',        ...P('noria', 180, 102), role: 'chaos', modelKey: 'npc_goblin_noria', color: '#fbbf24', quests: [] }
+      { id: 'npc_goblin_noria',name: 'Chaos Goblin Ancestral',title: 'Forja de Alas S6',               ...P('noria', 180, 102), role: 'chaos',        modelKey: 'npc_goblin_noria', color: '#fbbf24', quests: [] },
+      { id: 'npc_phantom',     name: 'Soldado Fantasma',      title: 'Bendición de Inicio (Nv. 1–25)', ...P('noria', 171, 123), role: 'phantom_buff', modelKey: 'npc_elf',          color: '#67e8f9', quests: [] }
     ],
     spawns: [
       S('noria', 150, 121, 11, 'noria_goblin', 7),

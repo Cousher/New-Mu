@@ -9,196 +9,252 @@ export const RARITIES = {
 };
 
 export const SLOTS = {
-  weapon:  { id: 'weapon',  name: 'Arma',     icon: 'sword' },
-  offhand: { id: 'offhand', name: 'Mano Izq', icon: 'shield' },
-  helm:    { id: 'helm',    name: 'Yelmo',    icon: 'helm' },
-  armor:   { id: 'armor',   name: 'Pechera',  icon: 'armor' },
-  gloves:  { id: 'gloves',  name: 'Guantes',  icon: 'gloves' },
-  boots:   { id: 'boots',   name: 'Botas',    icon: 'boots' },
-  ring:    { id: 'ring',    name: 'Anillo',   icon: 'ring' },
-  wings:   { id: 'wings',   name: 'Alas S6',  icon: 'wings' }
+  weapon:  { id: 'weapon',  name: 'Arma',       icon: 'sword' },
+  offhand: { id: 'offhand', name: 'Mano Izq',   icon: 'shield' },
+  helm:    { id: 'helm',    name: 'Yelmo',      icon: 'helm' },
+  armor:   { id: 'armor',   name: 'Pechera',    icon: 'armor' },
+  pants:   { id: 'pants',   name: 'Pantalones', icon: 'pants' },
+  gloves:  { id: 'gloves',  name: 'Guantes',    icon: 'gloves' },
+  boots:   { id: 'boots',   name: 'Botas',      icon: 'boots' },
+  ring:    { id: 'ring',    name: 'Anillo',     icon: 'ring' },
+  trinket: { id: 'trinket', name: 'Abalorio',   icon: 'trinket' },
+  pet:     { id: 'pet',     name: 'Mascota',    icon: 'pet' },
+  wings:   { id: 'wings',   name: 'Alas S6',    icon: 'wings' }
 };
+
+export const ALL_CLASS_IDS = ['dk', 'dw', 'fe', 'mg', 'dl', 'sum', 'rf'];
+
+export const CLASS_SHORT_LABELS = {
+  dk: 'Dark Knight',
+  dw: 'Dark Wizard',
+  fe: 'Fairy Elf',
+  mg: 'Magic Gladiator',
+  dl: 'Dark Lord',
+  sum: 'Summoner',
+  rf: 'Rage Fighter'
+};
+
+export function canClassEquipItem(item, classId) {
+  if (!item || typeof item !== 'object') return false;
+  if (!Array.isArray(item.allowedClasses) || item.allowedClasses.length === 0) return true;
+  return item.allowedClasses.includes(classId);
+}
+
+export function formatAllowedClasses(allowedClasses) {
+  if (!Array.isArray(allowedClasses) || allowedClasses.length === 0 || allowedClasses.length >= ALL_CLASS_IDS.length) {
+    return 'Todas las clases';
+  }
+  return allowedClasses.map(id => CLASS_SHORT_LABELS[id] || id.toUpperCase()).join(' / ');
+}
+
+export function rollOpenWorldDropClass(playerClassId = 'dk', rng = Math.random) {
+  const safeClass = ALL_CLASS_IDS.includes(playerClassId) ? playerClassId : 'dk';
+  if (rng() < 0.60) return safeClass;
+  const others = ALL_CLASS_IDS.filter(c => c !== safeClass);
+  return others[Math.floor(rng() * others.length)] || safeClass;
+}
 
 export const JEWEL_INFO = {
   bless:   { id: 'bless',   name: 'Jewel of Bless',   color: '#e879f9', short: 'Bless',   desc: 'Mejora equipo de +0 a +6 con 100% de éxito.' },
   soul:    { id: 'soul',    name: 'Jewel of Soul',    color: '#c084fc', short: 'Soul',    desc: 'Mejora equipo de +6 a +9 (75% éxito, +15% con Luck).' },
   life:    { id: 'life',    name: 'Jewel of Life',    color: '#60a5fa', short: 'Life',    desc: 'Añade opción Adicional (+4 a +16 Poder/Defensa) al objeto.' },
-  chaos:   { id: 'chaos',   name: 'Jewel of Chaos',   color: '#facc15', short: 'Chaos',   desc: 'Piedra clave para la Chaos Machine (+10 a +15 y Alas Lv1–Lv3).' },
+  chaos:   { id: 'chaos',   name: 'Jewel of Chaos',   color: '#facc15', short: 'Chaos',   desc: 'Piedra clave para la Chaos Machine (+10 a +15, Alas y Mascotas).' },
   harmony: { id: 'harmony', name: 'Jewel of Harmony', color: '#34d399', short: 'Harmony', desc: 'Protege contra destrucción en Chaos Machine y otorga bonos PvP.' }
 };
 
+// Authentic MU Season 6 Weapon Progression (aligned with Item.txt class flags!)
 const WEAPON_CATALOG = {
   dk: [
-    { name: 'Short Sword',          modelKey: 'wpn_short_sword',       kind: 'sword' },
-    { name: 'Gladius',              modelKey: 'wpn_gladius',           kind: 'sword' },
-    { name: 'Blade of Lorencia',    modelKey: 'wpn_blade',             kind: 'sword' },
-    { name: 'Crystal Sword',        modelKey: 'wpn_crystal_sword',     kind: 'twohand' },
-    { name: 'Lightning Sword',      modelKey: 'wpn_lightning_sword',   kind: 'sword' },
-    { name: 'Sword of Destruction', modelKey: 'wpn_destruction_sword', kind: 'twohand' },
-    { name: 'Knight Blade',         modelKey: 'wpn_knight_blade',      kind: 'sword' },
-    { name: 'Bone Blade',           modelKey: 'wpn_bone_blade',        kind: 'sword' },
-    { name: 'Espada del Arcángel',  modelKey: 'wpn_archangel_sword',   kind: 'sword' }
+    { name: 'Short Sword',          modelKey: 'wpn_short_sword',       kind: 'sword',   allowed: ['dk', 'mg', 'dl', 'rf'] },
+    { name: 'Gladius',              modelKey: 'wpn_gladius',           kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Blade',                modelKey: 'wpn_blade',             kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Crystal Sword',        modelKey: 'wpn_crystal_sword',     kind: 'twohand', allowed: ['dk', 'mg'] },
+    { name: 'Lightning Sword',      modelKey: 'wpn_lightning_sword',   kind: 'sword',   allowed: ['dk', 'mg'] },
+    { name: 'Sword of Destruction', modelKey: 'wpn_destruction_sword', kind: 'twohand', allowed: ['dk', 'mg'] },
+    { name: 'Knight Blade',         modelKey: 'wpn_knight_blade',      kind: 'sword',   allowed: ['dk'] },
+    { name: 'Bone Blade',           modelKey: 'wpn_bone_blade',        kind: 'sword',   allowed: ['dk'], item380: true },
+    { name: 'Flameberge',           modelKey: 'wpn_archangel_sword',   kind: 'sword',   allowed: ['dk'], isSocket: true }
   ],
   dw: [
-    { name: 'Skull Staff',           modelKey: 'wpn_skull_staff',        kind: 'wand' },
-    { name: 'Angelic Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand' },
-    { name: 'Serpent Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand' },
-    { name: 'Thunder Staff',         modelKey: 'wpn_gorgon_staff',       kind: 'wand' },
-    { name: 'Gorgon Staff',          modelKey: 'wpn_gorgon_staff',       kind: 'wand' },
-    { name: 'Legendary Staff',       modelKey: 'wpn_legendary_staff',    kind: 'wand' },
-    { name: 'Staff of Resurrection', modelKey: 'wpn_resurrection_staff', kind: 'wand' },
-    { name: 'Staff of Kundun',       modelKey: 'wpn_kundun_staff',       kind: 'wand' },
-    { name: 'Bastón del Arcángel',   modelKey: 'wpn_archangel_staff',    kind: 'wand' }
+    { name: 'Skull Staff',           modelKey: 'wpn_skull_staff',        kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Angelic Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Serpent Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Thunder Staff',         modelKey: 'wpn_gorgon_staff',       kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Gorgon Staff',          modelKey: 'wpn_gorgon_staff',       kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Legendary Staff',       modelKey: 'wpn_legendary_staff',    kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Staff of Resurrection', modelKey: 'wpn_resurrection_staff', kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Staff of Kundun',       modelKey: 'wpn_kundun_staff',       kind: 'wand', allowed: ['dw'] },
+    { name: 'Grand Viper Staff',     modelKey: 'wpn_archangel_staff',    kind: 'wand', allowed: ['dw'], item380: true }
   ],
   fe: [
-    { name: 'Short Bow',              modelKey: 'wpn_short_bow',     kind: 'bow' },
-    { name: 'Elven Bow',              modelKey: 'wpn_elven_bow',     kind: 'bow' },
-    { name: 'Battle Bow',             modelKey: 'wpn_elven_bow',     kind: 'bow' },
-    { name: 'Tiger Bow',              modelKey: 'wpn_tiger_bow',     kind: 'bow' },
-    { name: 'Silver Bow',             modelKey: 'wpn_silver_bow',    kind: 'bow' },
-    { name: 'Celestial Bow',          modelKey: 'wpn_celestial_bow', kind: 'bow' },
-    { name: 'Arrow Viper Bow',        modelKey: 'wpn_viper_bow',     kind: 'bow' },
-    { name: 'Sylph Wind Bow',         modelKey: 'wpn_sylph_bow',     kind: 'bow' },
-    { name: 'Ballesta del Arcángel',  modelKey: 'wpn_archangel_bow', kind: 'bow' }
+    { name: 'Short Bow',          modelKey: 'wpn_short_bow',     kind: 'bow', allowed: ['fe'] },
+    { name: 'Elven Bow',          modelKey: 'wpn_elven_bow',     kind: 'bow', allowed: ['fe'] },
+    { name: 'Battle Bow',         modelKey: 'wpn_elven_bow',     kind: 'bow', allowed: ['fe'] },
+    { name: 'Tiger Bow',          modelKey: 'wpn_tiger_bow',     kind: 'bow', allowed: ['fe'] },
+    { name: 'Silver Bow',         modelKey: 'wpn_silver_bow',    kind: 'bow', allowed: ['fe'] },
+    { name: 'Celestial Bow',      modelKey: 'wpn_celestial_bow', kind: 'bow', allowed: ['fe'] },
+    { name: 'Arrow Viper Bow',    modelKey: 'wpn_viper_bow',     kind: 'bow', allowed: ['fe'] },
+    { name: 'Sylph Wind Bow',     modelKey: 'wpn_sylph_bow',     kind: 'bow', allowed: ['fe'], item380: true },
+    { name: 'Dark Stinger Bow',   modelKey: 'wpn_archangel_bow', kind: 'bow', allowed: ['fe'], isSocket: true }
   ],
   mg: [
-    { name: 'Rune Bastard',           modelKey: 'wpn_gladius',           kind: 'twohand' },
-    { name: 'Dark Reign Blade',       modelKey: 'wpn_dark_reign',        kind: 'twohand' },
-    { name: 'Thunder Blade',          modelKey: 'wpn_lightning_sword',   kind: 'twohand' },
-    { name: 'Rune Blade',             modelKey: 'wpn_rune_blade',        kind: 'twohand' },
-    { name: 'Explosion Blade',        modelKey: 'wpn_explosion_blade',   kind: 'twohand' },
-    { name: 'Dancer Sword',           modelKey: 'wpn_destruction_sword', kind: 'twohand' },
-    { name: 'Hoja Rúnica de Kalima',  modelKey: 'wpn_archangel_sword',   kind: 'twohand' }
+    { name: 'Rune Bastard Sword', modelKey: 'wpn_gladius',           kind: 'twohand', allowed: ['mg'] },
+    { name: 'Thunder Blade',      modelKey: 'wpn_lightning_sword',   kind: 'twohand', allowed: ['mg'] },
+    { name: 'Rune Blade',         modelKey: 'wpn_rune_blade',        kind: 'twohand', allowed: ['mg'] },
+    { name: 'Dark Reign Blade',   modelKey: 'wpn_dark_reign',        kind: 'twohand', allowed: ['mg'] },
+    { name: 'Sword Dancer',       modelKey: 'wpn_destruction_sword', kind: 'twohand', allowed: ['mg'] },
+    { name: 'Explosion Blade',    modelKey: 'wpn_explosion_blade',   kind: 'twohand', allowed: ['mg'], item380: true },
+    { name: 'Imperial Rune Blade',modelKey: 'wpn_archangel_sword',   kind: 'twohand', allowed: ['mg'], isSocket: true }
   ],
   dl: [
-    { name: 'Battle Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword' },
-    { name: 'Master Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword' },
-    { name: 'Great Scepter',       modelKey: 'wpn_great_scepter',     kind: 'sword' },
-    { name: 'Lord Scepter',        modelKey: 'wpn_lord_scepter',      kind: 'sword' },
-    { name: 'Great Lord Scepter',  modelKey: 'wpn_lord_scepter',      kind: 'sword' },
-    { name: 'Shining Scepter',     modelKey: 'wpn_shining_scepter',   kind: 'sword' },
-    { name: 'Absolute Scepter',    modelKey: 'wpn_shining_scepter',   kind: 'sword' },
-    { name: 'Cetro del Arcángel',  modelKey: 'wpn_archangel_scepter', kind: 'sword' }
+    { name: 'Battle Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword', allowed: ['dl'] },
+    { name: 'Master Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword', allowed: ['dl'] },
+    { name: 'Great Scepter',       modelKey: 'wpn_great_scepter',     kind: 'sword', allowed: ['dl'] },
+    { name: 'Lord Scepter',        modelKey: 'wpn_lord_scepter',      kind: 'sword', allowed: ['dl'] },
+    { name: 'Great Lord Scepter',  modelKey: 'wpn_lord_scepter',      kind: 'sword', allowed: ['dl'] },
+    { name: 'Shining Scepter',     modelKey: 'wpn_shining_scepter',   kind: 'sword', allowed: ['dl'] },
+    { name: 'Soleil Scepter',      modelKey: 'wpn_shining_scepter',   kind: 'sword', allowed: ['dl'], item380: true },
+    { name: 'Absolute Scepter',    modelKey: 'wpn_archangel_scepter', kind: 'sword', allowed: ['dl'], isSocket: true }
   ],
   sum: [
-    { name: 'Mystery Stick',       modelKey: 'wpn_mystery_stick',   kind: 'wand' },
-    { name: 'Violent Wind Stick',  modelKey: 'wpn_mystery_stick',   kind: 'wand' },
-    { name: 'Red Wing Stick',      modelKey: 'wpn_redwing_stick',   kind: 'wand' },
-    { name: 'Ancient Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand' },
-    { name: 'Demonic Stick',       modelKey: 'wpn_kundun_staff',    kind: 'wand' },
-    { name: 'Storm Blitz Stick',   modelKey: 'wpn_redwing_stick',   kind: 'wand' },
-    { name: 'Cetro de Sahamutt',   modelKey: 'wpn_archangel_staff', kind: 'wand' }
+    { name: 'Mystery Stick',       modelKey: 'wpn_mystery_stick',   kind: 'wand', allowed: ['sum'] },
+    { name: 'Violent Wind Stick',  modelKey: 'wpn_mystery_stick',   kind: 'wand', allowed: ['sum'] },
+    { name: 'Red Wing Stick',      modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
+    { name: 'Ancient Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
+    { name: 'Demonic Stick',       modelKey: 'wpn_kundun_staff',    kind: 'wand', allowed: ['sum'] },
+    { name: 'Storm Blitz Stick',   modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'], item380: true },
+    { name: 'Eternal Wing Stick',  modelKey: 'wpn_archangel_staff', kind: 'wand', allowed: ['sum'], isSocket: true }
   ],
   rf: [
-    { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove', kind: 'fist' },
-    { name: 'Holly Storm Claws',   modelKey: 'wpn_sacred_glove', kind: 'fist' },
-    { name: 'Piercing Glove',      modelKey: 'wpn_sacred_glove', kind: 'fist' },
-    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_claw', kind: 'fist' },
-    { name: 'Garras de Kalrutan',  modelKey: 'wpn_phoenix_claw', kind: 'fist' },
-    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw', kind: 'fist' }
+    { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
+    { name: 'Holly Storm Claws',   modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
+    { name: 'Piercing Glove',      modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
+    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_claw', kind: 'fist', allowed: ['rf'], item380: true },
+    { name: 'Garras de Kalrutan',  modelKey: 'wpn_phoenix_claw', kind: 'fist', allowed: ['rf'], isSocket: true },
+    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw', kind: 'fist', allowed: ['rf'] }
   ]
 };
 
 const OFFHAND_CATALOG = {
   dk: [
-    { name: 'Buckler',           modelKey: 'shd_buckler' },
-    { name: 'Horn Shield',       modelKey: 'shd_horn' },
-    { name: 'Kite Shield',       modelKey: 'shd_kite' },
-    { name: 'Skull Shield',      modelKey: 'shd_skull' },
-    { name: 'Plate Shield',      modelKey: 'shd_plate' },
-    { name: 'Dragon Shield',     modelKey: 'shd_dragon' },
-    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul' }
+    { name: 'Buckler',           modelKey: 'shd_buckler',   allowed: ['dk', 'dw', 'fe', 'mg', 'dl'] },
+    { name: 'Horn Shield',       modelKey: 'shd_horn',      allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Kite Shield',       modelKey: 'shd_kite',      allowed: ['dk', 'fe', 'mg', 'dl'] },
+    { name: 'Skull Shield',      modelKey: 'shd_skull',     allowed: ['dk', 'dw', 'mg', 'dl'] },
+    { name: 'Plate Shield',      modelKey: 'shd_plate',     allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Dragon Shield',     modelKey: 'shd_dragon',    allowed: ['dk', 'mg'] },
+    { name: 'Crimson Glory',     modelKey: 'shd_grandsoul', allowed: ['dk', 'dl'], isSocket: true }
   ],
   dw: [
-    { name: 'Orbe de Lorencia',  modelKey: 'shd_skull' },
-    { name: 'Escudo Legendary',  modelKey: 'shd_legendary' },
-    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul' },
-    { name: 'Tomo de Kundun',    modelKey: 'shd_sahamutt_book' }
+    { name: 'Skull Shield',      modelKey: 'shd_skull',     allowed: ['dw', 'dk', 'mg', 'dl'] },
+    { name: 'Legendary Shield',  modelKey: 'shd_legendary', allowed: ['dw', 'mg'] },
+    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul', allowed: ['dw'] },
+    { name: 'Guardian Shield',   modelKey: 'shd_grandsoul', allowed: ['dw'], isSocket: true }
   ],
   fe: [
-    { name: 'Carcaj de Noria',   modelKey: 'shd_elemental' },
-    { name: 'Elemental Shield',  modelKey: 'shd_elemental' },
-    { name: 'Carcaj Celestial',  modelKey: 'shd_elemental' },
-    { name: 'Égida Élfica',      modelKey: 'shd_grandsoul' }
+    { name: 'Elven Shield',      modelKey: 'shd_elemental', allowed: ['fe'] },
+    { name: 'Elemental Shield',  modelKey: 'shd_elemental', allowed: ['fe'] },
+    { name: 'Carcaj Celestial',  modelKey: 'shd_elemental', allowed: ['fe'] },
+    { name: 'Frost Barrier',     modelKey: 'shd_grandsoul', allowed: ['fe'], isSocket: true }
   ],
   mg: [
-    { name: 'Guante Rúnico',        modelKey: 'shd_kite' },
-    { name: 'Escudo de Tormenta',   modelKey: 'shd_plate' },
-    { name: 'Sello de Fuego',       modelKey: 'shd_dragon' },
-    { name: 'Reliquia del Duelista',modelKey: 'shd_grandsoul' }
+    { name: 'Bronze Shield',     modelKey: 'shd_kite',      allowed: ['mg', 'dk', 'dl'] },
+    { name: 'Plate Shield',      modelKey: 'shd_plate',     allowed: ['mg', 'dk', 'dl'] },
+    { name: 'Dragon Shield',     modelKey: 'shd_dragon',    allowed: ['mg', 'dk'] },
+    { name: 'Salamander Shield', modelKey: 'shd_grandsoul', allowed: ['mg'], isSocket: true }
   ],
   dl: [
-    { name: 'Escudo de Plata',         modelKey: 'shd_kite' },
-    { name: 'Spiked Shield',           modelKey: 'shd_plate' },
-    { name: 'Serpent Shield',          modelKey: 'shd_dragon' },
-    { name: 'Sello del Cuervo Oscuro', modelKey: 'shd_grandsoul' }
+    { name: 'Spiked Shield',     modelKey: 'shd_kite',      allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Tower Shield',      modelKey: 'shd_plate',     allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Serpent Shield',    modelKey: 'shd_dragon',    allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Cross Shield',      modelKey: 'shd_grandsoul', allowed: ['dl'], isSocket: true }
   ],
   sum: [
-    { name: 'Book of Sahamutt',     modelKey: 'shd_sahamutt_book' },
-    { name: 'Book of Neil',         modelKey: 'shd_sahamutt_book' },
-    { name: 'Book of Lagle',        modelKey: 'shd_sahamutt_book' },
-    { name: 'Grimorio Dimensional', modelKey: 'shd_sahamutt_book' }
+    { name: 'Book of Sahamutt',  modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
+    { name: 'Book of Neil',      modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
+    { name: 'Book of Lagle',     modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
+    { name: 'Grimorio de Queen', modelKey: 'shd_sahamutt_book', allowed: ['sum'], isSocket: true }
   ],
   rf: [
-    { name: 'Brazal de Chi',      modelKey: 'wpn_sacred_glove' },
-    { name: 'Guantelete Sagrado', modelKey: 'wpn_sacred_glove' },
-    { name: 'Garra Secundaria',   modelKey: 'wpn_phoenix_claw' },
-    { name: 'Sello de Fénix',     modelKey: 'wpn_phoenix_claw' }
+    { name: 'Brazal de Chi',      modelKey: 'wpn_sacred_glove', allowed: ['rf'] },
+    { name: 'Guantelete Sagrado', modelKey: 'wpn_sacred_glove', allowed: ['rf'] },
+    { name: 'Garra Secundaria',   modelKey: 'wpn_phoenix_claw', allowed: ['rf'] },
+    { name: 'Sello de Fénix',     modelKey: 'wpn_phoenix_claw', allowed: ['rf'], isSocket: true }
   ]
 };
 
-// Authentic MU Season 6 Class-Specific Armor Set Progression!
+// Authentic MU Season 6 Armor Progression + 49-Set Ancient Mapping (Item.txt + SetItemType.txt)
 const CLASS_ARMOR_TIERS = {
   dk: [
-    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      ancient: null },
-    { minLv: 8,  prefix: 'Bronze',       setId: 'set_bronze',       ancient: 'Hyperion' },
-    { minLv: 16, prefix: 'Scale',        setId: 'set_scale',        ancient: 'Evis' },
-    { minLv: 24, prefix: 'Brass',        setId: 'set_brass',        ancient: 'Garuda' },
-    { minLv: 32, prefix: 'Plate',        setId: 'set_plate',        ancient: 'Kantata' },
-    { minLv: 42, prefix: 'Dragon',       setId: 'set_dragon',       ancient: 'Hyon' },
-    { minLv: 50, prefix: 'Black Dragon', setId: 'set_black_dragon', ancient: 'Vicious' },
-    { minLv: 56, prefix: 'Great Dragon', setId: 'set_great_dragon', ancient: 'Rave' }
+    { minLv: 1,  prefix: 'Leather',       setId: 'set_leather',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
+    { minLv: 7,  prefix: 'Bronze',        setId: 'set_bronze',       allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },
+    { minLv: 13, prefix: 'Scale',         setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete', 'Berserker'] },
+    { minLv: 19, prefix: 'Brass',         setId: 'set_brass',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Garuda'] },
+    { minLv: 25, prefix: 'Plate',         setId: 'set_plate',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Kantata', 'Rave'] },
+    { minLv: 32, prefix: 'Dragon',        setId: 'set_dragon',       allowed: ['dk', 'mg'],             ancient: ['Hyon', 'Vicious'] },
+    { minLv: 39, prefix: 'Black Dragon',  setId: 'set_black_dragon', allowed: ['dk'],                   ancient: ['Hyon'] },
+    { minLv: 45, prefix: 'Dark Phoenix',  setId: 'set_great_dragon', allowed: ['dk'],                   ancient: ['Vicious'] },
+    { minLv: 50, prefix: 'Great Dragon',  setId: 'set_great_dragon', allowed: ['dk'],                   ancient: ['Hyon'] },
+    { minLv: 54, prefix: 'Dragon Knight', setId: 'set_great_dragon', allowed: ['dk'],                   ancient: null, item380: true },
+    { minLv: 58, prefix: 'Titan',         setId: 'set_great_dragon', allowed: ['dk'],                   ancient: null, isSocket: true }
   ],
   dw: [
-    { minLv: 1,  prefix: 'Pad',        setId: 'set_pad',        ancient: null },
-    { minLv: 12, prefix: 'Bone',       setId: 'set_bone',       ancient: 'Evis' },
-    { minLv: 24, prefix: 'Sphinx',     setId: 'set_sphinx',     ancient: 'Heras' },
-    { minLv: 38, prefix: 'Legendary',  setId: 'set_legendary',  ancient: 'Anubis' },
-    { minLv: 50, prefix: 'Grand Soul', setId: 'set_grand_soul', ancient: 'Enis' }
+    { minLv: 1,  prefix: 'Pad',        setId: 'set_pad',        allowed: ['dw', 'mg'], ancient: ['Apollo'] },
+    { minLv: 10, prefix: 'Bone',       setId: 'set_bone',       allowed: ['dw', 'mg'], ancient: ['Evis', 'Sylion'] },
+    { minLv: 19, prefix: 'Sphinx',     setId: 'set_sphinx',     allowed: ['dw', 'mg'], ancient: ['Heras', 'Minet'] },
+    { minLv: 29, prefix: 'Legendary',  setId: 'set_legendary',  allowed: ['dw', 'mg'], ancient: ['Anubis', 'Isis'] },
+    { minLv: 39, prefix: 'Grand Soul', setId: 'set_grand_soul', allowed: ['dw'],       ancient: ['Anubis'] },
+    { minLv: 47, prefix: 'Dark Soul',  setId: 'set_grand_soul', allowed: ['dw'],       ancient: ['Isis'] },
+    { minLv: 53, prefix: 'Venom Mist', setId: 'set_grand_soul', allowed: ['dw'],       ancient: null, item380: true },
+    { minLv: 58, prefix: 'Hades',      setId: 'set_grand_soul', allowed: ['dw'],       ancient: null, isSocket: true }
   ],
   fe: [
-    { minLv: 1,  prefix: 'Vine',       setId: 'set_vine',       ancient: null },
-    { minLv: 10, prefix: 'Silk',       setId: 'set_silk',       ancient: 'Ceto' },
-    { minLv: 20, prefix: 'Wind',       setId: 'set_wind',       ancient: 'Odin' },
-    { minLv: 32, prefix: 'Spirit',     setId: 'set_spirit',     ancient: 'Argo' },
-    { minLv: 42, prefix: 'Guardian',   setId: 'set_guardian',   ancient: 'Gywen' },
-    { minLv: 52, prefix: 'Red Spirit', setId: 'set_red_spirit', ancient: 'Aruan' }
+    { minLv: 1,  prefix: 'Vine',        setId: 'set_vine',       allowed: ['fe'], ancient: ['Drake', 'Ceto'] },
+    { minLv: 10, prefix: 'Silk',        setId: 'set_silk',       allowed: ['fe'], ancient: ['Gaia'] },
+    { minLv: 19, prefix: 'Wind',        setId: 'set_wind',       allowed: ['fe'], ancient: ['Odin', 'Elvian'] },
+    { minLv: 28, prefix: 'Spirit',      setId: 'set_spirit',     allowed: ['fe'], ancient: ['Argo', 'Karis'] },
+    { minLv: 36, prefix: 'Guardian',    setId: 'set_guardian',   allowed: ['fe'], ancient: ['Gywen', 'Aruan'] },
+    { minLv: 43, prefix: 'Divine',      setId: 'set_red_spirit', allowed: ['fe'], ancient: ['Gywen'] },
+    { minLv: 49, prefix: 'Red Spirit',  setId: 'set_red_spirit', allowed: ['fe'], ancient: ['Aruan'] },
+    { minLv: 54, prefix: 'Sylphid Ray', setId: 'set_red_spirit', allowed: ['fe'], ancient: null, item380: true },
+    { minLv: 58, prefix: 'Seraphim',    setId: 'set_red_spirit', allowed: ['fe'], ancient: null, isSocket: true }
   ],
   mg: [
-    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      ancient: null },
-    { minLv: 14, prefix: 'Scale',        setId: 'set_scale',        ancient: 'Gaion' },
-    { minLv: 28, prefix: 'Plate',        setId: 'set_plate',        ancient: 'Muren' },
-    { minLv: 40, prefix: 'Storm Crow',   setId: 'set_storm_crow',   ancient: 'Gaion' },
-    { minLv: 52, prefix: 'Black Dragon', setId: 'set_black_dragon', ancient: 'Vicious' }
+    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
+    { minLv: 11, prefix: 'Scale',        setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete'] },
+    { minLv: 21, prefix: 'Plate',        setId: 'set_plate',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Kantata'] },
+    { minLv: 31, prefix: 'Storm Crow',   setId: 'set_storm_crow',   allowed: ['mg'],                   ancient: ['Gaion', 'Muren'] },
+    { minLv: 40, prefix: 'Thunder Hawk', setId: 'set_storm_crow',   allowed: ['mg'],                   ancient: ['Gaion'] },
+    { minLv: 48, prefix: 'Hurricane',    setId: 'set_black_dragon', allowed: ['mg'],                   ancient: ['Muren'] },
+    { minLv: 54, prefix: 'Volcano',      setId: 'set_black_dragon', allowed: ['mg'],                   ancient: null, item380: true },
+    { minLv: 58, prefix: 'Phantom',      setId: 'set_black_dragon', allowed: ['mg'],                   ancient: null, isSocket: true }
   ],
   dl: [
-    { minLv: 1,  prefix: 'Leather',     setId: 'set_leather',     ancient: null },
-    { minLv: 14, prefix: 'Bronze',      setId: 'set_bronze',      ancient: 'Agnis' },
-    { minLv: 28, prefix: 'Plate',       setId: 'set_plate',       ancient: 'Broy' },
-    { minLv: 40, prefix: 'Dark Steel',  setId: 'set_dark_steel',  ancient: 'Agnis' },
-    { minLv: 52, prefix: 'Dark Master', setId: 'set_dark_master', ancient: 'Broy' }
+    { minLv: 1,  prefix: 'Leather',     setId: 'set_leather',     allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
+    { minLv: 11, prefix: 'Bronze',      setId: 'set_bronze',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },
+    { minLv: 20, prefix: 'Light Plate', setId: 'set_plate',       allowed: ['dl'],                   ancient: ['Agnis'] },
+    { minLv: 29, prefix: 'Adamantine',  setId: 'set_dark_steel',  allowed: ['dl'],                   ancient: ['Agnis', 'Broy'] },
+    { minLv: 38, prefix: 'Dark Steel',  setId: 'set_dark_steel',  allowed: ['dl'],                   ancient: ['Agnis'] },
+    { minLv: 46, prefix: 'Dark Master', setId: 'set_dark_master', allowed: ['dl'],                   ancient: ['Broy'] },
+    { minLv: 54, prefix: 'Sunlight',    setId: 'set_dark_master', allowed: ['dl'],                   ancient: null, item380: true },
+    { minLv: 58, prefix: 'Royal',       setId: 'set_dark_master', allowed: ['dl'],                   ancient: null, isSocket: true }
   ],
   sum: [
-    { minLv: 1,  prefix: 'Vine',     setId: 'set_vine',     ancient: null },
-    { minLv: 14, prefix: 'Silk',     setId: 'set_silk',     ancient: 'Semeden' },
-    { minLv: 28, prefix: 'Mystery',  setId: 'set_mystery',  ancient: 'Chrono' },
-    { minLv: 44, prefix: 'Red Wing', setId: 'set_red_wing', ancient: 'Semeden' }
+    { minLv: 1,  prefix: 'Violent Wind', setId: 'set_mystery',  allowed: ['sum'], ancient: ['Ophion'] },
+    { minLv: 14, prefix: 'Red Wing',     setId: 'set_red_wing', allowed: ['sum'], ancient: ['Chrono', 'Semeden'] },
+    { minLv: 26, prefix: 'Ancient',      setId: 'set_red_wing', allowed: ['sum'], ancient: ['Chrono'] },
+    { minLv: 38, prefix: 'Demonic',      setId: 'set_red_wing', allowed: ['sum'], ancient: ['Semeden'] },
+    { minLv: 48, prefix: 'Lilium',       setId: 'set_red_wing', allowed: ['sum'], ancient: ['Chrono'] },
+    { minLv: 54, prefix: 'Storm Blitz',  setId: 'set_red_wing', allowed: ['sum'], ancient: null, item380: true },
+    { minLv: 58, prefix: 'Queen',        setId: 'set_red_wing', allowed: ['sum'], ancient: null, isSocket: true }
   ],
   rf: [
-    { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      ancient: null },
-    { minLv: 14, prefix: 'Scale',        setId: 'set_scale',        ancient: 'Vega' },
-    { minLv: 30, prefix: 'Sacred Fire',  setId: 'set_sacred_fire',  ancient: 'Chamer' },
-    { minLv: 46, prefix: 'Phoenix Soul', setId: 'set_phoenix_soul', ancient: 'Vega' }
+    { minLv: 1,  prefix: 'Scale',        setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete'] },
+    { minLv: 12, prefix: 'Brass',        setId: 'set_brass',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Garuda'] },
+    { minLv: 24, prefix: 'Sacred',       setId: 'set_sacred_fire',  allowed: ['rf'],                   ancient: ['Vega', 'Chamer'] },
+    { minLv: 36, prefix: 'Storm Hard',   setId: 'set_sacred_fire',  allowed: ['rf'],                   ancient: ['Vega'] },
+    { minLv: 46, prefix: 'Piercing',     setId: 'set_phoenix_soul', allowed: ['rf'],                   ancient: ['Chamer'] },
+    { minLv: 54, prefix: 'Phoenix Soul', setId: 'set_phoenix_soul', allowed: ['rf'],                   ancient: null, item380: true }
   ]
 };
 
@@ -211,61 +267,164 @@ const EXC_OPTIONS = [
   { id: 'leech',   label: 'Recupera Vida al Golpear +3%', stat: 'leech',  val: 0.03 }
 ];
 
+// Authentic 7-Class MU Season 6 Wings & Capes (Item.txt Sec 12 & 13:30)
 const WINGS_BY_CLASS_TIER = {
   1: {
-    fe:  { wingKey: 'wing_fairy',  name: 'Wings of Elf (Lv.1)',    color: '#6ee7b7' },
-    dw:  { wingKey: 'wing_heaven', name: 'Wings of Heaven (Lv.1)', color: '#60a5fa' },
-    sum: { wingKey: 'wing_heaven', name: 'Wings of Heaven (Lv.1)', color: '#e879f9' },
-    def: { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',  color: '#ff6b3b' }
+    dk:  { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] },
+    dw:  { wingKey: 'wing_heaven', name: 'Wings of Heaven (Lv.1)',   color: '#60a5fa', allowed: ['dw', 'mg'] },
+    fe:  { wingKey: 'wing_fairy',  name: 'Wings of Elf (Lv.1)',      color: '#6ee7b7', allowed: ['fe'] },
+    mg:  { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',    color: '#c084fc', allowed: ['dk', 'mg'] },
+    dl:  { wingKey: 'wing_satan',  name: 'Cape of Lord (Lv.1)',      color: '#f59e0b', allowed: ['dl'] },
+    sum: { wingKey: 'wing_heaven', name: 'Wing of Curse (Lv.1)',     color: '#e879f9', allowed: ['sum'] },
+    rf:  { wingKey: 'wing_satan',  name: 'Cloak of Warrior (Lv.1)',  color: '#fb923c', allowed: ['rf'] },
+    def: { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] }
   },
   2: {
-    fe:  { wingKey: 'wing_spirit', name: 'Wings of Spirit (Lv.2)', color: '#5eead4' },
-    dw:  { wingKey: 'wing_soul',   name: 'Wings of Soul (Lv.2)',   color: '#63b3ff' },
-    sum: { wingKey: 'wing_soul',   name: 'Wings of Soul (Lv.2)',   color: '#c084fc' },
-    def: { wingKey: 'wing_dragon', name: 'Wings of Dragon (Lv.2)', color: '#ff8a3d' }
+    dk:  { wingKey: 'wing_dragon', name: 'Wings of Dragon (Lv.2)',   color: '#ff8a3d', allowed: ['dk'] },
+    dw:  { wingKey: 'wing_soul',   name: 'Wings of Soul (Lv.2)',     color: '#63b3ff', allowed: ['dw'] },
+    fe:  { wingKey: 'wing_spirit', name: 'Wings of Spirits (Lv.2)',  color: '#5eead4', allowed: ['fe'] },
+    mg:  { wingKey: 'wing_dragon', name: 'Wings of Darkness (Lv.2)', color: '#a855f7', allowed: ['mg'] },
+    dl:  { wingKey: 'wing_dragon', name: 'Cape of Lord Épica (Lv.2)',color: '#fbbf24', allowed: ['dl'] },
+    sum: { wingKey: 'wing_soul',   name: 'Wing of Despair (Lv.2)',   color: '#d946ef', allowed: ['sum'] },
+    rf:  { wingKey: 'wing_dragon', name: 'Cloak of Warrior (Lv.2)',  color: '#f97316', allowed: ['rf'] },
+    def: { wingKey: 'wing_dragon', name: 'Wings of Dragon (Lv.2)',   color: '#ff8a3d', allowed: ['dk'] }
   },
   3: {
-    fe:  { wingKey: 'wing_illusion', name: 'Wings of Illusion (Lv.3)', color: '#a7f3d0' },
-    dw:  { wingKey: 'wing_eternal',  name: 'Wings of Eternal (Lv.3)',  color: '#7dd3fc' },
-    sum: { wingKey: 'wing_eternal',  name: 'Wings of Eternal (Lv.3)',  color: '#f0abfc' },
-    def: { wingKey: 'wing_storm',    name: 'Wings of Storm (Lv.3)',    color: '#ffae2b' }
+    dk:  { wingKey: 'wing_storm',    name: 'Wing of Storm (Lv.3)',     color: '#ffae2b', allowed: ['dk'] },
+    dw:  { wingKey: 'wing_eternal',  name: 'Wing of Eternal (Lv.3)',   color: '#7dd3fc', allowed: ['dw'] },
+    fe:  { wingKey: 'wing_illusion', name: 'Wing of Illusion (Lv.3)',  color: '#a7f3d0', allowed: ['fe'] },
+    mg:  { wingKey: 'wing_storm',    name: 'Wing of Ruin (Lv.3)',      color: '#c084fc', allowed: ['mg'] },
+    dl:  { wingKey: 'wing_storm',    name: 'Cape of Emperor (Lv.3)',   color: '#fde047', allowed: ['dl'] },
+    sum: { wingKey: 'wing_eternal',  name: 'Wing of Dimension (Lv.3)', color: '#f0abfc', allowed: ['sum'] },
+    rf:  { wingKey: 'wing_storm',    name: 'Lord of the Cape (Lv.3)',  color: '#fb7185', allowed: ['rf'] },
+    def: { wingKey: 'wing_storm',    name: 'Wing of Storm (Lv.3)',     color: '#ffae2b', allowed: ['dk'] }
   }
 };
 
 const WINGS_CATALOG = [
-  { tier: 1, name: 'Wings of Satan / Heaven (Lv.1)', rarity: 'uncommon',  iLvl: 35, ap: 16, sp: 16, armor: 22, hp: 70,  moveSpd: 0.10, dmgRed: 0.08, color: '#ff7b3b', desc: 'Alas de Nivel 1 forjadas en la Chaos Machine. Permite VOLAR (+10% Velocidad, -8% Daño Recibido).' },
-  { tier: 2, name: 'Wings of Dragon / Soul (Lv.2)',  rarity: 'epic',      iLvl: 65, ap: 36, sp: 36, armor: 48, hp: 160, moveSpd: 0.18, dmgRed: 0.15, color: '#63b3ff', desc: 'Alas de Nivel 2 de Season 6. Vuelo elevado (+18% Velocidad, -15% Daño Recibido y aura luminosa).' },
-  { tier: 3, name: 'Wings of Storm / Eternal (Lv.3)',rarity: 'legendary', iLvl: 95, ap: 68, sp: 68, armor: 85, hp: 320, moveSpd: 0.28, dmgRed: 0.24, color: '#ffae2b', desc: '¡Alas Legendarias Nivel 3! Vuelo imperial (+28% Velocidad, -24% Daño Recibido, +12% Excelente).' }
+  { tier: 1, name: 'Alas / Capa Nivel 1', rarity: 'uncommon',  iLvl: 35, ap: 16, sp: 16, armor: 22, hp: 70,  moveSpd: 0.10, dmgRed: 0.08, color: '#ff7b3b', desc: 'Alas/Capa de Nivel 1 forjadas en la Chaos Machine. Permite VOLAR (+10% Velocidad, -8% Daño Recibido).' },
+  { tier: 2, name: 'Alas / Capa Nivel 2', rarity: 'epic',      iLvl: 65, ap: 36, sp: 36, armor: 48, hp: 160, moveSpd: 0.18, dmgRed: 0.15, color: '#63b3ff', desc: 'Alas/Capa de Nivel 2 de Season 6. Vuelo elevado (+18% Velocidad, -15% Daño Recibido y aura luminosa).' },
+  { tier: 3, name: 'Alas / Capa Nivel 3', rarity: 'legendary', iLvl: 95, ap: 68, sp: 68, armor: 85, hp: 320, moveSpd: 0.28, dmgRed: 0.24, color: '#ffae2b', desc: '¡Alas/Capa Legendarias Nivel 3! Vuelo imperial (+28% Velocidad, -24% Daño Recibido, +12% Excelente).' }
 ];
 
-// Name-to-visual lookup tables so legacy saved items ALSO display their exact MU 3D models!
+// Authentic MU Season 6 Pets & Mounts (calibrated from GameServerInfo - Character.txt!)
+export const PET_CATALOG = [
+  { id: 'guardian_angel',  name: 'Guardian Angel',          rarity: 'uncommon',  reqLv: 1,  iLvl: 18, icon: 'pet',      allowed: null,   value: 900,   stats: { hp: 55, armor: 18, dmgRed: 0.12 },                                      desc: 'Espíritu guardián clásico de MU: -12% Daño Recibido y +55 HP.' },
+  { id: 'imp',             name: 'Imp (Satan)',             rarity: 'uncommon',  reqLv: 1,  iLvl: 18, icon: 'pet_dark', allowed: null,   value: 950,   stats: { ap: 14, sp: 14, dmgMult: 0.12 },                                        desc: 'Diablillo ofensivo de MU: +12% Daño Total en combate.' },
+  { id: 'uniria',          name: 'Horn of Uniria',          rarity: 'uncommon',  reqLv: 5,  iLvl: 22, icon: 'pet',      allowed: null,   value: 1100,  stats: { armor: 14, moveSpd: 0.14 },                                             desc: 'Montura clásica de Lorencia: +14% Velocidad de Movimiento.' },
+  { id: 'dinorant',        name: 'Horn of Dinorant',        rarity: 'rare',      reqLv: 18, iLvl: 42, icon: 'pet',      allowed: null,   value: 3200,  stats: { ap: 18, sp: 18, armor: 24, moveSpd: 0.16, dmgMult: 0.08, dmgRed: 0.06 },desc: 'Montura alada forjada en Chaos Machine: +16% Vel., +8% Daño, -6% Daño recibido.' },
+  { id: 'panda',           name: 'Pet Panda',               rarity: 'rare',      reqLv: 10, iLvl: 34, icon: 'pet',      allowed: null,   value: 2800,  stats: { armor: 26, hp: 70, xpBonus: 0.18, zenBonus: 0.18 },                     desc: 'Compañero afortunado de MU: +18% XP y +18% Zen al cazar.' },
+  { id: 'dark_horse',      name: 'Dark Horse (DL)',         rarity: 'epic',      reqLv: 25, iLvl: 64, icon: 'pet_dark', allowed: ['dl'], value: 6800,  stats: { armor: 65, hp: 160, moveSpd: 0.20, dmgRed: 0.18 },                      desc: 'Corcel oscuro exclusivo de Dark Lord: +20% Vel. y -18% Daño Recibido.' },
+  { id: 'dark_raven',      name: 'Dark Raven (DL)',         rarity: 'epic',      reqLv: 25, iLvl: 64, icon: 'pet_dark', allowed: ['dl'], value: 6800,  stats: { ap: 38, sp: 32, crit: 8, dmgMult: 0.14 },                               desc: 'Cuervo oscuro exclusivo de Dark Lord: +14% Daño Total y +8% Crítico.' },
+  { id: 'spirit_guardian', name: 'Spirit of Guardian',      rarity: 'epic',      reqLv: 30, iLvl: 62, icon: 'pet',      allowed: null,   value: 5400,  stats: { armor: 46, hp: 140, dmgRed: 0.16, hpPct: 0.06 },                        desc: 'Espíritu ancestral de protección: -16% Daño Recibido y +6% Vida Máxima.' },
+  { id: 'demon',           name: 'Demon',                   rarity: 'epic',      reqLv: 30, iLvl: 62, icon: 'pet_dark', allowed: null,   value: 5400,  stats: { ap: 32, sp: 32, haste: 6, dmgMult: 0.16 },                              desc: 'Familiar abisal de Season 6: +16% Daño Total y +6% Celeridad.' },
+  { id: 'fenrir_red',      name: 'Horn of Fenrir (Rojo)',   rarity: 'epic',      reqLv: 40, iLvl: 82, icon: 'pet_dark', allowed: null,   value: 14000, stats: { ap: 36, sp: 36, armor: 48, moveSpd: 0.22, dmgMult: 0.10, dmgRed: 0.06 },desc: 'Bestia mítica de Crywolf: +22% Vel., +10% Daño y -6% Daño Recibido.' },
+  { id: 'fenrir_black',    name: 'Horn of Fenrir (Negro)',  rarity: 'legendary', reqLv: 45, iLvl: 96, icon: 'pet_dark', allowed: null,   value: 22000, stats: { ap: 52, sp: 52, crit: 6, moveSpd: 0.22, dmgMult: 0.16 },                desc: 'Fenrir de Destrucción: +22% Vel., +16% Daño Total y +6% Crítico.' },
+  { id: 'fenrir_blue',     name: 'Horn of Fenrir (Azul)',   rarity: 'legendary', reqLv: 45, iLvl: 96, icon: 'pet',      allowed: null,   value: 22000, stats: { armor: 78, hp: 220, moveSpd: 0.22, dmgRed: 0.14, dmgMult: 0.06 },       desc: 'Fenrir de Protección: +22% Vel., -14% Daño Recibido y +6% Daño.' },
+  { id: 'fenrir_gold',     name: 'Horn of Fenrir (Dorado)', rarity: 'legendary', reqLv: 52, iLvl: 108,icon: 'pet',      allowed: null,   value: 34000, stats: { ap: 58, sp: 58, armor: 66, hp: 200, moveSpd: 0.24, dmgMult: 0.15, dmgRed: 0.10, excRate: 6 }, desc: '¡Fenrir Dorado Imperial! +24% Vel., +15% Daño, -10% Daño y +6% Excelente.' }
+];
+
+// WoW-Style Trinkets × MU Pendants with REAL Combat Procs!
+export const TRINKET_CATALOG = [
+  {
+    id: 'pendant_lighting', name: 'Pendant of Lighting', rarity: 'uncommon', reqLv: 4, iLvl: 20, value: 900,
+    stats: { ap: 10, sp: 10, crit: 3, haste: 3 },
+    proc: { id: 'lightning_arc', trigger: 'hit', chance: 0.16, cd: 6, dmgScale: 0.40, color: '#38bdf8', label: 'Tormenta Eléctrica', desc: 'Al golpear (16%, CD 6s): descarga un rayo extra por +40% de tu poder.' }
+  },
+  {
+    id: 'pendant_fire', name: 'Pendant of Fire', rarity: 'rare', reqLv: 12, iLvl: 34, value: 1850,
+    stats: { ap: 16, sp: 16, crit: 4, excRate: 3 },
+    proc: { id: 'flame_nova', trigger: 'hit', chance: 0.17, cd: 6, dmgScale: 0.44, color: '#fb923c', label: 'Estallido Ígneo', desc: 'Al golpear (17%, CD 6s): detona llamas por +44% de tu poder.' }
+  },
+  {
+    id: 'pendant_ice', name: 'Pendant of Ice', rarity: 'rare', reqLv: 18, iLvl: 42, value: 2400,
+    stats: { ap: 18, sp: 18, armor: 24, hp: 70, haste: 4 },
+    proc: { id: 'frost_bite', trigger: 'hit', chance: 0.18, cd: 7, dmgScale: 0.36, slow: 3.5, color: '#67e8f9', label: 'Escarcha Vengadora', desc: 'Al golpear (18%, CD 7s): inflige +36% daño glacial y ralentiza al enemigo.' }
+  },
+  {
+    id: 'balrog_heart', name: 'Corazón de Balrog', rarity: 'epic', reqLv: 28, iLvl: 64, value: 5800,
+    stats: { ap: 30, sp: 30, crit: 6, excRate: 4 },
+    proc: { id: 'balrog_nova', trigger: 'hit', chance: 0.20, cd: 7, dmgScale: 0.56, color: '#ef4444', label: 'Furia de Balrog', desc: 'Al golpear (20%, CD 7s): desata una nova infernal por +56% de tu poder.' }
+  },
+  {
+    id: 'hydra_scale', name: 'Escama de la Hidra', rarity: 'epic', reqLv: 34, iLvl: 72, value: 6800,
+    stats: { armor: 48, hp: 165, dmgRed: 0.05, sdMax: 120 },
+    proc: { id: 'hydra_barrier', trigger: 'low_hp', threshold: 0.38, cd: 26, sdRestorePct: 0.45, color: '#22d3ee', label: 'Barrera Abisal', desc: 'Al bajar de 38% HP (CD 26s): restaura 45% de tu Escudo SD al instante.' }
+  },
+  {
+    id: 'kundun_eye', name: 'Ojo de Kundun', rarity: 'legendary', reqLv: 42, iLvl: 88, value: 14500,
+    stats: { ap: 44, sp: 44, crit: 7, excRate: 6 },
+    proc: { id: 'kundun_siphon', trigger: 'hit', chance: 0.20, cd: 8, dmgScale: 0.52, healPct: 0.08, color: '#c084fc', label: 'Sifón de Kalima', desc: 'Al golpear (20%, CD 8s): +52% daño arcano y drena 8% de tu HP máximo.' }
+  },
+  {
+    id: 'phoenix_feather', name: 'Pluma del Fénix', rarity: 'legendary', reqLv: 48, iLvl: 96, value: 18000,
+    stats: { ap: 48, sp: 48, haste: 7, crit: 6, moveSpd: 0.06 },
+    proc: { id: 'phoenix_fury', trigger: 'hit', chance: 0.16, cd: 20, buffDur: 8, dmgMult: 1.18, hasteFlat: 15, color: '#facc15', label: 'Renacer Astral', desc: 'En combate (16%, CD 20s): +18% Daño y +15% Celeridad durante 8s.' }
+  },
+  {
+    id: 'selupan_seal', name: 'Sello de Selupan', rarity: 'legendary', reqLv: 54, iLvl: 108, value: 24000,
+    stats: { ap: 58, sp: 58, armor: 42, crit: 8, excRate: 7 },
+    proc: { id: 'selupan_lance', trigger: 'hit', chance: 0.22, cd: 7, dmgScale: 0.65, color: '#34d399', label: 'Juicio Master', desc: 'Al golpear (22%, CD 7s): lanza de hielo tóxico por +65% de tu poder.' }
+  }
+];
+
+// Name-to-visual lookup tables so saved & multi-tier MU items display accurate 3D armor GLBs!
 const ARMOR_NAME_TO_SET = [
-  ['great dragon', 'set_great_dragon'],
-  ['black dragon', 'set_black_dragon'],
-  ['dragon',       'set_dragon'],
-  ['grand soul',   'set_grand_soul'],
-  ['legendary',    'set_legendary'],
-  ['sphinx',       'set_sphinx'],
-  ['bone',         'set_bone'],
-  ['pad',          'set_pad'],
-  ['red spirit',   'set_red_spirit'],
-  ['guardian',     'set_guardian'],
-  ['spirit',       'set_spirit'],
-  ['wind',         'set_wind'],
-  ['silk',         'set_silk'],
-  ['vine',         'set_vine'],
-  ['storm crow',   'set_storm_crow'],
-  ['dark master',  'set_dark_master'],
-  ['dark steel',   'set_dark_steel'],
-  ['red wing',     'set_red_wing'],
-  ['mystery',      'set_mystery'],
-  ['phoenix soul', 'set_phoenix_soul'],
-  ['sacred fire',  'set_sacred_fire'],
-  ['plate',        'set_plate'],
-  ['brass',        'set_brass'],
-  ['scale',        'set_scale'],
-  ['bronze',       'set_bronze'],
-  ['leather',      'set_leather']
+  ['dragon knight', 'set_great_dragon'],
+  ['dark phoenix',  'set_great_dragon'],
+  ['great dragon',  'set_great_dragon'],
+  ['black dragon',  'set_black_dragon'],
+  ['titan',         'set_great_dragon'],
+  ['brave',         'set_great_dragon'],
+  ['ashcrow',       'set_great_dragon'],
+  ['dragon',        'set_dragon'],
+  ['venom mist',    'set_grand_soul'],
+  ['dark soul',     'set_grand_soul'],
+  ['eclipse',       'set_grand_soul'],
+  ['hades',         'set_grand_soul'],
+  ['grand soul',    'set_grand_soul'],
+  ['legendary',     'set_legendary'],
+  ['sphinx',        'set_sphinx'],
+  ['bone',          'set_bone'],
+  ['pad',           'set_pad'],
+  ['sylphid ray',   'set_red_spirit'],
+  ['seraphim',      'set_red_spirit'],
+  ['divine',        'set_red_spirit'],
+  ['iris',          'set_red_spirit'],
+  ['red spirit',    'set_red_spirit'],
+  ['guardian',      'set_guardian'],
+  ['spirit',        'set_spirit'],
+  ['wind',          'set_wind'],
+  ['silk',          'set_silk'],
+  ['vine',          'set_vine'],
+  ['thunder hawk',  'set_storm_crow'],
+  ['hurricane',     'set_black_dragon'],
+  ['volcano',       'set_black_dragon'],
+  ['phantom',       'set_black_dragon'],
+  ['storm crow',    'set_storm_crow'],
+  ['sunlight',      'set_dark_master'],
+  ['glorious',      'set_dark_master'],
+  ['royal',         'set_dark_master'],
+  ['dark master',   'set_dark_master'],
+  ['adamantine',    'set_dark_steel'],
+  ['dark steel',    'set_dark_steel'],
+  ['light plate',   'set_plate'],
+  ['storm blitz',   'set_red_wing'],
+  ['demonic',       'set_red_wing'],
+  ['lilium',        'set_red_wing'],
+  ['queen',         'set_red_wing'],
+  ['red wing',      'set_red_wing'],
+  ['violent wind',  'set_mystery'],
+  ['mystery',       'set_mystery'],
+  ['phoenix soul',  'set_phoenix_soul'],
+  ['piercing',      'set_phoenix_soul'],
+  ['storm hard',    'set_sacred_fire'],
+  ['sacred',        'set_sacred_fire'],
+  ['plate',         'set_plate'],
+  ['brass',         'set_brass'],
+  ['scale',         'set_scale'],
+  ['bronze',        'set_bronze'],
+  ['leather',       'set_leather']
 ];
 
 const WEAPON_NAME_MAP = new Map();
@@ -282,7 +441,7 @@ export function resolveItemVisual(item, classId = 'dk') {
   const slot = item.slot;
   const lowName = String(item.name || '').toLowerCase();
 
-  if (slot === 'helm' || slot === 'armor' || slot === 'gloves' || slot === 'boots') {
+  if (slot === 'helm' || slot === 'armor' || slot === 'pants' || slot === 'gloves' || slot === 'boots') {
     if (item.setId) return { setId: item.setId };
     for (const [needle, setId] of ARMOR_NAME_TO_SET) {
       if (lowName.includes(needle)) return { setId };
@@ -323,15 +482,15 @@ export function resolveItemVisual(item, classId = 'dk') {
   if (slot === 'wings') {
     if (item.wingKey) return { wingKey: item.wingKey, wingsTier: item.wingsTier || 1 };
     const tier = Math.max(1, Math.min(3, item.wingsTier || 1));
-    if (lowName.includes('storm'))    return { wingKey: 'wing_storm',    wingsTier: 3 };
-    if (lowName.includes('eternal'))  return { wingKey: 'wing_eternal',  wingsTier: 3 };
+    if (lowName.includes('storm') || lowName.includes('ruin') || lowName.includes('emperor') || lowName.includes('lord of the cape')) return { wingKey: 'wing_storm', wingsTier: 3 };
+    if (lowName.includes('eternal') || lowName.includes('dimension')) return { wingKey: 'wing_eternal', wingsTier: 3 };
     if (lowName.includes('illusion')) return { wingKey: 'wing_illusion', wingsTier: 3 };
-    if (lowName.includes('dragon'))   return { wingKey: 'wing_dragon',   wingsTier: 2 };
-    if (lowName.includes('soul'))     return { wingKey: 'wing_soul',     wingsTier: 2 };
-    if (lowName.includes('spirit'))   return { wingKey: 'wing_spirit',   wingsTier: 2 };
+    if (lowName.includes('dragon') || lowName.includes('darkness')) return { wingKey: 'wing_dragon', wingsTier: 2 };
+    if (lowName.includes('soul') || lowName.includes('despair')) return { wingKey: 'wing_soul', wingsTier: 2 };
+    if (lowName.includes('spirit')) return { wingKey: 'wing_spirit', wingsTier: 2 };
     if (lowName.includes('fairy') || lowName.includes('elf')) return { wingKey: 'wing_fairy', wingsTier: 1 };
-    if (lowName.includes('heaven'))   return { wingKey: 'wing_heaven',   wingsTier: 1 };
-    if (lowName.includes('satan'))    return { wingKey: 'wing_satan',    wingsTier: 1 };
+    if (lowName.includes('heaven') || lowName.includes('curse')) return { wingKey: 'wing_heaven', wingsTier: 1 };
+    if (lowName.includes('satan') || lowName.includes('cape') || lowName.includes('cloak')) return { wingKey: 'wing_satan', wingsTier: 1 };
     const byT = WINGS_BY_CLASS_TIER[tier] || WINGS_BY_CLASS_TIER[1];
     const picked = byT[classId] || byT.def;
     return { wingKey: picked.wingKey, wingsTier: tier };
@@ -345,6 +504,7 @@ export function getEquipmentVisuals(equipment, classId = 'dk') {
   const baseSet = `base_${classId}`;
   const helmVis   = resolveItemVisual(eq.helm, classId);
   const armorVis  = resolveItemVisual(eq.armor, classId);
+  const pantsVis  = resolveItemVisual(eq.pants, classId);
   const glovesVis = resolveItemVisual(eq.gloves, classId);
   const bootsVis  = resolveItemVisual(eq.boots, classId);
   const wpnVis    = resolveItemVisual(eq.weapon, classId);
@@ -356,14 +516,17 @@ export function getEquipmentVisuals(equipment, classId = 'dk') {
     baseSet,
     helmSet:     helmVis?.setId   || baseSet,
     armorSet:    armorVis?.setId  || baseSet,
+    pantsSet:    pantsVis?.setId  || armorVis?.setId || baseSet,
     glovesSet:   glovesVis?.setId || baseSet,
     bootsSet:    bootsVis?.setId  || baseSet,
     helmPlus:    eq.helm?.plus    || 0,
     armorPlus:   eq.armor?.plus   || 0,
+    pantsPlus:   eq.pants ? (eq.pants.plus || 0) : (eq.armor?.plus || 0),
     glovesPlus:  eq.gloves?.plus  || 0,
     bootsPlus:   eq.boots?.plus   || 0,
     helmRarity:   eq.helm?.rarity   || 'common',
     armorRarity:  eq.armor?.rarity  || 'common',
+    pantsRarity:  eq.pants?.rarity  || eq.armor?.rarity || 'common',
     glovesRarity: eq.gloves?.rarity || 'common',
     bootsRarity:  eq.boots?.rarity  || 'common',
     weaponKey:   wpnVis?.modelKey || null,
@@ -389,7 +552,7 @@ export function makeItemUid() {
 export function createWingsItem(tier = 1, classId = 'dk') {
   const t = Math.max(1, Math.min(3, tier));
   const w = WINGS_CATALOG[t - 1];
-  const clsWing = (WINGS_BY_CLASS_TIER[t] && (WINGS_BY_CLASS_TIER[t][classId] || WINGS_BY_CLASS_TIER[t].def)) || { wingKey: 'wing_dragon', name: w.name, color: w.color };
+  const clsWing = (WINGS_BY_CLASS_TIER[t] && (WINGS_BY_CLASS_TIER[t][classId] || WINGS_BY_CLASS_TIER[t].def)) || { wingKey: 'wing_dragon', name: w.name, color: w.color, allowed: null };
   return {
     uid: makeItemUid(),
     name: clsWing.name,
@@ -401,6 +564,7 @@ export function createWingsItem(tier = 1, classId = 'dk') {
     luck: t >= 2,
     addOpt: t * 4,
     bind: t >= 2 ? 'BoP' : 'BoE',
+    allowedClasses: Array.isArray(clsWing.allowed) ? [...clsWing.allowed] : null,
     wingsTier: t,
     wingKey: clsWing.wingKey,
     wingColor: clsWing.color,
@@ -411,13 +575,84 @@ export function createWingsItem(tier = 1, classId = 'dk') {
   };
 }
 
-export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = null, forcedName = null, forcedSetId = null, forcedModelKey = null, bind = null, plus = 0 } = {}) {
-  const slotKeys = ['weapon', 'offhand', 'helm', 'armor', 'gloves', 'boots', 'ring'];
-  const chosenSlot = slot || slotKeys[Math.floor(Math.random() * slotKeys.length)];
+export function createPetItem(petId = 'guardian_angel', { bind = 'BoE', plus = 0 } = {}) {
+  const def = PET_CATALOG.find(p => p.id === petId) || PET_CATALOG[0];
+  return {
+    uid: makeItemUid(),
+    name: def.name,
+    slot: 'pet',
+    petId: def.id,
+    icon: def.icon || 'pet',
+    rarity: def.rarity,
+    reqLv: def.reqLv,
+    iLvl: def.iLvl,
+    plus,
+    luck: def.rarity === 'legendary' || def.rarity === 'epic',
+    addOpt: 0,
+    bind: bind || (def.rarity === 'legendary' ? 'BoP' : 'BoE'),
+    allowedClasses: Array.isArray(def.allowed) ? [...def.allowed] : null,
+    stats: { ...def.stats },
+    excOptions: [],
+    flavor: def.desc,
+    value: def.value
+  };
+}
+
+export function createTrinketItem(trinketId = 'pendant_lighting', { bind = null, plus = 0, rng = Math.random } = {}) {
+  const def = TRINKET_CATALOG.find(t => t.id === trinketId) || TRINKET_CATALOG[0];
+  const rar = RARITIES[def.rarity] || RARITIES.rare;
+  const excOptions = [];
+  if (def.rarity === 'epic' || def.rarity === 'legendary') {
+    const pool = [...EXC_OPTIONS];
+    const cnt = def.rarity === 'legendary' ? 2 : 1;
+    for (let i = 0; i < cnt && pool.length > 0; i++) {
+      excOptions.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+    }
+  }
+  return {
+    uid: makeItemUid(),
+    name: def.name,
+    slot: 'trinket',
+    trinketId: def.id,
+    rarity: def.rarity,
+    reqLv: def.reqLv,
+    iLvl: def.iLvl,
+    plus,
+    luck: rar.excCount >= 2,
+    addOpt: def.rarity === 'legendary' ? 8 : 0,
+    bind: bind || (def.rarity === 'legendary' ? 'BoP' : 'BoE'),
+    allowedClasses: null,
+    stats: { ...def.stats },
+    proc: def.proc ? { ...def.proc } : null,
+    excOptions,
+    flavor: def.proc?.desc || 'Abalorio místico del Continente de MU.',
+    value: def.value
+  };
+}
+
+export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = null, forcedName = null, forcedSetId = null, forcedModelKey = null, bind = null, plus = 0, rng = Math.random } = {}) {
+  const slotKeys = ['weapon', 'offhand', 'helm', 'armor', 'pants', 'gloves', 'boots', 'ring'];
+  const chosenSlot = slot || slotKeys[Math.floor(rng() * slotKeys.length)];
+
+  if (chosenSlot === 'trinket') {
+    const lv = Math.max(1, Math.min(60, Math.round(level)));
+    const eligible = TRINKET_CATALOG.filter(t => t.reqLv <= lv + 6);
+    const pool = eligible.length ? eligible : [TRINKET_CATALOG[0]];
+    const picked = pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))];
+    return createTrinketItem(picked.id, { bind: bind || 'BoE', plus, rng });
+  }
+
+  if (chosenSlot === 'pet') {
+    const lv = Math.max(1, Math.min(60, Math.round(level)));
+    const eligible = PET_CATALOG.filter(p => p.reqLv <= lv + 6 && (!p.allowed || p.allowed.includes(classId)));
+    const pool = eligible.length ? eligible : [PET_CATALOG[0]];
+    const picked = pool[Math.floor(rng() * pool.length)];
+    return createPetItem(picked.id, { bind: bind || 'BoE', plus });
+  }
 
   let chosenRarity = rarity;
   if (!chosenRarity) {
-    const r = Math.random();
+    const r = rng();
     if (r < 0.03) chosenRarity = 'legendary';
     else if (r < 0.13) chosenRarity = 'epic';
     else if (r < 0.36) chosenRarity = 'rare';
@@ -425,7 +660,7 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     else chosenRarity = 'common';
   }
 
-  const rar = RARITIES[chosenRarity];
+  const rar = RARITIES[chosenRarity] || RARITIES.common;
   const lv = Math.max(1, Math.min(60, Math.round(level)));
   const iLvl = Math.round(lv * 1.45 * rar.mult);
 
@@ -434,6 +669,9 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
   let setId = forcedSetId || null;
   let modelKey = forcedModelKey || null;
   let weaponKind = null;
+  let allowedClasses = null;
+  let item380 = false;
+  let isSocket = false;
 
   if (chosenSlot === 'weapon') {
     const list = WEAPON_CATALOG[classId] || WEAPON_CATALOG.dk;
@@ -442,15 +680,22 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     if (!name) name = entry.name;
     if (!modelKey) modelKey = entry.modelKey;
     weaponKind = entry.kind;
+    allowedClasses = Array.isArray(entry.allowed) ? [...entry.allowed] : [classId];
+    item380 = !!entry.item380;
+    isSocket = !!entry.isSocket;
   } else if (chosenSlot === 'offhand') {
     const list = OFFHAND_CATALOG[classId] || OFFHAND_CATALOG.dk;
     const idx = Math.min(list.length - 1, Math.floor((lv / 62) * list.length));
     const entry = list[idx];
     if (!name) name = entry.name;
     if (!modelKey) modelKey = entry.modelKey;
+    allowedClasses = Array.isArray(entry.allowed) ? [...entry.allowed] : [classId];
+    item380 = !!entry.item380;
+    isSocket = !!entry.isSocket;
   } else if (chosenSlot === 'ring') {
-    const rings = ['Ring of Ice', 'Ring of Poison', 'Ring of Fire', 'Ring of Wind', 'Ring of Magic', 'Pendant of Lighting', 'Anillo de Kundun'];
+    const rings = ['Ring of Ice', 'Ring of Poison', 'Ring of Fire', 'Ring of Earth', 'Ring of Wind', 'Ring of Magic', 'Anillo de Kundun'];
     if (!name) name = rings[Math.min(rings.length - 1, Math.floor((lv / 62) * rings.length))];
+    allowedClasses = null;
   } else {
     const tiers = CLASS_ARMOR_TIERS[classId] || CLASS_ARMOR_TIERS.dk;
     let tier = tiers[0];
@@ -460,10 +705,14 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
       if (match) tier = match;
     }
     setId = setId || tier.setId;
-    const pieceName = SLOTS[chosenSlot].name;
+    allowedClasses = Array.isArray(tier.allowed) ? [...tier.allowed] : [classId];
+    item380 = !!tier.item380;
+    isSocket = !!tier.isSocket;
+    const pieceName = (SLOTS[chosenSlot] || SLOTS.armor).name;
     if (!name) {
-      if (chosenRarity === 'epic' || chosenRarity === 'legendary') {
-        ancientSet = tier.ancient || 'Hyon';
+      const ancList = Array.isArray(tier.ancient) ? tier.ancient : (tier.ancient ? [tier.ancient] : []);
+      if ((chosenRarity === 'epic' || chosenRarity === 'legendary') && ancList.length > 0) {
+        ancientSet = ancList[Math.floor(rng() * ancList.length)];
         name = `${ancientSet}'s ${pieceName} (${tier.prefix})`;
       } else {
         name = `${pieceName} ${tier.prefix}`;
@@ -489,6 +738,10 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     stats.crit = Math.round(2 + rar.mult * 2.4);
     stats.haste = Math.round(2 + rar.mult * 2.2);
     stats.hp = Math.round(baseScale * 1.5);
+  } else if (chosenSlot === 'pants') {
+    stats.armor = Math.round(baseScale * 1.32);
+    stats.hp = Math.round(baseScale * 2.85);
+    stats.haste = Math.round(rar.mult * 1.3);
   } else {
     stats.armor = Math.round(baseScale * 1.35);
     stats.hp = Math.round(baseScale * 3.1);
@@ -498,12 +751,12 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
   const excOptions = [];
   const pool = [...EXC_OPTIONS];
   for (let i = 0; i < rar.excCount && pool.length > 0; i++) {
-    const idx = Math.floor(Math.random() * pool.length);
+    const idx = Math.floor(rng() * pool.length);
     excOptions.push(pool.splice(idx, 1)[0]);
   }
 
   const itemBind = bind || (chosenRarity === 'epic' || chosenRarity === 'legendary' ? 'BoP' : 'BoE');
-  const luck = Math.random() < (0.35 + rar.excCount * 0.15);
+  const luck = rng() < (0.35 + rar.excCount * 0.15);
 
   return {
     uid: makeItemUid(),
@@ -519,6 +772,9 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     setId,
     modelKey,
     weaponKind,
+    allowedClasses,
+    ...(item380 ? { item380: true } : {}),
+    ...(isSocket ? { isSocket: true } : {}),
     bind: itemBind,
     stats,
     excOptions,
@@ -555,54 +811,85 @@ const SET_LABELS = {
   set_pad: 'Pad', set_bone: 'Bone', set_sphinx: 'Sphinx', set_legendary: 'Legendary', set_grand_soul: 'Grand Soul',
   set_vine: 'Vine', set_silk: 'Silk', set_wind: 'Wind', set_spirit: 'Spirit', set_guardian: 'Guardian', set_red_spirit: 'Red Spirit',
   set_storm_crow: 'Storm Crow', set_dark_steel: 'Dark Steel', set_dark_master: 'Dark Master',
-  set_mystery: 'Mystery', set_red_wing: 'Red Wing', set_sacred_fire: 'Sacred Fire', set_phoenix_soul: 'Phoenix Soul'
+  set_mystery: 'Violent Wind', set_red_wing: 'Red Wing', set_sacred_fire: 'Sacred Fire', set_phoenix_soul: 'Phoenix Soul'
 };
 
 export function getArmorSetBonuses(equipment) {
-  const armorSlots = ['helm', 'armor', 'gloves', 'boots'];
+  const armorSlots = ['helm', 'armor', 'pants', 'gloves', 'boots'];
   const counts = {};
   const minPlusBySet = {};
+  const ancientCounts = {};
+
   for (const sl of armorSlots) {
     const itm = equipment?.[sl];
     if (!itm) continue;
     const vis = resolveItemVisual(itm);
     const sid = itm.setId || vis?.setId;
-    if (!sid || sid.startsWith('base_')) continue;
-    counts[sid] = (counts[sid] || 0) + 1;
-    const pl = itm.plus || 0;
-    minPlusBySet[sid] = minPlusBySet[sid] === undefined ? pl : Math.min(minPlusBySet[sid], pl);
+    if (sid && !sid.startsWith('base_')) {
+      counts[sid] = (counts[sid] || 0) + 1;
+      const pl = itm.plus || 0;
+      minPlusBySet[sid] = minPlusBySet[sid] === undefined ? pl : Math.min(minPlusBySet[sid], pl);
+    }
   }
-  const bonuses = { armorPct: 0, hpPct: 0, sdPct: 0, dmgMult: 1.0, labels: [] };
+
+  for (const itm of Object.values(equipment || {})) {
+    if (itm?.ancientSet) {
+      ancientCounts[itm.ancientSet] = (ancientCounts[itm.ancientSet] || 0) + 1;
+    }
+  }
+
+  const bonuses = { armorPct: 0, hpPct: 0, sdPct: 0, dmgMult: 1.0, critFlat: 0, excRate: 0, labels: [] };
   for (const [sid, cnt] of Object.entries(counts)) {
     const nice = SET_LABELS[sid] || sid.replace(/^set_/, '').replace(/_/g, ' ');
     if (cnt >= 2) {
       bonuses.armorPct += 0.08;
       bonuses.sdPct += 0.08;
-      bonuses.labels.push(`Set ${nice} (${cnt}/4): +8% DEF, +8% SD`);
+      bonuses.labels.push(`Set ${nice} (${cnt}/5): +8% DEF, +8% SD`);
     }
     if (cnt >= 4) {
-      bonuses.armorPct += 0.12;
-      bonuses.hpPct += 0.10;
-      bonuses.sdPct += 0.12;
+      bonuses.armorPct += 0.10;
+      bonuses.hpPct += 0.08;
+      bonuses.sdPct += 0.10;
+      bonuses.labels.push(`✦ Set ${nice} (${cnt}/5): +10% DEF, +8% HP, +10% SD`);
+    }
+    if (cnt >= 5) {
       const mp = minPlusBySet[sid] || 0;
       if (mp >= 13) {
-        bonuses.dmgMult *= 1.15;
-        bonuses.armorPct += 0.12;
-        bonuses.labels.push(`★ Set ${nice} Completo +13: +15% Daño, +12% DEF, +10% HP`);
+        bonuses.dmgMult *= 1.16;
+        bonuses.armorPct += 0.14;
+        bonuses.hpPct += 0.06;
+        bonuses.labels.push(`★ Set ${nice} Completo (5/5 +13): +16% Daño, +14% DEF, +6% HP`);
       } else if (mp >= 9) {
-        bonuses.dmgMult *= 1.08;
-        bonuses.armorPct += 0.08;
-        bonuses.labels.push(`✦ Set ${nice} Completo +9: +8% Daño, +8% DEF, +10% HP`);
+        bonuses.dmgMult *= 1.10;
+        bonuses.armorPct += 0.10;
+        bonuses.hpPct += 0.04;
+        bonuses.labels.push(`✦ Set ${nice} Completo (5/5 +9): +10% Daño, +10% DEF, +4% HP`);
       } else {
-        bonuses.labels.push(`✦ Set ${nice} Completo (4/4): +12% DEF, +10% HP, +12% SD`);
+        bonuses.dmgMult *= 1.05;
+        bonuses.armorPct += 0.06;
+        bonuses.labels.push(`✦ Set ${nice} Completo (5/5): +5% Daño, +6% DEF`);
       }
     }
   }
+
+  for (const [anc, cnt] of Object.entries(ancientCounts)) {
+    if (cnt >= 2) {
+      bonuses.critFlat += 5;
+      bonuses.dmgMult *= 1.05;
+      bonuses.labels.push(`❖ Ancient ${anc} (${cnt}/4): +5% Crítico, +5% Daño`);
+    }
+    if (cnt >= 4) {
+      bonuses.excRate += 8;
+      bonuses.dmgMult *= 1.08;
+      bonuses.labels.push(`❖ Ancient ${anc} Completo (${cnt}): +8% Excelente, +8% Daño`);
+    }
+  }
+
   return bonuses;
 }
 
 export function getItemEffectiveStats(item) {
-  if (!item) return { ap: 0, sp: 0, armor: 0, hp: 0, crit: 0, haste: 0, excRate: 0, dmgRed: 0, hpPct: 0, leech: 0, moveSpd: 0, sdMax: 0, sdRegen: 0, sdBypass: 0, critDmg: 0, skillDmg: 0, dodge: 0 };
+  if (!item) return { ap: 0, sp: 0, armor: 0, hp: 0, crit: 0, haste: 0, excRate: 0, dmgRed: 0, hpPct: 0, leech: 0, moveSpd: 0, dmgMult: 0, xpBonus: 0, zenBonus: 0, sdMax: 0, sdRegen: 0, sdBypass: 0, critDmg: 0, skillDmg: 0, dodge: 0 };
   const st = item.stats || {};
   const plusMult = 1 + (item.plus || 0) * 0.085 + (item.plus >= 10 ? (item.plus - 9) * 0.04 : 0);
   const addBonus = item.addOpt || 0;
@@ -615,15 +902,18 @@ export function getItemEffectiveStats(item) {
     haste: st.haste || 0,
     excRate: st.excRate || 0,
     dmgRed: st.dmgRed || 0,
-    hpPct: 0,
-    leech: 0,
+    hpPct: st.hpPct || 0,
+    leech: st.leech || 0,
     moveSpd: st.moveSpd || 0,
-    sdMax: 0,
-    sdRegen: 0,
-    sdBypass: 0,
-    critDmg: 0,
-    skillDmg: 0,
-    dodge: 0
+    dmgMult: st.dmgMult || 0,
+    xpBonus: st.xpBonus || 0,
+    zenBonus: st.zenBonus || 0,
+    sdMax: st.sdMax || 0,
+    sdRegen: st.sdRegen || 0,
+    sdBypass: st.sdBypass || 0,
+    critDmg: st.critDmg || 0,
+    skillDmg: st.skillDmg || 0,
+    dodge: st.dodge || 0
   };
   for (const opt of (item.excOptions || [])) {
     out[opt.stat] = (out[opt.stat] || 0) + opt.val;
@@ -669,13 +959,18 @@ export function rollKundunBoxReward(box, classId = 'dk', playerLevel = 1) {
   const t = Math.max(1, Math.min(5, Math.round(Number(box?.boxTier) || 1)));
   const tierBaseLv = [6, 18, 32, 45, 56][t - 1];
   const dropLv = Math.min(60, Math.max(Math.round(playerLevel || 1), tierBaseLv));
-  const equipSlots = ['weapon', 'offhand', 'helm', 'armor', 'gloves', 'boots', 'ring'];
+  const equipSlots = ['weapon', 'offhand', 'helm', 'armor', 'pants', 'gloves', 'boots', 'ring'];
   const randSlot = equipSlots[Math.floor(Math.random() * equipSlots.length)];
 
   let item;
   const wingRoll = (t === 5 && Math.random() < 0.20) || (t === 4 && Math.random() < 0.12);
+  const specialRoll = Math.random();
   if (wingRoll) {
     item = createWingsItem(t === 5 ? 2 : 1, classId);
+  } else if (t >= 2 && specialRoll < 0.10) {
+    item = generateItem({ level: dropLv, classId, slot: 'trinket', bind: 'BoE' });
+  } else if (t >= 2 && specialRoll < 0.16) {
+    item = generateItem({ level: dropLv, classId, slot: 'pet', bind: 'BoE' });
   } else {
     let rarity = 'rare';
     let plus = 3;
@@ -722,7 +1017,11 @@ export function getSlotLabel(item) {
 export function getItemDisplayName(item) {
   if (!item) return '';
   if (item.isBox || item.slot === 'box') return item.name;
-  const prefix = item.rarity === 'rare' ? 'Excellent ' : item.rarity === 'epic' && !item.ancientSet ? 'Ancient ' : '';
+  const prefix = item.rarity === 'rare' && item.slot !== 'pet' && item.slot !== 'trinket'
+    ? 'Excellent '
+    : item.rarity === 'epic' && !item.ancientSet && item.slot !== 'pet' && item.slot !== 'trinket'
+      ? 'Ancient '
+      : '';
   const plusStr = item.plus > 0 ? ` +${item.plus}` : '';
   return `${prefix}${item.name}${plusStr}`;
 }
@@ -730,15 +1029,15 @@ export function getItemDisplayName(item) {
 export const CHAOS_RECIPES = [
   {
     id: 'wings1',
-    name: 'Forjar Alas Nivel 1 (Satan / Heaven / Elf)',
-    desc: 'Combina energía del Caos para crear tus primeras Alas de MU Season 6 (+10% Velocidad, -8% Daño, Vuelo).',
+    name: 'Forjar Alas / Capa Nivel 1 (7 Clases MU S6)',
+    desc: 'Combina energía del Caos para crear tus Alas/Capa de clase Lv.1 (+10% Velocidad, -8% Daño, Vuelo).',
     cost: { chaos: 1, bless: 1, zen: 600 },
     chance: 90,
     make: (classId) => createWingsItem(1, classId)
   },
   {
     id: 'wings2',
-    name: 'Forjar Alas Nivel 2 (Dragon / Soul / Spirit)',
+    name: 'Forjar Alas / Capa Nivel 2 (Dragon / Soul / Darkness / Despair)',
     desc: 'Evoluciona tus alas al poder épico de Season 6 (+18% Velocidad, -15% Daño Recibido, Vuelo).',
     cost: { chaos: 2, soul: 2, bless: 2, zen: 2500 },
     chance: 82,
@@ -746,11 +1045,39 @@ export const CHAOS_RECIPES = [
   },
   {
     id: 'wings3',
-    name: 'Forjar Alas Legendarias Nivel 3 (Storm / Eternal / Illusion)',
+    name: 'Forjar Alas / Capa Nivel 3 (Storm / Eternal / Emperor / Dimension)',
     desc: 'La joya de la corona de MU Season 6. Poder Legendario para Raids de Kalima y Selupan.',
     cost: { chaos: 4, soul: 3, bless: 3, harmony: 1, zen: 8000 },
     chance: 75,
     make: (classId) => createWingsItem(3, classId)
+  },
+  {
+    id: 'dinorant',
+    name: 'Forjar Horn of Dinorant (Montura MU)',
+    desc: 'Funde el espíritu de Uniria con Chaos para invocar un Dinorant alado (+16% Vel., +8% Daño, -6% Daño recibido).',
+    cost: { chaos: 1, bless: 1, zen: 1200 },
+    chance: 88,
+    make: () => createPetItem('dinorant', { bind: 'BoE' })
+  },
+  {
+    id: 'dark_companion',
+    name: 'Invocar Dark Horse / Spirit of Guardian (Compañero Épico)',
+    desc: 'Dark Lord obtiene su mítico Dark Horse; las demás clases obtienen Spirit of Guardian (-16% Daño Recibido, +6% HP).',
+    cost: { chaos: 2, soul: 2, life: 1, zen: 3200 },
+    chance: 82,
+    make: (classId) => createPetItem(classId === 'dl' ? 'dark_horse' : 'spirit_guardian', { bind: 'BoE' })
+  },
+  {
+    id: 'fenrir',
+    name: 'Forjar Horn of Fenrir (Bestia Legendaria de Crywolf)',
+    desc: 'Forja un Fenrir Rojo, Negro, Azul o Dorado (+22%..24% Vel. y poder ofensivo/defensivo supremo).',
+    cost: { chaos: 4, bless: 3, soul: 3, life: 2, zen: 9500 },
+    chance: 74,
+    make: () => {
+      const r = Math.random();
+      const id = r < 0.16 ? 'fenrir_gold' : r < 0.45 ? 'fenrir_black' : r < 0.74 ? 'fenrir_blue' : 'fenrir_red';
+      return createPetItem(id, { bind: 'BoE' });
+    }
   },
   {
     id: 'archangel',
@@ -825,14 +1152,15 @@ export const ACHIEVEMENTS = [
 export function generateAuctionListings(playerLevel, classId) {
   const sellers = ['ArthasDK', 'SylvanasElf', 'KundunSlayer', 'LorenciaBank', 'GoblinTrade', 'ThrallRF', 'JainaDW', 'ElbelandSUM', 'LordEmperor'];
   const items = [];
-  const slots = ['weapon', 'offhand', 'helm', 'armor', 'gloves', 'boots', 'ring'];
+  const slots = ['weapon', 'offhand', 'helm', 'armor', 'pants', 'gloves', 'boots', 'ring'];
   const rarities = ['uncommon', 'uncommon', 'rare', 'rare', 'rare', 'epic', 'epic', 'legendary'];
 
   for (let i = 0; i < 14; i++) {
     const lv = Math.max(2, Math.min(60, playerLevel + Math.floor(Math.random() * 14) - 4));
     const rar = rarities[Math.floor(Math.random() * rarities.length)];
     const plus = rar === 'legendary' ? 9 : rar === 'epic' ? Math.floor(Math.random() * 6) + 4 : Math.floor(Math.random() * 5);
-    const itm = generateItem({ level: lv, classId, slot: slots[i % slots.length], rarity: rar, bind: 'BoE', plus });
+    const listClass = i < 8 ? classId : ALL_CLASS_IDS[i % ALL_CLASS_IDS.length];
+    const itm = generateItem({ level: lv, classId: listClass, slot: slots[i % slots.length], rarity: rar, bind: 'BoE', plus });
     items.push({
       id: 'ah_' + i + '_' + Math.floor(Math.random() * 9999),
       type: 'item',
@@ -841,9 +1169,15 @@ export function generateAuctionListings(playerLevel, classId) {
       buyout: Math.round(itm.value * (1.15 + Math.random() * 0.45) + plus * 180)
     });
   }
-  // Add Wings Lv1 and Jewels on Auction House
+  // Add Wings Lv1, MU Pet, WoW Trinket and Jewels on Auction House
   const w1 = createWingsItem(1, classId);
   items.push({ id: 'ah_wings1', type: 'item', item: w1, seller: 'GoblinMaster', buyout: 3200 });
+
+  const petListing = createPetItem(playerLevel >= 12 ? 'panda' : 'guardian_angel', { bind: 'BoE' });
+  items.push({ id: 'ah_pet1', type: 'item', item: petListing, seller: 'NoriaTamer', buyout: Math.round(petListing.value * 1.25) });
+
+  const trkListing = createTrinketItem(playerLevel >= 14 ? 'pendant_fire' : 'pendant_lighting', { bind: 'BoE' });
+  items.push({ id: 'ah_trinket1', type: 'item', item: trkListing, seller: 'ElbelandRelics', buyout: Math.round(trkListing.value * 1.25) });
 
   for (const jKey of ['bless', 'soul', 'chaos', 'life', 'harmony']) {
     const basePrices = { bless: 450, soul: 520, chaos: 380, life: 420, harmony: 950 };

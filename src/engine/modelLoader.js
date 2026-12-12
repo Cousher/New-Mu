@@ -400,6 +400,7 @@ export class ModelLibrary {
     const baseAsset   = this.ensureSet(baseSetId);
     const helmAsset   = this.ensureSet(visuals.helmSet || baseSetId);
     const armorAsset  = this.ensureSet(visuals.armorSet || baseSetId);
+    const pantsAsset  = this.ensureSet(visuals.pantsSet || visuals.armorSet || baseSetId);
     const glovesAsset = this.ensureSet(visuals.glovesSet || baseSetId);
     const bootsAsset  = this.ensureSet(visuals.bootsSet || baseSetId);
     const weaponAsset = visuals.weaponKey ? this.ensureItem(visuals.weaponKey) : null;
@@ -471,7 +472,7 @@ export class ModelLibrary {
     const slotConfigs = [
       ['Slot_Helm',   helmAsset,   visuals.helmSet   || baseSetId, visuals.helmPlus   || 0, visuals.helmRarity   || 'common'],
       ['Slot_Armor',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
-      ['Slot_Pants',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
+      ['Slot_Pants',  pantsAsset,  visuals.pantsSet  || visuals.armorSet || baseSetId, visuals.pantsPlus ?? visuals.armorPlus ?? 0, visuals.pantsRarity || visuals.armorRarity || 'common'],
       ['Slot_Gloves', glovesAsset, visuals.glovesSet || baseSetId, visuals.glovesPlus || 0, visuals.glovesRarity || 'common'],
       ['Slot_Boots',  bootsAsset,  visuals.bootsSet  || baseSetId, visuals.bootsPlus  || 0, visuals.bootsRarity  || 'common']
     ];

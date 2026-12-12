@@ -614,5 +614,15 @@ export const NPC_DIALOGUES = {
     topics: [
       { q: '¿Cómo se gana el Asedio de Loren?', a: 'Mantén el control del Puente de Loren, el Patio Real y la Puerta del Dragón mientras derrotas a los campeones rivales. Cada victoria otorga Honor y te acerca al rango de Gran Mariscal.', unlockLoreId: 'lore_loren_war' }
     ]
+  },
+
+  // === SHADOW PHANTOM SOLDIER (MU SEASON 6 STARTER BUFF NPC) ===
+  npc_phantom: {
+    faction: 'Centinela de la Guardia Espectral',
+    greeting: 'Saludos, valiente {name}. Soy el Soldado Fantasma de la Guardia Élfica. Puedo otorgarte gratis mi Bendición de Combate de Season 6 (+14% Daño, +18% Defensa y -8% Daño Recibido durante 15 minutos) hasta el Nivel 25.',
+    topics: [
+      { q: '¿Cómo funciona la Bendición del Soldado Fantasma?', a: 'Al igual que en MU Season 6, cualquier aventurero entre Nivel 1 y 25 puede pedirme esta aura protectora sin costo en Lorencia, Elbeland o Noria para cazar con ventaja en los primeros mapas.' },
+      { q: '¿Dónde consigo mascotas y abalorios?', a: 'Los monstruos del mundo abierto, las Box of Kundun y los jefes de mapa pueden soltar Abalorios con efectos activos y Mascotas clásicas como Guardian Angel, Imp, Uniria o Pet Panda. ¡También puedes forjar Dinorant y Fenrir en la Chaos Machine!' }
+    ]
   }
 };

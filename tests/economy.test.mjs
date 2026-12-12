@@ -303,3 +303,128 @@ test('Quest acceptance supports accepting 6+ quests cleanly and credits retroact
   assert.equal(session.authChar.activeQuests.q_main_2.progress, 1, 'talk_npc quest should credit already-spoken NPC');
 });
 
+test('Phase 1 Economy: allowedClasses equip guard, Pet Panda bonuses, Hybrid 60/40 vs Boss Smart Loot & Shadow Phantom Buff', async () => {
+  const { generateItem, createPetItem, createTrinketItem, canClassEquipItem } = await import('../src/data/items.js');
+  const { ZONES } = await import('../src/data/world.js');
+  const session = makeSession('dk');
+  const char = session.authChar;
+
+  // 1. Wrong-class item cannot be equipped by DK
+  const dwStaff = generateItem({ level: 12, classId: 'dw', slot: 'weapon', rarity: 'rare', bind: 'BoE' });
+  char.inventory.push(dwStaff);
+  const badEquip = executeEconomyAction(session, { action: 'equip_item', itemUid: dwStaff.uid }, null);
+  assert.equal(badEquip.ok, false, 'DK must not be able to equip a DW-only staff');
+
+  // 2. Equip Pet Panda + Balrog Heart Trinket
+  const panda = createPetItem('panda');
+  const heart = createTrinketItem('balrog_heart');
+  char.inventory.push(panda, heart);
+  assert.equal(executeEconomyAction(session, { action: 'equip_item', itemUid: panda.uid }, null).ok, true);
+  assert.equal(executeEconomyAction(session, { action: 'equip_item', itemUid: heart.uid }, null).ok, true);
+  assert.equal(char.equipment.pet.petId, 'panda');
+  assert.equal(char.equipment.trinket.trinketId, 'balrog_heart');
+
+  // 3. Pet Panda boosts XP & Zen by +18% on authoritative mob kill
+  const dummyMob = { tplId: 'budge_dragon', name: 'Budge Dragon', level: 2, rank: 'normal', xp: 100, zen: 100, x: 5, z: 5 };
+  const rewardWithPanda = applyServerMobReward(session, dummyMob, ZONES.lorencia, 0, null, () => 0.99);
+  assert.equal(rewardWithPanda.xpGain, 118, 'Pet Panda should grant +18% XP');
+  assert.equal(rewardWithPanda.zenGain, 148, 'Pet Panda +18% Zen × Budge Dragon spot 1.25x = 148');
+
+  // 4. Hybrid Loot: open-world normal mobs drop cross-class BoE items (~40%), bosses ALWAYS drop player-class Smart Loot
+  let otherClassDrops = 0;
+  let normalGearDrops = 0;
+  let seq = 0;
+  const detRng = () => {
+    seq = (seq * 1664525 + 1013904223) >>> 0;
+    return seq / 0x100000000;
+  };
+  for (let i = 0; i < 60; i++) {
+    const res = applyServerMobReward(session, { tplId: 'skeleton_war', name: 'Skeleton', level: 10, rank: 'normal', xp: 10, zen: 10, x: 5, z: 5 }, ZONES.lorencia, 0, null, detRng);
+    for (const d of res.drops) {
+      if (d.kind === 'item' && d.item && d.item.slot !== 'ring' && d.item.slot !== 'trinket' && d.item.slot !== 'pet') {
+        normalGearDrops++;
+        if (!canClassEquipItem(d.item, 'dk')) {
+          otherClassDrops++;
+          assert.equal(d.item.bind, 'BoE', 'Cross-class open-world drops must always be BoE (tradeable / stashable)');
+        }
+      }
+    }
+  }
+  assert.ok(normalGearDrops >= 10 && otherClassDrops >= 1, `Expected open-world hybrid cross-class drops, got ${otherClassDrops}/${normalGearDrops}`);
+
+  // Boss drops must ALWAYS be usable by player's class (100% Smart Loot!)
+  for (let i = 0; i < 20; i++) {
+    const bRes = applyServerMobReward(session, { tplId: 'balrog_boss', name: 'Balrog', level: 30, rank: 'boss', xp: 500, zen: 500, x: 5, z: 5 }, ZONES.losttower, 0, null, detRng);
+    for (const d of bRes.drops) {
+      if (d.kind === 'item' && d.item) {
+        assert.equal(canClassEquipItem(d.item, 'dk'), true, `Boss Smart Loot [${d.item.name}] must always be equippable by player class`);
+      }
+    }
+  }
+
+  // 5. Shadow Phantom Soldier Buff: allowed Lv.1..25 in Lorencia, blocked in Kalima and blocked at Lv.26+
+  char.level = 10;
+  session.zoneId = 'lorencia';
+  const buffOk = executeEconomyAction(session, { action: 'phantom_buff' }, null);
+  assert.equal(buffOk.ok, true);
+  assert.equal(buffOk.buff?.id, 'phantom_bless');
+  assert.ok(session.phantomBuffUntil > Date.now());
+
+  session.zoneId = 'kalima';
+  const buffWrongZone = executeEconomyAction(session, { action: 'phantom_buff' }, null);
+  assert.equal(buffWrongZone.ok, false, 'Cannot claim Shadow Phantom buff inside Kalima Raid');
+
+  session.zoneId = 'lorencia';
+  char.level = 26;
+  const buffTooHigh = executeEconomyAction(session, { action: 'phantom_buff' }, null);
+  assert.equal(buffTooHigh.ok, false, 'Shadow Phantom buff must cap at Lv.25');
+});
+
+test('Phase 1 WorldSim: Authoritative Trinket on-hit proc & MU S6 Set Party (+10% XP for 3+ distinct classes)', async () => {
+  const { WorldSim } = await import('../server/worldSim.js');
+  const { createTrinketItem } = await import('../src/data/items.js');
+
+  const p1 = makeSession('dk');
+  p1.id = 'p_dk'; p1.name = 'TankDK'; p1.classId = 'dk';
+  p1.authChar.equipment.trinket = createTrinketItem('balrog_heart');
+  const p2 = makeSession('dw');
+  p2.id = 'p_dw'; p2.name = 'MageDW'; p2.classId = 'dw';
+  const p3 = makeSession('fe');
+  p3.id = 'p_fe'; p3.name = 'ElfFE'; p3.classId = 'fe';
+
+  const players = new Map([[p1.id, p1], [p2.id, p2], [p3.id, p3]]);
+  const sent = [];
+  const world = new WorldSim({
+    broadcastZone: () => {},
+    broadcastAll: () => {},
+    sendToPlayer: (pid, msg) => sent.push({ pid, msg }),
+    getPlayersInZone: (zId) => [...players.values()].filter(p => p.zoneId === zId),
+    getPlayerById: (id) => players.get(id) || null,
+    getPartyMemberIds: () => ['p_dk', 'p_dw', 'p_fe'],
+    onMobKillReward: (p, mob, zoneDef, partyBonus, opts) => ({
+      xpGain: Math.round(mob.xp * (1 + partyBonus)),
+      zenGain: mob.zen,
+      drops: [],
+      opts
+    })
+  });
+
+  const mob = world.zones.lorencia.mobs.find(m => !m.dead);
+  assert.ok(mob, 'Lorencia should have live mobs');
+  p1.x = mob.x + 1; p1.z = mob.z + 1;
+  mob.hp = 999999;
+
+  // Deterministic rng=0.01 guarantees Balrog Heart 20% proc fires!
+  const hitRes = world.handleMobDamage(p1, { mobUid: mob.uid, skillIdx: 0 }, () => 0.01);
+  assert.equal(hitRes.ok, true);
+  assert.equal(hitRes.procTriggered, 'balrog_nova', 'Balrog Heart Trinket proc must trigger authoritatively on hit');
+
+  // Kill mob with 3 distinct classes in party -> Set Party Bonus (+10% extra XP!)
+  mob.hp = 1;
+  p1.skillLastCast = {};
+  world.handleMobDamage(p1, { mobUid: mob.uid, skillIdx: 0 }, () => 0.5);
+  const dkReward = sent.find(e => e.pid === 'p_dk' && e.msg.t === 'mob_reward');
+  assert.ok(dkReward, 'Party member should receive mob_reward');
+  assert.equal(dkReward.msg.setPartyBonus, true, '3 distinct classes in same-zone party must activate Set Party Bonus');
+  assert.ok(dkReward.msg.partyBonus >= 0.60, `Expected partyBonus >= 0.60 with 3-class Set Party, got ${dkReward.msg.partyBonus}`);
+});

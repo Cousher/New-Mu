@@ -2,7 +2,7 @@
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
 import { ZONES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
-import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, getItemEffectiveStats, getItemDisplayName, getSlotLabel } from '../data/items.js';
+import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import {
   calcUpgradeSuccessRate,
@@ -89,6 +89,9 @@ export class PanelManager {
   getItemIcon(item, fallbackSlot = null) {
     if (!item) return SLOTS[fallbackSlot]?.icon || 'orb';
     if (item.isBox || item.slot === 'box') return 'box';
+    if (item.slot === 'pet') return item.icon || 'pet';
+    if (item.slot === 'trinket') return 'trinket';
+    if (item.slot === 'pants') return 'pants';
     const wk = item.weaponKind || '';
     const n = String(item.name || '');
     if (wk === 'bow' || /bow|ballesta/i.test(n)) return 'bow';
@@ -669,8 +672,12 @@ export class PanelManager {
 
     const es = getItemEffectiveStats(item);
     const eq = this.state.equipment[item.slot];
+    const canUseClass = canClassEquipItem(item, this.state.classId);
+    const classBadgeHtml = Array.isArray(item.allowedClasses) && item.allowedClasses.length
+      ? `<div class="wt-cls ${canUseClass ? 'ok' : 'blocked'}">${canUseClass ? '✓' : '⛔'} Clases: ${formatAllowedClasses(item.allowedClasses)}</div>`
+      : '';
     let cmpHtml = '';
-    if (!isEquipped) {
+    if (!isEquipped && canUseClass) {
       if (!eq) {
         cmpHtml = `<div class="wt-cmp" style="color:#facc15">★ Ranura [${getSlotLabel(item)}] vacía — ¡equipar ahora!</div>`;
       } else {
@@ -709,11 +716,14 @@ export class PanelManager {
       es.sp ? `<div class="ts-pill"><span>Magia</span><b style="color:#93c5fd">+${es.sp} SP</b></div>` : '',
       es.armor ? `<div class="ts-pill"><span>Defensa</span><b style="color:#cbd5e1">+${es.armor} DEF</b></div>` : '',
       es.hp ? `<div class="ts-pill"><span>Salud</span><b style="color:#86efac">+${es.hp} HP</b></div>` : '',
-      es.sd ? `<div class="ts-pill"><span>Escudo SD</span><b style="color:#facc15">+${es.sd} SD</b></div>` : '',
+      es.sdMax ? `<div class="ts-pill"><span>Escudo SD</span><b style="color:#facc15">+${es.sdMax} SD</b></div>` : '',
       es.crit ? `<div class="ts-pill"><span>Crítico</span><b style="color:#fde047">+${es.crit}%</b></div>` : '',
       es.haste ? `<div class="ts-pill"><span>Celeridad</span><b style="color:#67e8f9">+${es.haste}%</b></div>` : '',
+      es.dmgMult ? `<div class="ts-pill"><span>Daño Total</span><b style="color:#fb923c">+${Math.round(es.dmgMult * 100)}%</b></div>` : '',
       es.moveSpd ? `<div class="ts-pill"><span>Velocidad</span><b style="color:#fde047">+${Math.round(es.moveSpd * 100)}%</b></div>` : '',
-      es.dmgRed ? `<div class="ts-pill"><span>Mitigación</span><b style="color:#60a5fa">-${Math.round(es.dmgRed * 100)}%</b></div>` : ''
+      es.dmgRed ? `<div class="ts-pill"><span>Mitigación</span><b style="color:#60a5fa">-${Math.round(es.dmgRed * 100)}%</b></div>` : '',
+      es.xpBonus ? `<div class="ts-pill"><span>Bonus XP</span><b style="color:#4ade80">+${Math.round(es.xpBonus * 100)}%</b></div>` : '',
+      es.zenBonus ? `<div class="ts-pill"><span>Bonus Zen</span><b style="color:#facc15">+${Math.round(es.zenBonus * 100)}%</b></div>` : ''
     ].filter(Boolean).join('');
 
     return `
@@ -723,16 +733,19 @@ export class PanelManager {
           <div>
             <div class="wt-name" style="color:${rar.color}">${getItemDisplayName(item)}</div>
             <div class="wt-sub">${rar.name} • ${getSlotLabel(item)} • <b>iLvl ${item.iLvl}</b></div>
-            <div class="wt-bind">${item.bind === 'BoP' ? 'Se liga al recoger (BoP)' : 'Se liga al equipar (BoE — Subastable)'}</div>
+            <div class="wt-bind">${item.bind === 'BoP' ? 'Se liga al recoger (BoP)' : 'Se liga al equipar (BoE — Subastable / Baúl)'}</div>
+            ${classBadgeHtml}
           </div>
         </div>
         ${statCards ? `<div class="tip-stat-grid">${statCards}</div>` : ''}
+        ${item.proc ? `<div class="wt-proc">⚡ <b>Efecto Activo — ${item.proc.label}:</b> ${item.proc.desc}</div>` : ''}
+        ${item.slot === 'pet' ? `<div class="wt-pet">🐾 Compañero / Montura de MU Season 6 — bonificaciones activas al equipar</div>` : ''}
         ${item.luck ? `<div class="wt-mu">✦ Luck (Crítico +3% & +15% éxito Soul/Chaos)</div>` : ''}
         ${item.addOpt ? `<div class="wt-mu">✦ Opción Adicional de Life: +${item.addOpt}</div>` : ''}
         ${item.harmonyOpt ? `<div class="wt-harm">★ ${item.harmonyOpt.label}</div>` : ''}
-        ${item.ancientSet ? `<div class="wt-anc">★ Conjunto Ancient [${item.ancientSet}] (2p: +10% Poder/Exc, 4p: +12% Doble Daño)</div>` : ''}
+        ${item.ancientSet ? `<div class="wt-anc">★ Conjunto Ancient [${item.ancientSet}] (2p: +5% Crít/+5% Daño, 4p: +8% Exc/+8% Daño)</div>` : ''}
         ${(item.excOptions || []).map(o => `<div class="wt-exc">◆ ${o.label}</div>`).join('')}
-        ${item.flavor ? `<div class="wt-flav">"${item.flavor}"</div>` : ''}
+        ${item.flavor && !item.proc ? `<div class="wt-flav">"${item.flavor}"</div>` : ''}
         <div class="wt-val">Valor de venta: <b>${(item.value || 50).toLocaleString()} Zen</b>${cmpHtml}</div>
       </div>
     `;
@@ -1027,7 +1040,7 @@ export class PanelManager {
       `;
     }).join('');
 
-    const paperdollOrder = ['wings', 'helm', 'ring', 'weapon', 'armor', 'offhand', 'gloves', '_crest', 'boots'];
+    const paperdollOrder = ['wings', 'helm', 'pet', 'weapon', 'armor', 'offhand', 'gloves', 'pants', 'boots', 'ring', '_crest', 'trinket'];
     const paperdollHtml = paperdollOrder.map(slotKey => {
       if (slotKey === '_crest') {
         return `
@@ -1064,6 +1077,8 @@ export class PanelManager {
     }).join('');
 
     const selIsBox = !!(sel && (sel.isBox || sel.slot === 'box'));
+    const selCanClass = !sel || selIsBox || canClassEquipItem(sel, s.classId);
+    const selCanHarmony = !!(sel && !selIsBox && !['ring', 'wings', 'pet', 'trinket'].includes(sel.slot));
     const canBless = sel && !selIsBox && sel.plus < 6 && (s.jewels.bless || 0) > 0;
     const canSoul  = sel && !selIsBox && sel.plus >= 6 && sel.plus < 9 && (s.jewels.soul || 0) > 0;
     const canLife  = sel && !selIsBox && (sel.addOpt || 0) < 16 && (s.jewels.life || 0) > 0;
@@ -1094,7 +1109,7 @@ export class PanelManager {
           <span class="ihb-crest" style="border-color:${cls.color};color:${cls.color}">${portrait(cls.id)}</span>
           <div>
             <div class="ihb-name" style="color:${cls.color}">${s.playerName} <span class="ihb-class">— ${cls.name}</span></div>
-            <div class="ihb-sub">Nivel ${s.level}${s.masterLevel > 0 ? ` • Master ${s.masterLevel}` : ''} • ${c.activeSetBonus.length ? `<b style="color:#c084fc">Ancient Activo</b>` : c.muSetBonus?.length ? `<b style="color:#facc15">Set MU Activo</b>` : 'Arsenal de MU'}</div>
+            <div class="ihb-sub">Nivel ${s.level}${s.masterLevel > 0 ? ` • Master ${s.masterLevel}` : ''} • ${c.activeSetBonus.length ? `<b style="color:#facc15">Set Activo (${c.activeSetBonus.length})</b>` : 'Arsenal de MU'}</div>
           </div>
         </div>
         <div class="ihb-stats">
@@ -1137,7 +1152,7 @@ export class PanelManager {
 
       <div class="inv-layout">
         <div class="inv-left">
-          <div class="sec-label">Equipo del héroe</div>
+          <div class="sec-label">Equipo del héroe (11 ranuras)</div>
           <div class="mu-paperdoll">${paperdollHtml}</div>
 
           <div class="bag-head-row">
@@ -1157,13 +1172,14 @@ export class PanelManager {
               const isBox = !!(itm.isBox || itm.slot === 'box');
               const rar = RARITIES[itm.rarity] || RARITIES.common;
               const isSel = !isEquipped && sel?.uid === itm.uid;
+              const canUse = isBox || canClassEquipItem(itm, s.classId);
               const eqMatch = !isBox && itm.slot ? s.equipment[itm.slot] : null;
-              const isUpgrade = !isBox && (!eqMatch || (itm.iLvl || 0) > (eqMatch.iLvl || 0));
+              const isUpgrade = !isBox && canUse && (!eqMatch || (itm.iLvl || 0) > (eqMatch.iLvl || 0));
               const ico = this.getItemIcon(itm, itm.slot);
               const plusTxt = isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
               const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name;
-              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${itm.uid}" style="border-color:${rar.color}" title="${getItemDisplayName(itm)} (${isBox ? 'doble clic para abrir' : 'doble clic para equipar'})">
-                ${isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
+              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${!canUse ? 'wrong-class' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${itm.uid}" style="border-color:${!canUse ? '#991b1b' : rar.color}" title="${getItemDisplayName(itm)} (${isBox ? 'doble clic para abrir' : canUse ? 'doble clic para equipar' : `Requiere: ${formatAllowedClasses(itm.allowedClasses)}`})">
+                ${isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : !canUse ? `<span class="bc-lock" title="Otra clase (${formatAllowedClasses(itm.allowedClasses)})">✕</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
                 ${plusTxt ? `<span class="bc-plus">${plusTxt}</span>` : ''}
                 ${itemArt(ico, 33)}
                 <span class="bc-lbl">${shortLbl}</span>
@@ -1186,7 +1202,10 @@ export class PanelManager {
                 <button class="btn-danger" id="actSell">Vender Caja (${(sel.value || 350).toLocaleString()} Zen)</button>
               ` : `
                 ${!isEquipped
-                  ? `<button class="btn-gold" id="actEquip">Equipar en ${getSlotLabel(sel)}</button>`
+                  ? (selCanClass
+                    ? `<button class="btn-gold" id="actEquip">Equipar en ${getSlotLabel(sel)}</button>`
+                    : `<button class="btn-gold" id="actEquip" disabled>⛔ Requiere ${formatAllowedClasses(sel.allowedClasses)}</button>
+                       <div class="class-lock-tip">Este objeto pertenece a otra clase (${formatAllowedClasses(sel.allowedClasses)}). Guárdalo en el <b>Baúl Compartido</b> para tus otros personajes o véndelo en la <b>Subasta [H]</b>.</div>`)
                   : `<div class="eq-tag">✓ Equipado en ${SLOTS[selSlot]?.name || getSlotLabel(sel)}</div>
                      <button class="btn-sub" id="actUnequip">Desequipar a Mochila</button>`}
                 <div class="forge-strip">
@@ -1206,7 +1225,7 @@ export class PanelManager {
                     <span class="fb-hint">${lifeHint}</span>
                   </button>
                 </div>
-                ${(s.jewels.harmony || 0) > 0 ? `<button class="btn-sub" id="actGoHarmony">★ Imbuir Opción Harmony Amarilla [G]</button>` : ''}
+                ${(s.jewels.harmony || 0) > 0 && selCanHarmony ? `<button class="btn-sub" id="actGoHarmony">★ Imbuir Opción Harmony Amarilla [G]</button>` : ''}
                 ${sel.plus >= 9 && sel.plus < 15 ? `<button class="btn-gold" id="actGoChaos">Subir +${sel.plus}→+${sel.plus + 1} en Chaos Machine [G]</button>` : ''}
                 ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
                 ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${(sel.value || 50).toLocaleString()} Zen)</button>` : ''}
@@ -2088,11 +2107,12 @@ export class PanelManager {
   renderChaosMachine() {
     const s = this.state;
     const allGear = [...Object.values(s.equipment).filter(Boolean), ...s.inventory].filter(i => i && !i.isBox && i.slot !== 'box');
+    const harmonyGear = allGear.filter(i => !['ring', 'wings', 'pet', 'trinket'].includes(i.slot));
     const eligible = allGear.filter(i => i.plus >= 9 && i.plus < 15);
     let target = eligible.find(i => i.uid === this.chaosTargetUid) || eligible[0] || null;
     if (target) this.chaosTargetUid = target.uid;
 
-    let harmTarget = allGear.find(i => i.uid === this.harmonyTargetUid) || allGear[0] || null;
+    let harmTarget = harmonyGear.find(i => i.uid === this.harmonyTargetUid) || harmonyGear[0] || null;
     if (harmTarget) this.harmonyTargetUid = harmTarget.uid;
 
     const crywolfBonus = s.isCrywolfBlessingActive && s.isCrywolfBlessingActive() ? 10 : 0;
@@ -2202,9 +2222,9 @@ export class PanelManager {
         <div class="harmony-split">
           <div>
             <div class="sec-label">★ Imbuir Opción Amarilla de Harmony (1x Harmony + 400 Zen)</div>
-            <p class="muted" style="margin-bottom:8px">Selecciona cualquier arma, armadura o alas para añadir o reforjar una <b>Opción Amarilla MU</b> (Ignorar SD, Daño Crítico, Reducción de Daño, SD Máx...).</p>
+            <p class="muted" style="margin-bottom:8px">Selecciona cualquier arma, escudo o pieza de armadura (incl. Pantalones) para añadir o reforjar una <b>Opción Amarilla MU</b>.</p>
             <div class="bag-grid small-grid">
-              ${allGear.slice(0, 16).map(itm => {
+              ${harmonyGear.slice(0, 16).map(itm => {
                 const rar = RARITIES[itm.rarity] || RARITIES.common;
                 return `<button class="bag-cell ${harmTarget?.uid === itm.uid ? 'selected' : ''}" data-htgt="${itm.uid}" style="border-color:${rar.color}">
                   ${itm.harmonyOpt ? `<span class="bc-star" title="Tiene Harmony">★</span>` : ''}
@@ -2727,7 +2747,7 @@ export class PanelManager {
       topics: []
     };
     const greeting = dlg.greeting.replaceAll('{name}', s.playerName || 'Héroe');
-    const roleIcon = npc.role === 'shop' ? 'orb' : npc.role === 'chaos' ? 'sparkle' : npc.role === 'auction' ? 'crown' : npc.role === 'lore' ? 'scroll' : npc.role === 'dungeon' ? 'skull' : npc.role === 'pvp' ? 'sword' : 'shield';
+    const roleIcon = npc.role === 'shop' ? 'orb' : npc.role === 'chaos' ? 'sparkle' : npc.role === 'auction' ? 'crown' : npc.role === 'lore' ? 'scroll' : npc.role === 'dungeon' ? 'skull' : npc.role === 'pvp' ? 'sword' : npc.role === 'phantom_buff' ? 'sparkle' : 'shield';
 
     // Gather quests given by this NPC OR active talk_npc quests targeting this NPC!
     const npcQuestIds = new Set(npc.quests || []);
@@ -2778,6 +2798,10 @@ export class PanelManager {
       `;
     };
 
+    const isPhantom = npc.role === 'phantom_buff';
+    const phantomEligible = s.level <= 25;
+    const phantomActive = !!s.player?.buffs?.phantom_bless;
+
     this.bodyEl.innerHTML = `
       <div class="npc-dialog-head">
           ${landscape(s.zoneId)}
@@ -2797,6 +2821,15 @@ export class PanelManager {
           <div class="npc-reply-q">Pregunta: ${this.activeNpcReply.q}</div>
           <div>“${this.activeNpcReply.a}”</div>
           ${this.activeNpcReply.loreTitle ? `<div style="margin-top:8px;font-size:11.5px;color:#fde047">📜 Capítulo disponible en Códice [J]: <b>${this.activeNpcReply.loreTitle}</b> <button class="btn-mini-link" data-openlore="${this.activeNpcReply.loreId}" style="margin-left:6px">Leer en Códice</button></div>` : ''}
+        </div>
+      ` : ''}
+
+      ${isPhantom ? `
+        <div class="npc-service-bar">
+          <button class="btn-gold" id="btnPhantomBuff" ${phantomEligible ? '' : 'disabled'}>
+            ✨ ${phantomEligible ? (phantomActive ? 'Renovar Bendición del Fantasma (15m • Gratis)' : 'Recibir Bendición del Soldado Fantasma (Gratis • Nv. 1–25)') : 'Bendición solo disponible hasta Nivel 25'}
+          </button>
+          <button class="btn-sub" data-npcsvc="character">Ver Atributos [C]</button>
         </div>
       ` : ''}
 
@@ -2833,6 +2866,11 @@ export class PanelManager {
       ` : ''}
     `;
 
+    this.bodyEl.querySelector('#btnPhantomBuff')?.addEventListener('click', () => {
+      const res = s.requestPhantomBuff();
+      this.feedbackMsg = res.msg || '';
+      this.render();
+    });
     this.bodyEl.querySelectorAll('[data-npcsvc]').forEach(b => b.addEventListener('click', () => {
       const target = b.dataset.npcsvc;
       this.activePanel = target;
