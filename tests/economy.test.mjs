@@ -565,3 +565,149 @@ test('Phase 2 & 3 Economy: Harmony 3-Way Exclusivity, 380 PvP, Sockets, Wardrobe
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+test('Phase 4 Economy: Warband Mentors (+30% cap), Heroic Paths, Apex Respec, Catalyst, M+ Rating/Portals, Prey & Trading Post', async () => {
+  const os = await import('node:os');
+  const { RealmDB } = await import('../server/db.js');
+  const { ZONES } = await import('../src/data/world.js');
+  const { generateItem } = await import('../src/data/items.js');
+  const { grantEventReward } = await import('../server/economy.js');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-phase4-eco-'));
+  const db = new RealmDB({ dataDir: tmpDir });
+
+  const reg = await db.register('midnight_acc', 'StrongPass#123', {
+    playerName: 'LowbieAlt',
+    classId: 'dk',
+    factionId: 'alliance'
+  });
+  assert.equal(reg.ok, true);
+  const lowCharId = reg.account.activeCharId;
+
+  // 1. Warband Mentors: +10% XP per Lv.60 character up to +30% max
+  assert.equal(db.getWarbandMentorInfo('midnight_acc').xpBonus, 0);
+  for (let i = 1; i <= 4; i++) {
+    const cRes = db.createAccountCharacter('midnight_acc', { playerName: `Mentor${i}`, classId: 'dw', factionId: 'alliance' });
+    assert.equal(cRes.ok, true);
+    db.selectCharacter('midnight_acc', cRes.character.charId);
+    const mChar = db.getAccount('midnight_acc').character;
+    mChar.level = 60;
+    db.setCharacterTrusted('midnight_acc', mChar);
+  }
+  const mentorInfo = db.getWarbandMentorInfo('midnight_acc');
+  assert.equal(mentorInfo.count, 4);
+  assert.equal(mentorInfo.xpBonus, 0.30, 'Warband Mentor XP bonus must cap at +30%');
+
+  // Switch back to Lv.1 LowbieAlt and verify +30% Mentor + +15% Seasonal XP on mob kill
+  db.selectCharacter('midnight_acc', lowCharId);
+  const session = {
+    id: 'sess_p4',
+    accountKey: 'midnight_acc',
+    zoneId: 'noria',
+    x: 0,
+    z: 0,
+    hp: 400,
+    maxHp: 400,
+    mp: 200,
+    maxMp: 200,
+    sd: 200,
+    maxSd: 200,
+    authChar: db.getAccount('midnight_acc').character,
+    pendingDrops: new Map()
+  };
+  const mobKill = applyServerMobReward(session, {
+    tplId: 'goblin_scout', name: 'Goblin', level: 8, rank: 'normal', xp: 100, zen: 50, x: 0, z: 0
+  }, ZONES.noria, 0, db, () => 0.99, { seasonalActive: true });
+  assert.ok(mobKill.xpGain >= 140, `Expected Mentor (+30%) + Seasonal (+15%) XP >= 140, got ${mobKill.xpGain}`);
+
+  // 2. Heroic Paths (Lv.20+) & Apex Talents (Lv.45+ / 4 ranks + full refund on respec)
+  assert.equal(executeEconomyAction(session, { action: 'select_heroic_path', pathId: 'slayer_crimson' }, db).ok, false, 'Blocked under Lv.20');
+  const ch = db.getAccount('midnight_acc').character;
+  ch.level = 48;
+  ch.zen = 50000;
+  ch.talentPoints = 3;
+  ch.masterPoints = 2;
+  const armor9 = generateItem({ level: 36, classId: 'dk', slot: 'armor', rarity: 'rare', plus: 9 });
+  armor9.uid = 'cat_arm_1';
+  armor9.luck = true;
+  armor9.harmonyOpt = { id: 'h1', label: '+25 DEF' };
+  ch.inventory.push(armor9);
+  db.setCharacterTrusted('midnight_acc', ch);
+
+  const hpOk = executeEconomyAction(session, { action: 'select_heroic_path', pathId: 'slayer_crimson' }, db);
+  assert.equal(hpOk.ok, true);
+  assert.equal(hpOk.character.heroicPath, 'slayer_crimson');
+
+  for (let r = 1; r <= 4; r++) {
+    const apRes = executeEconomyAction(session, { action: 'invest_apex' }, db);
+    assert.equal(apRes.ok, true);
+    assert.equal(apRes.character.apexPoints, r);
+  }
+  assert.equal(executeEconomyAction(session, { action: 'invest_apex' }, db).ok, false, '5th Apex rank must be blocked');
+  const respec = executeEconomyAction(session, { action: 'respec_talents' }, db);
+  assert.equal(respec.ok, true);
+  assert.equal(respec.character.apexPoints, 0);
+  assert.equal(respec.character.talentPoints, 3);
+  assert.equal(respec.character.masterPoints, 2);
+
+  // 3. Weekly Ancient Catalyst (+9 Harmony armor -> Hyon's Great Dragon +9, consumes weekly charge)
+  const cat1 = executeEconomyAction(session, { action: 'catalyst_convert', itemUid: 'cat_arm_1' }, db);
+  assert.equal(cat1.ok, true);
+  const converted = cat1.character.inventory.find(i => i.uid === 'cat_arm_1');
+  assert.equal(converted.ancientSet, 'Hyon');
+  assert.equal(converted.plus, 9);
+  assert.equal(converted.luck, true);
+  assert.equal(converted.harmonyOpt, null);
+  assert.equal(cat1.character.catalyst.charges, 0);
+  assert.equal(executeEconomyAction(session, { action: 'catalyst_convert', itemUid: 'cat_arm_1' }, db).ok, false, '0 charges blocks Catalyst');
+
+  // 4. Mythic+ Rating Milestones (500 / 1000 / 1500) & +10 Dungeon Teleport Portals
+  for (const zId of ['bloodcastle', 'kalima', 'kanturu']) {
+    const mRes = grantEventReward(session, {
+      source: `${zId} M+10`,
+      zen: 1000,
+      xp: 500,
+      traderCoins: 25,
+      mythicZoneId: zId,
+      mythicClearedLevel: 10,
+      timed: true,
+      remainSec: 120
+    }, db);
+    assert.equal(mRes.character.keystone.portals[zId], true, `+10 timed ${zId} must unlock dungeon portal`);
+  }
+  const afterMPlus = db.getAccount('midnight_acc').character;
+  assert.ok(afterMPlus.keystone.rating >= 1500, `Expected rating >= 1500, got ${afterMPlus.keystone.rating}`);
+  assert.equal(afterMPlus.catalyst.charges, 1, '500 M+ milestone grants +1 bonus Catalyst charge');
+  assert.ok(afterMPlus.unlockedTitles.includes('Campeón Mítico') && afterMPlus.unlockedTitles.includes('Señor de las Piedras'));
+  assert.ok(db.getAccountWardrobe('midnight_acc').wings.includes('wing_storm'), '1500 M+ milestone unlocks Wing of Storm in Account Wardrobe');
+
+  // 5. Prey Contracts: accept -> 4 open-world kills -> triggerPreyAmbush -> Stalker kill completes contract
+  const preyStart = executeEconomyAction(session, { action: 'prey_start', contractId: 'prey_normal', zoneId: 'noria' }, db);
+  assert.equal(preyStart.ok, true);
+  let ambushTriggered = false;
+  for (let k = 0; k < 4; k++) {
+    const r = applyServerMobReward(session, { tplId: 'goblin_scout', name: 'Goblin', level: 10, rank: 'normal', xp: 80, zen: 40, x: 0, z: 0 }, ZONES.noria, 0, db, () => 0.99);
+    if (r.triggerPreyAmbush) ambushTriggered = true;
+  }
+  assert.equal(ambushTriggered, true, '4th kill in contract zone must trigger Prey Stalker ambush');
+  const coinsBeforePrey = db.getAccount('midnight_acc').character.traderCoins;
+  const stalkerKill = applyServerMobReward(session, {
+    tplId: 'prey_stalker_normal', name: 'Acechador', isPreyStalker: true, level: 14, rank: 'elite', xp: 350, zen: 300, x: 0, z: 0
+  }, ZONES.noria, 0, db, () => 0.99);
+  assert.ok(stalkerKill.preyCompleted, 'Killing Prey Stalker must complete contract');
+  assert.equal(stalkerKill.character.prey, null);
+  assert.equal(stalkerKill.character.traderCoins, coinsBeforePrey + 20);
+
+  // 6. Cosmetic Trading Post (titles & Account Wardrobe appearances, blocks duplicate buys)
+  const tpTitle = executeEconomyAction(session, { action: 'buy_trading_post', shopId: 'tp_winter_title' }, db);
+  assert.equal(tpTitle.ok, true);
+  assert.ok(tpTitle.character.unlockedTitles.includes('Caminante del Invierno'));
+  assert.equal(executeEconomyAction(session, { action: 'buy_trading_post', shopId: 'tp_winter_title' }, db).ok, false, 'Duplicate cosmetic purchase blocked');
+
+  const tpWing = executeEconomyAction(session, { action: 'buy_trading_post', shopId: 'tp_wing_eternal' }, db);
+  assert.equal(tpWing.ok, true);
+  assert.ok(db.getAccountWardrobe('midnight_acc').wings.includes('wing_eternal'));
+
+  db.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+

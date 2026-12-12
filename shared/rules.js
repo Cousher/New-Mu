@@ -1,5 +1,5 @@
 // Pure Shared Game Rules Module (Zero DOM / Zero Three.js — Used by Authoritative Server, Client & Automated Tests)
-import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
+import { CLASS_DATA, FACTION_DATA, HEROIC_PATHS, APEX_TALENTS } from '../src/data/classes.js';
 import {
   SLOTS,
   ACHIEVEMENTS,
@@ -20,6 +20,28 @@ export const MAX_INVENTORY_SLOTS = 32;
 export const MAX_GREMORY_SLOTS = 24;
 export const MAX_ACCOUNT_SLOTS = 7;
 export const MAX_STASH_SLOTS = 40;
+
+export function getWeeklyCycleKey(nowMs = Date.now()) {
+  return 'W' + Math.floor(nowMs / 604800000); // Deterministic 7-day UTC cycle
+}
+
+export function refreshCatalystCharges(catalyst, nowMs = Date.now()) {
+  const wk = getWeeklyCycleKey(nowMs);
+  if (!catalyst || typeof catalyst !== 'object' || !catalyst.weekKey) {
+    return { weekKey: wk, charges: 1 };
+  }
+  const cur = Math.max(0, Math.min(5, Math.floor(Number(catalyst.charges) || 0)));
+  if (catalyst.weekKey !== wk) {
+    return { weekKey: wk, charges: Math.min(3, cur + 1) };
+  }
+  return { weekKey: wk, charges: cur };
+}
+
+export function calcMythicRunScore(level = 2, timed = true, remainSec = 0) {
+  const lv = Math.max(2, Math.min(10, Math.round(Number(level) || 2)));
+  const bonus = timed ? (30 + Math.min(30, Math.max(0, Math.round(Number(remainSec || 0) / 10)))) : 0;
+  return lv * 47 + bonus;
+}
 
 export function createDefaultStash() {
   return {
@@ -209,6 +231,7 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     masterXp: 0,
     zen: 950,
     honor: 0,
+    traderCoins: 50,
     pvpKills: 0,
     hpPots: 12,
     mpPots: 10,
@@ -219,13 +242,20 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     masterPoints: 0,
     talents: {},
     masterTalents: {},
+    heroicPath: null,
+    apexPoints: 0,
+    apexSpentTalent: 0,
+    apexSpentMaster: 0,
     jewels: { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 },
     seedSpheres: { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 },
     materials: { ore: 0, crystal: 0, herb: 0, essence: 0 },
     professions: { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
     transmog: { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null },
     gremory: [],
-    keystone: { level: 2, bestLevel: 0 },
+    keystone: { level: 2, bestLevel: 0, scores: {}, rating: 0, portals: {}, claimedMilestones: {} },
+    catalyst: { weekKey: getWeeklyCycleKey(), charges: 1 },
+    prey: null,
+    unlockedTitles: [],
     equipment: {
       weapon: generateItem({ level: 2, classId: safeClass, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP' }),
       offhand: generateItem({ level: 2, classId: safeClass, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
@@ -331,11 +361,45 @@ export function computeHeroStats(char) {
   }
 
   const muSet = getArmorSetBonuses(validEq);
+
+  // Fase 4: Sendas Heroicas (Nv. 20+) y Talento Ápice 1+2+1 (0..4 puntos)
+  let apPct = 0;
+  let spPct = 0;
+  let armorPct = 0;
+  let apexDmgPct = 0;
+  if (lv >= 20 && char?.heroicPath) {
+    const hPath = (HEROIC_PATHS[classId] || []).find(p => p.id === char.heroicPath);
+    if (hPath?.bonuses) {
+      apPct += hPath.bonuses.apPct || 0;
+      spPct += hPath.bonuses.spPct || 0;
+      armorPct += hPath.bonuses.armorPct || 0;
+      hpPct += hPath.bonuses.hpPct || 0;
+      crit += hPath.bonuses.critFlat || 0;
+      excRate += hPath.bonuses.excRate || 0;
+      skillDmg += hPath.bonuses.skillDmg || 0;
+      dmgRed += hPath.bonuses.dmgRed || 0;
+      moveSpd += hPath.bonuses.moveSpd || 0;
+    }
+  }
+  const apexRanks = Math.max(0, Math.min(4, Math.floor(Number(char?.apexPoints) || 0)));
+  if (apexRanks > 0 && APEX_TALENTS[classId]?.perRank) {
+    const pr = APEX_TALENTS[classId].perRank;
+    apPct += (pr.apPct || 0) * apexRanks;
+    spPct += (pr.spPct || 0) * apexRanks;
+    apexDmgPct += (pr.dmgPct || 0) * apexRanks + (apexRanks === 4 ? 0.06 : 0);
+    hpPct += (pr.hpPct || 0) * apexRanks;
+    crit += (pr.critFlat || 0) * apexRanks;
+    excRate += (pr.excRate || 0) * apexRanks;
+    skillDmg += (pr.skillDmg || 0) * apexRanks;
+    dmgRed += (pr.dmgRed || 0) * apexRanks;
+    moveSpd += (pr.moveSpd || 0) * apexRanks;
+  }
+
   const masterScale = 1 + mlv * 0.015;
-  const totalDmgScale = masterScale * (muSet.dmgMult || 1) * (1 + Math.min(0.45, equipDmgBonus));
-  ap = Math.round(ap * totalDmgScale);
-  sp = Math.round(sp * totalDmgScale);
-  armor = Math.round(armor * (1 + (muSet.armorPct || 0)));
+  const totalDmgScale = masterScale * (muSet.dmgMult || 1) * (1 + Math.min(0.45, equipDmgBonus)) * (1 + apexDmgPct);
+  ap = Math.round(ap * (1 + apPct) * totalDmgScale);
+  sp = Math.round(sp * (1 + spPct) * totalDmgScale);
+  armor = Math.round(armor * (1 + armorPct + (muSet.armorPct || 0)));
   maxHp = Math.round(maxHp * (1 + hpPct + (muSet.hpPct || 0)));
   maxSd = Math.round((maxSd + armor * 1.4) * (1 + (muSet.sdPct || 0)));
   crit += muSet.critFlat || 0;
@@ -355,9 +419,9 @@ export function computeHeroStats(char) {
     armor: Math.max(10, armor),
     crit: Math.min(85, Math.round(crit * 10) / 10),
     excRate: Math.min(78, Math.round(excRate)),
-    skillDmg: Math.min(2.6, skillDmg),
+    skillDmg: Math.min(2.8, skillDmg),
     dmgRed: Math.min(0.68, Math.round(dmgRed * 1000) / 1000),
-    moveSpd: Math.min(1.85, Math.round(moveSpd * 100) / 100),
+    moveSpd: Math.min(1.9, Math.round(moveSpd * 100) / 100),
     xpBonus: Math.min(1.0, Math.round(xpBonus * 100) / 100),
     zenBonus: Math.min(1.0, Math.round(zenBonus * 100) / 100),
     trinketProc
@@ -502,15 +566,16 @@ export function sanitizeCharacterSave(prevChar, nextChar, _unusedBudget = null) 
 
   if (!nextChar || typeof nextChar !== 'object') return prevChar;
 
-  // Validate heroTitle against server-unlocked achievements only
+  // Validate heroTitle against server-unlocked achievements or Trading Post / M+ titles
   let heroTitle = String(prevChar.heroTitle || '').slice(0, 28);
   if (typeof nextChar.heroTitle === 'string') {
     const candidate = nextChar.heroTitle.trim().slice(0, 28);
     if (candidate === '') {
       heroTitle = '';
     } else {
-      const unlocked = ACHIEVEMENTS.some(a => a.title === candidate && prevChar.achievements?.[a.id]);
-      if (unlocked) heroTitle = candidate;
+      const unlockedByAch = ACHIEVEMENTS.some(a => a.title === candidate && prevChar.achievements?.[a.id]);
+      const unlockedExtra = Array.isArray(prevChar.unlockedTitles) && prevChar.unlockedTitles.includes(candidate);
+      if (unlockedByAch || unlockedExtra) heroTitle = candidate;
     }
   }
 

@@ -25,7 +25,7 @@ import {
   persistChar,
   syncSessionFromChar
 } from './economy.js';
-import { ZONES, MYTHIC_ZONES } from '../src/data/world.js';
+import { ZONES, MYTHIC_ZONES, getActiveSeasonalEvent } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { createKundunBox, generateItem, getItemDisplayName, makeItemUid, SEED_SPHERE_KEYS } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
@@ -255,6 +255,7 @@ export function createGameServer({
         maxMp: Math.round(mp.maxMp || 100),
         sd: Math.round(mp.sd || 0),
         maxSd: Math.round(mp.maxSd || 100),
+        dps: world ? world.getPlayerDps(mp) : 0,
         zoneId: mp.zoneId,
         isLeader: mp.id === party.leaderId
       });
@@ -350,7 +351,8 @@ export function createGameServer({
     };
   }
 
-  const world = new WorldSim({
+  let world = null;
+  world = new WorldSim({
     broadcastZone,
     broadcastAll,
     sendToPlayer,
@@ -358,7 +360,26 @@ export function createGameServer({
     getPlayerById,
     getPartyMemberIds,
     onAntiCheat: recordAntiCheat,
-    onMobKillReward: (player, mob, zoneDef, partyBonus, opts) => applyServerMobReward(player, mob, zoneDef, partyBonus, db, Math.random, opts),
+    onMobKillReward: (player, mob, zoneDef, partyBonus, opts) => {
+      const res = applyServerMobReward(player, mob, zoneDef, partyBonus, db, Math.random, opts);
+      if (res?.triggerPreyAmbush) {
+        world.spawnPreyAmbush(player, res.triggerPreyAmbush);
+      }
+      if (res?.preyCompleted) {
+        sendToPlayer(player.id, {
+          t: 'banner',
+          title: '🎯 ¡CONTRATO DE PRESA COMPLETADO!',
+          sub: `${res.preyCompleted.itemName} + ${res.preyCompleted.traderCoins} Cupones del Viajero`,
+          color: '#4ade80'
+        });
+        sendToPlayer(player.id, {
+          t: 'chat',
+          channel: 'loot',
+          text: `🎯 [${res.preyCompleted.contractName}] ¡Victoria! Recibiste [${res.preyCompleted.itemName}], +${res.preyCompleted.bonusZen.toLocaleString()} Zen y +${res.preyCompleted.traderCoins} Cupones del Viajero.`
+        });
+      }
+      return res;
+    },
     onPvpKillReward: (attacker) => applyServerPvpReward(attacker, 'kill', db),
     onPvpVictoryReward: (player) => applyServerPvpReward(player, 'victory', db),
     onInterruptCredit: (player) => onServerInterruptCredit(player, db),
@@ -370,6 +391,7 @@ export function createGameServer({
         const res = grantEventReward(player, {
           source: 'Defensa de Crywolf',
           zen: zenBonus,
+          traderCoins: 25,
           repId: 'lorencia',
           rep: 320,
           jewels: { bless: 2, chaos: 1, harmony: 1 },
@@ -381,13 +403,13 @@ export function createGameServer({
         sendToPlayer(player.id, { t: 'char_sync', character: res.character });
         sendToPlayer(player.id, {
           t: 'chat', channel: 'loot',
-          text: `🐺 [Crywolf] ¡Recompensa de Victoria: +${zenBonus.toLocaleString()} Zen, +2 Bless, +1 Chaos, +1 Harmony, Box of Kundun +${intactAltars >= 2 ? 3 : 2} y progreso en la Bóveda del Reino!`
+          text: `🐺 [Crywolf] ¡Recompensa de Victoria: +${zenBonus.toLocaleString()} Zen, +25 Cupones, +2 Bless, +1 Chaos, +1 Harmony y Box of Kundun +${intactAltars >= 2 ? 3 : 2}!`
         });
       } else {
-        const res = grantEventReward(player, { source: 'Defensa de Crywolf', zen: 450, repId: 'lorencia', rep: 80 }, db);
+        const res = grantEventReward(player, { source: 'Defensa de Crywolf', zen: 450, traderCoins: 10, repId: 'lorencia', rep: 80 }, db);
         if (!res) return;
         sendToPlayer(player.id, { t: 'char_sync', character: res.character });
-        sendToPlayer(player.id, { t: 'chat', channel: 'loot', text: '🐺 [Crywolf] Recibiste +450 Zen y reputación por defender los Altares del Lobo.' });
+        sendToPlayer(player.id, { t: 'chat', channel: 'loot', text: '🐺 [Crywolf] Recibiste +450 Zen, +10 Cupones y reputación por defender los Altares del Lobo.' });
       }
     },
     onDevilSquareReward: (player, { victory, rank, score }) => {
@@ -399,7 +421,7 @@ export function createGameServer({
       const items = victory ? [createKundunBox(rank === 'S' ? 3 : 2)] : [];
       const res = grantEventReward(player, {
         source: `Devil Square (Rango ${rank})`,
-        xp, zen, repId: 'archangel', rep: victory ? 320 : 120,
+        xp, zen, traderCoins: victory ? 25 : 10, repId: 'archangel', rep: victory ? 320 : 120,
         jewels, seedSpheres, items,
         vaultTrack: 'events', vaultAmount: 1
       }, db);
@@ -407,7 +429,7 @@ export function createGameServer({
       sendToPlayer(player.id, { t: 'char_sync', character: res.character });
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
-        text: `😈 [Devil Square Rango ${rank}] +${xp.toLocaleString()} XP, +${zen.toLocaleString()} Zen${victory ? `, +${rank === 'S' ? 2 : 1}x Seed Sphere y Box of Kundun` : ''} (${score.toLocaleString()} pts)!`
+        text: `😈 [Devil Square Rango ${rank}] +${xp.toLocaleString()} XP, +${zen.toLocaleString()} Zen, +${victory ? 25 : 10} Cupones${victory ? `, +${rank === 'S' ? 2 : 1}x Seed Sphere y Box of Kundun` : ''} (${score.toLocaleString()} pts)!`
       });
     },
     onChaosCastleReward: (player, { victory }) => {
@@ -427,6 +449,7 @@ export function createGameServer({
         source: 'Chaos Castle',
         xp: victory ? 3400 : 750,
         zen: victory ? 2400 : 600,
+        traderCoins: victory ? 30 : 10,
         repId: 'archangel',
         rep: victory ? 380 : 100,
         jewels: victory ? { chaos: 2, harmony: 1 } : { chaos: 1 },
@@ -440,8 +463,8 @@ export function createGameServer({
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
         text: victory
-          ? `🏰 [Chaos Castle] ¡Victoria! Recibiste [${getItemDisplayName(items[0])}] (Ancient), +1 Seed Sphere, +1 Harmony y progreso de Bóveda.`
-          : '🏰 [Chaos Castle] Recompensa de participación recibida (+600 Zen, +1 Chaos).'
+          ? `🏰 [Chaos Castle] ¡Victoria! Recibiste [${getItemDisplayName(items[0])}] (Ancient), +30 Cupones, +1 Seed Sphere y +1 Harmony.`
+          : '🏰 [Chaos Castle] Recompensa de participación recibida (+600 Zen, +10 Cupones, +1 Chaos).'
       });
     },
     onMythicComplete: (player, { zoneId, level, timed, remainSec }) => {
@@ -459,10 +482,12 @@ export function createGameServer({
         bind: 'BoP'
       });
       gear.uid = 'srv_mplus_' + makeItemUid();
+      const coins = 20 + level * 2;
       const res = grantEventReward(player, {
         source: `Mítica +${level} (${ZONES[zoneId]?.name || zoneId})`,
         xp: 2200 + level * 650,
         zen: 1500 + level * 480,
+        traderCoins: coins,
         repId: 'archangel',
         rep: 250 + level * 60,
         jewels: { chaos: 2, harmony: level >= 4 ? 2 : 1 },
@@ -470,14 +495,24 @@ export function createGameServer({
         items: [gear],
         vaultTrack: 'boss',
         vaultAmount: 2,
+        mythicZoneId: zoneId,
         mythicClearedLevel: level,
+        remainSec,
         timed
       }, db);
       if (!res) return;
-      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'char_sync',
+        character: res.character,
+        ...(res.wardrobe ? { wardrobe: res.wardrobe } : {})
+      });
+      const portalTxt = res.portalUnlocked ? ` • ⚡ ¡PORTAL MÍTICO A ${(ZONES[zoneId]?.name || zoneId).toUpperCase()} DESBLOQUEADO!` : '';
+      const msTxt = res.milestonesUnlocked?.length
+        ? ` • 🏆 ¡Hito M+ alcanzado: ${res.milestonesUnlocked.map(m => m.rewardLabel).join(' / ')}!`
+        : '';
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
-        text: `🔑 [Mítica +${level}] ¡Completada ${timed ? `en tiempo (${remainSec}s rest.) — Piedra Angular subida a +${res.character.keystone.level}` : '(fuera de tiempo)'}! Recibiste [${getItemDisplayName(gear)}] y Seed Spheres.`
+        text: `🔑 [Mítica +${level} • Puntuación ${res.character.keystone?.rating || 0}] ¡Completada ${timed ? `en tiempo (${remainSec}s rest.) — Piedra Angular +${res.character.keystone.level}` : '(fuera de tiempo)'}! [${getItemDisplayName(gear)}] + ${coins} Cupones${portalTxt}${msTxt}`
       });
     },
     onSiegeMeritReward: (player, meritRow) => {
@@ -485,6 +520,7 @@ export function createGameServer({
         source: 'Mérito de Rol Loren',
         zen: 450,
         honor: 110,
+        traderCoins: 15,
         repId: 'pvp',
         rep: 120,
         vaultTrack: 'events',
@@ -494,7 +530,7 @@ export function createGameServer({
       sendToPlayer(player.id, { t: 'char_sync', character: res.character });
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
-        text: `⚔ [Mérito de Rol Loren] ¡Desempeño destacado (${meritRow.score} pts)! +450 Zen, +110 Honor y progreso en la Bóveda del Reino.`
+        text: `⚔ [Mérito de Rol Loren] ¡Desempeño destacado (${meritRow.score} pts)! +450 Zen, +110 Honor, +15 Cupones y progreso en la Bóveda del Reino.`
       });
     }
   });
@@ -716,6 +752,8 @@ export function createGameServer({
         maxSlots: MAX_ACCOUNT_SLOTS,
         activeCharId: account.activeCharId,
         characters: db.getCharacterSummaries(account),
+        warbandMentors: db.getWarbandMentorInfo(account),
+        seasonalEvent: getActiveSeasonalEvent(),
         stash: account.stash
       });
     };
@@ -773,6 +811,8 @@ export function createGameServer({
         activeCharId: finalAccount?.activeCharId || character?.charId || null,
         maxSlots: MAX_ACCOUNT_SLOTS,
         characters: finalAccount ? db.getCharacterSummaries(finalAccount) : [],
+        warbandMentors: finalAccount ? db.getWarbandMentorInfo(finalAccount) : { count: 0, xpBonus: 0 },
+        seasonalEvent: getActiveSeasonalEvent(),
         stash: finalAccount?.stash || null,
         character,
         guild: guildSnap,
@@ -1460,6 +1500,51 @@ export function createGameServer({
       if (msg.t === 'mob_hit') { world.handleMobDamage(session, msg); return; }
       if (msg.t === 'pvp_hit') { world.handlePvpHit(session, msg); return; }
       if (msg.t === 'ally_support') { world.handleAllySupport(session, msg); return; }
+      if (msg.t === 'raid_utility') { world.handleRaidUtility(session, msg); return; }
+
+      if (msg.t === 'trigger_seasonal_boss') {
+        const res = world.spawnSeasonalBoss(session);
+        if (res.ok && res.event) {
+          for (const p of getPlayersInZone(res.event.zoneId)) {
+            p.ws.send(world.getZoneSnapshot(res.event.zoneId, p));
+          }
+        } else if (res.active && res.event) {
+          ws.send({
+            t: 'chat',
+            channel: 'world',
+            text: `${res.event.icon} [${res.event.name}] ¡${res.mob.name} ya está activo en ${ZONES[res.event.zoneId]?.name || res.event.zoneId}!`
+          });
+        }
+        return;
+      }
+
+      if (msg.t === 'mythic_teleport') {
+        const zId = msg.zoneId;
+        if (!MYTHIC_ZONES.has(zId) || !ZONES[zId]) {
+          ws.send({ t: 'chat', channel: 'system', text: '⚡ [Portal Mítico] Destino de mazmorra inválido.' });
+          return;
+        }
+        const char = loadLiveChar(session, db);
+        if (!session.isAdmin && !char?.keystone?.portals?.[zId]) {
+          ws.send({ t: 'chat', channel: 'system', text: `⚡ [Portal Mítico] Completa ${ZONES[zId].name} Mítica +10 en tiempo para desbloquear su Portal instantáneo.` });
+          return;
+        }
+        const oldZone = session.zoneId;
+        const zDef = ZONES[zId];
+        session.zoneId = zId;
+        session.x = zDef.spawn.x;
+        session.z = zDef.spawn.z;
+        session.lastMoveAt = Date.now();
+        session._deltaCache = null;
+        const updatedChar = onServerZoneVisited(session, zId, db);
+        ws.send({ t: 'mythic_teleport_ok', zoneId: zId, x: session.x, z: session.z, character: updatedChar });
+        ws.send(world.getZoneSnapshot(zId, session));
+        if (oldZone !== zId) {
+          if (session.partyId) syncParty(session.partyId);
+          broadcastRoster();
+        }
+        return;
+      }
 
       // 9. WORLD CHAT
       if (msg.t === 'chat') {

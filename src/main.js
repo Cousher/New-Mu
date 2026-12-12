@@ -64,6 +64,7 @@ state.onUiNotify = (topic, feedback) => {
   const matchesPanel =
     !topic ||
     panels.activePanel === topic ||
+    (topic === 'events' && panels.activePanel === 'dungeon') ||
     (topic === 'quests' && panels.activePanel === 'npc_dialog') ||
     (topic === 'achievements' && panels.activePanel === 'quests');
   if (matchesPanel) panels.render();
@@ -351,6 +352,7 @@ window.addEventListener('keydown', e => {
   if (k === 'e') state.usePotion('mp');
   if (k === 'r') state.usePotion('sd');
   if (k === 't') state.useTownPortal();
+  if (k === 'x') state.useRaidUtility();
   if (k >= '1' && k <= '6') state.useSkill(Number(k) - 1);
 });
 

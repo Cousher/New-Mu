@@ -949,15 +949,18 @@ export class HudManager {
     const buffs = Object.values(p.buffs);
     buffEl.innerHTML = buffs.map(b => `<span class="buff-pill">${b.name} ${Math.ceil(b.remain)}s</span>`).join('');
 
-    // WoW Party Unit Frames & Pending Party/Guild/Trade Invite Toast
+      // WoW Party Unit Frames & Pending Party/Guild/Trade Invite Toast
     const pfEl = document.getElementById('partyFrames');
     if (pfEl) {
       if (s.party && Array.isArray(s.party.members) && s.party.members.length > 0) {
         pfEl.classList.remove('hidden');
-        pfEl.innerHTML = `<div class="pf-head">Grupo (${s.party.members.length}/5) • +25% XP</div>` +
+        const maxPartyDps = Math.max(1, ...s.party.members.map(m => Number(m.dps) || 0));
+        pfEl.innerHTML = `<div class="pf-head">Grupo (${s.party.members.length}/5) • +25% XP • DPS Server</div>` +
           s.party.members.map(m => {
             const hpPct = Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100));
             const sdPct = Math.max(0, Math.min(100, ((m.sd || 0) / Math.max(1, m.maxSd || 100)) * 100));
+            const dpsVal = Math.max(0, Math.round(Number(m.dps) || 0));
+            const dpsPct = dpsVal > 0 ? Math.max(4, Math.min(100, (dpsVal / maxPartyDps) * 100)) : 0;
             const zn = ZONES[m.zoneId]?.name || m.zoneId;
             return `
               <div class="pf-card ${m.id === s.myNetId ? 'pf-me' : ''}">
@@ -967,7 +970,11 @@ export class HudManager {
                 </div>
                 <div class="pf-bar"><div class="pf-hp" style="width:${hpPct}%"></div></div>
                 <div class="pf-bar pf-bar-sd"><div class="pf-sd" style="width:${sdPct}%"></div></div>
-                <div class="pf-zone">${zn}</div>
+                <div class="pf-dps-row">
+                  <span class="pf-zone">${zn}</span>
+                  <span class="pf-dps-val">⚡ ${dpsVal.toLocaleString()} DPS</span>
+                </div>
+                ${dpsVal > 0 ? `<div class="pf-bar pf-bar-dps"><div class="pf-dps-fill" style="width:${dpsPct}%"></div></div>` : ''}
               </div>
             `;
           }).join('');
@@ -1137,9 +1144,18 @@ export class HudManager {
       pCast.classList.add('hidden');
     }
 
-    // MU 3-Skill COMBO Track + WoW Reactive Proc Pill
+    // MU 3-Skill COMBO Track + WoW Reactive Proc Pill + Raid Utility [X] Pill
     const comboEl = document.getElementById('comboTrack');
     if (comboEl && cls.combo) {
+      if (!comboEl.dataset.raidBound) {
+        comboEl.dataset.raidBound = '1';
+        comboEl.addEventListener('click', e => {
+          if (e.target.closest('[data-raid-util]')) {
+            e.preventDefault();
+            this.state.useRaidUtility();
+          }
+        });
+      }
       const seq = cls.combo.seq || [0, 1, 2];
       const step = p.combo?.step || 0;
       const orbs = seq.map((skIdx, i) => {
@@ -1150,16 +1166,35 @@ export class HudManager {
       const procHtml = p.activeProc
         ? `<span class="proc-banner">✦ PROC: ${p.activeProc.name} [${cls.skills[p.activeProc.slot]?.key}] (${p.activeProc.remain.toFixed(1)}s)</span>`
         : '';
-      comboEl.innerHTML = `<span class="combo-lbl">COMBO</span>${orbs}${procHtml}`;
+      let raidHtml = '';
+      if (cls.raidUtility) {
+        const ru = cls.raidUtility;
+        const rCd = Math.ceil(p.raidUtilCd || 0);
+        const sated = ru.kind === 'bloodlust' && (p.satedRemain || 0) > 0;
+        const shortName = ru.name.replace(/\s*\(.*\)/, '');
+        const statusTxt = rCd > 0 ? `${rCd}s` : sated ? `Saciado ${Math.ceil(p.satedRemain)}s` : '[X]';
+        const stateCls = (rCd > 0 || sated) ? 'on-cd' : 'ready';
+        raidHtml = `<button type="button" class="raid-util-pill ${stateCls}" data-raid-util="1" style="--ru-col:${ru.color}" title="${ru.name} — ${ru.desc}">★ ${shortName} <b>${statusTxt}</b></button>`;
+      }
+      const nextComboHtml = `<span class="combo-lbl">COMBO</span>${orbs}${procHtml}${raidHtml}`;
+      if (this._lastComboHtml !== nextComboHtml) {
+        comboEl.innerHTML = nextComboHtml;
+        this._lastComboHtml = nextComboHtml;
+      }
     }
 
-    // Skill Cooldowns (radial clock-sweep!), WoW Proc Glow & Potions
+    // Skill Cooldowns (radial clock-sweep!), WoW Proc Glow, Assisted Highlight & Potions
+    const nextComboSlot = cls.combo?.seq?.[p.combo?.step || 0];
     cls.skills.forEach((sk, i) => {
       const cd = p.cooldowns[sk.id] || 0;
       const el = document.getElementById(`skCd_${i}`);
       const btn = document.getElementById(`skBtn_${i}`);
       const isProc = !!(p.activeProc && p.activeProc.slot === i && p.activeProc.remain > 0);
-      if (btn) btn.classList.toggle('proc-ready', isProc);
+      const isComboNext = !isProc && nextComboSlot === i && cd <= 0.05;
+      if (btn) {
+        btn.classList.toggle('proc-ready', isProc);
+        btn.classList.toggle('combo-next-glow', isComboNext);
+      }
       if (!el) return;
       if (!isProc && cd > 0.05) {
         const deg = Math.min(360, Math.max(0, (cd / Math.max(0.2, sk.cd || 1)) * 360));
@@ -1176,7 +1211,7 @@ export class HudManager {
     const sdQtyEl = document.getElementById('sdPotQty');
     if (sdQtyEl) sdQtyEl.textContent = s.sdPots ?? 0;
 
-    // XP / Master XP Bar (Burnished Antique Gold / Celestial Sapphire — No Resets!)
+    // XP / Master XP Bar (Burnished Antique Gold / Celestial Sapphire — No Resets + Seasonal & Warband Mentors!)
     const isMaster = s.level >= 60;
     const xpCur = isMaster ? s.masterXp : s.xp;
     const xpMax = isMaster ? s.masterXpForNext(s.masterLevel) : s.xpForNextLevel(s.level);
@@ -1184,9 +1219,13 @@ export class HudManager {
     document.getElementById('xpBarFill').style.background = isMaster
       ? 'linear-gradient(90deg, #0369a1, #38bdf8 55%, #fde047)'
       : 'linear-gradient(90deg, #78480e, #c89128 55%, #f5cf6b)';
-    document.getElementById('xpBarText').textContent = isMaster
+    const xpBonuses = [];
+    if (s.seasonalEvent?.xpBonus > 0) xpBonuses.push(`${s.seasonalEvent.icon || '❄️'} +${Math.round(s.seasonalEvent.xpBonus * 100)}% Estacional`);
+    if (s.warbandMentors?.xpBonus > 0) xpBonuses.push(`⚔ +${Math.round(s.warbandMentors.xpBonus * 100)}% Mentores`);
+    const bonusSuffix = xpBonuses.length ? `  •  ${xpBonuses.join(' · ')}` : '';
+    document.getElementById('xpBarText').textContent = (isMaster
       ? `MASTER LEVEL ${s.masterLevel}/40 — ${xpCur} / ${xpMax} Master XP`
-      : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP`;
+      : `NIVEL ${s.level}/60 — ${xpCur} / ${xpMax} XP`) + bonusSuffix;
 
     // Minimap Header (authentic MU Online tile coordinates!)
     const muCoord = worldToMuTile(s.zoneId, p.x, p.z);
@@ -1219,9 +1258,21 @@ export class HudManager {
     qBadge.textContent = (readyQuests > 0 || vaultReady) ? '!' : '';
     qBadge.classList.toggle('hidden', readyQuests <= 0 && !vaultReady);
 
-    // Quest Tracker, Crywolf Altars & Compact Loren Siege Scoreboard
+    // Quest Tracker, Prey Contract, Crywolf Altars & Compact Loren Siege Scoreboard
     const tracker = document.getElementById('questTracker');
     let html = '';
+    if (s.prey?.active) {
+      const pr = s.prey;
+      const pZone = ZONES[pr.zoneId]?.name || pr.zoneId;
+      html += `
+        <div class="tracker-pvp tracker-prey">
+          <div class="tp-title">🎯 ${pr.name || 'Contrato de Presa'}</div>
+          <div class="tp-row"><span>Zona:</span> <b>${pZone}</b></div>
+          <div class="tp-row"><span>Rastro:</span> <b style="color:${pr.ambushed ? '#f43f5e' : '#4ade80'}">${pr.ambushed ? '¡ACECHADOR EN CAMPO!' : `${pr.progress || 0}/${pr.goal || 4}`}</b></div>
+          <div class="tp-sub">${pr.ambushed ? '¡Abate al Acechador de Presa para cobrar!' : 'Derrota criaturas en la zona para atraer a tu presa'}</div>
+        </div>
+      `;
+    }
     if (s.zoneId === 'lorencia' && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
       const cw = s.crywolfEvent;
       html += `

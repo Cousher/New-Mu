@@ -13,6 +13,7 @@ export const CLIENT_MSG_TYPES = new Set([
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
   'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'start_mythic',
+  'raid_utility', 'mythic_teleport', 'trigger_seasonal_boss',
   'admin_cmd'
 ]);
 
@@ -27,6 +28,7 @@ const ECO_ACTIONS = new Set([
   'buy_shop', 'buy_rep', 'use_potion',
   'invest_stat', 'auto_stats', 'respec_stats',
   'invest_talent', 'invest_master', 'respec_talents',
+  'select_heroic_path', 'invest_apex', 'catalyst_convert', 'prey_start', 'prey_abandon', 'buy_trading_post',
   'quest_accept', 'quest_complete', 'npc_talk', 'discover_stone',
   'tutorial_step', 'tutorial_dismiss', 'equip_title',
   'claim_vault', 'helper_tick', 'phantom_buff'
@@ -312,6 +314,9 @@ export function validateClientMessage(raw) {
           stoneId: MAX_STR(raw.stoneId, 32),
           eventId: MAX_STR(raw.eventId, 24),
           title: MAX_STR(raw.title, 28),
+          pathId: MAX_STR(raw.pathId, 32),
+          contractId: MAX_STR(raw.contractId, 32),
+          zoneId: MAX_STR(raw.zoneId, 24),
           transmog
         }
       };
@@ -429,7 +434,14 @@ export function validateClientMessage(raw) {
     case 'trigger_crywolf':
     case 'trigger_devilsquare':
     case 'trigger_chaoscastle':
+    case 'trigger_seasonal_boss':
       return { ok: true, msg: { t } };
+
+    case 'mythic_teleport':
+      return { ok: true, msg: { t, zoneId: MAX_STR(raw.zoneId, 24) } };
+
+    case 'raid_utility':
+      return { ok: true, msg: { t, targetMobUid: MAX_STR(raw.targetMobUid, 32) } };
 
     case 'start_mythic':
       return {

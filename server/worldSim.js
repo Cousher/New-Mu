@@ -1,6 +1,15 @@
 // Authoritative Shared World Simulation for MU: Crónicas de Lorencia
 // 13 Zones, Server-Calculated PvE & PvP Combat, Raid Bosses, Threat Table, Golden Invasions, AOI & Delta Snapshots
-import { ZONES, MOB_TEMPLATES, GOLDEN_INVASION_SPOTS, MYTHIC_ZONES, MYTHIC_AFFIXES, getActiveMythicAffixes } from '../src/data/world.js';
+import {
+  ZONES,
+  MOB_TEMPLATES,
+  GOLDEN_INVASION_SPOTS,
+  MYTHIC_ZONES,
+  MYTHIC_AFFIXES,
+  getActiveMythicAffixes,
+  getMythicAffixesForLevel,
+  getActiveSeasonalEvent
+} from '../src/data/world.js';
 import { CLASS_DATA } from '../src/data/classes.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
@@ -34,6 +43,87 @@ export class WorldSim {
   getChaosCastleState() { return this.events.getChaosCastleState(); }
   triggerChaosCastle() { return this.events.triggerChaosCastle(); }
   getSiegeState() { return this.events.getSiegeState(); }
+
+  recordPlayerDamage(player, dmg, now = Date.now()) {
+    if (!player || dmg <= 0) return;
+    const cutoff = now - 10000;
+    const arr = Array.isArray(player._dpsHits) ? player._dpsHits.filter(h => h.at >= cutoff) : [];
+    arr.push({ at: now, dmg });
+    player._dpsHits = arr;
+  }
+
+  getPlayerDps(player, now = Date.now()) {
+    if (!player || !Array.isArray(player._dpsHits) || !player._dpsHits.length) return 0;
+    const cutoff = now - 10000;
+    const recent = player._dpsHits.filter(h => h.at >= cutoff);
+    player._dpsHits = recent;
+    if (!recent.length) return 0;
+    const sum = recent.reduce((a, b) => a + (b.dmg || 0), 0);
+    const spanSec = Math.max(1.2, Math.min(10, (now - recent[0].at) / 1000 + 0.6));
+    return Math.round(sum / spanSec);
+  }
+
+  spawnPreyAmbush(player, preyInfo) {
+    if (!player || !preyInfo) return { ok: false };
+    const z = this.zones[player.zoneId];
+    if (!z) return { ok: false };
+    const tplId = MOB_TEMPLATES[preyInfo.stalkerTpl] ? preyInfo.stalkerTpl : 'prey_stalker_normal';
+    const mob = this.createMob(player.zoneId, tplId, player.x, player.z, 6.5, 0, 1);
+    mob.noRespawn = true;
+    mob.preyOwnerId = player.id;
+    mob.preyTier = preyInfo.tier || 'normal';
+    mob.aggroTarget = player.id;
+    mob.threatMap.set(player.id, 400);
+    z.mobs.push(mob);
+    this.cb.broadcastZone(player.zoneId, {
+      t: 'vfx', kind: 'pillar', x: mob.x, y: mob.y, z: mob.z,
+      color: '#e879f9', radius: 3.4, life: 0.9
+    });
+    this.cb.sendToPlayer(player.id, {
+      t: 'banner',
+      title: '🎯 ¡EMBOSCADA DE PRESA!',
+      sub: `¡${mob.name} emergió de las sombras! Derrótalo para completar tu contrato.`,
+      color: '#e879f9'
+    });
+    this.cb.sendToPlayer(player.id, {
+      t: 'chat',
+      channel: 'combat',
+      text: `🎯 [Contrato de Presa] ¡${mob.name} te ha tendido una emboscada en ${ZONES[player.zoneId]?.name || player.zoneId}!`
+    });
+    return { ok: true, mob };
+  }
+
+  spawnSeasonalBoss(player = null) {
+    const ev = getActiveSeasonalEvent();
+    const zId = ev?.zoneId || 'devias';
+    const z = this.zones[zId];
+    if (!z) return { ok: false };
+    const existing = z.mobs.find(m => m.isSeasonalBoss && !m.dead);
+    if (existing) {
+      return { ok: false, active: true, mob: existing, event: ev };
+    }
+    const zDef = ZONES[zId];
+    const anchorX = (player && player.zoneId === zId) ? player.x + 8 : zDef.spawn.x + 18;
+    const anchorZ = (player && player.zoneId === zId) ? player.z + 8 : zDef.spawn.z + 18;
+    const tplId = MOB_TEMPLATES[ev.bossTpl] ? ev.bossTpl : 'winter_grinch';
+    const mob = this.createMob(zId, tplId, anchorX, anchorZ, 5, 0, 1);
+    mob.name = ev.bossName || mob.name;
+    mob.noRespawn = true;
+    mob.isSeasonalBoss = true;
+    z.mobs.push(mob);
+    this.cb.broadcastAll({
+      t: 'banner',
+      title: `${ev.icon} ¡JEFE ESTACIONAL EN ${zDef.name.toUpperCase()}!`,
+      sub: `${mob.name} apareció • Recompensa: +${ev.traderCoins} Cupones del Viajero y Título "${ev.title}"`,
+      color: ev.color || '#38bdf8'
+    });
+    this.cb.broadcastAll({
+      t: 'chat',
+      channel: 'world',
+      text: `${ev.icon} [${ev.name}] ¡${mob.name} apareció en ${zDef.name}! Derrótalo para ganar +${ev.traderCoins} Cupones del Viajero.`
+    });
+    return { ok: true, mob, event: ev };
+  }
 
   getMythicState(zoneId = null) {
     const affixes = getActiveMythicAffixes();
@@ -71,7 +161,7 @@ export class WorldSim {
       return { ok: true, state: snap };
     }
 
-    const affixes = getActiveMythicAffixes();
+    const affixes = getMythicAffixesForLevel(lv);
     this.initZone(zoneId);
     const z = this.zones[zoneId];
     const baseHpScale = 1 + (lv - 1) * 0.16;
@@ -84,7 +174,8 @@ export class WorldSim {
       if (m.rank === 'boss' && affixes.includes('tyrannical')) {
         hpMult *= 1.30;
         dmgMult *= 1.15;
-      } else if (m.rank !== 'boss' && affixes.includes('fortified')) {
+      }
+      if (m.rank !== 'boss' && affixes.includes('fortified')) {
         hpMult *= 1.25;
         dmgMult *= 1.15;
       }
@@ -166,6 +257,9 @@ export class WorldSim {
       level: tpl.level,
       rank: tpl.rank,
       golden: !!tpl.golden,
+      isPreyStalker: !!tpl.isPreyStalker,
+      preyTier: tpl.preyTier || null,
+      isSeasonalBoss: !!tpl.isSeasonalBoss,
       boxTier: tpl.boxTier || 1,
       pvp: !!tpl.pvp,
       shape: tpl.shape,
@@ -190,6 +284,8 @@ export class WorldSim {
       slowTimer: 0,
       sunderTimer: 0,
       weakTimer: 0,
+      physVulnTimer: 0,
+      magicVulnTimer: 0,
       aggroTarget: null,
       threatMap: new Map(),
       contributors: new Map(),
@@ -309,6 +405,7 @@ export class WorldSim {
       uid: m.uid,
       tplId: m.tplId,
       modelTpl: m.modelTpl || m.tplId,
+      ...(m.isSeasonalBoss || m.isPreyStalker ? { name: m.name, isSeasonalBoss: !!m.isSeasonalBoss, isPreyStalker: !!m.isPreyStalker } : {}),
       golden: !!m.golden,
       boxTier: m.boxTier || 1,
       phaseIdx: m.phaseIdx || 0,
@@ -357,7 +454,7 @@ export class WorldSim {
     const mobs = [];
     const mMap = new Map();
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden || m.crywolfEvent || m.dsEvent || m.ccEvent;
+      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent;
       if (viewer && !m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       mobs.push(sm);
@@ -626,8 +723,13 @@ export class WorldSim {
     });
     // Authentic MU S6 Crywolf Realm Benefit: -15% effective HP on open-world monsters (+18% damage vs open-world mobs)
     const crywolfOpenBonus = this.events.isCrywolfBlessingActive() && ZONES[player.zoneId]?.type === 'open';
-    const dmg = crywolfOpenBonus ? Math.max(5, Math.round(hit.dmg * 1.18)) : hit.dmg;
+    let raidMult = crywolfOpenBonus ? 1.18 : 1.0;
+    if (mob.physVulnTimer > 0 && attackerStats.ap >= attackerStats.sp) raidMult *= 1.08;
+    if (mob.magicVulnTimer > 0 && attackerStats.sp >= attackerStats.ap) raidMult *= 1.08;
+    if (player.bloodlustUntil && Date.now() < player.bloodlustUntil) raidMult *= 1.15;
+    const dmg = Math.max(5, Math.round(hit.dmg * raidMult));
 
+    this.recordPlayerDamage(player, dmg);
     mob.hp -= dmg;
     mob.hitFlash = 0.22;
     mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + dmg);
@@ -683,27 +785,41 @@ export class WorldSim {
       }
     }
 
-    // Interrupt boss cast ONLY if skill legitimately interrupts!
-    if (skillDef?.interrupt && msg.interrupt && mob.casting) {
-      const spellName = mob.casting.name;
-      mob.casting = null;
-      z.telegraphs = z.telegraphs.filter(t => t.mobUid !== mob.uid);
-      this.cb.onInterruptCredit?.(player);
-      this.events.creditSiegeMerit(player, 'interrupt', 1);
-      this.cb.broadcastZone(player.zoneId, {
-        t: 'combat_event',
-        kind: 'interrupt',
-        actorName: player.name,
-        mobUid: mob.uid,
-        mobName: mob.name,
-        spellName,
-        x: mob.x, y: mob.y, z: mob.z
-      });
+    // Interrupt boss cast ONLY if skill legitimately interrupts (+ Midnight 12.1 Failed Interrupt Feedback!)
+    if (skillDef?.interrupt && msg.interrupt) {
+      if (mob.casting) {
+        const spellName = mob.casting.name;
+        mob.casting = null;
+        z.telegraphs = z.telegraphs.filter(t => t.mobUid !== mob.uid);
+        this.cb.onInterruptCredit?.(player);
+        this.events.creditSiegeMerit(player, 'interrupt', 1);
+        this.cb.broadcastZone(player.zoneId, {
+          t: 'combat_event',
+          kind: 'interrupt',
+          actorName: player.name,
+          mobUid: mob.uid,
+          mobName: mob.name,
+          spellName,
+          x: mob.x, y: mob.y, z: mob.z
+        });
+      } else {
+        this.cb.sendToPlayer(player.id, {
+          t: 'combat_event',
+          kind: 'interrupt_miss',
+          actorName: player.name,
+          mobUid: mob.uid,
+          mobName: mob.name,
+          x: mob.x, y: mob.y, z: mob.z
+        });
+      }
     }
     if (skillDef?.stun) mob.stunTimer = Math.max(mob.stunTimer, mob.rank === 'boss' ? skillDef.stun * 0.6 : skillDef.stun);
     if (skillDef?.slow) mob.slowTimer = Math.max(mob.slowTimer, skillDef.slow);
     if (skillDef?.debuff === 'sunder') mob.sunderTimer = 8;
     if (skillDef?.debuff === 'weakness') mob.weakTimer = 8;
+    if (skillDef?.raidDebuff === 'phys_vuln') mob.physVulnTimer = Math.max(mob.physVulnTimer || 0, 12);
+    if (skillDef?.raidDebuff === 'magic_vuln') mob.magicVulnTimer = Math.max(mob.magicVulnTimer || 0, 12);
+    if (skillDef?.raidDebuff === 'weak_blows') mob.weakTimer = Math.max(mob.weakTimer || 0, 10);
 
     // Broadcast authoritative damage number to ALL players in zone (including attacker!)
     this.cb.broadcastZone(player.zoneId, {
@@ -727,6 +843,7 @@ export class WorldSim {
         if (proc.dmgScale) {
           const pwr = Math.max(attackerStats.ap, attackerStats.sp);
           procDmg = Math.max(8, Math.round(pwr * proc.dmgScale));
+          this.recordPlayerDamage(player, procDmg, now);
           mob.hp -= procDmg;
           mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + procDmg);
           this.cb.broadcastZone(player.zoneId, {
@@ -820,7 +937,8 @@ export class WorldSim {
         ? this.cb.onMobKillReward(p, mob, zoneDef, partyBonus, {
             helperActive: !!helperMap.get(pid),
             crywolfBlessing,
-            setPartyBonus: hasSetParty
+            setPartyBonus: hasSetParty,
+            seasonalActive: true
           })
         : null;
       this.cb.sendToPlayer(pid, {
@@ -1096,6 +1214,148 @@ export class WorldSim {
     return { ok: true, count: allies.length, healPct, buff: validatedBuff };
   }
 
+  /**
+   * Fase 4 (WoW: Midnight × MU S6): Utilidades Estratégicas de Banda [X]
+   * - Bloodlust / Heroísmo (DL, DW): +25% Celeridad, +15% Daño, +15% Velocidad 20s + Saciado 120s
+   * - Battle Rez / Piedra de Alma (FE, SUM): Cura grupal + Pacto auto-resurrección 60s
+   * - Marcas Únicas de Banda (DK, MG, RF): Vulnerabilidad Física/Mágica/Debilitamiento sobre Jefes + buff de grupo
+   */
+  handleRaidUtility(caster, msg = {}) {
+    const cls = CLASS_DATA[caster.classId];
+    const util = cls?.raidUtility;
+    if (!util) return { ok: false, reason: 'class' };
+
+    const now = Date.now();
+    const minCdMs = Math.round((util.cd || 90) * 850);
+    if (caster._lastRaidUtilAt && (now - caster._lastRaidUtilAt) < minCdMs) {
+      return { ok: false, reason: 'cooldown' };
+    }
+
+    const partySet = new Set(this.cb.getPartyMemberIds?.(caster.id) || []);
+    const groupTargets = this.cb.getPlayersInZone(caster.zoneId)
+      .filter(p => p.id === caster.id || ((partySet.has(p.id) || p.factionId === caster.factionId) && Math.hypot(p.x - caster.x, p.z - caster.z) <= 28));
+
+    if (util.kind === 'bloodlust') {
+      if (caster.satedUntil && now < caster.satedUntil) {
+        const rem = Math.ceil((caster.satedUntil - now) / 1000);
+        this.cb.sendToPlayer(caster.id, {
+          t: 'chat', channel: 'combat',
+          text: `⏳ [Saciado] Aún no puedes recibir otro Heroísmo / Ansia de Sangre (${rem}s restantes).`
+        });
+        return { ok: false, reason: 'sated', remainSec: rem };
+      }
+      caster._lastRaidUtilAt = now;
+      let applied = 0;
+      for (const ally of groupTargets) {
+        if (ally.satedUntil && now < ally.satedUntil) continue;
+        ally.bloodlustUntil = now + 20000;
+        ally.satedUntil = now + 120000;
+        applied++;
+        this.cb.sendToPlayer(ally.id, {
+          t: 'raid_utility_rx',
+          kind: 'bloodlust',
+          fromName: caster.name,
+          utilName: util.name,
+          color: util.color,
+          cd: util.cd,
+          isCaster: ally.id === caster.id,
+          satedDur: 120,
+          buff: { id: 'bloodlust', name: util.name, dur: 20, dmgMult: 1.15, hasteFlat: 25, spdMult: 1.15 }
+        });
+      }
+      this.cb.broadcastZone(caster.zoneId, {
+        t: 'vfx', kind: 'ring', x: caster.x, y: caster.y, z: caster.z,
+        color: util.color, radius: 9.0, life: 0.85
+      });
+      return { ok: true, kind: 'bloodlust', applied };
+    }
+
+    if (util.kind === 'battlerez') {
+      caster._lastRaidUtilAt = now;
+      const healPct = caster.classId === 'fe' ? 0.55 : 0.45;
+      for (const ally of groupTargets) {
+        ally.hp = Math.min(ally.maxHp || 240, (ally.hp || 100) + Math.round((ally.maxHp || 240) * healPct));
+        ally.battleRezUntil = now + 60000;
+        this.cb.sendToPlayer(ally.id, {
+          t: 'raid_utility_rx',
+          kind: 'battlerez',
+          fromName: caster.name,
+          utilName: util.name,
+          color: util.color,
+          cd: util.cd,
+          isCaster: ally.id === caster.id,
+          healPct,
+          battleRezDur: 60,
+          buff: { id: 'battlerez_pact', name: util.name, dur: 60, dmgTakenMult: 0.92 }
+        });
+      }
+      this.cb.broadcastZone(caster.zoneId, {
+        t: 'vfx', kind: 'ring', x: caster.x, y: caster.y, z: caster.z,
+        color: util.color, radius: 8.0, life: 0.85
+      });
+      return { ok: true, kind: 'battlerez', applied: groupTargets.length };
+    }
+
+    // Raid Debuffs + Group Tactical Buffs (DK, MG, RF)
+    caster._lastRaidUtilAt = now;
+    const z = this.zones[caster.zoneId];
+    let targetMob = null;
+    if (z) {
+      if (msg.targetMobUid) {
+        targetMob = z.mobs.find(m => m.uid === msg.targetMobUid && !m.dead && Math.hypot(m.x - caster.x, m.z - caster.z) <= 24);
+      }
+      if (!targetMob) {
+        const nearby = z.mobs.filter(m => !m.dead && Math.hypot(m.x - caster.x, m.z - caster.z) <= 22);
+        nearby.sort((a, b) => ((b.rank === 'boss' ? 2 : b.rank === 'elite' ? 1 : 0) - (a.rank === 'boss' ? 2 : a.rank === 'elite' ? 1 : 0)));
+        targetMob = nearby[0] || null;
+      }
+    }
+
+    let partyBuff = null;
+    let sdRestorePct = 0;
+    if (util.kind === 'debuff_phys') {
+      if (targetMob) {
+        targetMob.physVulnTimer = 15;
+        targetMob.aggroTarget = caster.id;
+        targetMob.threatMap.set(caster.id, (targetMob.threatMap.get(caster.id) || 0) + 600);
+      }
+      partyBuff = { id: 'banner_lorencia', name: util.name, dur: 12, dmgTakenMult: 0.85 };
+    } else if (util.kind === 'debuff_magic') {
+      if (targetMob) {
+        targetMob.magicVulnTimer = 15;
+        targetMob.physVulnTimer = Math.max(targetMob.physVulnTimer || 0, 15);
+      }
+      partyBuff = { id: 'runic_brand', name: util.name, dur: 12, critFlat: 10, dmgMult: 1.08 };
+    } else {
+      if (targetMob) targetMob.weakTimer = 15;
+      sdRestorePct = 0.40;
+      partyBuff = { id: 'martial_pressure', name: util.name, dur: 12, dmgMult: 1.08 };
+    }
+
+    for (const ally of groupTargets) {
+      if (sdRestorePct > 0) {
+        ally.sd = Math.min(ally.maxSd || 200, (ally.sd || 0) + Math.round((ally.maxSd || 200) * sdRestorePct));
+      }
+      this.cb.sendToPlayer(ally.id, {
+        t: 'raid_utility_rx',
+        kind: util.kind,
+        fromName: caster.name,
+        utilName: util.name,
+        color: util.color,
+        cd: util.cd,
+        isCaster: ally.id === caster.id,
+        sdRestorePct,
+        targetMobName: targetMob?.name || '',
+        buff: partyBuff
+      });
+    }
+    this.cb.broadcastZone(caster.zoneId, {
+      t: 'vfx', kind: 'ring', x: caster.x, y: caster.y, z: caster.z,
+      color: util.color, radius: 7.5, life: 0.75
+    });
+    return { ok: true, kind: util.kind, targetMobUid: targetMob?.uid || null };
+  }
+
   step(dt) {
     let anyOnline = false;
     for (const zId of Object.keys(this.zones)) {
@@ -1163,6 +1423,8 @@ export class WorldSim {
         if (m.slowTimer > 0) m.slowTimer = Math.max(0, m.slowTimer - dt);
         if (m.sunderTimer > 0) m.sunderTimer = Math.max(0, m.sunderTimer - dt);
         if (m.weakTimer > 0) m.weakTimer = Math.max(0, m.weakTimer - dt);
+        if (m.physVulnTimer > 0) m.physVulnTimer = Math.max(0, m.physVulnTimer - dt);
+        if (m.magicVulnTimer > 0) m.magicVulnTimer = Math.max(0, m.magicVulnTimer - dt);
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
 

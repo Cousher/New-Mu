@@ -325,3 +325,75 @@ test('Phase 3 Endgame: Mythic+ Keystone Scaling/Completion, Crywolf -15% Open-Wo
   assert.ok(kundun.hp > hpBeforeRegen, 'Lord of Kundun should passively regenerate HP during combat when not stunned/weakened');
 });
 
+test('Phase 4 Combat & WorldSim: Raid Utilities (Bloodlust + Sated, Battle Rez, Raid Marks), Interrupt Miss, Server DPS & Spawns', () => {
+  const dw = {
+    id: 'p_dw', name: 'Archmage', classId: 'dw', factionId: 'alliance', partyId: 'pty1',
+    zoneId: 'lorencia', x: 0, z: 0, y: 0, hp: 200, maxHp: 240, sd: 100, maxSd: 180, level: 35,
+    authChar: { ...createAuthoritativeStarterCharacter({ playerName: 'Archmage', classId: 'dw', factionId: 'alliance' }), level: 35 }
+  };
+  const dk = {
+    id: 'p_dk', name: 'SirBlade', classId: 'dk', factionId: 'alliance', partyId: 'pty1',
+    zoneId: 'lorencia', x: 2, z: 2, y: 0, hp: 120, maxHp: 320, sd: 90, maxSd: 220, level: 35,
+    authChar: { ...createAuthoritativeStarterCharacter({ playerName: 'SirBlade', classId: 'dk', factionId: 'alliance' }), level: 35 }
+  };
+  const fe = {
+    id: 'p_fe', name: 'MuseElf', classId: 'fe', factionId: 'alliance', partyId: 'pty1',
+    zoneId: 'lorencia', x: 3, z: 1, y: 0, hp: 150, maxHp: 250, sd: 110, maxSd: 190, level: 35,
+    authChar: { ...createAuthoritativeStarterCharacter({ playerName: 'MuseElf', classId: 'fe', factionId: 'alliance' }), level: 35 }
+  };
+  const dl = {
+    id: 'p_dl', name: 'Emperor', classId: 'dl', factionId: 'alliance', partyId: 'pty1',
+    zoneId: 'lorencia', x: 1, z: 3, y: 0, hp: 240, maxHp: 280, sd: 140, maxSd: 210, level: 35,
+    authChar: { ...createAuthoritativeStarterCharacter({ playerName: 'Emperor', classId: 'dl', factionId: 'alliance' }), level: 35 }
+  };
+
+  const { sim, broadcasts, direct } = makeHarness([dw, dk, fe, dl]);
+
+  // 1. Bloodlust applies group haste/damage + 120s Sated debuff, blocking stacked Bloodlust from DL!
+  const lust1 = sim.handleRaidUtility(dw, {});
+  assert.equal(lust1.ok, true);
+  assert.equal(lust1.kind, 'bloodlust');
+  assert.equal(lust1.applied, 4);
+  assert.ok(dk.satedUntil > Date.now() + 100000);
+  const lust2 = sim.handleRaidUtility(dl, {});
+  assert.equal(lust2.ok, false);
+  assert.equal(lust2.reason, 'sated', 'Second Bloodlust while Sated must be rejected');
+
+  // 2. Fairy Elf Battle Rez heals party & grants 60s auto-revive pact
+  const brez = sim.handleRaidUtility(fe, {});
+  assert.equal(brez.ok, true);
+  assert.equal(brez.kind, 'battlerez');
+  assert.ok(dk.hp > 120 && dk.battleRezUntil > Date.now() + 50000);
+
+  // 3. DK Raid Utility applies physVulnTimer on target mob & increases physical damage, plus Server DPS meter & Interrupt Miss!
+  const mob = sim.zones.lorencia.mobs.find(m => !m.dead);
+  mob.hp = 80000;
+  mob.maxHp = 80000;
+  mob.casting = null;
+  dk.x = mob.x + 1;
+  dk.z = mob.z + 1;
+
+  dk.skillLastCast = {};
+  const hitBeforeMark = sim.handleMobDamage(dk, { mobUid: mob.uid, skillIdx: 3, interrupt: true }, () => 0.99);
+  assert.equal(hitBeforeMark.ok, true);
+  assert.ok(direct.some(d => d.id === 'p_dk' && d.pkt?.t === 'combat_event' && d.pkt?.kind === 'interrupt_miss'), 'Interrupting a non-casting mob must emit interrupt_miss to caster');
+  assert.ok(sim.getPlayerDps(dk) > 0, 'Server-validated sliding DPS tracker must record player DPS');
+
+  const markRes = sim.handleRaidUtility(dk, { targetMobUid: mob.uid });
+  assert.equal(markRes.ok, true);
+  assert.ok(mob.physVulnTimer > 0);
+  dk.skillLastCast = {};
+  const hitAfterMark = sim.handleMobDamage(dk, { mobUid: mob.uid, skillIdx: 3 }, () => 0.99);
+  assert.ok(hitAfterMark.dmg > hitBeforeMark.dmg, `Physical vulnerability mark must increase physical hit (${hitAfterMark.dmg} > ${hitBeforeMark.dmg})`);
+
+  // 4. Prey Ambush & Seasonal Boss spawns
+  const preySpawn = sim.spawnPreyAmbush(dk, { stalkerTpl: 'prey_stalker_normal' });
+  assert.equal(preySpawn.ok, true);
+  assert.equal(preySpawn.mob.isPreyStalker, true);
+
+  dk.zoneId = 'devias';
+  const seasSpawn = sim.spawnSeasonalBoss(dk);
+  assert.ok(seasSpawn.ok || seasSpawn.active);
+  assert.ok(direct.some(d => d.pkt?.t === 'raid_utility_rx'));
+});
+

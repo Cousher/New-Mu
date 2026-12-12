@@ -1,10 +1,15 @@
 // All WoW x MU Season 6 Modal Panels & Character Creation Screen
-import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
-import { ZONES, QUESTS, REPUTATIONS, MOSS_CHESTS, MYTHIC_AFFIXES, MYTHIC_ZONES, getActiveMythicAffixes, getRepTier } from '../data/world.js';
+import { CLASS_DATA, FACTION_DATA, MASTER_TREE, HEROIC_PATHS, APEX_TALENTS } from '../data/classes.js';
+import {
+  ZONES, QUESTS, REPUTATIONS, MOSS_CHESTS, MYTHIC_AFFIXES, MYTHIC_ZONES,
+  getActiveMythicAffixes, getMythicAffixesForLevel, MYTHIC_RATING_MILESTONES,
+  PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier
+} from '../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
 import {
   RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS,
   SEED_SPHERES, SEED_SPHERE_KEYS, MATERIALS_INFO, PROFESSION_RECIPES, getWardrobeAppearanceLabel,
+  ANCIENT_SET_BY_CLASS, canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
   canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel
 } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
@@ -42,15 +47,18 @@ export class PanelManager {
     this.openingBoxUid = null;
     this.pendingQuestIds = new Set();
     this.pendingCompleteQuestIds = new Set();
-    this.chaosTab = 'recipes'; // 'recipes' | 'upgrade' | 'harmony' | 'sockets380' | 'professions'
+    this.chaosTab = 'recipes'; // 'recipes' | 'upgrade' | 'harmony' | 'sockets380' | 'catalyst' | 'professions'
     this.chaosTargetUid = null;
     this.harmonyTargetUid = null;
     this.pvp380TargetUid = null;
     this.socketTargetUid = null;
+    this.catalystTargetUid = null;
     this.socketSlotIdx = 0;
     this.socketSphereKey = 'fire';
     this.chaosUseHarmony = true;
     this.mythicLevelSel = 0;
+    this.preyZoneSel = {};
+    this.shopTab = 'zen'; // 'zen' | 'trading_post'
     this.ahTab = 'browse';
     this.ahFilter = 'all';
     this.ahSearch = '';
@@ -784,7 +792,7 @@ export class PanelManager {
     const changed = this.modalWinEl.dataset.section !== this.activePanel;
     const prevScroll = changed ? 0 : this.bodyEl.scrollTop;
     this.modalWinEl.dataset.section = this.activePanel;
-    this.modalWinEl.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction', 'dungeon', 'chaos', 'online'].includes(this.activePanel));
+    this.modalWinEl.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction', 'dungeon', 'chaos', 'online', 'shop'].includes(this.activePanel));
     const section = sections.find(([id]) => this.activePanel === id);
     const titles = {
       quests: 'Diario de misiones', dungeon: 'Mazmorras y eventos', chaos: 'Forja del Caos',
@@ -845,7 +853,13 @@ export class PanelManager {
       { key: 'ene', name: 'Energía (ENE)', col: '#93c5fd', hint: 'Aumenta Poder Mágico (SP), Maná, Curación y SD' },
       ...(hasCmd ? [{ key: 'cmd', name: 'Comando (CMD)', col: '#facc15', hint: 'Aumenta Daño, Crítico y Escudo SD del Dark Lord' }] : [])
     ];
-    const unlockedTitles = ACHIEVEMENTS.filter(a => s.achievements?.[a.id]).map(a => a.title);
+    const unlockedTitles = [...new Set([
+      ...ACHIEVEMENTS.filter(a => s.achievements?.[a.id]).map(a => a.title),
+      ...(Array.isArray(s.unlockedTitles) ? s.unlockedTitles.filter(Boolean) : [])
+    ])];
+    const activeHeroic = s.heroicPath ? (HEROIC_PATHS[cls.id] || []).find(hp => hp.id === s.heroicPath) : null;
+    const mentorBonusPct = Math.round((s.warbandMentors?.xpBonus || 0) * 100);
+    const mentorCount = s.warbandMentors?.count || 0;
 
     const slotCards = Object.values(SLOTS).map(sl => {
       const itm = s.equipment[sl.id];
@@ -871,6 +885,7 @@ export class PanelManager {
             <div>
               <h3>${s.playerName} ${s.heroTitle ? `<span class="char-title-tag">&lt;${s.heroTitle}&gt;</span>` : ''}</h3>
               <div class="muted">${cls.name} (${cls.title}) • Niv.${s.level}/60 ${s.masterLevel > 0 ? `• ML ${s.masterLevel}/40` : ''} • ${s.factionData.name}</div>
+              ${activeHeroic ? `<div style="font-size:11.5px;color:${activeHeroic.color};margin-top:2px">⚔ Senda Heroica: <b>${activeHeroic.name}</b>${s.apexPoints ? ` • ★ Ápice ${s.apexPoints}/4` : ''}</div>` : ''}
             </div>
             <div class="ilvl-badge">iLvl <b>${c.iLvl}</b></div>
           </div>
@@ -925,12 +940,14 @@ export class PanelManager {
             <div><span>Reducción de Daño</span><b>${Math.round(c.dmgRed * 100)}%</b></div>
             <div><span>Robo de Vida</span><b>${Math.round(c.leech * 100)}%</b></div>
             <div><span>Velocidad Movimiento</span><b>${Math.round(c.moveSpd * 100)}%</b></div>
+            <div><span>Mentores Banda Guerrera</span><b style="color:#34d399">+${mentorBonusPct}% XP (${mentorCount}/3 Nv.60)</b></div>
+            <div><span>Puntuación Mítica+ / Cupones</span><b style="color:#c084fc">${s.keystone?.rating || 0} M+ • ${s.traderCoins ?? 0} 🎪</b></div>
             <div><span>Rango PvP (${s.honor} Honor)</span><b style="color:#f87171">${rank.name}</b></div>
             <div><span>DPS Pico / Combos MU</span><b style="color:#fde047">${s.records?.dpsPeak || 0} DPS • ${s.records?.combos || 0}</b></div>
           </div>
 
           <div class="title-picker">
-            <label class="field-label" for="selHeroTitle">Título de Héroe (Desbloqueados: ${unlockedTitles.length}/${ACHIEVEMENTS.length})</label>
+            <label class="field-label" for="selHeroTitle">Título de Héroe (Desbloqueados: ${unlockedTitles.length})</label>
             <select id="selHeroTitle" class="title-select">
               <option value="">— Sin título —</option>
               ${unlockedTitles.map(t => `<option value="${t}" ${s.heroTitle === t ? 'selected' : ''}>&lt;${t}&gt;</option>`).join('')}
@@ -1904,24 +1921,80 @@ export class PanelManager {
     const s = this.state;
     const cls = s.classData;
     const comboSeqTxt = cls.combo ? cls.combo.seq.map(i => `[${cls.skills[i]?.key}] ${cls.skills[i]?.name}`).join(' → ') : '';
-    const respecCost = s.level < 10 ? 'Gratis (Nv.1-9)' : `${s.level * 40} Zen`;
+    const respecCost = s.level < 10 ? 'Gratis (Nv.1-9)' : `${s.level * 45} Zen`;
+    const hPaths = HEROIC_PATHS[cls.id] || [];
+    const apexDef = APEX_TALENTS[cls.id] || null;
+    const apexCur = Math.max(0, Math.min(4, s.apexPoints || 0));
+    const apexUnlocked = s.level >= 45 || (s.masterLevel || 0) >= 1;
+    const canBuyApex = apexUnlocked && apexCur < 4 && ((s.masterPoints || 0) > 0 || (s.talentPoints || 0) > 0);
+
+    const renderApexCard = () => !apexDef ? '' : `
+      <div class="apex-talent-box" style="border-color:${apexDef.color || '#facc15'}88">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <b style="color:${apexDef.color || '#facc15'}">★ ${apexDef.name}</b>
+            <span class="cp-chip" style="margin-left:6px">Estructura 1+2+1: <b>${apexCur}/4</b></span>
+            <div class="muted" style="font-size:11.5px">${apexUnlocked ? 'Invierte Puntos Master o de Talento para desbloquear Despertar (1), Dominio (2–3) y Cúspide (4).' : '🔒 Se desbloquea en Nivel 45 o Nivel Master 1.'}</div>
+          </div>
+          <button class="${canBuyApex ? 'btn-gold' : 'btn-sub'}" id="btnInvestApex" ${canBuyApex ? '' : 'disabled'}>
+            ${apexCur >= 4 ? '✓ Cúspide Ápice (4/4)' : !apexUnlocked ? 'Req. Nivel 45+' : `★ Mejorar Ápice (${apexCur + 1}/4)`}
+          </button>
+        </div>
+        <div class="apex-steps">
+          ${(apexDef.steps || []).map((st, idx) => {
+            const unlocked = (idx === 0 && apexCur >= 1) || (idx === 1 && apexCur >= 2) || (idx === 2 && apexCur >= 4);
+            return `<div class="apex-step ${unlocked ? 'unlocked' : ''}">${unlocked ? '✓ ' : '• '}${st}</div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
 
     this.bodyEl.innerHTML = `
       <div class="tab-strip" style="justify-content:space-between;align-items:center">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="tab-btn ${this.talentTab === 'class' ? 'active' : ''}" data-tt="class">Árboles de ${cls.name} (Pts: ${s.talentPoints})</button>
-          <button class="tab-btn ${this.talentTab === 'master' ? 'active' : ''}" data-tt="master">Maestría (pts. ${s.masterPoints})</button>
+          <button class="tab-btn ${this.talentTab === 'master' ? 'active' : ''}" data-tt="master">Maestría y Ápice (Pts Master: ${s.masterPoints})</button>
         </div>
-        <button class="mini-act-btn" id="btnRespecTalents" title="Devuelve todos los puntos de talento invertidos">↺ Reiniciar Talentos (${respecCost})</button>
+        <button class="mini-act-btn" id="btnRespecTalents" title="Devuelve todos los puntos de talento y Ápice invertidos">↺ Reiniciar Talentos (${respecCost})</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
-      ${cls.combo || cls.proc ? `
+      ${cls.combo || cls.proc || cls.raidUtility ? `
         <div class="class-mech-banner">
           ${cls.combo ? `<div><b style="color:#38bdf8">★ COMBO (${cls.combo.name}):</b> ${comboSeqTxt} → <span style="color:#fde047">Explosión AoE (+115% daño + 16% MP)</span></div>` : ''}
           ${cls.proc ? `<div><b style="color:#fde047">✦ EFECTO (${cls.proc.name}):</b> ${cls.proc.desc} (${cls.proc.dur}s)</div>` : ''}
+          ${cls.raidUtility ? `<div><b style="color:${cls.raidUtility.color || '#4ade80'}">⚡ UTILIDAD DE BANDA [${cls.raidUtility.key || 'X'}] (${cls.raidUtility.name}):</b> ${cls.raidUtility.desc}</div>` : ''}
         </div>
       ` : ''}
       ${this.talentTab === 'class' ? `
+        <div class="heroic-paths-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <b style="color:#fde68a">⚔ Sendas Heroicas de ${cls.name} (WoW: Midnight × MU S6)</b>
+              <span class="muted" style="margin-left:6px;font-size:11.5px">${s.level >= 20 ? 'Elige 1 de 2 especializaciones heroicas (cambio libre sin coste).' : '🔒 Se desbloquea en Nivel 20.'}</span>
+            </div>
+          </div>
+          <div class="heroic-path-grid">
+            ${hPaths.map(hp => {
+              const isSel = s.heroicPath === hp.id;
+              const canPick = s.level >= 20 && !isSel;
+              return `
+                <div class="heroic-path-card ${isSel ? 'selected' : ''}">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                      <b style="color:${hp.color || '#facc15'}">${isSel ? '✓ ' : ''}${hp.name}</b>
+                      <span class="cp-chip">${hp.role}</span>
+                    </div>
+                    <div class="muted" style="margin-top:4px;font-size:12px">${hp.desc}</div>
+                  </div>
+                  <button class="${isSel ? 'btn-sub' : canPick ? 'btn-gold' : 'btn-sub'}" data-hpath="${hp.id}" ${canPick ? '' : 'disabled'}>
+                    ${isSel ? '✓ Senda Heroica Activa' : s.level < 20 ? 'Requiere Nivel 20' : 'Activar Senda Heroica'}
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        ${renderApexCard()}
         <div class="talent-grid">
           ${cls.trees.map((tree, index) => {
             const total = tree.nodes.reduce((a, n) => a + (s.talents[n.id] || 0), 0);
@@ -1945,6 +2018,7 @@ export class PanelManager {
           }).join('')}
         </div>
       ` : `
+        ${renderApexCard()}
         <div class="master-info">Se desbloquea al llegar a <b>Nivel 60</b> (Progresión Master Level 1–40 sin Resets). Puntos disponibles: <b>${s.masterPoints}</b></div>
         <div class="master-grid">
           ${MASTER_TREE.map(m => {
@@ -1965,6 +2039,14 @@ export class PanelManager {
     }));
     this.bodyEl.querySelector('#btnRespecTalents')?.addEventListener('click', () => {
       this.feedbackMsg = s.respecTalents().msg;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-hpath]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.selectHeroicPath(b.dataset.hpath).msg;
+      this.render();
+    }));
+    this.bodyEl.querySelector('#btnInvestApex')?.addEventListener('click', () => {
+      this.feedbackMsg = s.investApex().msg;
       this.render();
     });
     this.bodyEl.querySelectorAll('[data-node]').forEach(b => b.addEventListener('click', () => {
@@ -2255,6 +2337,7 @@ export class PanelManager {
 
   renderDungeonFinder() {
     const s = this.state;
+    const seasonal = s.seasonalEvent || getActiveSeasonalEvent();
     const cw = s.crywolfEvent;
     const cwBlessed = s.isCrywolfBlessingActive ? s.isCrywolfBlessingActive() : false;
     const cwStatus = cw?.active
@@ -2284,9 +2367,21 @@ export class PanelManager {
       ? `Switches req.: ${sg.requiredSwitches || 1} • Sello Real: Luz ${sealAl}% / Legión ${sealLg}%${sg.sealUnlockedBy ? ` (Desbloq. ${sg.sealUnlockedBy === 'alliance' ? 'Alianza' : 'Legión'})` : ''}`
       : 'Escala automáticamente: 1 Switch si hay < 4 jugadores, 2 Switches en asedio completo.';
 
-    const activeAffixes = (s.mythicState?.affixes?.length ? s.mythicState.affixes : getActiveMythicAffixes());
     const maxKeyLv = s.isAdmin ? 10 : Math.max(2, Math.min(10, Number(s.keystone?.level) || 2));
     if (this.mythicLevelSel > maxKeyLv) this.mythicLevelSel = maxKeyLv;
+    const previewLv = this.mythicLevelSel >= 2 ? this.mythicLevelSel : (s.keystone?.level || 2);
+    const tieredAffixes = getMythicAffixesForLevel(previewLv);
+    const tierDesc = previewLv <= 3
+      ? `+${previewLv} Iniciación (Guía de Lindormi)`
+      : previewLv <= 6
+        ? `+${previewLv} Intermedio (1 Afijo)`
+        : previewLv <= 9
+          ? `+${previewLv} Avanzado (2 Afijos)`
+          : '+10 Maestría (Tiránica + Reforzada + Afijo + Portal Mítico)';
+    const mRating = Math.max(0, Number(s.keystone?.rating) || 0);
+    const mScores = s.keystone?.scores || {};
+    const mPortals = s.keystone?.portals || {};
+    const mMilestones = s.keystone?.claimedMilestones || {};
     const activeRuns = s.mythicState?.activeRuns || {};
 
     const instances = [
@@ -2295,7 +2390,7 @@ export class PanelManager {
         title: 'Devil Square (Catacumbas)',
         boss: '4 Oleadas de Hordas Oscuras + Señor de Devil Square',
         mech: 'Supera 4 oleadas antes de que se agote el tiempo. Cada baja suma puntos y el tiempo restante otorga bonificación para Rango S.',
-        loot: 'XP masiva, Joyas Bless/Soul/Chaos, Box of Kundun +2/+3 y Progreso de Bóveda.',
+        loot: 'XP masiva, Joyas Bless/Soul/Chaos, Box of Kundun +2/+3, Cupones y Bóveda.',
         status: dsStatus,
         btnLabel: ds?.active ? 'Unirse a Devil Square' : 'Entrar e Iniciar Devil Square',
         specialAction: 'devilsquare'
@@ -2305,7 +2400,7 @@ export class PanelManager {
         title: 'Chaos Castle (Plaza de Kalima)',
         boss: '3 Fases de Guardias y Campeones del Caos',
         mech: 'El radio seguro se reduce en 3 fases (28m → 20m → 13m). Salir del círculo mágico inflige daño del vacío. ¡Sobrevive y derrota a los campeones!',
-        loot: 'Pieza de Conjunto Ancient GARANTIZADA + Seed Sphere elemental + Joyas + Bóveda.',
+        loot: 'Pieza de Conjunto Ancient GARANTIZADA + Seed Sphere elemental + Joyas + Cupones.',
         status: ccStatus,
         btnLabel: cc?.active ? 'Entrar al Chaos Castle' : 'Entrar e Iniciar Chaos Castle',
         specialAction: 'chaoscastle'
@@ -2315,7 +2410,7 @@ export class PanelManager {
         title: 'Defensa de Crywolf',
         boss: '3 Oleadas (Balram, Dark Elf) + Balgass (Jefe de Guerra)',
         mech: 'Defiende los 2 Altares del Lobo en Lorencia. Victoria otorga 30 min de Bendición (+10% Chaos Machine, +10% Drop Joyas y -15% HP enemigos mundo abierto).',
-        loot: 'Joyas Bless/Soul/Chaos, Box of Kundun +2, Zen y Bendición Global de Crywolf.',
+        loot: 'Joyas Bless/Soul/Chaos, Box of Kundun +2, Zen, Cupones y Bendición Global.',
         status: cwStatus,
         btnLabel: 'Viajar a Lorencia (Altares)',
         isCrywolf: true
@@ -2324,21 +2419,21 @@ export class PanelManager {
         id: 'loren_pvp', tag: 'ASEDIO · PvP', color: '#f59e0b',
         boss: 'Alianza de la Luz vs Legión de Kundun (Switch → Sello Real)',
         mech: 'Captura Switch Norte y Switch Sur (o solo 1 si hay < 4 jugadores) para desbloquear el Altar del Sello Real (0→100%). Recompensa Méritos por rol.',
-        loot: 'Puntos de Honor, Zen por Mérito de Rol, Progreso de Bóveda y Equipo PvP Épico.',
+        loot: 'Puntos de Honor, Zen por Mérito de Rol, Cupones y Equipo PvP Épico.',
         status: siegeLine
       },
       {
         id: 'bloodcastle', tag: 'MAZMORRA · MÍTICA+ COMPATIBLE', color: '#ef4444',
         boss: 'Puerta de Cristal & Guardián del Puente (2 Fases)',
         mech: '¡Destruye primero la Puerta de Cristal para romper el escudo -50% del Ángel Caído! Esquiva Pilares de Sangre e interrumpe con [4].',
-        loot: 'Equipo Épico/380, Box of Kundun, Joyas, Seed Spheres (Mítica+) y Rep Arcángel.',
+        loot: 'Equipo Épico/380, Box of Kundun, Joyas, Seed Spheres, Puntuación M+ y Portal (+10).',
         mythicReady: true
       },
       {
         id: 'kalima', tag: 'BANDA / RAID · MÍTICA+ COMPATIBLE', color: '#a855f7',
         boss: 'Lord of Kundun (3 Fases + Regeneración Oscura)',
         mech: 'Esquiva Meteoro del Abismo y Nova de Sombras. ¡Aplica Aturdir o Debilitar para frenar su regeneración pasiva e interrumpe [4]!',
-        loot: 'Conjuntos Ancient, Anillo Legendario, Joyas Harmony & Seed Spheres.',
+        loot: 'Conjuntos Ancient, Anillo Legendario, Joyas Harmony, Seed Spheres y Puntuación M+.',
         mythicReady: true
       },
       {
@@ -2351,28 +2446,88 @@ export class PanelManager {
     ];
 
     this.bodyEl.innerHTML = `
+      ${seasonal ? `
+        <div class="seasonal-banner-box" style="border-color:${seasonal.color}88">
+          <div>
+            <b style="color:${seasonal.color}">${seasonal.icon} Evento Estacional Activo: ${seasonal.name}</b>
+            <div class="muted">${seasonal.desc} • Recompensa Jefe: <b>+${seasonal.traderCoins} Cupones del Viajero</b> + Título <b>«${seasonal.title}»</b>.</div>
+          </div>
+          <button class="btn-gold" id="btnSeasonalBoss">${seasonal.icon} Ir a ${ZONES[seasonal.zoneId]?.name || seasonal.zoneId} (${seasonal.bossName})</button>
+        </div>
+      ` : ''}
+
       <div class="mythic-banner-box">
         <div class="mb-top">
           <div>
-            <b style="color:#c084fc">🔑 Piedras Angulares Míticas+ (WoW × MU Endgame)</b>
-            <div class="muted">Tu Piedra Angular: <b style="color:#fde047">+${s.keystone?.level || 2}</b> • Mejor completada: <b>+${s.keystone?.bestLevel ?? s.keystone?.bestCleared ?? 0}</b> • Escala HP/Daño, añade 2 Afijos rotativos y mejora recompensas + Seed Spheres.</div>
+            <b style="color:#c084fc">🔑 Piedras Angulares Míticas+ (Escalera WoW: Midnight +2 → +10)</b>
+            <div class="muted">Tu Piedra: <b style="color:#fde047">+${s.keystone?.level || 2}</b> • Mejor completada: <b>+${s.keystone?.bestLevel ?? 0}</b> • Puntuación Total M+: <b style="color:#4ade80">${mRating} pts</b></div>
           </div>
           <div class="mb-sel-wrap">
             <label for="selMythicLv" class="muted" style="font-size:11px">Dificultad Mazmorras/Bandas:</label>
-            <select id="selMythicLv" class="wow-input" style="min-width:150px">
+            <select id="selMythicLv" class="wow-input" style="min-width:175px">
               <option value="0" ${this.mythicLevelSel < 2 ? 'selected' : ''}>Normal (Estándar)</option>
               ${Array.from({ length: maxKeyLv - 1 }, (_, i) => i + 2).map(lv => `
-                <option value="${lv}" ${this.mythicLevelSel === lv ? 'selected' : ''}>🔑 Mítica +${lv} (+${(lv - 1) * 18}% Botín)</option>
+                <option value="${lv}" ${this.mythicLevelSel === lv ? 'selected' : ''}>🔑 Mítica +${lv} (${lv <= 3 ? 'Lindormi' : lv <= 6 ? '1 Afijo' : lv <= 9 ? '2 Afijos' : '3 Afijos + Portal'})</option>
               `).join('')}
             </select>
           </div>
         </div>
         <div class="mb-affixes">
-          <span class="muted" style="font-size:11px">Afijos activos de hoy:</span>
-          ${activeAffixes.map(aKey => {
+          <span class="muted" style="font-size:11px">Escalón <b>${tierDesc}</b>:</span>
+          ${tieredAffixes.map(aKey => {
             const af = MYTHIC_AFFIXES[aKey];
             if (!af) return '';
             return `<span class="cp-chip mythic-af-chip" style="border-color:${af.color}88;color:${af.color}" title="${af.desc}">✦ <b>${af.name}:</b> ${af.desc}</span>`;
+          }).join('')}
+        </div>
+        <div class="mplus-rating-bar">
+          <span class="muted" style="font-size:11px">Hitos de Temporada (${mRating} pts):</span>
+          ${MYTHIC_RATING_MILESTONES.map(ms => {
+            const unl = !!(mMilestones[ms.id] || mRating >= ms.rating);
+            return `<span class="mplus-milestone-chip ${unl ? 'unlocked' : ''}">${unl ? '✓' : '🔒'} <b>${ms.rating} pts:</b> ${ms.rewardLabel}</span>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="prey-contracts-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <b style="color:#34d399">🎯 Contratos de Presa (WoW: Midnight Prey — Caza y Emboscadas en Mundo Abierto)</b>
+            <div class="muted">Elige un contrato, caza 4 monstruos en la región objetivo para llenar el rastro y derrota al <b>Acechador de Presa</b> que te emboscará.</div>
+          </div>
+          ${s.prey?.active ? `
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <span class="cp-chip ok">Activo: <b>${s.prey.name}</b> (${s.prey.ambushed ? '¡ACECHADOR!' : `${s.prey.progress || 0}/${s.prey.goal || 4}`})</span>
+              <button class="mini-act-btn" id="btnPreyGoZone">Viajar a ${ZONES[s.prey.zoneId]?.name || s.prey.zoneId}</button>
+              <button class="mini-act-btn danger" id="btnPreyAbandon">Abandonar</button>
+            </div>
+          ` : ''}
+        </div>
+        <div class="prey-grid">
+          ${PREY_CONTRACTS.map(pc => {
+            const isAct = s.prey?.active && s.prey.contractId === pc.id;
+            const unlocked = s.level >= pc.reqLv;
+            const selZ = this.preyZoneSel[pc.id] || pc.defaultZone;
+            return `
+              <div class="prey-card ${isAct ? 'active' : ''}">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <b style="color:${pc.color}">${pc.name}</b>
+                    <span class="cp-chip">Nv.${pc.reqLv}+</span>
+                  </div>
+                  <div class="muted" style="font-size:11.5px;margin-top:4px">${pc.desc}</div>
+                  <div style="font-size:11.5px;color:#fde68a;margin-top:5px">Recompensa: <b>Box of Kundun + Zen + ${pc.traderCoins} 🎪 Cupones</b></div>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
+                  <select class="wow-input" data-prey-zsel="${pc.id}" style="flex:1;padding:4px 6px;font-size:11.5px" ${isAct ? 'disabled' : ''}>
+                    ${pc.zones.map(zId => `<option value="${zId}" ${selZ === zId ? 'selected' : ''}>${ZONES[zId]?.name || zId}</option>`).join('')}
+                  </select>
+                  <button class="${isAct ? 'btn-sub' : unlocked ? 'btn-gold' : 'btn-sub'}" data-prey-start="${pc.id}" ${(!unlocked || isAct) ? 'disabled' : ''} style="padding:5px 10px;font-size:11.5px">
+                    ${isAct ? '✓ En Curso' : !unlocked ? `Nv.${pc.reqLv}` : 'Cazar'}
+                  </button>
+                </div>
+              </div>
+            `;
           }).join('')}
         </div>
       </div>
@@ -2382,7 +2537,13 @@ export class PanelManager {
         ${instances.map(inst => {
           const z = ZONES[inst.id];
           const mRun = inst.mythicReady ? activeRuns[inst.id] : null;
-          const mStatus = mRun?.active ? `🔑 MÍTICA +${mRun.level} EN CURSO (${mRun.remain}s restantes)` : inst.status;
+          const zScore = inst.mythicReady ? (mScores[inst.id] || 0) : 0;
+          const hasPortal = inst.mythicReady && !!(mPortals[inst.id] || s.isAdmin);
+          const mStatus = mRun?.active
+            ? `🔑 MÍTICA +${mRun.level} EN CURSO (${mRun.remain}s restantes)`
+            : inst.mythicReady && zScore > 0
+              ? `🏆 Mejor Puntuación M+: ${zScore} pts${mPortals[inst.id] ? ' • ⚡ Portal +10 Desbloqueado' : ''}`
+              : inst.status;
           const btnText = inst.mythicReady && this.mythicLevelSel >= 2
             ? `🔑 Activar Mítica +${this.mythicLevelSel} en ${z.name}`
             : (inst.btnLabel || 'Viajar al encuentro');
@@ -2401,6 +2562,7 @@ export class PanelManager {
                   : inst.specialAction === 'chaoscastle'
                     ? `<button class="btn-gold" id="btnStartChaosCastle">${btnText}</button>`
                     : `<button class="btn-gold" data-enter="${inst.id}" data-mythic="${inst.mythicReady ? '1' : '0'}">${btnText}</button>`}
+                ${hasPortal ? `<button class="btn-sub" data-mportal="${inst.id}" title="Teletransporte instantáneo desbloqueado por completar Mítica +10 en tiempo">⚡ Portal Mítico</button>` : ''}
                 ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">Iniciar Crywolf (Admin)</button>` : ''}
               </div>
             </div>
@@ -2409,8 +2571,35 @@ export class PanelManager {
       </div>
     `;
 
+    this.bodyEl.querySelector('#btnSeasonalBoss')?.addEventListener('click', () => {
+      s.triggerSeasonalBoss();
+      this.close();
+    });
     this.bodyEl.querySelector('#selMythicLv')?.addEventListener('change', e => {
       this.mythicLevelSel = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-prey-zsel]').forEach(selEl => {
+      selEl.addEventListener('change', () => {
+        this.preyZoneSel[selEl.dataset.preyZsel] = selEl.value;
+      });
+    });
+    this.bodyEl.querySelectorAll('[data-prey-start]').forEach(b => {
+      b.addEventListener('click', () => {
+        const cid = b.dataset.preyStart;
+        const zId = this.preyZoneSel[cid] || '';
+        this.feedbackMsg = s.startPreyContract(cid, zId).msg;
+        this.render();
+      });
+    });
+    this.bodyEl.querySelector('#btnPreyGoZone')?.addEventListener('click', () => {
+      if (s.prey?.zoneId) {
+        s.enterZone(s.prey.zoneId);
+        this.close();
+      }
+    });
+    this.bodyEl.querySelector('#btnPreyAbandon')?.addEventListener('click', () => {
+      this.feedbackMsg = s.abandonPreyContract().msg;
       this.render();
     });
     this.bodyEl.querySelector('#btnStartDevilSquare')?.addEventListener('click', () => {
@@ -2420,6 +2609,13 @@ export class PanelManager {
     this.bodyEl.querySelector('#btnStartChaosCastle')?.addEventListener('click', () => {
       s.triggerChaosCastle();
       this.close();
+    });
+    this.bodyEl.querySelectorAll('[data-mportal]').forEach(b => {
+      b.addEventListener('click', () => {
+        const res = s.useMythicTeleport(b.dataset.mportal);
+        if (res.ok) this.close();
+        else { this.feedbackMsg = res.msg; this.render(); }
+      });
     });
     this.bodyEl.querySelectorAll('[data-enter]').forEach(b => b.addEventListener('click', () => {
       const zId = b.dataset.enter;
@@ -2443,6 +2639,7 @@ export class PanelManager {
     const harmonyGear = allGear.filter(i => !i.ancientSet && !i.isSocket && !['ring', 'wings', 'pet', 'trinket'].includes(i.slot));
     const pvp380Gear = allGear.filter(i => !!i.item380);
     const socketGear = allGear.filter(i => !!i.isSocket);
+    const catalystGear = allGear.filter(i => canCatalyzeToAncient(i));
     const eligible = allGear.filter(i => i.plus >= 9 && i.plus < 15);
     let target = eligible.find(i => i.uid === this.chaosTargetUid) || eligible[0] || null;
     if (target) this.chaosTargetUid = target.uid;
@@ -2459,6 +2656,13 @@ export class PanelManager {
       if (!Array.isArray(sockTarget.sockets) || !sockTarget.sockets.length) sockTarget.sockets = [null, null];
       if (this.socketSlotIdx >= sockTarget.sockets.length) this.socketSlotIdx = 0;
     }
+
+    let catTarget = catalystGear.find(i => i.uid === this.catalystTargetUid) || catalystGear[0] || null;
+    if (catTarget) this.catalystTargetUid = catTarget.uid;
+    const catCharges = Math.max(0, Number(s.catalyst?.charges ?? 1));
+    const catMaxCharges = Math.max(6, Number(s.catalyst?.maxCharges ?? 6));
+    const clsAnc = ANCIENT_SET_BY_CLASS[s.classId] || ANCIENT_SET_BY_CLASS.dk;
+    const catPreview = catTarget ? catalyzeItemToAncient(catTarget, s.classId) : null;
 
     const crywolfBonus = s.isCrywolfBlessingActive && s.isCrywolfBlessingActive() ? 10 : 0;
 
@@ -2549,7 +2753,8 @@ export class PanelManager {
         <button class="tab-btn ${this.chaosTab === 'upgrade' ? 'active' : ''}" data-ct="upgrade">Subir +9 → +15</button>
         <button class="tab-btn ${this.chaosTab === 'harmony' ? 'active' : ''}" data-ct="harmony">Harmony y Cajas</button>
         <button class="tab-btn ${this.chaosTab === 'sockets380' ? 'active' : ''}" data-ct="sockets380">❖ 380 y Sockets (${totalSpheres})</button>
-        <button class="tab-btn ${this.chaosTab === 'professions' ? 'active' : ''}" data-ct="professions">⚗️ Oficios WoW</button>
+        <button class="tab-btn ${this.chaosTab === 'catalyst' ? 'active' : ''}" data-ct="catalyst">⚗️ Catalizador Ancient (${catCharges})</button>
+        <button class="tab-btn ${this.chaosTab === 'professions' ? 'active' : ''}" data-ct="professions">🌿 Oficios WoW</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${this.chaosTab === 'recipes' ? `
@@ -2701,6 +2906,47 @@ export class PanelManager {
             ` : `<div class="empty-tip">Aún no tienes equipo Socket (Brave, Titan, Hades, Seraphim, Royal, Flameberge...). Se obtienen en Kanturu, Mítica+, Chaos Castle y Cajas +4/+5.</div>`}
           </div>
         </div>
+      ` : this.chaosTab === 'catalyst' ? `
+        <div class="chaos-up-box">
+          <div class="seasonal-banner-box" style="border-color:rgba(52, 211, 153, 0.55);margin-bottom:10px">
+            <div>
+              <b style="color:#34d399">⚗️ Catalizador del Caos Semanal (WoW Catalyst × MU S6 Ancient Sets)</b>
+              <div class="muted">Transforma cualquier arma, armadura o anillo <b>+7 a +15</b> (no-Ancient, no-Socket y no-380) en una pieza del conjunto Ancient <b>${clsAnc.ancient}'s (${clsAnc.prefix})</b> de tu clase, <b>conservando su nivel +${catTarget ? catTarget.plus : '7..15'}, Luck y Opciones Excelentes</b>.</div>
+            </div>
+            <span class="coupon-pill" style="border-color:#34d399">⚗️ Cargas Semanales: <b style="color:#34d399">${catCharges}/${catMaxCharges}</b></span>
+          </div>
+          ${catalystGear.length ? `
+            <div class="harmony-split">
+              <div>
+                <div class="sec-label">Piezas Elegibles (+7 o superior, No-Ancient / No-Socket / No-380)</div>
+                <div class="bag-grid small-grid">
+                  ${catalystGear.map(itm => {
+                    const rar = RARITIES[itm.rarity] || RARITIES.common;
+                    return `<button class="bag-cell ${catTarget?.uid === itm.uid ? 'selected' : ''}" data-cattgt="${itm.uid}" style="border-color:${rar.color}">
+                      <span class="bc-plus">+${itm.plus}</span>
+                      ${itemArt(this.getItemIcon(itm), 30)}
+                      <span class="bc-lbl">${itm.name}</span>
+                    </button>`;
+                  }).join('')}
+                </div>
+                ${catTarget ? `
+                  <div class="chaos-sel" style="margin-top:10px">
+                    <div>Pieza Actual: <b style="color:${(RARITIES[catTarget.rarity] || RARITIES.common).color}">${getItemDisplayName(catTarget)}</b></div>
+                    <div style="font-size:12px;color:#34d399;margin:4px 0">→ Resultado Garantizado (100%): <b>${getItemDisplayName(catPreview)}</b></div>
+                    ${catTarget.harmonyOpt ? `<div class="muted" style="font-size:11px;color:#fbbf24">Nota MU S6: Al convertirse en Ancient, la opción amarilla Harmony se retira por exclusividad de rama.</div>` : ''}
+                    <button class="btn-gold" id="btnCatalyzeAncient" ${catCharges > 0 ? '' : 'disabled'} style="margin-top:6px">
+                      ${catCharges > 0 ? `⚗️ Catalizar a ${clsAnc.ancient}'s Ancient (-1 Carga Semanal)` : 'Sin Cargas del Catalizador esta semana'}
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+              <div>
+                <div class="sec-label">Vista Previa del Objeto Ancient Catalizado</div>
+                ${catPreview ? this.renderItemTooltipHtml(catPreview, false) : ''}
+              </div>
+            </div>
+          ` : `<div class="empty-tip">Sube cualquier pieza estándar o Excelente a <b>+7 o superior</b> con Jewel of Bless y Jewel of Soul en tu Mochila [B] para poder catalizarla a Conjunto Ancient.</div>`}
+        </div>
       ` : `
         <div class="professions-wrap">
           <div class="prof-levels-bar">
@@ -2755,6 +3001,7 @@ export class PanelManager {
     this.bodyEl.querySelectorAll('[data-htgt]').forEach(b => b.addEventListener('click', () => { this.harmonyTargetUid = b.dataset.htgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-p380tgt]').forEach(b => b.addEventListener('click', () => { this.pvp380TargetUid = b.dataset.p380tgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-socktgt]').forEach(b => b.addEventListener('click', () => { this.socketTargetUid = b.dataset.socktgt; this.socketSlotIdx = 0; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-cattgt]').forEach(b => b.addEventListener('click', () => { this.catalystTargetUid = b.dataset.cattgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-sockidx]').forEach(b => b.addEventListener('click', () => { this.socketSlotIdx = Number(b.dataset.sockidx) || 0; this.render(); }));
     this.bodyEl.querySelectorAll('[data-spkey]').forEach(b => b.addEventListener('click', () => { this.socketSphereKey = b.dataset.spkey; this.render(); }));
     this.bodyEl.querySelector('#chkHarmony')?.addEventListener('change', e => {
@@ -2777,6 +3024,11 @@ export class PanelManager {
       this.feedbackMsg = s.insertSocketSphere(sockTarget, this.socketSlotIdx, this.socketSphereKey).msg;
       this.render();
     });
+    this.bodyEl.querySelector('#btnCatalyzeAncient')?.addEventListener('click', () => {
+      if (!catTarget) return;
+      this.feedbackMsg = s.catalyzeItem(catTarget.uid).msg;
+      this.render();
+    });
     this.bodyEl.querySelectorAll('[data-profcraft]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.craftProfessionRecipe(b.dataset.profcraft).msg;
       this.render();
@@ -2789,40 +3041,131 @@ export class PanelManager {
 
   renderShop() {
     const s = this.state;
+    const coins = Math.max(0, Number(s.traderCoins) || 0);
+    const wardrobe = s.getUnlockedWardrobe ? s.getUnlockedWardrobe() : { sets: [], weapons: [], offhands: [], wings: [] };
+    const extraTitles = Array.isArray(s.unlockedTitles) ? s.unlockedTitles : [];
+
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
         <div class="zen-pill gold-medallion">${svgIcon('coins', 15, '#facc15')} Tu Zen: <b>${s.zen.toLocaleString()} Zen</b></div>
-        <div class="jewel-pill" style="border-color:#f87171">Pociones HP [Q]: <b>${s.hpPots}</b></div>
-        <div class="jewel-pill" style="border-color:#60a5fa">Pociones MP [E]: <b>${s.mpPots}</b></div>
-        <div class="jewel-pill" style="border-color:#facc15">Pociones SD [R]: <b>${s.sdPots ?? 0}</b></div>
+        <div class="coupon-pill">🎪 Cupones del Viajero: <b>${coins}</b></div>
+        <div class="jewel-pill" style="border-color:#f87171">HP [Q]: <b>${s.hpPots}</b></div>
+        <div class="jewel-pill" style="border-color:#60a5fa">MP [E]: <b>${s.mpPots}</b></div>
+        <div class="jewel-pill" style="border-color:#facc15">SD [R]: <b>${s.sdPots ?? 0}</b></div>
+      </div>
+
+      <div class="tab-strip">
+        <button class="tab-btn ${this.shopTab === 'zen' ? 'active' : ''}" data-sht="zen">🧪 Suministros y Mercader Moss (Zen)</button>
+        <button class="tab-btn ${this.shopTab === 'trading_post' ? 'active' : ''}" data-sht="trading_post">🎪 Puesto Comercial Cosmético (${coins} Cupones)</button>
       </div>
 
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
-      <div class="shop-grid">
-        ${SHOP_CATALOG.map(item => {
-          const canBuy = s.zen >= item.cost;
-          return `
-            <div class="shop-card">
-              <div class="sc-head">
-                <div class="sc-ico" style="border-color:${item.color}">${itemArt(item.id, 47)}</div>
-                <div>
-                  <div style="font-weight:700;color:${item.color}">${item.name}</div>
-                  <div class="muted">${item.desc}</div>
+      ${this.shopTab === 'zen' ? `
+        <div class="shop-grid">
+          ${SHOP_CATALOG.map(item => {
+            const canBuy = s.zen >= item.cost;
+            return `
+              <div class="shop-card">
+                <div class="sc-head">
+                  <div class="sc-ico" style="border-color:${item.color}">${itemArt(item.id, 47)}</div>
+                  <div>
+                    <div style="font-weight:700;color:${item.color}">${item.name}</div>
+                    <div class="muted">${item.desc}</div>
+                  </div>
+                </div>
+                <div class="sc-foot">
+                  <span class="ah-price">${item.cost.toLocaleString()} Zen</span>
+                  <button class="${canBuy ? 'btn-gold' : 'btn-sub'}" data-buyshop="${item.id}" ${canBuy ? '' : 'disabled'}>Comprar</button>
                 </div>
               </div>
-              <div class="sc-foot">
-                <span class="ah-price">${item.cost.toLocaleString()} Zen</span>
-                <button class="${canBuy ? 'btn-gold' : 'btn-sub'}" data-buyshop="${item.id}" ${canBuy ? '' : 'disabled'}>Comprar</button>
-              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="moss-shop-box">
+          <div class="moss-head">
+            <div>
+              <b style="color:#f59e0b">🎲 Mercader Moss de Elbeland (Cofres Misteriosos MU Season 6)</b>
+              <div class="muted">Invierte tu Zen sobrante en cofres sellados con probabilidad de Armas 380/Socket, Abalorios activos y Mascotas raras.</div>
             </div>
-          `;
-        }).join('')}
-      </div>
+          </div>
+          <div class="moss-grid">
+            ${MOSS_CHESTS.map(ch => {
+              const canGamble = s.zen >= ch.cost;
+              return `
+                <div class="shop-card moss-card">
+                  <div>
+                    <div style="font-weight:700;color:${ch.color}">${ch.name}</div>
+                    <div class="muted" style="margin-top:4px">${ch.desc}</div>
+                  </div>
+                  <div class="sc-foot" style="margin-top:8px">
+                    <span class="ah-price">${ch.cost.toLocaleString()} Zen</span>
+                    <button class="${canGamble ? 'btn-gold' : 'btn-sub'}" data-moss="${ch.id}" ${canGamble ? '' : 'disabled'}>Abrir Cofre</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : `
+        <div class="seasonal-banner-box" style="margin-bottom:12px">
+          <div>
+            <b style="color:#38bdf8">🎪 Puesto Comercial del Reino (WoW Trading Post — 100% Cosmético, Cero P2W)</b>
+            <div class="muted">Canjea tus <b>Cupones del Viajero</b> (ganados en Misiones <b>+15</b>, Bóveda <b>+40</b>, Contratos de Presa <b>+20..45</b> y Eventos/Míticas+ <b>+20..35</b>) por títulos y apariencias de Guardarropa compartidas para toda tu cuenta.</div>
+          </div>
+          <button class="btn-sub" id="btnTpGoWardrobe">✨ Ir a Guardarropa [B]</button>
+        </div>
+        <div class="shop-grid">
+          ${TRADING_POST_CATALOG.map(tp => {
+            const owned = tp.kind === 'title'
+              ? extraTitles.includes(tp.title)
+              : Array.isArray(wardrobe[tp.bucket]) && wardrobe[tp.bucket].includes(tp.appearanceKey);
+            const canAfford = !owned && coins >= tp.cost;
+            const icoName = tp.kind === 'title' ? 'scroll' : tp.bucket === 'wings' ? 'wings' : tp.bucket === 'weapons' ? 'sword' : 'armor';
+            return `
+              <div class="shop-card" style="border-color:${owned ? '#4ade8066' : ''}">
+                <div class="sc-head">
+                  <div class="sc-ico" style="border-color:${tp.color}">${itemArt(icoName, 44)}</div>
+                  <div>
+                    <div style="font-weight:700;color:${tp.color}">${owned ? '✓ ' : ''}${tp.name}</div>
+                    <div class="muted">${tp.desc}</div>
+                  </div>
+                </div>
+                <div class="sc-foot">
+                  <span class="ah-price" style="color:#38bdf8">${tp.cost} 🎪 Cupones</span>
+                  <button class="${owned ? 'btn-sub' : canAfford ? 'btn-gold' : 'btn-sub'}" data-buytp="${tp.id}" ${(owned || !canAfford) ? 'disabled' : ''}>
+                    ${owned ? '✓ En Colección' : 'Canjear'}
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
     `;
+    this.bodyEl.querySelectorAll('[data-sht]').forEach(b => b.addEventListener('click', () => {
+      this.shopTab = b.dataset.sht;
+      this.feedbackMsg = '';
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-buyshop]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.buyShopItem(b.dataset.buyshop).msg;
       this.render();
     }));
+    this.bodyEl.querySelectorAll('[data-moss]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.gambleMossChest(b.dataset.moss).msg;
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-buytp]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.buyTradingPostItem(b.dataset.buytp).msg;
+      this.render();
+    }));
+    this.bodyEl.querySelector('#btnTpGoWardrobe')?.addEventListener('click', () => {
+      this.invTab = 'wardrobe';
+      this.activePanel = 'inventory';
+      this.feedbackMsg = '';
+      this.render();
+    });
   }
 
   renderAuctionHouse() {

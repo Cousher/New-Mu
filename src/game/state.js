@@ -1,6 +1,10 @@
 // Core RPG Game State, No-Reset Progression, Combat, Boss Mechanics, Quests, Chaos Machine, AH & PvP
-import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
-import { ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, RESOURCE_NODES, MOSS_CHESTS, getActiveMythicAffixes, getRepTier } from '../data/world.js';
+import { CLASS_DATA, FACTION_DATA, MASTER_TREE, HEROIC_PATHS, APEX_TALENTS } from '../data/classes.js';
+import {
+  ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, RESOURCE_NODES, MOSS_CHESTS,
+  MYTHIC_ZONES, getActiveMythicAffixes, getMythicAffixesForLevel, MYTHIC_RATING_MILESTONES,
+  PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier
+} from '../data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../data/lore.js';
 import {
   generateItem, createWingsItem, createPetItem, createKundunBox, rollKundunBoxReward,
@@ -8,6 +12,7 @@ import {
   makeItemUid, getItemEffectiveStats, getArmorSetBonuses, rollHarmonyOption,
   rollPvp380Option, SEED_SPHERES, calcSocketBonus, MATERIALS_INFO, PROFESSION_RECIPES,
   createDefaultWardrobe, extractWardrobeFromItems, mergeWardrobe,
+  canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
   getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO,
   CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings
 } from '../data/items.js';
@@ -26,8 +31,22 @@ import {
   createDefaultStash,
   MAX_STASH_SLOTS,
   MAX_GREMORY_SLOTS,
-  PARTY_SUPPORT_BY_CLASS
+  PARTY_SUPPORT_BY_CLASS,
+  refreshCatalystCharges,
+  calcMythicRunScore
 } from '../../shared/rules.js';
+
+function normalizeKeystone(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    level: Math.max(2, Math.min(10, Number(r.level) || 2)),
+    bestLevel: Math.max(0, Number(r.bestLevel ?? r.bestCleared) || 0),
+    scores: r.scores && typeof r.scores === 'object' ? { ...r.scores } : {},
+    rating: Math.max(0, Math.round(Number(r.rating) || 0)),
+    portals: r.portals && typeof r.portals === 'object' ? { ...r.portals } : {},
+    claimedMilestones: r.claimedMilestones && typeof r.claimedMilestones === 'object' ? { ...r.claimedMilestones } : {}
+  };
+}
 
 export const PVP_RANKS = [
   { name: 'Recluta', min: 0 },
@@ -69,6 +88,7 @@ export class GameState {
     this.masterXp = 0;
     this.zen = 850;
     this.honor = 0;
+    this.traderCoins = 50;
     this.hpPots = 10;
     this.mpPots = 10;
     this.sdPots = 6;
@@ -80,14 +100,24 @@ export class GameState {
     this.masterPoints = 0;
     this.talents = {};
     this.masterTalents = {};
+    this.heroicPath = null;
+    this.apexPoints = 0;
+    this.apexSpentTalent = 0;
+    this.apexSpentMaster = 0;
 
     this.jewels = { bless: 3, soul: 1, chaos: 2, life: 1, harmony: 1 };
     this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 };
     this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
     this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
     this.transmog = { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null };
+    this.localWardrobe = createDefaultWardrobe();
     this.gremory = [];
-    this.keystone = { level: 2, bestLevel: 0 };
+    this.keystone = normalizeKeystone();
+    this.catalyst = refreshCatalystCharges(null);
+    this.prey = null;
+    this.unlockedTitles = [];
+    this.warbandMentors = { count: 0, xpBonus: 0 };
+    this.seasonalEvent = getActiveSeasonalEvent();
     this.nodeCooldowns = {};
     this.equipment = { weapon: null, offhand: null, helm: null, armor: null, pants: null, gloves: null, boots: null, ring: null, trinket: null, wings: null, pet: null };
     this.inventory = [];
@@ -125,6 +155,7 @@ export class GameState {
       hp: 220, maxHp: 220, mp: 90, maxMp: 90, sd: 140, maxSd: 140,
       grounded: true, isMoving: false, sprinting: false, inSafeZone: true, hitFlash: 0,
       stunTimer: 0, townPortalCd: 0, trinketProcAt: 0, trinketDefProcAt: 0,
+      raidUtilCd: 0, satedRemain: 0, battleRezRemain: 0,
       walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
       cameraMode: 0,
       thirdPerson: false,
@@ -234,19 +265,27 @@ export class GameState {
       classId: this.classId, factionId: this.factionId,
       zoneId: this.zoneId, level: this.level, xp: this.xp,
       masterLevel: this.masterLevel, masterXp: this.masterXp,
-      zen: this.zen, honor: this.honor, pvpKills: this.pvpKills || 0,
+      zen: this.zen, honor: this.honor, traderCoins: this.traderCoins ?? 50, pvpKills: this.pvpKills || 0,
       hpPots: this.hpPots, mpPots: this.mpPots, sdPots: this.sdPots ?? 6,
       statPoints: this.statPoints ?? 0,
       muStats: this.muStats || { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 },
       talentPoints: this.talentPoints, masterPoints: this.masterPoints,
       talents: this.talents, masterTalents: this.masterTalents,
+      heroicPath: this.heroicPath || null,
+      apexPoints: this.apexPoints || 0,
+      apexSpentTalent: this.apexSpentTalent || 0,
+      apexSpentMaster: this.apexSpentMaster || 0,
       jewels: this.jewels,
       seedSpheres: this.seedSpheres || { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 },
       materials: this.materials || { ore: 0, crystal: 0, herb: 0, essence: 0 },
       professions: this.professions || { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
       transmog: this.transmog || { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null },
+      localWardrobe: this.localWardrobe || createDefaultWardrobe(),
       gremory: Array.isArray(this.gremory) ? this.gremory : [],
-      keystone: this.keystone || { level: 2, bestLevel: 0 },
+      keystone: normalizeKeystone(this.keystone),
+      catalyst: refreshCatalystCharges(this.catalyst),
+      prey: this.prey || null,
+      unlockedTitles: Array.isArray(this.unlockedTitles) ? this.unlockedTitles : [],
       equipment: this.equipment, inventory: this.inventory,
       reputations: this.reputations, activeQuests: this.activeQuests, completedQuests: this.completedQuests,
       discoveredLore: this.discoveredLore || STARTER_LORE(),
@@ -306,12 +345,15 @@ export class GameState {
     const fromAccount = this.accountStash?.wardrobe && typeof this.accountStash.wardrobe === 'object'
       ? this.accountStash.wardrobe
       : createDefaultWardrobe();
+    const mergedBase = this.localWardrobe && typeof this.localWardrobe === 'object'
+      ? mergeWardrobe(fromAccount, this.localWardrobe)
+      : fromAccount;
     const localItems = [
       ...Object.values(this.equipment || {}).filter(Boolean),
       ...(this.inventory || []).filter(Boolean),
       ...(this.accountStash?.items || []).filter(Boolean)
     ];
-    return mergeWardrobe(fromAccount, extractWardrobeFromItems(localItems, this.classId));
+    return mergeWardrobe(mergedBase, extractWardrobeFromItems(localItems, this.classId));
   }
 
   stashDepositItem(itemUid) {
@@ -381,6 +423,7 @@ export class GameState {
     this.masterXp = Math.max(0, Number(d.masterXp) || 0);
     this.zen = Math.max(0, Math.floor(Number(d.zen) || 0));
     this.honor = Math.max(0, Math.floor(Number(d.honor) || 0));
+    if (Number.isFinite(Number(d.traderCoins))) this.traderCoins = Math.max(0, Math.floor(Number(d.traderCoins)));
     this.pvpKills = Math.max(0, Math.floor(Number(d.pvpKills) || 0));
     if (Number.isFinite(Number(d.hpPots))) this.hpPots = Math.max(0, Math.floor(Number(d.hpPots)));
     if (Number.isFinite(Number(d.mpPots))) this.mpPots = Math.max(0, Math.floor(Number(d.mpPots)));
@@ -391,13 +434,21 @@ export class GameState {
     if (Number.isFinite(Number(d.masterPoints))) this.masterPoints = Math.max(0, Math.floor(Number(d.masterPoints)));
     if (d.talents && typeof d.talents === 'object') this.talents = { ...d.talents };
     if (d.masterTalents && typeof d.masterTalents === 'object') this.masterTalents = { ...d.masterTalents };
+    if (d.heroicPath !== undefined) this.heroicPath = d.heroicPath || null;
+    if (Number.isFinite(Number(d.apexPoints))) this.apexPoints = Math.max(0, Math.min(4, Math.floor(Number(d.apexPoints))));
+    if (Number.isFinite(Number(d.apexSpentTalent))) this.apexSpentTalent = Math.max(0, Math.floor(Number(d.apexSpentTalent)));
+    if (Number.isFinite(Number(d.apexSpentMaster))) this.apexSpentMaster = Math.max(0, Math.floor(Number(d.apexSpentMaster)));
     if (d.jewels && typeof d.jewels === 'object') this.jewels = { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0, ...d.jewels };
     if (d.seedSpheres && typeof d.seedSpheres === 'object') this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0, ...d.seedSpheres };
     if (d.materials && typeof d.materials === 'object') this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0, ...d.materials };
     if (d.professions && typeof d.professions === 'object') this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1, ...d.professions };
     if (d.transmog && typeof d.transmog === 'object') this.transmog = { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null, ...d.transmog };
+    if (d.localWardrobe && typeof d.localWardrobe === 'object') this.localWardrobe = mergeWardrobe(createDefaultWardrobe(), d.localWardrobe);
     if (Array.isArray(d.gremory)) this.gremory = d.gremory.filter(Boolean).slice(0, MAX_GREMORY_SLOTS);
-    if (d.keystone && typeof d.keystone === 'object') this.keystone = { level: Math.max(2, Math.min(10, Number(d.keystone.level) || 2)), bestLevel: Math.max(0, Number(d.keystone.bestLevel) || 0) };
+    if (d.keystone && typeof d.keystone === 'object') this.keystone = normalizeKeystone(d.keystone);
+    if (d.catalyst && typeof d.catalyst === 'object') this.catalyst = refreshCatalystCharges(d.catalyst);
+    if (d.prey !== undefined) this.prey = d.prey && d.prey.active ? { ...d.prey } : null;
+    if (Array.isArray(d.unlockedTitles)) this.unlockedTitles = [...new Set(d.unlockedTitles.filter(Boolean))];
     if (d.equipment && typeof d.equipment === 'object') this.equipment = { ...d.equipment };
     if (Array.isArray(d.inventory)) this.inventory = d.inventory.map(it => (it ? { ...it } : null)).filter(Boolean);
     if (d.reputations && typeof d.reputations === 'object') this.reputations = { ...DEFAULT_REPS(), ...d.reputations };
@@ -521,21 +572,28 @@ export class GameState {
       factionId: FACTION_DATA[d.factionId] ? d.factionId : 'alliance',
       level: lv, xp: d.xp || 0,
       masterLevel: d.masterLevel || 0, masterXp: d.masterXp || 0,
-      zen: d.zen ?? 900, honor: d.honor || 0, pvpKills: d.pvpKills || 0,
+      zen: d.zen ?? 900, honor: d.honor || 0, traderCoins: d.traderCoins ?? 50, pvpKills: d.pvpKills || 0,
       hpPots: d.hpPots ?? 10, mpPots: d.mpPots ?? 10, sdPots: d.sdPots ?? 6,
       statPoints: retroStatPts,
       muStats: cleanMu,
       talentPoints: d.talentPoints ?? 0, masterPoints: d.masterPoints ?? 0,
       talents: d.talents || {}, masterTalents: d.masterTalents || {},
+      heroicPath: d.heroicPath || null,
+      apexPoints: Math.max(0, Math.min(4, Number(d.apexPoints) || 0)),
+      apexSpentTalent: Math.max(0, Number(d.apexSpentTalent) || 0),
+      apexSpentMaster: Math.max(0, Number(d.apexSpentMaster) || 0),
       jewels: d.jewels || { bless: 2, soul: 1, chaos: 1, life: 1, harmony: 0 },
       seedSpheres: { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0, ...(d.seedSpheres && typeof d.seedSpheres === 'object' ? d.seedSpheres : {}) },
       materials: { ore: 0, crystal: 0, herb: 0, essence: 0, ...(d.materials && typeof d.materials === 'object' ? d.materials : {}) },
       professions: { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1, ...(d.professions && typeof d.professions === 'object' ? d.professions : {}) },
       transmog: { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null, ...(d.transmog && typeof d.transmog === 'object' ? d.transmog : {}) },
+      localWardrobe: d.localWardrobe && typeof d.localWardrobe === 'object' ? mergeWardrobe(createDefaultWardrobe(), d.localWardrobe) : createDefaultWardrobe(),
       gremory: Array.isArray(d.gremory) ? d.gremory.filter(Boolean).slice(0, MAX_GREMORY_SLOTS) : [],
-      keystone: d.keystone && typeof d.keystone === 'object'
-        ? { level: Math.max(2, Math.min(10, Number(d.keystone.level) || 2)), bestLevel: Math.max(0, Number(d.keystone.bestLevel) || 0) }
-        : { level: 2, bestLevel: 0 },
+      keystone: normalizeKeystone(d.keystone),
+      catalyst: refreshCatalystCharges(d.catalyst),
+      prey: d.prey && d.prey.active ? { ...d.prey } : null,
+      unlockedTitles: Array.isArray(d.unlockedTitles) ? [...new Set(d.unlockedTitles.filter(Boolean))] : [],
+      seasonalEvent: getActiveSeasonalEvent(),
       equipment: d.equipment || this.equipment,
       inventory: d.inventory || [],
       reputations: { ...DEFAULT_REPS(), ...(d.reputations && typeof d.reputations === 'object' ? d.reputations : {}) },
@@ -626,6 +684,7 @@ export class GameState {
     this.masterXp = 0;
     this.zen = 950;
     this.honor = 0;
+    this.traderCoins = 50;
     this.pvpKills = 0;
     this.hpPots = 12;
     this.mpPots = 10;
@@ -636,13 +695,22 @@ export class GameState {
     this.masterPoints = 0;
     this.talents = {};
     this.masterTalents = {};
+    this.heroicPath = null;
+    this.apexPoints = 0;
+    this.apexSpentTalent = 0;
+    this.apexSpentMaster = 0;
     this.jewels = { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 };
     this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 };
     this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
     this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
     this.transmog = { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null };
+    this.localWardrobe = createDefaultWardrobe();
     this.gremory = [];
-    this.keystone = { level: 2, bestLevel: 0 };
+    this.keystone = normalizeKeystone();
+    this.catalyst = refreshCatalystCharges(null);
+    this.prey = null;
+    this.unlockedTitles = [];
+    this.seasonalEvent = getActiveSeasonalEvent();
     this.nodeCooldowns = {};
     this.reputations = DEFAULT_REPS();
     this.activeQuests = {};
@@ -656,6 +724,9 @@ export class GameState {
     this.tutorial = { step: 0, done: false };
     this.player.combo = { step: 0, timer: 0 };
     this.player.activeProc = null;
+    this.player.raidUtilCd = 0;
+    this.player.satedRemain = 0;
+    this.player.battleRezRemain = 0;
     this.helper.enabled = false;
 
     // Starter MU Season 6 Gear (Tier 1 equipped + visible upgrade pieces & Box of Kundun +1 in bag!)
@@ -802,7 +873,8 @@ export class GameState {
 
   respecTalents() {
     const spent = Object.values(this.talents || {}).reduce((a, b) => a + (b || 0), 0);
-    if (spent <= 0) return { ok: false, msg: 'No tienes talentos invertidos.' };
+    const apexPts = Math.max(0, this.apexPoints || 0);
+    if (spent <= 0 && apexPts <= 0) return { ok: false, msg: 'No tienes talentos invertidos.' };
     const cost = this.level < 10 ? 0 : this.level * 45;
     if (this.zen < cost) return { ok: false, msg: `Necesitas ${cost.toLocaleString()} Zen para reiniciar talentos.` };
     if (this.onlineMode && this.net) {
@@ -810,12 +882,16 @@ export class GameState {
       return { ok: true, msg: 'Reiniciando talentos en el servidor...' };
     }
     this.zen -= cost;
-    this.talentPoints = (this.talentPoints || 0) + spent;
+    this.talentPoints = (this.talentPoints || 0) + spent + (this.apexSpentTalent || 0);
+    this.masterPoints = (this.masterPoints || 0) + (this.apexSpentMaster || 0);
     this.talents = {};
+    this.apexPoints = 0;
+    this.apexSpentTalent = 0;
+    this.apexSpentMaster = 0;
     this.recalcStats(false);
     sound.playClick();
     this.save(true);
-    return { ok: true, msg: `¡Talentos WoW reiniciados (+${spent} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!` };
+    return { ok: true, msg: `¡Talentos WoW reiniciados (+${spent + apexPts} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!` };
   }
 
   recalcStats(refill = false) {
@@ -932,8 +1008,49 @@ export class GameState {
       if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; sdRegen += 0.015 * pts; }
     }
 
-    // Active Buffs (including WoW Flasks, Shadow Phantom Blessing, Trinket Procs & MU Auras)
-    let dmgMult = muSet.dmgMult * (1 + Math.min(0.45, equipDmgBonus)), dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
+    // Fase 4: Sendas Heroicas (Nv. 20+) y Talento Ápice 1+2+1 (0..4 rangos)
+    let apexDmgPct = 0;
+    if (lv >= 20 && this.heroicPath) {
+      const hPath = (HEROIC_PATHS[this.classId] || []).find(hp => hp.id === this.heroicPath);
+      if (hPath?.bonuses) {
+        const hb = hPath.bonuses;
+        apPct += hb.apPct || 0;
+        spPct += hb.spPct || 0;
+        armorPct += hb.armorPct || 0;
+        hpPct += hb.hpPct || 0;
+        crit += hb.critFlat || 0;
+        haste += hb.hasteFlat || 0;
+        excRate += hb.excRate || 0;
+        skillDmg += hb.skillDmg || 0;
+        healBonus += hb.healPct || 0;
+        leech += hb.leech || 0;
+        dmgRed += hb.dmgRed || 0;
+        moveSpd += hb.moveSpd || 0;
+      }
+    }
+    const apexRanks = Math.max(0, Math.min(4, Math.floor(Number(this.apexPoints) || 0)));
+    if (apexRanks > 0 && APEX_TALENTS[this.classId]?.perRank) {
+      const pr = APEX_TALENTS[this.classId].perRank;
+      apPct += (pr.apPct || 0) * apexRanks;
+      spPct += (pr.spPct || 0) * apexRanks;
+      apexDmgPct += (pr.dmgPct || 0) * apexRanks + (apexRanks === 4 ? 0.06 : 0);
+      hpPct += (pr.hpPct || 0) * apexRanks;
+      crit += (pr.critFlat || 0) * apexRanks;
+      excRate += (pr.excRate || 0) * apexRanks;
+      skillDmg += (pr.skillDmg || 0) * apexRanks;
+      leech += (pr.leech || 0) * apexRanks;
+      dmgRed += (pr.dmgRed || 0) * apexRanks;
+      moveSpd += (pr.moveSpd || 0) * apexRanks;
+    }
+
+    // Guía de Lindormi (+2..+3 Mítica+): +12% velocidad de movimiento dentro de la instancia
+    const activeMRun = this.mythicState?.activeRuns?.[this.zoneId];
+    if (activeMRun?.active && Array.isArray(activeMRun.affixes) && activeMRun.affixes.includes('lindormi')) {
+      moveSpd += 0.12;
+    }
+
+    // Active Buffs (including WoW Flasks, Shadow Phantom Blessing, Trinket Procs, Bloodlust & MU Auras)
+    let dmgMult = muSet.dmgMult * (1 + Math.min(0.45, equipDmgBonus)) * (1 + apexDmgPct), dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
     for (const bf of Object.values(this.player.buffs)) {
       if (bf.hpMult) maxHp *= bf.hpMult;
       if (bf.armorMult) armor *= bf.armorMult;
@@ -1566,6 +1683,10 @@ export class GameState {
         this.records.interrupts = (this.records.interrupts || 0) + 1;
         this.checkAchievements();
         sound.playInterrupt();
+      } else if (skill.interrupt && !mob.casting) {
+        this.spawnFloatingText(mob.x, mob.y + 1.4, mob.z, '¡INTERRUPCIÓN FALLIDA!', '#94a3b8', false);
+        this.addChat('combat', `⚠ [${mob.name}] no estaba lanzando ningún hechizo interrumpible.`);
+        sound.playForge(false);
       }
       if (skill.stun) mob.stunTimer = Math.max(mob.stunTimer, mob.rank === 'boss' ? skill.stun * 0.6 : skill.stun);
       if (skill.slow) mob.slowTimer = Math.max(mob.slowTimer, skill.slow);
@@ -1746,14 +1867,59 @@ export class GameState {
       sound.playQuestComplete();
     }
 
-    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active + Pet Panda XP/Zen bonus!)
+    // XP & Master XP (No-Reset WoW progression — balanced if MU Helper AFK is active + Pet Panda + Seasonal + Mentors!)
     const helperOn = !!this.helper?.enabled;
-    const petXpMult = 1 + (this.computed?.xpBonus || 0);
+    const seasonalXp = this.seasonalEvent?.xpBonus || 0;
+    const mentorXp = this.warbandMentors?.xpBonus || 0;
+    const petXpMult = 1 + (this.computed?.xpBonus || 0) + seasonalXp + mentorXp;
     const petZenBonus = this.computed?.zenBonus || 0;
     const xpGain = Math.max(1, Math.round(mob.xp * petXpMult * (helperOn ? HELPER_RATES.xpMult : 1)));
     const zenGain = Math.max(1, Math.round(mob.zen * (1 + (this.masterTalents.m_zen || 0) * 0.12 + petZenBonus) * (helperOn ? HELPER_RATES.zenMult : 1)));
     this.gainXp(xpGain);
     this.zen += zenGain;
+
+    // Offline Seasonal Boss & Prey Contract tracking
+    if (mob.isSeasonalBoss || mob.tplId === 'winter_grinch') {
+      const ev = this.seasonalEvent || getActiveSeasonalEvent();
+      const coins = ev?.traderCoins || 35;
+      this.traderCoins = (this.traderCoins || 0) + coins;
+      if (ev?.title && !(this.unlockedTitles || []).includes(ev.title)) {
+        this.unlockedTitles = [...(this.unlockedTitles || []), ev.title];
+      }
+      this.pushBanner(`${ev?.icon || '❄️'} ¡JEFE ESTACIONAL ABATIDO!`, `+${coins} Cupones del Viajero y Título «${ev?.title || 'Caminante del Invierno'}»`, ev?.color || '#38bdf8');
+      this.addChat('loot', `${ev?.icon || '❄️'} ¡Derrotaste a ${mob.name}! Ganaste +${coins} Cupones del Viajero [K].`);
+    }
+
+    if (this.prey?.active && this.prey.zoneId === this.zoneId) {
+      const contract = PREY_CONTRACTS.find(c => c.id === this.prey.contractId);
+      if (mob.isPreyStalker || mob.tplId === this.prey.stalkerTpl) {
+        const coins = contract?.traderCoins || 20;
+        const bonusZen = Math.round(1100 * (contract?.rewardMult || 1));
+        const bonusXp = Math.round(650 * (contract?.rewardMult || 1));
+        this.traderCoins = (this.traderCoins || 0) + coins;
+        this.zen += bonusZen;
+        this.gainXp(bonusXp);
+        this.addItemToInventory(createKundunBox(contract?.tier === 'nightmare' ? 4 : contract?.tier === 'hard' ? 3 : 2), 'Contrato de Presa');
+        this.prey = null;
+        this.pushBanner('🎯 ¡CONTRATO DE PRESA COMPLETADO!', `+${bonusXp} XP • +${bonusZen} Zen • +${coins} Cupones`, contract?.color || '#34d399');
+        this.addChat('loot', `🎯 ¡Abatiste a ${mob.name}! Contrato completado (+${coins} Cupones del Viajero).`);
+        sound.playLevelUp();
+      } else if (!this.prey.ambushed) {
+        this.prey.progress = Math.min(this.prey.goal || 4, (this.prey.progress || 0) + 1);
+        if (this.prey.progress >= (this.prey.goal || 4)) {
+          this.prey.ambushed = true;
+          const stMob = this.spawnMob(this.prey.stalkerTpl || 'prey_stalker_normal', this.player.x + Math.sin(this.player.yaw) * 9, this.player.z + Math.cos(this.player.yaw) * 9, 3, 0, 1);
+          if (stMob) {
+            stMob.noRespawn = true;
+            stMob.isPreyStalker = true;
+            stMob.aggro = true;
+            this.pushBanner('🎯 ¡EMBOSCADA DE PRESA!', `¡${stMob.name} te ha rastreado y ataca!`, contract?.color || '#f43f5e');
+            this.addChat('combat', `🎯 ¡Rastro completado! ${stMob.name} emergió de las sombras.`);
+            sound.playBossWarn();
+          }
+        }
+      }
+    }
 
     if (!helperOn) {
       this.advanceLocalVault('hunt', 1);
@@ -2310,9 +2476,12 @@ export class GameState {
     this.completedQuests[qId] = true;
 
     const r = q.rewards;
-    if (r.xp) this.gainXp(r.xp);
+    const bonusMult = 1 + (this.seasonalEvent?.xpBonus || 0) + (this.warbandMentors?.xpBonus || 0);
+    const finalXp = r.xp ? Math.round(r.xp * bonusMult) : 0;
+    if (finalXp) this.gainXp(finalXp);
     if (r.zen) this.zen += r.zen;
     if (r.honor) this.honor += r.honor;
+    this.traderCoins = (this.traderCoins || 0) + 15;
     if (r.repId && r.rep && REPUTATIONS[r.repId]) this.gainReputation(r.repId, r.rep);
     if (r.jewels) {
       for (const [jk, qty] of Object.entries(r.jewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
@@ -2326,7 +2495,7 @@ export class GameState {
     }
     this.advanceLocalVault('events', 1);
     sound.playQuestComplete();
-    this.pushBanner(`¡Misión Completada!`, `${q.title} (+${r.xp} XP, +${r.zen} Zen)`, '#4ade80');
+    this.pushBanner(`¡Misión Completada!`, `${q.title} (+${finalXp} XP, +${r.zen} Zen, +15 Cupones)`, '#4ade80');
     this.save(true);
     return true;
   }
@@ -3017,8 +3186,9 @@ export class GameState {
       this.save(true);
       return { ok: true, msg: 'Título ocultado.' };
     }
-    const match = ACHIEVEMENTS.find(a => a.title === title && this.achievements[a.id]);
-    if (!match) return { ok: false, msg: 'Aún no has desbloqueado ese título.' };
+    const matchAch = ACHIEVEMENTS.find(a => a.title === title && this.achievements[a.id]);
+    const matchExtra = Array.isArray(this.unlockedTitles) && this.unlockedTitles.includes(title);
+    if (!matchAch && !matchExtra) return { ok: false, msg: 'Aún no has desbloqueado ese título.' };
     if (this.onlineMode && this.net) {
       this.net.sendEcoAction('equip_title', { title });
       return { ok: true, msg: `Equipando título «${title}»...` };
@@ -3027,6 +3197,290 @@ export class GameState {
     sound.playClick();
     this.save(true);
     return { ok: true, msg: `Título equipado: «${title}».` };
+  }
+
+  useRaidUtility() {
+    const cls = this.classData;
+    const util = cls?.raidUtility;
+    if (!util) return { ok: false, msg: 'Tu clase no posee Utilidad de Banda.' };
+    const p = this.player;
+    if ((p.stunTimer || 0) > 0) {
+      this.spawnFloatingText(p.x, p.y, p.z, '¡Aturdido!', '#f87171');
+      return { ok: false, msg: 'No puedes usar Utilidad de Banda mientras estás aturdido.' };
+    }
+    if ((p.raidUtilCd || 0) > 0) {
+      this.spawnFloatingText(p.x, p.y, p.z, `${util.name}: ${Math.ceil(p.raidUtilCd)}s`, '#94a3b8');
+      return { ok: false, msg: `${util.name} en enfriamiento (${Math.ceil(p.raidUtilCd)}s).` };
+    }
+    if (util.kind === 'bloodlust' && (p.satedRemain || 0) > 0) {
+      const rem = Math.ceil(p.satedRemain);
+      this.spawnFloatingText(p.x, p.y, p.z, `Saciado (${rem}s)`, '#f87171');
+      this.addChat('combat', `⏳ [Saciado] Aún no puedes recibir otro Heroísmo / Ansia de Sangre (${rem}s restantes).`);
+      return { ok: false, msg: `Saciado (${rem}s restantes).` };
+    }
+    const target = this.getTarget();
+    const targetMobUid = target && !target.isRemotePlayer ? target.uid : '';
+    if (this.onlineMode && this.net?.connected) {
+      this.net.useRaidUtility(targetMobUid);
+      return { ok: true, pending: true, msg: `Activando ${util.name}...` };
+    }
+
+    // Offline single-player execution
+    p.raidUtilCd = util.cd || 90;
+    if (util.kind === 'bloodlust') {
+      p.satedRemain = 120;
+      p.buffs.bloodlust = { id: 'bloodlust', name: util.name, dur: 20, remain: 20, dmgMult: 1.15, hasteFlat: 25, spdMult: 1.15 };
+      this.recalcStats(false);
+      sound.playLevelUp();
+    } else if (util.kind === 'battlerez') {
+      const healPct = this.classId === 'fe' ? 0.55 : 0.45;
+      const amt = Math.round(p.maxHp * healPct);
+      p.hp = Math.min(p.maxHp, p.hp + amt);
+      p.battleRezRemain = 60;
+      p.buffs.battlerez_pact = { id: 'battlerez_pact', name: util.name, dur: 60, remain: 60, dmgTakenMult: 0.92 };
+      this.recalcStats(false);
+      this.spawnFloatingText(p.x, p.y + 0.3, p.z, `+${amt} HP`, '#4ade80', true);
+      sound.playLevelUp();
+    } else {
+      const mob = (target && !target.isRemotePlayer ? target : null) || this.mobs.find(m => !m.dead && Math.hypot(m.x - p.x, m.z - p.z) <= 22);
+      if (util.kind === 'debuff_phys') {
+        if (mob) { mob.sunderTimer = 15; mob.aggro = true; }
+        p.buffs.banner_lorencia = { id: 'banner_lorencia', name: util.name, dur: 12, remain: 12, dmgTakenMult: 0.85 };
+      } else if (util.kind === 'debuff_magic') {
+        if (mob) mob.sunderTimer = 15;
+        p.buffs.runic_brand = { id: 'runic_brand', name: util.name, dur: 12, remain: 12, critFlat: 10, dmgMult: 1.08 };
+      } else {
+        if (mob) mob.weakTimer = 15;
+        const sdAmt = Math.round(p.maxSd * 0.40);
+        p.sd = Math.min(p.maxSd, (p.sd || 0) + sdAmt);
+        this.spawnFloatingText(p.x, p.y + 0.5, p.z, `+${sdAmt} SD`, '#facc15', true);
+        p.buffs.martial_pressure = { id: 'martial_pressure', name: util.name, dur: 12, remain: 12, dmgMult: 1.08 };
+      }
+      this.recalcStats(false);
+      sound.playSkill('aura_gold');
+    }
+    this.broadcastVfx('ring', p.x, p.y, p.z, util.color || '#38bdf8', { radius: 7.5, life: 0.8 });
+    this.spawnFloatingText(p.x, p.y + 0.85, p.z, `★ ${util.name}!`, util.color || '#38bdf8', true);
+    this.addChat('combat', `★ [Utilidad de Banda] ¡Activaste [${util.name}]!`);
+    return { ok: true, msg: `¡Activaste ${util.name}!` };
+  }
+
+  selectHeroicPath(pathId) {
+    if (this.level < 20) return { ok: false, msg: 'Las Sendas Heroicas se desbloquean en Nivel 20.' };
+    const list = HEROIC_PATHS[this.classId] || [];
+    const chosen = list.find(hp => hp.id === pathId);
+    if (!chosen) return { ok: false, msg: 'Senda Heroica inválida para tu clase.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('select_heroic_path', { pathId });
+      return { ok: true, msg: `Activando Senda Heroica: ${chosen.name}...` };
+    }
+    this.heroicPath = chosen.id;
+    this.recalcStats(false);
+    sound.playForge(true);
+    this.pushBanner(`⚔ SENDA HEROICA: ${chosen.name.toUpperCase()}`, chosen.desc, chosen.color || '#facc15');
+    this.save(true);
+    return { ok: true, msg: `⚔ ¡Senda Heroica activada: ${chosen.name} (${chosen.desc})!` };
+  }
+
+  investApex() {
+    if (this.level < 45 && (this.masterLevel || 0) < 1) {
+      return { ok: false, msg: 'El Talento Ápice se desbloquea en Nivel 45 o Nivel Master 1.' };
+    }
+    const apexDef = APEX_TALENTS[this.classId];
+    if (!apexDef) return { ok: false, msg: 'Talento Ápice no disponible.' };
+    const cur = Math.max(0, Math.min(4, this.apexPoints || 0));
+    if (cur >= 4) return { ok: false, msg: 'Tu Talento Ápice ya está en Rango 4/4 (Cúspide).' };
+    if ((this.masterPoints || 0) <= 0 && (this.talentPoints || 0) <= 0) {
+      return { ok: false, msg: 'Necesitas 1 Punto Master o 1 Punto de Talento.' };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('invest_apex');
+      return { ok: true, msg: `Mejorando ${apexDef.name}...` };
+    }
+    if ((this.masterPoints || 0) > 0) {
+      this.masterPoints--;
+      this.apexSpentMaster = (this.apexSpentMaster || 0) + 1;
+    } else {
+      this.talentPoints--;
+      this.apexSpentTalent = (this.apexSpentTalent || 0) + 1;
+    }
+    this.apexPoints = cur + 1;
+    this.recalcStats(false);
+    if (this.apexPoints === 4) {
+      sound.playLevelUp();
+      this.pushBanner('★ CÚSPIDE ÁPICE (4/4)', apexDef.name, apexDef.color || '#facc15');
+    } else {
+      sound.playForge(true);
+    }
+    this.save(true);
+    return { ok: true, msg: `★ ¡${apexDef.name} ascendió a Rango ${this.apexPoints}/4!` };
+  }
+
+  catalyzeItem(itemUid) {
+    this.catalyst = refreshCatalystCharges(this.catalyst);
+    if ((this.catalyst.charges || 0) <= 0) {
+      return { ok: false, msg: 'No te quedan Cargas del Catalizador esta semana (se recarga 1 por semana o con 500 pts M+).' };
+    }
+    const invIdx = this.inventory.findIndex(i => i && i.uid === itemUid);
+    const eqSlot = Object.keys(this.equipment).find(sl => this.equipment[sl]?.uid === itemUid);
+    const item = invIdx >= 0 ? this.inventory[invIdx] : (eqSlot ? this.equipment[eqSlot] : null);
+    if (!item) return { ok: false, msg: 'Selecciona una pieza válida de tu equipo o mochila.' };
+    if (!canCatalyzeToAncient(item)) {
+      return { ok: false, msg: 'Requiere un arma, armadura o anillo +7 o superior que no sea ya Ancient, Socket ni 380.' };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('catalyst_convert', { itemUid });
+      return { ok: true, msg: 'Catalizando pieza en el servidor...' };
+    }
+    const converted = catalyzeItemToAncient(item, this.classId);
+    if (!converted) return { ok: false, msg: 'No se pudo catalizar este objeto.' };
+    converted.uid = item.uid;
+    if (invIdx >= 0) this.inventory[invIdx] = converted;
+    else if (eqSlot) this.equipment[eqSlot] = converted;
+    this.catalyst.charges = Math.max(0, this.catalyst.charges - 1);
+    this.recalcStats(false);
+    this.notifyQuestChaos();
+    sound.playLevelUp();
+    const disp = getItemDisplayName(converted);
+    this.pushBanner('⚗️ ¡PIEZA ANCIENT CATALIZADA!', `${disp} (Cargas restantes: ${this.catalyst.charges})`, '#34d399');
+    this.save(true);
+    return { ok: true, msg: `⚗️ ¡Transformaste tu pieza en [${disp}] conservando +${converted.plus}${converted.luck ? ' y Luck' : ''}!` };
+  }
+
+  startPreyContract(contractId, zoneId = '') {
+    const contract = PREY_CONTRACTS.find(c => c.id === contractId);
+    if (!contract) return { ok: false, msg: 'Contrato de Presa inválido.' };
+    if (this.level < contract.reqLv) return { ok: false, msg: `Este Contrato de Presa requiere Nivel ${contract.reqLv}+.` };
+    const zId = contract.zones.includes(zoneId)
+      ? zoneId
+      : (contract.zones.includes(this.zoneId) ? this.zoneId : contract.defaultZone);
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('prey_start', { contractId, zoneId: zId });
+      return { ok: true, msg: `Aceptando ${contract.name}...` };
+    }
+    this.prey = {
+      active: true,
+      contractId: contract.id,
+      tier: contract.tier,
+      name: contract.name,
+      stalkerTpl: contract.stalkerTpl,
+      zoneId: zId,
+      progress: 0,
+      goal: contract.goal,
+      ambushed: false
+    };
+    sound.playQuestComplete();
+    this.pushBanner('🎯 CONTRATO DE PRESA ACTIVO', `${contract.name} • Caza en ${ZONES[zId]?.name || zId}`, contract.color || '#4ade80');
+    this.save(true);
+    return { ok: true, msg: `🎯 Contrato aceptado: [${contract.name}] en ${ZONES[zId]?.name || zId}.` };
+  }
+
+  abandonPreyContract() {
+    if (!this.prey?.active) return { ok: false, msg: 'No tienes ningún Contrato de Presa activo.' };
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('prey_abandon');
+      return { ok: true, msg: 'Abandonando Contrato de Presa...' };
+    }
+    this.prey = null;
+    sound.playClick();
+    this.save(true);
+    return { ok: true, msg: 'Contrato de Presa abandonado.' };
+  }
+
+  buyTradingPostItem(shopId) {
+    const entry = TRADING_POST_CATALOG.find(e => e.id === shopId);
+    if (!entry) return { ok: false, msg: 'Artículo del Puesto Comercial inválido.' };
+    if ((this.traderCoins || 0) < entry.cost) {
+      return { ok: false, msg: `Necesitas ${entry.cost} Cupones del Viajero (tienes ${this.traderCoins || 0}).` };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('buy_trading_post', { shopId });
+      return { ok: true, msg: `Canjeando ${entry.name}...` };
+    }
+    if (entry.kind === 'title') {
+      if ((this.unlockedTitles || []).includes(entry.title)) {
+        return { ok: false, msg: `Ya posees el título «${entry.title}».` };
+      }
+      this.traderCoins -= entry.cost;
+      this.unlockedTitles = [...(this.unlockedTitles || []), entry.title];
+      if (!this.heroTitle) this.heroTitle = entry.title;
+      sound.playQuestComplete();
+      this.pushBanner('🎪 PUESTO COMERCIAL', `Título desbloqueado: «${entry.title}»`, entry.color || '#38bdf8');
+      this.save(true);
+      return { ok: true, msg: `🎪 ¡Desbloqueaste el título cosmético «${entry.title}»!` };
+    }
+    if (entry.kind === 'wardrobe') {
+      const curW = this.getUnlockedWardrobe();
+      if (Array.isArray(curW[entry.bucket]) && curW[entry.bucket].includes(entry.appearanceKey)) {
+        return { ok: false, msg: 'Esa apariencia ya está en tu Guardarropa.' };
+      }
+      this.traderCoins -= entry.cost;
+      this.localWardrobe = mergeWardrobe(this.localWardrobe || createDefaultWardrobe(), { [entry.bucket]: [entry.appearanceKey] });
+      sound.playLevelUp();
+      this.pushBanner('🎪 APARIENCIA DESBLOQUEADA', entry.name, entry.color || '#facc15');
+      this.save(true);
+      return { ok: true, msg: `🎪 ¡[${entry.name}] añadido a tu Guardarropa [B → Guardarropa]!` };
+    }
+    return { ok: false, msg: 'Tipo de cosmético desconocido.' };
+  }
+
+  useMythicTeleport(zoneId) {
+    if (!MYTHIC_ZONES.has(zoneId) || !ZONES[zoneId]) return { ok: false, msg: 'Destino de mazmorra inválido.' };
+    if (!this.isAdmin && !this.keystone?.portals?.[zoneId]) {
+      return { ok: false, msg: `Completa ${ZONES[zoneId].name} Mítica +10 en tiempo para desbloquear su Portal instantáneo.` };
+    }
+    if (this.onlineMode && this.net?.connected) {
+      this.net.mythicTeleport(zoneId);
+      return { ok: true, msg: `Teletransportándote a ${ZONES[zoneId].name}...` };
+    }
+    this.enterZone(zoneId);
+    return { ok: true, msg: `⚡ Portal Mítico activado hacia ${ZONES[zoneId].name}.` };
+  }
+
+  onServerZoneTeleport(zoneId, x, z) {
+    const zDef = ZONES[zoneId];
+    if (!zDef) return;
+    this.zoneId = zoneId;
+    this.player.x = Number.isFinite(x) ? x : zDef.spawn.x;
+    this.player.z = Number.isFinite(z) ? z : zDef.spawn.z;
+    this.player.y = terrainHeight(zoneId, this.player.x, this.player.z);
+    this.player.vy = 0;
+    this.player.yaw = zDef.spawn.yaw;
+    this.player.facingYaw = zDef.spawn.yaw;
+    this.player.casting = null;
+    this.targetId = null;
+    this.mobs = [];
+    this.drops = [];
+    this.vfx = [];
+    this.telegraphs = [];
+    this.remotePlayers.clear();
+    this.net?.markTeleport('mythic_portal');
+    sound.playSkill('blink');
+    this.pushBanner(`⚡ PORTAL MÍTICO: ${zDef.name.toUpperCase()}`, zDef.subtitle, '#c084fc');
+    this.addChat('system', `⚡ [Portal Mítico +10] Llegaste al instante a ${zDef.name}.`);
+    if (this.onUiNotify) this.onUiNotify('');
+  }
+
+  triggerSeasonalBoss() {
+    const ev = this.seasonalEvent || getActiveSeasonalEvent();
+    if (!ev) return { ok: false, msg: 'No hay evento estacional activo.' };
+    if (this.zoneId !== ev.zoneId) this.enterZone(ev.zoneId);
+    if (this.onlineMode && this.net?.connected) {
+      this.net.triggerSeasonalBoss();
+      return { ok: true, msg: `${ev.icon} Buscando a ${ev.bossName} en ${ZONES[ev.zoneId]?.name || ev.zoneId}...` };
+    }
+    const existing = this.mobs.find(m => m.isSeasonalBoss && !m.dead);
+    if (!existing) {
+      const m = this.spawnMob(ev.bossTpl || 'winter_grinch', this.player.x + Math.sin(this.player.yaw) * 11, this.player.z + Math.cos(this.player.yaw) * 11, 4, 0, 1);
+      if (m) {
+        m.name = ev.bossName;
+        m.isSeasonalBoss = true;
+        m.noRespawn = true;
+        sound.playGoldenHorn();
+        this.pushBanner(`${ev.icon} ¡${ev.bossName.toUpperCase()}!`, `Evento Estacional: ${ev.name}`, ev.color || '#38bdf8');
+      }
+    }
+    return { ok: true, msg: `${ev.icon} ¡${ev.bossName} acecha en ${ZONES[ev.zoneId]?.name || ev.zoneId}!` };
   }
 
   toggleHelper(forceState = null) {
@@ -3101,6 +3555,7 @@ export class GameState {
       return { ok: false, msg: 'Tu mochila está llena (32/32). Libera espacio primero.' };
     }
     if (opt.zen) this.zen += opt.zen;
+    this.traderCoins = (this.traderCoins || 0) + 40;
     if (opt.jewels) {
       for (const [jk, qty] of Object.entries(opt.jewels)) this.jewels[jk] = (this.jewels[jk] || 0) + qty;
     }
@@ -3109,10 +3564,10 @@ export class GameState {
     v.claimed = true;
     v.claimedSlot = idx;
     sound.playLevelUp();
-    this.pushBanner('🏛 ¡BÓVEDA DEL REINO!', opt.title, '#facc15');
-    this.addChat('loot', `🏛 Reclamaste de la Bóveda del Reino: [${opt.title}].`);
+    this.pushBanner('🏛 ¡BÓVEDA DEL REINO!', `${opt.title} • +40 Cupones`, '#facc15');
+    this.addChat('loot', `🏛 Reclamaste de la Bóveda del Reino: [${opt.title}] (+40 Cupones del Viajero).`);
     this.save(true);
-    return { ok: true, msg: `¡Reclamaste ${opt.title}!` };
+    return { ok: true, msg: `¡Reclamaste ${opt.title} y +40 Cupones del Viajero!` };
   }
 
   stepMuHelper(dt, input) {
@@ -3394,6 +3849,9 @@ export class GameState {
     if (p.inCombat > 0) p.inCombat = Math.max(0, p.inCombat - dt);
     if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
     if (p.townPortalCd > 0) p.townPortalCd = Math.max(0, p.townPortalCd - dt);
+    if (p.raidUtilCd > 0) p.raidUtilCd = Math.max(0, p.raidUtilCd - dt);
+    if (p.satedRemain > 0) p.satedRemain = Math.max(0, p.satedRemain - dt);
+    if (p.battleRezRemain > 0) p.battleRezRemain = Math.max(0, p.battleRezRemain - dt);
 
     if (p.combo && p.combo.step > 0) {
       p.combo.timer -= dt;
@@ -3842,6 +4300,19 @@ export class GameState {
     }
 
     if (p.hp <= 0) {
+      if ((p.battleRezRemain || 0) > 0 || p.buffs?.battlerez_pact) {
+        p.battleRezRemain = 0;
+        if (p.buffs?.battlerez_pact) delete p.buffs.battlerez_pact;
+        this.recalcStats(false);
+        p.hp = Math.max(1, Math.round(p.maxHp * 0.55));
+        p.sd = Math.max(1, Math.round(p.maxSd * 0.55));
+        p.stunTimer = 0;
+        this.broadcastVfx('pillar', p.x, p.y, p.z, '#4ade80', { radius: 3.4, life: 1.0 });
+        sound.playLevelUp();
+        this.pushBanner('✚ ¡RENACIMIENTO EN COMBATE!', 'Tu Pacto de Resurrección evitó la muerte (55% HP y Escudo SD)', '#4ade80');
+        this.addChat('combat', '✚ ¡Renacimiento en Combate activado! Resucitaste en el lugar con 55% HP y SD.');
+        return finalDmg;
+      }
       this.lastPvpAttackerId = null;
       p.hp = p.maxHp;
       p.mp = p.maxMp;

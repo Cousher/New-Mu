@@ -393,3 +393,85 @@ test('Phase 2 & 3 MU S6 × WoW: Protocol, PvP 380, Sockets, Transmog visuals, My
   assert.equal(capturedBody.embeds[0].title, 'Forja +15');
 });
 
+test('Phase 4 WoW: Midnight × MU S6: Tiered M+ Affixes, Mythic Score, Heroic Paths, Apex 1+2+1, Catalyst, Seasonal & Protocol', async () => {
+  const { CLASS_DATA, HEROIC_PATHS, APEX_TALENTS } = await import('../src/data/classes.js');
+  const { getMythicAffixesForLevel, MYTHIC_RATING_MILESTONES, PREY_CONTRACTS, getActiveSeasonalEvent } = await import('../src/data/world.js');
+  const { generateItem, canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG } = await import('../src/data/items.js');
+  const { calcMythicRunScore, refreshCatalystCharges } = await import('../shared/rules.js');
+
+  // 1. Tiered Mythic+ Affixes (+2..+3 Lindormi, +4..+6 1 affix, +7..+9 2 affixes, +10 3 affixes)
+  const ts = Date.UTC(2026, 11, 12);
+  assert.deepEqual(getMythicAffixesForLevel(2, ts), ['lindormi']);
+  assert.deepEqual(getMythicAffixesForLevel(3, ts), ['lindormi']);
+  assert.equal(getMythicAffixesForLevel(5, ts).length, 1);
+  assert.equal(getMythicAffixesForLevel(8, ts).length, 2);
+  const m10 = getMythicAffixesForLevel(10, ts);
+  assert.equal(m10.length, 3);
+  assert.ok(m10.includes('tyrannical') && m10.includes('fortified'));
+  assert.equal(MYTHIC_RATING_MILESTONES.length, 3);
+
+  // Mythic+ Run Score scaling
+  const s2 = calcMythicRunScore(2, true, 60, 300);
+  const s10Timed = calcMythicRunScore(10, true, 90, 300);
+  const s10Untimed = calcMythicRunScore(10, false, 0, 300);
+  assert.ok(s10Timed > s10Untimed && s10Untimed > s2 && s2 > 0);
+
+  // 2. Every class has Raid Utility [X], 2 Heroic Paths, and 4-Rank Apex Talent (1+2+1)
+  for (const clsId of Object.keys(CLASS_DATA)) {
+    const cls = CLASS_DATA[clsId];
+    assert.equal(cls.skills.length, 6, `${clsId} keeps 6 action bar skills`);
+    assert.equal(cls.raidUtility?.key, 'X', `${clsId} has [X] raidUtility`);
+    assert.equal(HEROIC_PATHS[clsId]?.length, 2, `${clsId} has 2 Heroic Paths`);
+    assert.equal(APEX_TALENTS[clsId]?.steps?.length, 3, `${clsId} has 1+2+1 Apex steps`);
+  }
+
+  const baseHero = computeHeroStats({ classId: 'dk', level: 50, masterLevel: 5 });
+  const boostedHero = computeHeroStats({
+    classId: 'dk',
+    level: 50,
+    masterLevel: 5,
+    heroicPath: 'slayer_crimson',
+    apexPoints: 4
+  });
+  assert.ok(boostedHero.ap > baseHero.ap && boostedHero.maxHp > baseHero.maxHp && boostedHero.excRate > baseHero.excRate);
+
+  // 3. Weekly Catalyst rules (+7..+15 non-Ancient/non-Socket/non-380 -> class Ancient, strips Harmony)
+  const catState = refreshCatalystCharges(null, ts);
+  assert.equal(catState.charges, 1);
+  const lowItem = generateItem({ level: 30, classId: 'dk', slot: 'armor', rarity: 'rare', plus: 6 });
+  assert.equal(canCatalyzeToAncient(lowItem), false, '+6 item should not be catalyzable');
+  const sockItem = { ...lowItem, plus: 9, isSocket: true };
+  assert.equal(canCatalyzeToAncient(sockItem), false, 'Socket item should not be catalyzable');
+  const p380Item = { ...lowItem, plus: 9, item380: true };
+  assert.equal(canCatalyzeToAncient(p380Item), false, '380 item should not be catalyzable');
+
+  const plus9Harm = { ...lowItem, plus: 9, luck: true, harmonyOpt: { id: 'h_def', label: '+25 DEF' } };
+  assert.equal(canCatalyzeToAncient(plus9Harm), true);
+  const anc = catalyzeItemToAncient(plus9Harm, 'dk');
+  assert.equal(anc.ancientSet, 'Hyon');
+  assert.equal(anc.plus, 9);
+  assert.equal(anc.luck, true);
+  assert.equal(anc.harmonyOpt, null, 'MU S6 3-way exclusivity strips yellow Harmony option on Ancient conversion');
+  assert.equal(canCatalyzeToAncient(anc), false, 'Already-Ancient item cannot be catalyzed again');
+
+  // 4. Seasonal Calendar & Prey / Trading Post catalogs
+  assert.equal(getActiveSeasonalEvent(Date.UTC(2026, 11, 12)).id, 'winter_devias');
+  assert.equal(getActiveSeasonalEvent(Date.UTC(2026, 1, 10)).id, 'lunar_noria');
+  assert.equal(getActiveSeasonalEvent(Date.UTC(2026, 6, 1)).id, 'solstice_tarkan');
+  assert.equal(getActiveSeasonalEvent(Date.UTC(2026, 9, 25)).id, 'hallows_lorencia');
+  assert.equal(getActiveSeasonalEvent(Date.UTC(2026, 4, 10)).id, 'darkmoon_elbeland');
+  assert.equal(PREY_CONTRACTS.length, 3);
+  assert.ok(TRADING_POST_CATALOG.length >= 10 && TRADING_POST_CATALOG.every(x => x.kind === 'title' || x.kind === 'wardrobe'));
+
+  // 5. Protocol validation for Fase 4 messages
+  assert.equal(validateClientMessage({ t: 'raid_utility', targetMobUid: 'mob_1' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'mythic_teleport', zoneId: 'bloodcastle' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'trigger_seasonal_boss' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'select_heroic_path', pathId: 'slayer_crimson' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'invest_apex' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'catalyst_convert', itemUid: 'itm_1' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'prey_start', contractId: 'prey_normal', zoneId: 'noria' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'prey_abandon' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'buy_trading_post', shopId: 'tp_winter_title' }).ok, true);
+});
+

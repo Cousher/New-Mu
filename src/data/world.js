@@ -733,6 +733,12 @@ export const MYTHIC_AFFIXES = {
     name: 'Sanguina',
     color: '#e11d48',
     desc: 'Al morir, los enemigos liberan icor sanguino que cura a los monstruos cercanos y hiere a los héroes.'
+  },
+  lindormi: {
+    id: 'lindormi',
+    name: 'Guía de Lindormi',
+    color: '#38bdf8',
+    desc: 'Iniciación Mítica (+2..+3): +12% Velocidad de movimiento y 0 pérdida de Zen al caer.'
   }
 };
 
@@ -741,6 +747,89 @@ export function getActiveMythicAffixes(nowMs = Date.now()) {
   const primary = (dayNum % 2 === 0) ? 'tyrannical' : 'fortified';
   const secondary = (Math.floor(dayNum / 2) % 2 === 0) ? 'volcanic' : 'sanguine';
   return [primary, secondary];
+}
+
+// Fase 4 (WoW: Midnight 12.1.7): Escalera gradual de Afijos Míticos (+2..+10)
+export function getMythicAffixesForLevel(level = 2, nowMs = Date.now()) {
+  const lv = Math.max(2, Math.min(10, Math.round(Number(level) || 2)));
+  const [primary, secondary] = getActiveMythicAffixes(nowMs);
+  if (lv <= 3) return ['lindormi'];
+  if (lv <= 6) return [secondary];
+  if (lv <= 9) return [primary, secondary];
+  return ['tyrannical', 'fortified', secondary];
+}
+
+export const MYTHIC_RATING_MILESTONES = [
+  { rating: 500,  id: 'mplus_500',  title: 'Campeón Mítico',       bonusCatalyst: 1, rewardLabel: 'Título "Campeón Mítico" + 1 Carga de Catalizador' },
+  { rating: 1000, id: 'mplus_1000', wardrobe: { sets: ['set_phoenix_soul'], wings: ['wing_illusion'] }, rewardLabel: 'Guardarropa: Set Phoenix Soul + Wing of Illusion' },
+  { rating: 1500, id: 'mplus_1500', title: 'Señor de las Piedras', wardrobe: { wings: ['wing_storm'], weapons: ['wpn_archangel_sword'] }, rewardLabel: 'Título "Señor de las Piedras" + Wing of Storm' }
+];
+
+// Fase 4 (WoW: Midnight): Contratos de Presa (Prey) en Mundo Abierto
+export const PREY_CONTRACTS = [
+  {
+    id: 'prey_normal', tier: 'normal', name: 'Contrato Normal: Rastro del Bosque', reqLv: 8,
+    zones: ['elbeland', 'noria', 'devias'], defaultZone: 'noria', goal: 4,
+    stalkerTpl: 'prey_stalker_normal', color: '#4ade80', rewardMult: 1.0, traderCoins: 20,
+    desc: 'Caza 4 criaturas en Elbeland, Noria o Devias para atraer al Acechador de Presa.'
+  },
+  {
+    id: 'prey_hard', tier: 'hard', name: 'Contrato Difícil: Sombra Glacial', reqLv: 24,
+    zones: ['devias', 'losttower', 'atlans'], defaultZone: 'devias', goal: 4,
+    stalkerTpl: 'prey_stalker_hard', color: '#f59e0b', rewardMult: 1.6, traderCoins: 30,
+    desc: 'Caza 4 monstruos en Devias, Torre Perdida o Atlans y sobrevive a la emboscada élite.'
+  },
+  {
+    id: 'prey_nightmare', tier: 'nightmare', name: 'Contrato Pesadilla: Cazador del Vacío', reqLv: 40,
+    zones: ['tarkan', 'icarus'], defaultZone: 'tarkan', goal: 4,
+    stalkerTpl: 'prey_stalker_nightmare', color: '#e879f9', rewardMult: 2.3, traderCoins: 45,
+    desc: 'Caza 4 bestias en Tarkan o Ícaro para invocar y abatir al Acechador Abisal.'
+  }
+];
+
+// Fase 4: Calendario Automático de Eventos Estacionales (WoW World Events × MU S6)
+export const SEASONAL_EVENTS = [
+  {
+    id: 'winter_devias', name: 'Festival de Invierno en Devias', icon: '❄️', color: '#38bdf8',
+    zoneId: 'devias', xpBonus: 0.15, bossTpl: 'winter_grinch', bossName: 'El Grinch Escarchado',
+    traderCoins: 35, title: 'Caminante del Invierno',
+    desc: '+15% XP Estacional en todo el reino y Jefe Festivo "El Grinch Escarchado" en Devias.'
+  },
+  {
+    id: 'lunar_noria', name: 'Festival Lunar de Noria', icon: '🏮', color: '#facc15',
+    zoneId: 'noria', xpBonus: 0.15, bossTpl: 'winter_grinch', bossName: 'Guardián del Farol Lunar',
+    traderCoins: 35, title: 'Heraldo Lunar',
+    desc: '+15% XP Estacional y encuentro festivo del Cónclave en los claros de Noria.'
+  },
+  {
+    id: 'solstice_tarkan', name: 'Solsticio de Fuego en Tarkan', icon: '🔥', color: '#fb923c',
+    zoneId: 'tarkan', xpBonus: 0.15, bossTpl: 'winter_grinch', bossName: 'Coloso del Solsticio',
+    traderCoins: 35, title: 'Señor del Solsticio',
+    desc: '+15% XP Estacional y desafío ardiente en las arenas rojas de Tarkan.'
+  },
+  {
+    id: 'hallows_lorencia', name: 'Noche de las Sombras en Lorencia', icon: '🎃', color: '#c084fc',
+    zoneId: 'lorencia', xpBonus: 0.15, bossTpl: 'winter_grinch', bossName: 'Espectro de la Cosecha',
+    traderCoins: 35, title: 'Cazador de Sombras',
+    desc: '+15% XP Estacional y aparición espectral a las afueras de Lorencia.'
+  },
+  {
+    id: 'darkmoon_elbeland', name: 'Feria de la Luna Oscura en Elbeland', icon: '🌙', color: '#e879f9',
+    zoneId: 'elbeland', xpBonus: 0.10, bossTpl: 'winter_grinch', bossName: 'Ilusionista del Eclipse',
+    traderCoins: 30, title: 'Viajero del Eclipse',
+    desc: '+10% XP Estacional y desafíos místicos por Cupones del Viajero en Elbeland.'
+  }
+];
+
+export function getActiveSeasonalEvent(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const m = d.getUTCMonth() + 1; // 1..12
+  const day = d.getUTCDate();
+  if (m === 12 || (m === 1 && day <= 15)) return SEASONAL_EVENTS[0];
+  if ((m === 1 && day >= 16) || m === 2) return SEASONAL_EVENTS[1];
+  if ((m === 6 && day >= 15) || (m === 7 && day <= 15)) return SEASONAL_EVENTS[2];
+  if ((m === 10 && day >= 15) || (m === 11 && day <= 5)) return SEASONAL_EVENTS[3];
+  return SEASONAL_EVENTS[4];
 }
 
 export const MOB_TEMPLATES = {
@@ -942,7 +1031,39 @@ export const MOB_TEMPLATES = {
   // === CHAOS CASTLE (MU SEASON 6 COLLAPSING RING ARENA) ===
   cc_guard:    { id: 'cc_guard',    modelTpl: 'dark_knight_mob', name: 'Centinela de Chaos Castle',     level: 26, rank: 'elite', hp: 1120, dmg: 54, xp: 680,  zen: 560,  speed: 5.1, range: 4.5, scale: 1.22, bodyColor: '#1e1b4b', accentColor: '#c084fc', shape: 'humanoid' },
   cc_champion: { id: 'cc_champion', modelTpl: 'death_knight',    name: 'Campeón del Caos (Jefe Arena)', level: 34, rank: 'boss',  hp: 3600, dmg: 84, xp: 2800, zen: 2500, speed: 5.0, range: 5.4, scale: 1.95, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'boss', wings: true,
-    mechanics: [{ name: 'Explosión del Abismo', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 7.5, dmgMult: 2.2, color: '#a855f7' }] }
+    mechanics: [{ name: 'Explosión del Abismo', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 7.5, dmgMult: 2.2, color: '#a855f7' }] },
+
+  // === FASE 4: ACECHADORES DE CONTRATO DE PRESA (PREY) & JEFE ESTACIONAL ===
+  prey_stalker_normal: {
+    id: 'prey_stalker_normal', modelTpl: 'assassin_dev', name: 'Acechador de Presa [Normal]', level: 16, rank: 'elite', isPreyStalker: true, preyTier: 'normal',
+    hp: 1550, dmg: 52, xp: 950, zen: 900, speed: 5.3, range: 4.6, scale: 1.38, bodyColor: '#065f46', accentColor: '#4ade80', shape: 'humanoid',
+    mechanics: [{ name: 'Trampa de Caza', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 7.0, dmgMult: 2.0, color: '#4ade80' }]
+  },
+  prey_stalker_hard: {
+    id: 'prey_stalker_hard', modelTpl: 'death_knight', name: 'Acechador Glacial [Difícil]', level: 32, rank: 'elite', isPreyStalker: true, preyTier: 'hard',
+    hp: 3900, dmg: 108, xp: 2400, zen: 2100, speed: 5.4, range: 5.0, scale: 1.52, bodyColor: '#78350f', accentColor: '#f59e0b', shape: 'humanoid', wings: true,
+    mechanics: [
+      { name: 'Emboscada Sombría', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 8.0, dmgMult: 2.2, color: '#f59e0b' },
+      { name: 'Marca de Ejecución', type: 'cast_interrupt', cd: 11, cast: 2.5, dmgMult: 2.4, color: '#fbbf24' }
+    ]
+  },
+  prey_stalker_nightmare: {
+    id: 'prey_stalker_nightmare', modelTpl: 'phantom_knight', name: 'Acechador del Vacío [Pesadilla]', level: 50, rank: 'boss', isPreyStalker: true, preyTier: 'nightmare',
+    hp: 8600, dmg: 168, xp: 5200, zen: 4600, speed: 5.5, range: 5.6, scale: 1.82, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'humanoid', wings: true,
+    mechanics: [
+      { name: 'Fisura de Medianoche', type: 'aoe_ground', cd: 6.5, cast: 1.8, radius: 9.0, dmgMult: 2.5, color: '#e879f9' },
+      { name: 'Drenaje del Vacío', type: 'heal_interrupt', cd: 12, cast: 2.8, healPct: 0.14, color: '#c084fc' }
+    ]
+  },
+  winter_grinch: {
+    id: 'winter_grinch', modelTpl: 'yeti_dev', name: 'El Grinch Escarchado (Jefe Estacional)', level: 26, rank: 'boss', isSeasonalBoss: true,
+    hp: 4800, dmg: 86, xp: 3100, zen: 2800, speed: 4.7, range: 5.5, scale: 2.05, bodyColor: '#0e7490', accentColor: '#38bdf8', shape: 'brute',
+    phases: [{ hpPct: 0.45, yell: '¡El invierno eterno congelará vuestros regalos de Lorencia!', dmgMult: 1.20, color: '#38bdf8' }],
+    mechanics: [
+      { name: 'Alud Festivo', type: 'aoe_ground', cd: 7.0, cast: 1.9, radius: 8.5, dmgMult: 2.2, color: '#38bdf8' },
+      { name: 'Robo de Espíritu Invernal', type: 'heal_interrupt', cd: 13, cast: 2.8, healPct: 0.14, color: '#7dd3fc' }
+    ]
+  }
 };
 
 // =========================================================================

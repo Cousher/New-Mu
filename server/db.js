@@ -488,6 +488,34 @@ export class RealmDB {
     return mergeWardrobe(acc.stash?.wardrobe, collectWardrobeFromChars(acc.characters || [], acc.stash?.items || []));
   }
 
+  getWarbandMentorInfo(accountOrKey) {
+    const acc = typeof accountOrKey === 'string' ? this.getAccount(accountOrKey) : accountOrKey;
+    if (!acc || !Array.isArray(acc.characters)) return { count: 0, xpBonus: 0 };
+    const count = acc.characters.filter(c => c && (Number(c.level) || 1) >= 60).length;
+    return {
+      count,
+      xpBonus: Math.min(0.30, +(count * 0.10).toFixed(2))
+    };
+  }
+
+  unlockAccountWardrobe(usernameKey, extraWardrobe) {
+    const acc = this.getAccount(usernameKey);
+    if (!acc || !extraWardrobe || typeof extraWardrobe !== 'object') return createDefaultWardrobe();
+    const prevStash = normalizeStash(acc.stash, acc.characters);
+    const nextWardrobe = mergeWardrobe(prevStash.wardrobe, extraWardrobe);
+    const nextStash = { ...prevStash, wardrobe: nextWardrobe };
+    const now = Date.now();
+    if (this.engine === 'sqlite') {
+      this.sql.prepare('UPDATE accounts SET stash_json = ?, updated_at = ? WHERE username = ?')
+        .run(JSON.stringify(nextStash), now, acc.username);
+    } else if (this.mem.accounts[acc.username]) {
+      this.mem.accounts[acc.username].stash = nextStash;
+      this.mem.accounts[acc.username].updatedAt = now;
+      this.dirty = true;
+    }
+    return this.getAccountWardrobe(acc.username);
+  }
+
   /**
    * Merges a mutated active character into the account's characters[] array so
    * `character_json`, `characters_json`, and `active_char_id` never drift apart.

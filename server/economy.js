@@ -1,7 +1,7 @@
 // Authoritative Server Economy & Progression Engine
 // Owns ALL Zen, XP, Level, Master Level, Jewels, Inventory, Equipment, Chaos Machine, Shop, Quests, Lore Stones & Achievements.
 import crypto from 'node:crypto';
-import { CLASS_DATA, MASTER_TREE } from '../src/data/classes.js';
+import { CLASS_DATA, MASTER_TREE, HEROIC_PATHS, APEX_TALENTS } from '../src/data/classes.js';
 import {
   SLOTS,
   RARITIES,
@@ -14,7 +14,10 @@ import {
   SEED_SPHERE_KEYS,
   MATERIALS_INFO,
   PROFESSION_RECIPES,
+  TRADING_POST_CATALOG,
   canClassEquipItem,
+  canCatalyzeToAncient,
+  catalyzeItemToAncient,
   formatAllowedClasses,
   rollOpenWorldDropClass,
   createKundunBox,
@@ -32,7 +35,16 @@ import {
   rollPvp380Option,
   rollKundunBoxReward
 } from '../src/data/items.js';
-import { ZONES, QUESTS, REPUTATIONS, RESOURCE_NODES, MOSS_CHESTS } from '../src/data/world.js';
+import {
+  ZONES,
+  QUESTS,
+  REPUTATIONS,
+  RESOURCE_NODES,
+  MOSS_CHESTS,
+  MYTHIC_RATING_MILESTONES,
+  PREY_CONTRACTS,
+  getActiveSeasonalEvent
+} from '../src/data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../src/data/lore.js';
 import {
   MAX_HERO_LEVEL,
@@ -49,6 +61,8 @@ import {
   VAULT_TRACKS,
   getVaultCycleKey,
   createDefaultVault,
+  refreshCatalystCharges,
+  calcMythicRunScore,
   computeHeroStats,
   createDefaultReputations,
   createStarterLore
@@ -69,6 +83,7 @@ const BOSS_LORE_MAP = {
 
 const BOSS_TRINKET_DROPS = {
   balrog_boss: 'balrog_heart',
+  hydra_scale: 'hydra_scale',
   hydra_boss: 'hydra_scale',
   kundun_boss: 'kundun_eye',
   phoenix_boss: 'phoenix_feather',
@@ -84,6 +99,14 @@ const SPOT_REWARD_PROFILES = {
 };
 
 const TUTORIAL_STEP_IDS = ['move', 'npc', 'kill', 'bag', 'lore'];
+
+function grantTitleToChar(char, title) {
+  const clean = String(title || '').trim().slice(0, 28);
+  if (!clean) return;
+  if (!Array.isArray(char.unlockedTitles)) char.unlockedTitles = [];
+  if (!char.unlockedTitles.includes(clean)) char.unlockedTitles.push(clean);
+  if (!char.heroTitle) char.heroTitle = clean;
+}
 
 function ensureVaultCurrent(char, nowMs = Date.now()) {
   const cycle = getVaultCycleKey(nowMs);
@@ -219,10 +242,23 @@ function ensureCharContainers(char) {
   if (!Array.isArray(char.gremory)) char.gremory = [];
   if (char.gremory.length > MAX_GREMORY_SLOTS) char.gremory = char.gremory.slice(0, MAX_GREMORY_SLOTS);
   if (!char.keystone || typeof char.keystone !== 'object') {
-    char.keystone = { level: 2, bestLevel: 0 };
+    char.keystone = { level: 2, bestLevel: 0, scores: {}, rating: 0, portals: {}, claimedMilestones: {} };
   }
   char.keystone.level = Math.max(2, Math.min(10, Math.floor(Number(char.keystone.level) || 2)));
   char.keystone.bestLevel = Math.max(0, Math.min(10, Math.floor(Number(char.keystone.bestLevel) || 0)));
+  if (!char.keystone.scores || typeof char.keystone.scores !== 'object') char.keystone.scores = {};
+  if (!char.keystone.portals || typeof char.keystone.portals !== 'object') char.keystone.portals = {};
+  if (!char.keystone.claimedMilestones || typeof char.keystone.claimedMilestones !== 'object') char.keystone.claimedMilestones = {};
+  char.keystone.rating = Object.values(char.keystone.scores).reduce((a, b) => a + Math.max(0, Math.floor(Number(b) || 0)), 0);
+
+  char.heroicPath = typeof char.heroicPath === 'string' && char.heroicPath ? char.heroicPath : null;
+  char.apexPoints = Math.max(0, Math.min(4, Math.floor(Number(char.apexPoints) || 0)));
+  char.apexSpentTalent = Math.max(0, Math.floor(Number(char.apexSpentTalent) || 0));
+  char.apexSpentMaster = Math.max(0, Math.floor(Number(char.apexSpentMaster) || 0));
+  char.catalyst = refreshCatalystCharges(char.catalyst);
+  char.prey = char.prey && typeof char.prey === 'object' ? char.prey : null;
+  if (!Array.isArray(char.unlockedTitles)) char.unlockedTitles = [];
+  char.traderCoins = Math.max(0, Math.floor(Number(char.traderCoins ?? 50) || 0));
 
   if (!char.equipment || typeof char.equipment !== 'object') char.equipment = {};
   if (!Array.isArray(char.inventory)) char.inventory = [];
@@ -323,9 +359,15 @@ export function grantEventReward(session, spec = {}, db = null) {
   const char = loadLiveChar(session, db);
   if (!char) return null;
   const source = spec.source || 'Evento del Reino';
-  if (spec.xp) applyXpToChar(char, spec.xp);
+  if (spec.xp) {
+    const mentorBonus = session.accountKey && db ? db.getWarbandMentorInfo(session.accountKey).xpBonus : 0;
+    const seasonalBonus = getActiveSeasonalEvent()?.xpBonus || 0;
+    applyXpToChar(char, Math.round(spec.xp * (1 + mentorBonus + seasonalBonus)));
+  }
   if (spec.zen) char.zen += Math.max(0, Math.round(spec.zen));
   if (spec.honor) char.honor += Math.max(0, Math.round(spec.honor));
+  if (spec.traderCoins) char.traderCoins = (char.traderCoins || 0) + Math.max(0, Math.round(spec.traderCoins));
+  if (spec.title) grantTitleToChar(char, spec.title);
   if (spec.repId && spec.rep && REPUTATIONS[spec.repId]) {
     char.reputations[spec.repId] = (char.reputations[spec.repId] || 0) + spec.rep;
   }
@@ -351,16 +393,43 @@ export function grantEventReward(session, spec = {}, db = null) {
   if (spec.vaultTrack) {
     advanceVaultProgress(char, spec.vaultTrack, spec.vaultAmount || 1);
   }
+  const milestonesUnlocked = [];
+  let portalUnlocked = false;
   if (spec.mythicClearedLevel) {
     const cleared = Math.max(2, Math.min(10, Math.floor(spec.mythicClearedLevel)));
     if (cleared > (char.keystone.bestLevel || 0)) char.keystone.bestLevel = cleared;
     if (spec.timed && char.keystone.level <= cleared && char.keystone.level < 10) {
       char.keystone.level = Math.min(10, cleared + 1);
     }
+    const zKey = spec.mythicZoneId || session.zoneId || 'bloodcastle';
+    const runScore = calcMythicRunScore(cleared, !!spec.timed, spec.remainSec || 0);
+    if (runScore > (char.keystone.scores[zKey] || 0)) {
+      char.keystone.scores[zKey] = runScore;
+    }
+    char.keystone.rating = Object.values(char.keystone.scores).reduce((a, b) => a + Math.max(0, Math.floor(Number(b) || 0)), 0);
+    if (spec.timed && cleared >= 10 && !char.keystone.portals[zKey]) {
+      char.keystone.portals[zKey] = true;
+      portalUnlocked = true;
+    }
+    for (const ms of MYTHIC_RATING_MILESTONES) {
+      if (char.keystone.rating >= ms.rating && !char.keystone.claimedMilestones[ms.id]) {
+        char.keystone.claimedMilestones[ms.id] = Date.now();
+        if (ms.title) grantTitleToChar(char, ms.title);
+        if (ms.bonusCatalyst) {
+          char.catalyst = refreshCatalystCharges(char.catalyst);
+          char.catalyst.charges = Math.min(5, (char.catalyst.charges || 0) + ms.bonusCatalyst);
+        }
+        if (ms.wardrobe && session.accountKey && db) {
+          db.unlockAccountWardrobe(session.accountKey, ms.wardrobe);
+        }
+        milestonesUnlocked.push(ms);
+      }
+    }
   }
   checkAchievementsServer(char);
   persistChar(session, char, db);
-  return { character: char, destinations };
+  const wardrobe = session.accountKey && db ? db.getAccountWardrobe(session.accountKey) : null;
+  return { character: char, destinations, milestonesUnlocked, portalUnlocked, ...(wardrobe ? { wardrobe } : {}) };
 }
 
 function findOwnedItem(char, uid) {
@@ -468,8 +537,11 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   const crywolfBlessing = !!opts.crywolfBlessing;
   const spot = SPOT_REWARD_PROFILES[mob.tplId] || { zenMult: 1, potBonus: 0, jewelBonus: 0, boxBonus: 0, gearBonus: 0 };
   const derived = computeHeroStats(char);
+  const mentorInfo = session.accountKey && db ? db.getWarbandMentorInfo(session.accountKey) : { count: 0, xpBonus: 0 };
+  const seasonal = getActiveSeasonalEvent();
+  const seasonalXpBonus = opts.seasonalActive ? (seasonal?.xpBonus || 0) : 0;
 
-  const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0);
+  const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0) + (mentorInfo.xpBonus || 0) + seasonalXpBonus;
   const xpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
   const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0)) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
 
@@ -502,8 +574,57 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     if (mob.rank === 'boss' || mob.rank === 'elite' || mob.golden) {
       if (advanceVaultProgress(char, 'boss', 1)) vaultUnlocked = true;
     }
-    if (mob.golden) {
+    if (mob.golden || mob.isSeasonalBoss) {
       if (advanceVaultProgress(char, 'events', 1)) vaultUnlocked = true;
+    }
+  }
+
+  // Seasonal Boss festive rewards (Cupones del Viajero + Título Estacional)
+  if (mob.tplId === 'winter_grinch' || mob.isSeasonalBoss) {
+    char.traderCoins = (char.traderCoins || 0) + (seasonal?.traderCoins || 35);
+    if (seasonal?.title) grantTitleToChar(char, seasonal.title);
+  }
+
+  // Fase 4: Contratos de Presa (Prey) — Rastro 1..4 -> Emboscada Élite -> Recompensa dirigida
+  let triggerPreyAmbush = null;
+  let preyCompleted = null;
+  if (char.prey?.active) {
+    const isStalkerKill = mob.isPreyStalker || mob.tplId?.startsWith('prey_stalker_');
+    if (isStalkerKill && (!mob.preyOwnerId || mob.preyOwnerId === session.id || mob.preyTier === char.prey.tier)) {
+      const pDef = PREY_CONTRACTS.find(c => c.id === char.prey.contractId) || PREY_CONTRACTS[0];
+      const pGear = generateItem({
+        level: Math.min(MAX_HERO_LEVEL, Math.max(char.level + 3, (pDef.reqLv || 8) + 6)),
+        classId: char.classId,
+        rarity: pDef.tier === 'nightmare' ? 'legendary' : 'epic',
+        plus: pDef.tier === 'nightmare' ? 8 : 6,
+        bind: 'BoP',
+        rng
+      });
+      pGear.uid = 'srv_prey_' + makeItemUid();
+      const dest = addItemToCharBag(char, pGear, pDef.name);
+      const bonusZen = Math.round(1200 * (pDef.rewardMult || 1));
+      const coins = pDef.traderCoins || 25;
+      char.zen += bonusZen;
+      char.traderCoins = (char.traderCoins || 0) + coins;
+      char.jewels.chaos = (char.jewels.chaos || 0) + 1;
+      if (pDef.tier !== 'normal') char.jewels.harmony = (char.jewels.harmony || 0) + 1;
+      advanceVaultProgress(char, 'boss', 1);
+      advanceVaultProgress(char, 'events', 1);
+      grantTitleToChar(char, 'Cazador de Presas');
+      preyCompleted = {
+        contractName: pDef.name,
+        itemName: getItemDisplayName(pGear),
+        dest,
+        bonusZen,
+        traderCoins: coins
+      };
+      char.prey = null;
+    } else if (!helperActive && !char.prey.ambushed && zoneDef?.id === char.prey.zoneId && !isStalkerKill) {
+      char.prey.progress = Math.min(char.prey.goal || 4, (char.prey.progress || 0) + 1);
+      if (char.prey.progress >= (char.prey.goal || 4)) {
+        char.prey.ambushed = true;
+        triggerPreyAmbush = { ...char.prey };
+      }
     }
   }
 
@@ -634,6 +755,10 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   return {
     xpGain,
     zenGain,
+    mentorBonus: mentorInfo.xpBonus,
+    seasonalXpBonus,
+    triggerPreyAmbush,
+    preyCompleted,
     helperActive,
     vaultUnlocked,
     lvlInfo,
@@ -1450,13 +1575,154 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
 
     case 'respec_talents': {
       const spent = Object.values(char.talents || {}).reduce((a, b) => a + (b || 0), 0);
-      if (spent <= 0) return fail('No tienes talentos invertidos.', 'talents');
+      const apexPts = Math.max(0, char.apexPoints || 0);
+      if (spent <= 0 && apexPts <= 0) return fail('No tienes talentos invertidos.', 'talents');
       const cost = char.level < 10 ? 0 : char.level * 45;
       if (char.zen < cost) return fail(`Necesitas ${cost.toLocaleString()} Zen para reiniciar talentos.`, 'talents');
       char.zen -= cost;
-      char.talentPoints += spent;
+      char.talentPoints += spent + (char.apexSpentTalent || 0);
+      char.masterPoints += (char.apexSpentMaster || 0);
       char.talents = {};
-      return ok(`¡Talentos WoW reiniciados (+${spent} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!`, { topic: 'talents', sound: 'click' });
+      char.apexPoints = 0;
+      char.apexSpentTalent = 0;
+      char.apexSpentMaster = 0;
+      return ok(`¡Talentos WoW reiniciados (+${spent + apexPts} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!`, { topic: 'talents', sound: 'click' });
+    }
+
+    case 'select_heroic_path': {
+      if ((char.level || 1) < 20) return fail('Las Sendas Heroicas se desbloquean en Nivel 20.', 'talents');
+      const list = HEROIC_PATHS[char.classId] || [];
+      const chosen = list.find(p => p.id === msg.pathId);
+      if (!chosen) return fail('Senda Heroica inválida para tu clase.', 'talents');
+      char.heroicPath = chosen.id;
+      return ok(`⚔ ¡Senda Heroica activada: ${chosen.name} (${chosen.desc})!`, {
+        topic: 'talents',
+        sound: 'forge_ok',
+        banner: { title: `⚔ SENDA HEROICA: ${chosen.name.toUpperCase()}`, sub: chosen.desc, color: chosen.color || '#facc15' }
+      });
+    }
+
+    case 'invest_apex': {
+      if ((char.level || 1) < 45 && (char.masterLevel || 0) < 1) {
+        return fail('El Talento Ápice se desbloquea a partir de Nivel 45 o Nivel Master 1.', 'talents');
+      }
+      const apexDef = APEX_TALENTS[char.classId];
+      if (!apexDef) return fail('Talento Ápice no disponible.', 'talents');
+      const cur = Math.max(0, Math.min(4, char.apexPoints || 0));
+      if (cur >= 4) return fail('Tu Talento Ápice ya está en Rango 4/4 (Cúspide).', 'talents');
+      if ((char.masterPoints || 0) > 0) {
+        char.masterPoints--;
+        char.apexSpentMaster = (char.apexSpentMaster || 0) + 1;
+      } else if ((char.talentPoints || 0) > 0) {
+        char.talentPoints--;
+        char.apexSpentTalent = (char.apexSpentTalent || 0) + 1;
+      } else {
+        return fail('Necesitas 1 Punto Master o 1 Punto de Talento para mejorar tu Talento Ápice.', 'talents');
+      }
+      char.apexPoints = cur + 1;
+      return ok(`★ ¡${apexDef.name} ascendió a Rango ${char.apexPoints}/4!`, {
+        topic: 'talents',
+        sound: char.apexPoints === 4 ? 'levelup' : 'forge_ok',
+        banner: char.apexPoints === 4 ? { title: `★ CÚSPIDE ÁPICE (4/4)`, sub: apexDef.name, color: apexDef.color || '#facc15' } : null
+      });
+    }
+
+    case 'catalyst_convert': {
+      char.catalyst = refreshCatalystCharges(char.catalyst);
+      if ((char.catalyst.charges || 0) <= 0) {
+        return fail('No te quedan Cargas del Catalizador esta semana (se recarga 1 cada semana o al llegar a 500 pts M+).', 'chaos');
+      }
+      const found = findOwnedItem(char, msg.itemUid);
+      if (!found) return fail('Selecciona una pieza válida de tu equipo o mochila.', 'chaos');
+      const item = found.item;
+      if (!canCatalyzeToAncient(item)) {
+        return fail('El Catalizador requiere un arma/armadura/anillo +7 o superior que no sea ya Ancient, Socket ni 380.', 'chaos');
+      }
+      const converted = catalyzeItemToAncient(item, char.classId);
+      if (!converted) return fail('No se pudo catalizar este objeto.', 'chaos');
+      converted.uid = item.uid;
+      if (found.loc === 'inv') char.inventory[found.index] = converted;
+      else if (found.loc === 'eq') char.equipment[found.slot] = converted;
+      char.catalyst.charges = Math.max(0, char.catalyst.charges - 1);
+      advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
+      const disp = getItemDisplayName(converted);
+      return ok(`⚗️ ¡CATALIZADOR DEL CAOS! Transformaste tu pieza en [${disp}] conservando +${converted.plus}${converted.luck ? ' y Luck' : ''}!`, {
+        topic: 'chaos',
+        sound: 'levelup',
+        banner: { title: '⚗️ ¡PIEZA ANCIENT CATALIZADA!', sub: `${disp} (Cargas restantes: ${char.catalyst.charges})`, color: '#34d399' }
+      });
+    }
+
+    case 'prey_start': {
+      const contract = PREY_CONTRACTS.find(c => c.id === msg.contractId);
+      if (!contract) return fail('Contrato de Presa inválido.', 'events');
+      if ((char.level || 1) < contract.reqLv) {
+        return fail(`Este Contrato de Presa requiere Nivel ${contract.reqLv}+.`, 'events');
+      }
+      const zId = contract.zones.includes(msg.zoneId)
+        ? msg.zoneId
+        : (contract.zones.includes(session.zoneId) ? session.zoneId : contract.defaultZone);
+      char.prey = {
+        active: true,
+        contractId: contract.id,
+        tier: contract.tier,
+        name: contract.name,
+        stalkerTpl: contract.stalkerTpl,
+        zoneId: zId,
+        progress: 0,
+        goal: contract.goal,
+        ambushed: false
+      };
+      return ok(`🎯 Contrato aceptado: [${contract.name}] en ${ZONES[zId]?.name || zId} (0/${contract.goal}).`, {
+        topic: 'events',
+        sound: 'quest',
+        banner: { title: '🎯 CONTRATO DE PRESA ACTIVO', sub: `${contract.name} • Caza en ${ZONES[zId]?.name || zId}`, color: contract.color || '#4ade80' }
+      });
+    }
+
+    case 'prey_abandon': {
+      if (!char.prey?.active) return fail('No tienes ningún Contrato de Presa activo.', 'events');
+      char.prey = null;
+      return ok('Contrato de Presa abandonado.', { topic: 'events', sound: 'click' });
+    }
+
+    case 'buy_trading_post': {
+      const entry = TRADING_POST_CATALOG.find(e => e.id === msg.shopId);
+      if (!entry) return fail('Artículo del Puesto Comercial no válido.', 'shop');
+      if ((char.traderCoins || 0) < entry.cost) {
+        return fail(`Necesitas ${entry.cost} Cupones del Viajero (tienes ${char.traderCoins || 0}). Gánalos en Misiones, Eventos, Míticas+ y Contratos de Presa.`, 'shop');
+      }
+      if (entry.kind === 'title') {
+        if ((char.unlockedTitles || []).includes(entry.title)) {
+          return fail(`Ya desbloqueaste el título «${entry.title}».`, 'shop');
+        }
+        char.traderCoins -= entry.cost;
+        grantTitleToChar(char, entry.title);
+        return ok(`🎪 ¡Puesto Comercial: desbloqueaste el título cosmético «${entry.title}»!`, {
+          topic: 'shop',
+          sound: 'quest',
+          banner: { title: '🎪 PUESTO COMERCIAL', sub: `Título desbloqueado: «${entry.title}»`, color: entry.color || '#38bdf8' }
+        });
+      }
+      if (entry.kind === 'wardrobe') {
+        const curWardrobe = session.accountKey && db ? db.getAccountWardrobe(session.accountKey) : (char.localWardrobe || createDefaultWardrobe());
+        if (Array.isArray(curWardrobe[entry.bucket]) && curWardrobe[entry.bucket].includes(entry.appearanceKey)) {
+          return fail('Esa apariencia ya está desbloqueada en tu Guardarropa de Cuenta.', 'shop');
+        }
+        char.traderCoins -= entry.cost;
+        const patch = { [entry.bucket]: [entry.appearanceKey] };
+        if (session.accountKey && db) {
+          db.unlockAccountWardrobe(session.accountKey, patch);
+        } else {
+          char.localWardrobe = mergeWardrobe(char.localWardrobe, patch);
+        }
+        return ok(`🎪 ¡Puesto Comercial: [${entry.name}] añadido a tu Guardarropa [B → Guardarropa]!`, {
+          topic: 'shop',
+          sound: 'levelup',
+          banner: { title: '🎪 APARIENCIA DESBLOQUEADA', sub: entry.name, color: entry.color || '#facc15' }
+        });
+      }
+      return fail('Tipo de cosmético desconocido.', 'shop');
     }
 
     case 'quest_accept': {
@@ -1480,9 +1746,13 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       char.completedQuests[msg.questId] = true;
 
       const r = q.rewards || {};
-      const lvlInfo = r.xp ? applyXpToChar(char, r.xp) : null;
+      const mentorBonus = session.accountKey && db ? db.getWarbandMentorInfo(session.accountKey).xpBonus : 0;
+      const seasonalBonus = getActiveSeasonalEvent()?.xpBonus || 0;
+      const finalXp = r.xp ? Math.round(r.xp * (1 + mentorBonus + seasonalBonus)) : 0;
+      const lvlInfo = finalXp ? applyXpToChar(char, finalXp) : null;
       if (r.zen) char.zen += r.zen;
       if (r.honor) char.honor += r.honor;
+      char.traderCoins = (char.traderCoins || 0) + 15;
       if (r.repId && r.rep && REPUTATIONS[r.repId]) {
         char.reputations[r.repId] = (char.reputations[r.repId] || 0) + r.rep;
       }
@@ -1499,10 +1769,10 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         if (dest === 'gremory') gremNote = ' (equipo enviado al Buzón Gremory)';
       }
       advanceVaultProgress(char, 'events', 1);
-      return ok(`¡Misión Completada: ${q.title}! (+${r.xp || 0} XP, +${r.zen || 0} Zen)${gremNote}`, {
+      return ok(`¡Misión Completada: ${q.title}! (+${finalXp || 0} XP, +${r.zen || 0} Zen, +15 Cupones)${gremNote}`, {
         topic: 'quests',
         sound: lvlInfo?.leveledUp ? 'levelup' : 'quest',
-        banner: { title: '¡Misión Completada!', sub: `${q.title} (+${r.xp || 0} XP, +${r.zen || 0} Zen)`, color: '#4ade80' }
+        banner: { title: '¡Misión Completada!', sub: `${q.title} (+${finalXp || 0} XP, +${r.zen || 0} Zen)`, color: '#4ade80' }
       });
     }
 
@@ -1571,10 +1841,12 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         char.heroTitle = '';
         return ok('Título ocultado.', { topic: 'achievements', sound: 'click' });
       }
-      const match = ACHIEVEMENTS.find(a => a.title === msg.title && char.achievements?.[a.id]);
-      if (!match) return fail('Aún no has desbloqueado ese título.', 'achievements');
-      char.heroTitle = match.title;
-      return ok(`Título equipado: «${match.title}».`, { topic: 'achievements', sound: 'click' });
+      const matchAch = ACHIEVEMENTS.find(a => a.title === msg.title && char.achievements?.[a.id]);
+      const matchExtra = Array.isArray(char.unlockedTitles) && char.unlockedTitles.includes(msg.title) ? msg.title : null;
+      const resolved = matchAch?.title || matchExtra;
+      if (!resolved) return fail('Aún no has desbloqueado ese título.', 'achievements');
+      char.heroTitle = resolved;
+      return ok(`Título equipado: «${resolved}».`, { topic: 'achievements', sound: 'click' });
     }
 
     case 'helper_tick': {
@@ -1605,6 +1877,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (!opt) return fail('Aún no has desbloqueado esa ranura de la Bóveda. Completa su objetivo primero.', 'quests');
 
       if (opt.zen) char.zen += opt.zen;
+      char.traderCoins = (char.traderCoins || 0) + 40;
       if (opt.jewels) {
         for (const [jk, qty] of Object.entries(opt.jewels)) {
           char.jewels[jk] = (char.jewels[jk] || 0) + qty;
@@ -1625,10 +1898,10 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
 
       v.claimed = true;
       v.claimedSlot = idx;
-      return ok(`🏛 ¡Bóveda del Reino reclamada: ${opt.title}!${gremNote}`, {
+      return ok(`🏛 ¡Bóveda del Reino reclamada: ${opt.title} (+40 Cupones del Viajero)!${gremNote}`, {
         topic: 'quests',
         sound: 'levelup',
-        banner: { title: '🏛 ¡BÓVEDA DEL REINO!', sub: opt.title, color: '#facc15' }
+        banner: { title: '🏛 ¡BÓVEDA DEL REINO!', sub: `${opt.title} (+40 Cupones)`, color: '#facc15' }
       });
     }
 

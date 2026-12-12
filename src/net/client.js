@@ -191,6 +191,20 @@ export class NetClient {
     return this.send({ t: 'start_mythic', zoneId, level });
   }
 
+  useRaidUtility(targetMobUid = '') {
+    const pkt = { t: 'raid_utility' };
+    if (targetMobUid) pkt.targetMobUid = targetMobUid;
+    return this.send(pkt);
+  }
+
+  mythicTeleport(zoneId) {
+    return this.send({ t: 'mythic_teleport', zoneId });
+  }
+
+  triggerSeasonalBoss() {
+    return this.send({ t: 'trigger_seasonal_boss' });
+  }
+
   lfgList() {
     return this.send({ t: 'lfg_list' });
   }
@@ -238,6 +252,8 @@ export class NetClient {
       s.isAdmin = !!msg.isAdmin;
       s.activeCharId = msg.activeCharId || null;
       s.accountCharacters = Array.isArray(msg.characters) ? msg.characters : [];
+      if (msg.warbandMentors) s.warbandMentors = msg.warbandMentors;
+      if (msg.seasonalEvent) s.seasonalEvent = msg.seasonalEvent;
       if (msg.stash && s.applyStashSync) s.applyStashSync(msg.stash);
       this.authenticatedAsAccount = !!msg.accountKey;
       if (msg.sessionToken && msg.accountKey) {
@@ -254,6 +270,8 @@ export class NetClient {
       s.accountKey = msg.accountKey || null;
       s.activeCharId = msg.activeCharId || msg.character?.charId || null;
       if (Array.isArray(msg.characters)) s.accountCharacters = msg.characters;
+      if (msg.warbandMentors) s.warbandMentors = msg.warbandMentors;
+      if (msg.seasonalEvent) s.seasonalEvent = msg.seasonalEvent;
       if (msg.stash && s.applyStashSync) s.applyStashSync(msg.stash);
       s.isAdmin = !!msg.isAdmin;
       if (msg.assignedName && !msg.accountKey) s.playerName = msg.assignedName;
@@ -315,6 +333,9 @@ export class NetClient {
     }
 
     if (msg.t === 'char_sync') {
+      if (msg.wardrobe && s.accountStash) {
+        s.accountStash.wardrobe = msg.wardrobe;
+      }
       if (msg.character && s.applyAuthoritativeSync) {
         s.applyAuthoritativeSync(msg.character);
         if (s.onUiNotify) s.onUiNotify('');
@@ -583,6 +604,56 @@ export class NetClient {
       return;
     }
 
+    if (msg.t === 'combat_event' && msg.kind === 'interrupt_miss') {
+      s.spawnFloatingText(msg.x ?? s.player.x, (msg.y ?? s.player.y) + 1.4, msg.z ?? s.player.z, '¡INTERRUPCIÓN FALLIDA!', '#94a3b8', false);
+      s.addChat('combat', `⚠ [${msg.mobName || 'Objetivo'}] no estaba lanzando ningún hechizo interrumpible.`);
+      sound.playForge(false);
+      return;
+    }
+
+    if (msg.t === 'raid_utility_rx') {
+      const col = msg.color || '#38bdf8';
+      if (msg.isCaster) {
+        s.player.raidUtilCd = Number(msg.cd) || 90;
+      }
+      if (msg.satedDur > 0) {
+        s.player.satedRemain = Math.max(s.player.satedRemain || 0, Number(msg.satedDur) || 120);
+      }
+      if (msg.battleRezDur > 0) {
+        s.player.battleRezRemain = Math.max(s.player.battleRezRemain || 0, Number(msg.battleRezDur) || 60);
+      }
+      if (msg.healPct > 0) {
+        const amt = Math.round(s.player.maxHp * msg.healPct);
+        s.player.hp = Math.min(s.player.maxHp, s.player.hp + amt);
+        s.spawnFloatingText(s.player.x, s.player.y + 0.3, s.player.z, `+${amt} HP (${msg.utilName})`, '#4ade80', true);
+      }
+      if (msg.sdRestorePct > 0) {
+        const amt = Math.round(s.player.maxSd * msg.sdRestorePct);
+        s.player.sd = Math.min(s.player.maxSd, (s.player.sd || 0) + amt);
+        s.spawnFloatingText(s.player.x, s.player.y + 0.5, s.player.z, `+${amt} SD`, '#facc15', true);
+      }
+      if (msg.buff) {
+        s.player.buffs[msg.buff.id] = { ...msg.buff, remain: msg.buff.dur };
+        s.recalcStats(false);
+      }
+      s.spawnFloatingText(s.player.x, s.player.y + 0.85, s.player.z, `★ ${msg.utilName}!`, col, true);
+      const tgtNote = msg.targetMobName ? ` sobre ${msg.targetMobName}` : '';
+      s.addChat('combat', `★ [Utilidad de Banda] ¡${msg.fromName} activó [${msg.utilName}]${tgtNote}!`);
+      if (msg.kind === 'bloodlust' || msg.kind === 'battlerez') sound.playLevelUp();
+      else sound.playSkill('aura_gold');
+      return;
+    }
+
+    if (msg.t === 'mythic_teleport_ok') {
+      if (msg.character && s.applyAuthoritativeSync) {
+        s.applyAuthoritativeSync(msg.character);
+      }
+      if (s.onServerZoneTeleport) {
+        s.onServerZoneTeleport(msg.zoneId, msg.x, msg.z);
+      }
+      return;
+    }
+
     if (msg.t === 'zone_snap' && msg.zoneId === s.zoneId) {
       this.applyZoneSnapshot(msg);
       return;
@@ -789,8 +860,10 @@ export class NetClient {
       m = {
         uid: sm.uid, tplId: sm.tplId,
         modelTpl: sm.modelTpl || tpl.modelTpl || sm.tplId,
-        name: tpl.name, level: tpl.level, rank: tpl.rank, pvp: !!tpl.pvp,
+        name: sm.name || tpl.name, level: tpl.level, rank: tpl.rank, pvp: !!tpl.pvp,
         golden: !!(sm.golden || tpl.golden),
+        isSeasonalBoss: !!sm.isSeasonalBoss,
+        isPreyStalker: !!sm.isPreyStalker,
         boxTier: sm.boxTier || tpl.boxTier || 1,
         phases: tpl.phases || [],
         phaseIdx: sm.phaseIdx || 0,
@@ -807,6 +880,7 @@ export class NetClient {
       mobMap.set(sm.uid, m);
     } else {
       const wasDead = m.dead;
+      if (sm.name) m.name = sm.name;
       m.tx = sm.x; m.ty = sm.y; m.tz = sm.z; m.tyaw = sm.yaw;
       if (wasDead) { m.x = sm.x; m.y = sm.y; m.z = sm.z; m.yaw = sm.yaw; }
       m.hp = sm.hp; m.maxHp = sm.maxHp;

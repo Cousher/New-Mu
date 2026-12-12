@@ -393,11 +393,69 @@ test('WebSocket E2E: Phase 3 LFG Party Finder (Set Party +10% XP), Devil Square,
     wsDk.sendJson({ t: 'start_mythic', zoneId: 'bloodcastle', level: 2 });
     const mEv = await wsDk.waitFor(m => m.t === 'mythic_event' && m.active === true && m.zoneId === 'bloodcastle');
     assert.equal(mEv.level, 2);
-    assert.equal(mEv.affixes.length, 2);
+    assert.deepEqual(mEv.affixes, ['lindormi']);
   } finally {
     wsDk?.close();
     wsDw?.close();
     wsFe?.close();
+    await app.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('WebSocket E2E: Phase 4 Raid Utility [X], Server Party DPS, Interrupt Miss, Trading Post & Seasonal Boss', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-phase4-e2e-'));
+  const app = createGameServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir, dbFileName: 'p4.sqlite', allowSourceFallback: false });
+  const { port } = await app.start();
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+  let wsDw, wsDk;
+  try {
+    wsDw = await connectWs(wsUrl);
+    await wsDw.waitFor(m => m.t === 'hello');
+    wsDw.sendJson({
+      t: 'auth_register',
+      username: 'p4_wizard',
+      password: 'Password#123',
+      character: { playerName: 'MerlinDW', classId: 'dw', factionId: 'alliance' }
+    });
+    const authDw = await wsDw.waitFor(m => m.t === 'auth_ok');
+    assert.ok(authDw.warbandMentors && authDw.seasonalEvent, 'auth_ok must include warbandMentors and seasonalEvent');
+    assert.equal(authDw.character.traderCoins, 50);
+
+    wsDk = await connectWs(wsUrl);
+    await wsDk.waitFor(m => m.t === 'hello');
+    wsDk.sendJson({ t: 'auth_guest', name: 'BuddyDK', classId: 'dk', factionId: 'alliance' });
+    await wsDk.waitFor(m => m.t === 'auth_ok');
+
+    // Form a party so party_sync reports server-validated DPS
+    wsDw.sendJson({ t: 'party_create' });
+    const pSync1 = await wsDw.waitFor(m => m.t === 'party_sync' && m.party);
+    wsDw.sendJson({ t: 'party_invite', targetName: 'BuddyDK' });
+    const inv = await wsDk.waitFor(m => m.t === 'party_invite');
+    wsDk.sendJson({ t: 'party_accept', partyId: inv.partyId || pSync1.party.id });
+    await wsDw.waitFor(m => m.t === 'party_sync' && m.party?.members?.length === 2);
+
+    // DW casts Raid Utility [X] (Bloodlust) -> both party members in Lorencia receive raid_utility_rx!
+    wsDw.sendJson({ t: 'raid_utility' });
+    const rxDw = await wsDw.waitFor(m => m.t === 'raid_utility_rx' && m.kind === 'bloodlust');
+    const rxDk = await wsDk.waitFor(m => m.t === 'raid_utility_rx' && m.kind === 'bloodlust');
+    assert.equal(rxDw.isCaster, true);
+    assert.equal(rxDk.isCaster, false);
+
+    // Cosmetic Trading Post purchase over WebSocket (35 Trader Coins -> Caminante del Invierno title)
+    wsDw.sendJson({ t: 'eco_action', action: 'buy_trading_post', shopId: 'tp_winter_title' });
+    const tpRes = await wsDw.waitFor(m => m.t === 'eco_res' && m.topic === 'shop');
+    assert.equal(tpRes.character.traderCoins, 15);
+    assert.ok(tpRes.character.unlockedTitles.includes('Caminante del Invierno'));
+
+    // Locked Mythic +10 portal sends helpful system message when not yet unlocked
+    wsDw.sendJson({ t: 'mythic_teleport', zoneId: 'bloodcastle' });
+    const lockMsg = await wsDw.waitFor(m => m.t === 'chat' && m.channel === 'system' && m.text.includes('Portal Mítico'));
+    assert.ok(lockMsg.text.includes('Mítica +10'));
+  } finally {
+    wsDw?.close();
+    wsDk?.close();
     await app.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -2816,13 +2816,193 @@ html, body {
 .tracker-ds { border-color: rgba(249, 115, 22, 0.65) !important; }
 .tracker-cc { border-color: rgba(192, 132, 252, 0.72) !important; }
 .tracker-mythic { border-color: rgba(168, 85, 247, 0.72) !important; }
+.tracker-prey { border-color: rgba(52, 211, 153, 0.72) !important; }
+
+/* Fase 4 (WoW: Midnight 12.1.7 × MU S6): Assisted Highlight, Raid Utility [X], Party DPS & New Panels */
+.skill-btn.combo-next-glow {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.9), 0 0 12px rgba(56, 189, 248, 0.55) !important;
+}
+
+.raid-util-pill {
+  margin-left: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ru-col, #38bdf8);
+  background: rgba(10, 15, 26, 0.92);
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 0.12s, box-shadow 0.15s, opacity 0.15s;
+  pointer-events: auto;
+}
+.raid-util-pill b {
+  color: var(--ru-col, #fde047);
+  font-family: var(--font-mono, monospace);
+}
+.raid-util-pill.ready:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.35);
+}
+.raid-util-pill.on-cd {
+  opacity: 0.68;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.pf-dps-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.pf-dps-val {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fde047;
+  font-family: var(--font-mono, monospace);
+}
+.pf-bar-dps {
+  height: 3px !important;
+  margin-top: 2px;
+  background: rgba(15, 23, 42, 0.85);
+}
+.pf-dps-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+}
+
+.seasonal-banner-box {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  background: linear-gradient(135deg, rgba(14, 52, 86, 0.76), rgba(14, 18, 30, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mplus-rating-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(168, 85, 247, 0.25);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mplus-milestone-chip {
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: rgba(12, 15, 24, 0.86);
+  color: #cbd5e1;
+}
+.mplus-milestone-chip.unlocked {
+  border-color: #4ade80;
+  color: #86efac;
+  background: rgba(20, 83, 45, 0.34);
+}
+
+.prey-contracts-box {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: linear-gradient(135deg, rgba(17, 45, 38, 0.74), rgba(14, 18, 28, 0.92));
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  border-radius: 6px;
+}
+.prey-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.prey-card {
+  padding: 10px;
+  background: rgba(10, 14, 22, 0.84);
+  border: 1px solid rgba(100, 116, 139, 0.38);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+.prey-card.active {
+  border-color: #34d399;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.45) inset;
+}
+.prey-card .role-tag {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.heroic-paths-box, .apex-talent-box {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  background: linear-gradient(180deg, rgba(24, 20, 38, 0.82), rgba(13, 16, 25, 0.92));
+  border: 1px solid rgba(250, 204, 21, 0.38);
+  border-radius: 6px;
+}
+.heroic-path-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.heroic-path-card {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: rgba(10, 14, 23, 0.86);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+}
+.heroic-path-card.selected {
+  border-color: #facc15;
+  background: linear-gradient(135deg, rgba(120, 82, 16, 0.28), rgba(12, 16, 26, 0.92));
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.45) inset;
+}
+.apex-steps {
+  margin: 6px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+.apex-step.unlocked {
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.coupon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.58);
+  background: rgba(12, 24, 42, 0.88);
+  color: #e0f2fe;
+  font-size: 12px;
+}
+.coupon-pill b { color: #38bdf8; }
 
 @media (max-width: 900px) {
   .wardrobe-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .moss-grid { grid-template-columns: minmax(0, 1fr); }
+  .moss-grid, .prey-grid, .heroic-path-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .wardrobe-grid { grid-template-columns: minmax(0, 1fr); }
+  .raid-util-pill { padding: 2px 6px; font-size: 9.5px; }
 }
-
-

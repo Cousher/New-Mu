@@ -1413,3 +1413,76 @@ export function generateAuctionListings(playerLevel, classId) {
   }
   return items;
 }
+
+// =========================================================================
+// FASE 4: CATALIZADOR ANCIENT SEMANAL (WoW Catalyst × MU S6 Ancient Sets)
+// =========================================================================
+export const ANCIENT_SET_BY_CLASS = {
+  dk:  { ancient: 'Hyon',    prefix: 'Great Dragon', setId: 'set_great_dragon' },
+  dw:  { ancient: 'Anubis',  prefix: 'Grand Soul',   setId: 'set_grand_soul' },
+  fe:  { ancient: 'Gywen',   prefix: 'Red Spirit',   setId: 'set_red_spirit' },
+  mg:  { ancient: 'Gaion',   prefix: 'Storm Crow',   setId: 'set_storm_crow' },
+  dl:  { ancient: 'Agnis',   prefix: 'Dark Master',  setId: 'set_dark_master' },
+  sum: { ancient: 'Semeden', prefix: 'Red Wing',     setId: 'set_red_wing' },
+  rf:  { ancient: 'Vega',    prefix: 'Phoenix Soul', setId: 'set_phoenix_soul' }
+};
+
+export function canCatalyzeToAncient(item) {
+  if (!item || typeof item !== 'object' || item.isBox || item.slot === 'box') return false;
+  const validSlots = ['helm', 'armor', 'pants', 'gloves', 'boots', 'weapon', 'offhand', 'ring'];
+  if (!validSlots.includes(item.slot)) return false;
+  if (item.ancientSet) return false;
+  if (item.isSocket || item.item380) return false;
+  if ((item.plus || 0) < 7) return false;
+  return true;
+}
+
+export function catalyzeItemToAncient(item, classId = 'dk') {
+  if (!canCatalyzeToAncient(item)) return null;
+  const map = ANCIENT_SET_BY_CLASS[classId] || ANCIENT_SET_BY_CLASS.dk;
+  const isArmor = ['helm', 'armor', 'pants', 'gloves', 'boots'].includes(item.slot);
+  const pieceName = (SLOTS[item.slot] || SLOTS.armor).name;
+  const st = { ...(item.stats || {}) };
+  for (const k of ['ap', 'sp', 'armor', 'hp']) {
+    if (st[k] > 0) st[k] = Math.round(st[k] * 1.12);
+  }
+  st.crit = (st.crit || 0) + 2;
+  const exc = Array.isArray(item.excOptions) ? [...item.excOptions] : [];
+  for (const opt of EXC_OPTIONS) {
+    if (exc.length >= 2) break;
+    if (!exc.some(e => e.id === opt.id)) exc.push({ ...opt });
+  }
+  return {
+    ...item,
+    name: isArmor ? `${map.ancient}'s ${pieceName} (${map.prefix})` : `${map.ancient}'s ${item.name}`,
+    rarity: item.rarity === 'legendary' ? 'legendary' : 'epic',
+    ancientSet: map.ancient,
+    setId: isArmor ? map.setId : item.setId,
+    iLvl: Math.min(165, (item.iLvl || 30) + 10),
+    addOpt: Math.max(8, item.addOpt || 0),
+    // MU S6 3-way exclusivity: Ancient items strip yellow Harmony / 380 / Socket flags
+    harmonyOpt: null,
+    pvp380Opt: null,
+    bind: 'BoP',
+    stats: st,
+    excOptions: exc,
+    value: Math.round((item.value || 1200) * 1.35)
+  };
+}
+
+// =========================================================================
+// FASE 4: PUESTO COMERCIAL COSMÉTICO (100% Cosmético, Cero P2W)
+// =========================================================================
+export const TRADING_POST_CATALOG = [
+  { id: 'tp_winter_title',     name: 'Título: Caminante del Invierno',     cost: 35, kind: 'title',    title: 'Caminante del Invierno', color: '#38bdf8', desc: 'Título festivo de Devias visible bajo tu nombre (0 stats).' },
+  { id: 'tp_prey_title',       name: 'Título: Cazador de Presas',          cost: 40, kind: 'title',    title: 'Cazador de Presas',      color: '#e879f9', desc: 'Distintivo de los Contratos de Presa de Midnight (0 stats).' },
+  { id: 'tp_eclipse_title',    name: 'Título: Viajero del Eclipse',        cost: 40, kind: 'title',    title: 'Viajero del Eclipse',    color: '#c084fc', desc: 'Título estacional de la Feria de Elbeland (0 stats).' },
+  { id: 'tp_set_great_dragon', name: 'Indumentaria: Set Great Dragon',     cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_great_dragon',    color: '#ef4444', desc: 'Desbloquea la apariencia Great Dragon en el Guardarropa de Cuenta.' },
+  { id: 'tp_set_grand_soul',   name: 'Indumentaria: Set Grand Soul',       cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_grand_soul',      color: '#60a5fa', desc: 'Desbloquea la apariencia Grand Soul en el Guardarropa de Cuenta.' },
+  { id: 'tp_set_red_spirit',   name: 'Indumentaria: Set Red Spirit',       cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_red_spirit',      color: '#f472b6', desc: 'Desbloquea la apariencia Red Spirit en el Guardarropa de Cuenta.' },
+  { id: 'tp_set_dark_master',  name: 'Indumentaria: Set Dark Master',      cost: 65, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_dark_master',     color: '#f59e0b', desc: 'Desbloquea la armadura imperial Dark Master para toda la cuenta.' },
+  { id: 'tp_wing_eternal',     name: 'Alas Cosméticas: Wing of Eternal',   cost: 85, kind: 'wardrobe', bucket: 'wings',   appearanceKey: 'wing_eternal',        color: '#7dd3fc', desc: 'Apariencia de Alas Nivel 3 para transfigurar en Guardarropa (0 stats).' },
+  { id: 'tp_wing_illusion',    name: 'Alas Cosméticas: Wing of Illusion',  cost: 85, kind: 'wardrobe', bucket: 'wings',   appearanceKey: 'wing_illusion',       color: '#4ade80', desc: 'Apariencia celestial de Noria para el Guardarropa de Cuenta (0 stats).' },
+  { id: 'tp_wpn_archangel',    name: 'Arma Cosmética: Espada Arcángel',    cost: 80, kind: 'wardrobe', bucket: 'weapons', appearanceKey: 'wpn_archangel_sword', color: '#facc15', desc: 'Apariencia legendaria de Blood Castle para tu Guardarropa (0 stats).' }
+];
+
