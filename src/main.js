@@ -199,6 +199,8 @@ function interactNearest() {
   } else if (near.type === 'lore_stone') {
     const res = state.discoverLoreStone(near.obj.id);
     if (res?.entry) panels.openLoreEntry(res.entry.id);
+  } else if (near.type === 'resource_node') {
+    state.harvestResourceNode(near.obj.id);
   } else if (near.type === 'portal') {
     state.enterZone(near.obj.target);
   } else if (near.type === 'npc') {

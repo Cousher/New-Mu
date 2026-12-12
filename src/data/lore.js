@@ -624,5 +624,15 @@ export const NPC_DIALOGUES = {
       { q: '¿Cómo funciona la Bendición del Soldado Fantasma?', a: 'Al igual que en MU Season 6, cualquier aventurero entre Nivel 1 y 25 puede pedirme esta aura protectora sin costo en Lorencia, Elbeland o Noria para cazar con ventaja en los primeros mapas.' },
       { q: '¿Dónde consigo mascotas y abalorios?', a: 'Los monstruos del mundo abierto, las Box of Kundun y los jefes de mapa pueden soltar Abalorios con efectos activos y Mascotas clásicas como Guardian Angel, Imp, Uniria o Pet Panda. ¡También puedes forjar Dinorant y Fenrir en la Chaos Machine!' }
     ]
+  },
+
+  // === MOSS MERCHANT (MU SEASON 6 ZEN GAMBLING SINK) ===
+  npc_moss: {
+    faction: 'Cofradía Mercantil de Moss',
+    greeting: '¡Shhh, acércate, {name}! Soy Moss, coleccionista de reliquias selladas de Season 6. Si te sobra Zen, mis cofres misteriosos pueden revelarte armas Excelentes/Socket, abalorios épicos o mascotas raras al instante.',
+    topics: [
+      { q: '¿Qué esconden tus Cofres Misteriosos?', a: 'El Cofre de Armas (1,800 Zen) entrega un arma para tu clase con probabilidad de rareza Épica, Legendaria o pieza Socket/380. El Cofre de Abalorios (2,400 Zen) desvela abalorios con efectos activos, y el Cofre de Mascotas (3,000 Zen) puede invocar desde un Pet Panda hasta un Dinorant o Fenrir.' },
+      { q: '¿Qué pasa si mi mochila está llena?', a: '¡No temas perder nada! Cualquier tesoro extra que ganes en eventos, cofres o misiones con la mochila llena se guarda automáticamente en tu Buzón Gremory Case dentro de la Mochila [B].' }
+    ]
   }
 };

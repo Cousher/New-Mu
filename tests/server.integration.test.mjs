@@ -337,3 +337,70 @@ test('WebSocket E2E: 7-slot account_roster, char_create, char_select, Shared Acc
   }
 });
 
+test('WebSocket E2E: Phase 3 LFG Party Finder (Set Party +10% XP), Devil Square, Chaos Castle & Mythic+ Keystone', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-phase3-e2e-'));
+  const app = createGameServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir, dbFileName: 'p3.sqlite', allowSourceFallback: false });
+  const { port } = await app.start();
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+  let wsDk, wsDw, wsFe;
+  try {
+    wsDk = await connectWs(wsUrl);
+    await wsDk.waitFor(m => m.t === 'hello');
+    wsDk.sendJson({ t: 'auth_guest', name: 'LfgDK', classId: 'dk', factionId: 'alliance' });
+    const dkOk = await wsDk.waitFor(m => m.t === 'auth_ok');
+    assert.ok(dkOk.devilSquareEvent && dkOk.chaosCastleEvent && dkOk.mythicState && Array.isArray(dkOk.lfgListings));
+
+    wsDw = await connectWs(wsUrl);
+    await wsDw.waitFor(m => m.t === 'hello');
+    wsDw.sendJson({ t: 'auth_guest', name: 'LfgDW', classId: 'dw', factionId: 'alliance' });
+    await wsDw.waitFor(m => m.t === 'auth_ok');
+
+    wsFe = await connectWs(wsUrl);
+    await wsFe.waitFor(m => m.t === 'hello');
+    wsFe.sendJson({ t: 'auth_guest', name: 'LfgFE', classId: 'fe', factionId: 'alliance' });
+    await wsFe.waitFor(m => m.t === 'auth_ok');
+
+    // 1. DK posts LFG -> DW & FE join -> 3 distinct classes sets setPartyReady = true!
+    wsDk.sendJson({ t: 'lfg_post', activity: 'bloodcastle', note: 'M+2 rapido', minLv: 1 });
+    const lfg1 = await wsDw.waitFor(m => m.t === 'lfg_sync' && m.listings.length === 1);
+    const lid = lfg1.listings[0].id;
+    assert.equal(lfg1.listings[0].setPartyReady, false);
+
+    wsDw.sendJson({ t: 'lfg_join', listingId: lid });
+    await wsFe.waitFor(m => m.t === 'lfg_sync' && m.listings[0]?.members?.length === 2);
+
+    wsFe.sendJson({ t: 'lfg_join', listingId: lid });
+    const lfg3 = await wsDk.waitFor(m => m.t === 'lfg_sync' && m.listings[0]?.members?.length === 3);
+    assert.equal(lfg3.listings[0].distinctClasses, 3);
+    assert.equal(lfg3.listings[0].setPartyReady, true, '3 distinct classes in LFG must flag Set Party +10% XP ready');
+
+    // Leader leaves LFG -> listing removed
+    wsDk.sendJson({ t: 'lfg_leave' });
+    const lfgCleared = await wsDw.waitFor(m => m.t === 'lfg_sync' && m.listings.length === 0);
+    assert.equal(lfgCleared.listings.length, 0);
+
+    // 2. Trigger Devil Square, Chaos Castle & Mythic +2 over WebSocket!
+    wsDk.sendJson({ t: 'trigger_devilsquare' });
+    const dsEv = await wsDk.waitFor(m => m.t === 'devilsquare_event' && m.active === true);
+    assert.equal(dsEv.wave, 1);
+
+    wsDk.sendJson({ t: 'trigger_chaoscastle' });
+    const ccEv = await wsDk.waitFor(m => m.t === 'chaoscastle_event' && m.active === true);
+    assert.equal(ccEv.phase, 1);
+    assert.equal(ccEv.safeRadius, 28);
+
+    wsDk.sendJson({ t: 'start_mythic', zoneId: 'bloodcastle', level: 2 });
+    const mEv = await wsDk.waitFor(m => m.t === 'mythic_event' && m.active === true && m.zoneId === 'bloodcastle');
+    assert.equal(mEv.level, 2);
+    assert.equal(mEv.affixes.length, 2);
+  } finally {
+    wsDk?.close();
+    wsDw?.close();
+    wsFe?.close();
+    await app.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

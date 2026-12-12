@@ -305,3 +305,91 @@ test('Phase 1 MU S6 × WoW: 7-class allowedClasses, 5-piece + Ancient sets, Pet/
     assert.ok(ZONES[zId].npcs.some(n => n.id === 'npc_phantom' && n.role === 'phantom_buff'), `npc_phantom must exist in ${zId}`);
   }
 });
+
+test('Phase 2 & 3 MU S6 × WoW: Protocol, PvP 380, Sockets, Transmog visuals, Mythic+ Affixes & Discord webhook', async () => {
+  const {
+    getEquipmentVisuals,
+    getItemEffectiveStats,
+    rollPvp380Option,
+    calcSocketBonus,
+    SEED_SPHERES
+  } = await import('../src/data/items.js');
+  const { ZONES, RESOURCE_NODES, MOSS_CHESTS, getActiveMythicAffixes } = await import('../src/data/world.js');
+  const { isDiscordWebhookEnabled, notifyDiscord } = await import('../server/discord.js');
+
+  // 1. New Protocol messages validate strictly
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'apply_pvp380', itemUid: 'u1' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'socket_insert', itemUid: 'u1', socketIdx: 1, sphereKey: 'fire' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'transmog_apply', transmog: { hideHelm: true, armor: 'set_dragon' } }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'gremory_claim', gremoryId: 'g1' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'gremory_claim_all' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'harvest_node', nodeId: 'res_lor_herb1' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'profession_craft', recipeId: 'alch_weapon_oil' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'eco_action', action: 'moss_gamble', chestId: 'moss_weapon' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'trigger_devilsquare' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'trigger_chaoscastle' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'start_mythic', zoneId: 'bloodcastle', level: 4 }).ok, true);
+  assert.equal(validateClientMessage({ t: 'lfg_post', activity: 'kalima', note: 'LF Elf', minLv: 20 }).ok, true);
+  assert.equal(validateClientMessage({ t: 'lfg_join', listingId: 'lfg_1' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'lfg_leave' }).ok, true);
+  assert.equal(validateClientMessage({ t: 'lfg_list' }).ok, true);
+
+  // 2. PvP 380 & Socket Seed Spheres + Socket Bonus flow into getItemEffectiveStats
+  const sockSword = {
+    slot: 'weapon', name: 'Flameberge', rarity: 'epic', iLvl: 85, plus: 9,
+    isSocket: true, sockets: ['fire', 'lightning', 'ice'], stats: { ap: 100 }
+  };
+  const sBonus = calcSocketBonus(sockSword);
+  assert.ok(sBonus && sBonus.stats, '3 Seed Spheres should activate Socket Bonus');
+  sockSword.socketBonus = sBonus;
+  const effSock = getItemEffectiveStats(sockSword);
+  assert.ok(effSock.ap > 140 && effSock.crit >= 10 && effSock.haste >= 4 && effSock.skillDmg >= 0.18, 'Socket spheres + bonus must boost effective stats');
+  assert.equal(Object.keys(SEED_SPHERES).length, 6);
+
+  const armor380 = { slot: 'armor', name: 'Dragon Knight Armor', rarity: 'epic', iLvl: 80, plus: 9, item380: true, stats: { armor: 100, hp: 100 } };
+  const before380 = getItemEffectiveStats(armor380);
+  armor380.pvp380Opt = rollPvp380Option(armor380);
+  const after380 = getItemEffectiveStats(armor380);
+  assert.ok(after380.sdMax > before380.sdMax || after380.hp > before380.hp || after380.armor > before380.armor, 'PvP 380 option must increase effective item stats');
+
+  // 3. Transmog & Hide Helm in getEquipmentVisuals
+  const eq = {
+    helm: { slot: 'helm', setId: 'set_dragon', plus: 13, rarity: 'epic' },
+    armor: { slot: 'armor', setId: 'set_dragon', plus: 13, rarity: 'epic' },
+    weapon: { slot: 'weapon', modelKey: 'sword_bone_blade', plus: 11, rarity: 'epic' }
+  };
+  const visHidden = getEquipmentVisuals(eq, 'dk', { hideHelm: true, armor: 'set_plate', weapon: 'sword_archangel' });
+  assert.equal(visHidden.helmSet, 'base_dk', 'hideHelm should render base class head');
+  assert.equal(visHidden.helmPlus, 0);
+  assert.equal(visHidden.armorSet, 'set_plate', 'transmog armor override should apply');
+  assert.equal(visHidden.weaponKey, 'sword_archangel', 'transmog weapon override should apply');
+
+  // 4. World placement & Mythic+ affixes
+  assert.ok(RESOURCE_NODES.length >= 16, 'At least 16 3D gathering nodes placed');
+  assert.equal(MOSS_CHESTS.length, 3);
+  assert.ok(ZONES.lorencia.npcs.some(n => n.role === 'moss'));
+  assert.ok(ZONES.elbeland.npcs.some(n => n.role === 'moss'));
+  const aff = getActiveMythicAffixes(Date.UTC(2026, 11, 12));
+  assert.equal(aff.length, 2, 'Mythic+ must rotate 2 active affixes');
+  assert.ok(aff[0] === 'tyrannical' || aff[0] === 'fortified');
+  assert.ok(aff[1] === 'volcanic' || aff[1] === 'sanguine');
+
+  // 5. Discord webhook graceful no-op & mock dispatch
+  assert.equal(isDiscordWebhookEnabled({}), false);
+  const noop = await notifyDiscord('test', { title: 'Test', description: 'Hi' }, { env: {} });
+  assert.equal(noop.sent, false);
+  let capturedUrl = '';
+  let capturedBody = null;
+  const dispatched = await notifyDiscord('test', { title: 'Forja +15', description: 'Aldric forjó Bone Blade +15' }, {
+    env: { DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/123/abc' },
+    fetchImpl: async (url, init) => {
+      capturedUrl = url;
+      capturedBody = JSON.parse(init.body);
+      return { ok: true, status: 204 };
+    }
+  });
+  assert.equal(dispatched.sent, true);
+  assert.match(capturedUrl, /discord\.com\/api\/webhooks/);
+  assert.equal(capturedBody.embeds[0].title, 'Forja +15');
+});
+

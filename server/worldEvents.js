@@ -1,8 +1,9 @@
 // Collective Realm Events Engine:
 // 1. Defensa Cooperativa de Crywolf (2 Altares del Lobo, 3 oleadas escaladas 1..5+ defensores, Balgass + Bendición de Crywolf 30 min)
 // 2. Asedio Compacto del Valle de Loren (Switch Norte + Switch Sur -> Sello Real + Marcador de Méritos por Rol)
-import { CRYWOLF_ALTARS, ZONES } from '../src/data/world.js';
+import { CRYWOLF_ALTARS, DEVIL_SQUARE_ARENA, CHAOS_CASTLE_ARENA, ZONES } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
+import { notifyDiscord } from './discord.js';
 
 export const CRYWOLF_BLESSING_MS = 30 * 60 * 1000;
 export const CRYWOLF_INTERVAL_SEC = 480; // Every 8 minutes when players are online
@@ -25,6 +26,33 @@ export class WorldEventsManager {
       mobUids: new Set(),
       participants: new Set(),
       blessingUntil: 0,
+      lastResult: null
+    };
+
+    this.devilSquare = {
+      active: false,
+      zoneId: DEVIL_SQUARE_ARENA.zoneId,
+      wave: 0,
+      maxWaves: DEVIL_SQUARE_ARENA.maxWaves,
+      scale: 1,
+      score: 0,
+      remain: 0,
+      mobUids: new Set(),
+      participants: new Set(),
+      lastResult: null
+    };
+
+    this.chaosCastle = {
+      active: false,
+      zoneId: CHAOS_CASTLE_ARENA.zoneId,
+      phase: 0,
+      maxPhases: CHAOS_CASTLE_ARENA.maxPhases,
+      safeRadius: CHAOS_CASTLE_ARENA.phaseRadii[0],
+      scale: 1,
+      remain: 0,
+      voidTickCd: 0,
+      mobUids: new Set(),
+      participants: new Set(),
       lastResult: null
     };
 
@@ -249,13 +277,18 @@ export class WorldEventsManager {
       this.cb.broadcastAll?.({
         t: 'banner',
         title: '★ ¡VICTORIA EN CRYWOLF!',
-        sub: `¡Bendición del Reino ACTIVA 30 min (+10% Chaos Machine y +10% Drop de Joyas)! (${intactAltars}/2 Altares intactos)`,
+        sub: `¡Bendición del Reino ACTIVA 30 min (+10% Chaos, +10% Joyas y -15% HP enemigos)! (${intactAltars}/2 Altares)`,
         color: '#4ade80'
       });
       this.cb.broadcastAll?.({
         t: 'chat',
         channel: 'system',
-        text: `🐺 [CRYWOLF] ¡Los héroes rechazaron a Balgass con ${intactAltars}/2 Altares intactos! Bendición de Crywolf activa por 30 min (+10% éxito en Chaos Machine +10% drop de Joyas).`
+        text: `🐺 [CRYWOLF] ¡Los héroes rechazaron a Balgass con ${intactAltars}/2 Altares intactos! Bendición de Crywolf activa por 30 min (+10% éxito en Chaos Machine, +10% drop de Joyas y enemigos -15% HP efectivo).`
+      });
+      notifyDiscord('crywolf', {
+        title: '🐺 ¡Victoria en la Defensa de Crywolf!',
+        description: `Los defensores rechazaron a Balgass (${intactAltars}/2 Altares intactos). **Bendición del Reino activa por 30 min.**`,
+        color: 'emerald'
       });
     } else {
       this.cb.broadcastAll?.({
@@ -344,6 +377,347 @@ export class WorldEventsManager {
 
     if (this.crywolf.altars.every(a => a.hp <= 0)) {
       this.finishCrywolf(false, nowMs);
+    }
+  }
+
+  // ==================== DEVIL SQUARE (4 OLEADAS CONTRARRELOJ EN DUNGEON) ====================
+  getDevilSquareState() {
+    const z = this.world.zones[this.devilSquare.zoneId];
+    const aliveMobs = this.devilSquare.active && z
+      ? z.mobs.filter(m => !m.dead && m.dsEvent).length
+      : 0;
+    return {
+      active: this.devilSquare.active,
+      zoneId: this.devilSquare.zoneId,
+      name: DEVIL_SQUARE_ARENA.name,
+      cx: DEVIL_SQUARE_ARENA.x,
+      cz: DEVIL_SQUARE_ARENA.z,
+      radius: DEVIL_SQUARE_ARENA.radius,
+      wave: this.devilSquare.wave,
+      maxWaves: this.devilSquare.maxWaves,
+      score: this.devilSquare.score,
+      remain: Math.max(0, Math.round(this.devilSquare.remain)),
+      aliveMobs,
+      lastResult: this.devilSquare.lastResult
+    };
+  }
+
+  triggerDevilSquare(nowMs = Date.now()) {
+    if (this.devilSquare.active) {
+      return { ok: false, active: true, state: this.getDevilSquareState() };
+    }
+    const z = this.world.zones[DEVIL_SQUARE_ARENA.zoneId];
+    if (!z) return { ok: false };
+    const players = this.cb.getPlayersInZone?.(DEVIL_SQUARE_ARENA.zoneId) || [];
+    const scale = Math.max(1, Math.min(5, players.length || 1));
+
+    this.devilSquare.active = true;
+    this.devilSquare.wave = 1;
+    this.devilSquare.scale = scale;
+    this.devilSquare.score = 0;
+    this.devilSquare.remain = DEVIL_SQUARE_ARENA.durationSec;
+    this.devilSquare.mobUids = new Set();
+    this.devilSquare.participants = new Set(players.map(p => p.id));
+
+    this.spawnDevilSquareWave(1);
+    const snap = this.getDevilSquareState();
+    this.cb.broadcastAll?.({ t: 'devilsquare_event', ...snap, announce: true });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: '😈 ¡DEVIL SQUARE ABIERTO!',
+      sub: `Sobrevive 4 oleadas en Catacumbas de Dungeon (${DEVIL_SQUARE_ARENA.durationSec}s) por Rango S, Joyas y Seed Spheres!`,
+      color: '#ef4444'
+    });
+    this.cb.broadcastAll?.({
+      t: 'chat',
+      channel: 'world',
+      text: '😈 [DEVIL SQUARE] ¡Las puertas infernales de Devil Square se abrieron en Catacumbas de Dungeon! Derrota las 4 oleadas antes de que acabe el tiempo.'
+    });
+    return { ok: true, state: snap };
+  }
+
+  spawnDevilSquareWave(waveNum) {
+    const z = this.world.zones[DEVIL_SQUARE_ARENA.zoneId];
+    if (!z) return;
+    const s = this.devilSquare.scale;
+    const hpMult = 0.78 + s * 0.22;
+    const list = [];
+    if (waveNum === 1) {
+      for (let i = 0; i < 3 + s; i++) list.push('ds_hound');
+    } else if (waveNum === 2) {
+      for (let i = 0; i < 2 + s; i++) list.push('ds_hound');
+      list.push('ds_knight');
+    } else if (waveNum === 3) {
+      for (let i = 0; i < 2 + Math.ceil(s / 2); i++) list.push('ds_knight');
+    } else {
+      list.push('ds_knight');
+      list.push('ds_boss');
+    }
+    list.forEach((tplId, i) => {
+      const mob = this.world.createMob(DEVIL_SQUARE_ARENA.zoneId, tplId, DEVIL_SQUARE_ARENA.x, DEVIL_SQUARE_ARENA.z, 10, i, list.length);
+      mob.noRespawn = true;
+      mob.dsEvent = true;
+      mob.maxHp = Math.max(220, Math.round(mob.maxHp * hpMult));
+      mob.hp = mob.maxHp;
+      z.mobs.push(mob);
+      this.devilSquare.mobUids.add(mob.uid);
+    });
+  }
+
+  onDevilSquareMobKilled(mob, contributorIds = []) {
+    if (!this.devilSquare.active || !mob?.dsEvent) return;
+    this.devilSquare.mobUids.delete(mob.uid);
+    for (const pid of contributorIds) this.devilSquare.participants.add(pid);
+    const pts = mob.rank === 'boss' ? 900 : mob.rank === 'elite' ? 320 : 140;
+    this.devilSquare.score += pts;
+
+    const z = this.world.zones[DEVIL_SQUARE_ARENA.zoneId];
+    const alive = z ? z.mobs.filter(m => m.dsEvent && !m.dead).length : 0;
+    if (alive > 0) return;
+
+    if (this.devilSquare.wave < this.devilSquare.maxWaves) {
+      this.devilSquare.wave++;
+      this.spawnDevilSquareWave(this.devilSquare.wave);
+      const isFinal = this.devilSquare.wave === this.devilSquare.maxWaves;
+      this.cb.broadcastAll?.({ t: 'devilsquare_event', ...this.getDevilSquareState() });
+      this.cb.broadcastZone?.(DEVIL_SQUARE_ARENA.zoneId, {
+        t: 'banner',
+        title: isFinal ? '😈 ¡DEVIL SQUARE — OLEADA FINAL 4/4!' : `😈 ¡DEVIL SQUARE OLEADA ${this.devilSquare.wave}/4!`,
+        sub: isFinal ? '¡El Señor de Devil Square ha descendido!' : `Puntuación actual: ${this.devilSquare.score.toLocaleString()} pts`,
+        color: isFinal ? '#ef4444' : '#f97316'
+      });
+    } else {
+      this.finishDevilSquare(true);
+    }
+  }
+
+  finishDevilSquare(victory, nowMs = Date.now()) {
+    const z = this.world.zones[DEVIL_SQUARE_ARENA.zoneId];
+    if (z) z.mobs = z.mobs.filter(m => !m.dsEvent);
+    const timeBonus = victory ? Math.round(this.devilSquare.remain * 15) : 0;
+    const totalScore = this.devilSquare.score + timeBonus;
+    const rank = victory ? (this.devilSquare.remain >= 45 ? 'S' : 'A') : (totalScore >= 600 ? 'B' : 'C');
+
+    const zonePlayers = this.cb.getPlayersInZone?.(DEVIL_SQUARE_ARENA.zoneId) || [];
+    for (const p of zonePlayers) {
+      if (Math.hypot(p.x - DEVIL_SQUARE_ARENA.x, p.z - DEVIL_SQUARE_ARENA.z) <= DEVIL_SQUARE_ARENA.radius + 14) {
+        this.devilSquare.participants.add(p.id);
+      }
+    }
+
+    this.devilSquare.active = false;
+    this.devilSquare.mobUids.clear();
+    this.devilSquare.remain = 0;
+    this.devilSquare.lastResult = { victory, rank, score: totalScore, at: nowMs };
+
+    for (const pid of this.devilSquare.participants) {
+      const p = this.cb.getPlayerById?.(pid);
+      if (p) this.cb.onDevilSquareReward?.(p, { victory, rank, score: totalScore });
+    }
+    this.devilSquare.participants.clear();
+
+    const snap = this.getDevilSquareState();
+    this.cb.broadcastAll?.({ t: 'devilsquare_event', ...snap });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: victory ? `😈 ¡DEVIL SQUARE COMPLETADO — RANGO ${rank}!` : '😈 DEVIL SQUARE FINALIZADO',
+      sub: `Puntuación Final: ${totalScore.toLocaleString()} pts`,
+      color: victory ? '#4ade80' : '#f87171'
+    });
+    if (victory) {
+      notifyDiscord('devil_square', {
+        title: `😈 ¡Devil Square Completado (Rango ${rank})!`,
+        description: `Los héroes superaron las 4 oleadas con **${totalScore.toLocaleString()} pts**.`,
+        color: 'crimson'
+      });
+    }
+  }
+
+  stepDevilSquare(dt, nowMs = Date.now()) {
+    if (!this.devilSquare.active) return;
+    this.devilSquare.remain -= dt;
+    if (this.devilSquare.remain <= 0) {
+      this.finishDevilSquare(false, nowMs);
+    }
+  }
+
+  // ==================== CHAOS CASTLE (ANILLO COLAPSABLE DE 3 FASES EN KALIMA) ====================
+  getChaosCastleState() {
+    const z = this.world.zones[this.chaosCastle.zoneId];
+    const aliveMobs = this.chaosCastle.active && z
+      ? z.mobs.filter(m => !m.dead && m.ccEvent).length
+      : 0;
+    return {
+      active: this.chaosCastle.active,
+      zoneId: this.chaosCastle.zoneId,
+      name: CHAOS_CASTLE_ARENA.name,
+      cx: CHAOS_CASTLE_ARENA.x,
+      cz: CHAOS_CASTLE_ARENA.z,
+      phase: this.chaosCastle.phase,
+      maxPhases: this.chaosCastle.maxPhases,
+      safeRadius: this.chaosCastle.safeRadius,
+      remain: Math.max(0, Math.round(this.chaosCastle.remain)),
+      aliveMobs,
+      lastResult: this.chaosCastle.lastResult
+    };
+  }
+
+  triggerChaosCastle(nowMs = Date.now()) {
+    if (this.chaosCastle.active) {
+      return { ok: false, active: true, state: this.getChaosCastleState() };
+    }
+    const z = this.world.zones[CHAOS_CASTLE_ARENA.zoneId];
+    if (!z) return { ok: false };
+    const players = this.cb.getPlayersInZone?.(CHAOS_CASTLE_ARENA.zoneId) || [];
+    const scale = Math.max(1, Math.min(5, players.length || 1));
+
+    this.chaosCastle.active = true;
+    this.chaosCastle.phase = 1;
+    this.chaosCastle.safeRadius = CHAOS_CASTLE_ARENA.phaseRadii[0];
+    this.chaosCastle.scale = scale;
+    this.chaosCastle.remain = CHAOS_CASTLE_ARENA.durationSec;
+    this.chaosCastle.voidTickCd = 1.5;
+    this.chaosCastle.mobUids = new Set();
+    this.chaosCastle.participants = new Set(players.map(p => p.id));
+
+    this.spawnChaosCastlePhase(1);
+    const snap = this.getChaosCastleState();
+    this.cb.broadcastAll?.({ t: 'chaoscastle_event', ...snap, announce: true });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: '🏰 ¡CHAOS CASTLE INICIADO!',
+      sub: 'Mantente dentro del anillo violeta en la Plaza de Kalima — ¡Premio Ancient Garantizado!',
+      color: '#c084fc'
+    });
+    this.cb.broadcastAll?.({
+      t: 'chat',
+      channel: 'world',
+      text: '🏰 [CHAOS CASTLE] ¡La plataforma de Chaos Castle colapsa en Kalima! Sobrevive las 3 fases dentro del círculo seguro para ganar una pieza Ancient garantizada y Seed Spheres.'
+    });
+    return { ok: true, state: snap };
+  }
+
+  spawnChaosCastlePhase(phaseNum) {
+    const z = this.world.zones[CHAOS_CASTLE_ARENA.zoneId];
+    if (!z) return;
+    const s = this.chaosCastle.scale;
+    const hpMult = 0.78 + s * 0.22;
+    const list = [];
+    if (phaseNum === 1) {
+      for (let i = 0; i < 2 + s; i++) list.push('cc_guard');
+    } else if (phaseNum === 2) {
+      for (let i = 0; i < 3 + s; i++) list.push('cc_guard');
+    } else {
+      list.push('cc_guard');
+      list.push('cc_champion');
+    }
+    const spawnR = Math.max(4, this.chaosCastle.safeRadius * 0.45);
+    list.forEach((tplId, i) => {
+      const mob = this.world.createMob(CHAOS_CASTLE_ARENA.zoneId, tplId, CHAOS_CASTLE_ARENA.x, CHAOS_CASTLE_ARENA.z, spawnR, i, list.length);
+      mob.noRespawn = true;
+      mob.ccEvent = true;
+      mob.maxHp = Math.max(260, Math.round(mob.maxHp * hpMult));
+      mob.hp = mob.maxHp;
+      z.mobs.push(mob);
+      this.chaosCastle.mobUids.add(mob.uid);
+    });
+  }
+
+  onChaosCastleMobKilled(mob, contributorIds = []) {
+    if (!this.chaosCastle.active || !mob?.ccEvent) return;
+    this.chaosCastle.mobUids.delete(mob.uid);
+    for (const pid of contributorIds) this.chaosCastle.participants.add(pid);
+
+    const z = this.world.zones[CHAOS_CASTLE_ARENA.zoneId];
+    const alive = z ? z.mobs.filter(m => m.ccEvent && !m.dead).length : 0;
+    if (alive > 0) return;
+
+    if (this.chaosCastle.phase < this.chaosCastle.maxPhases) {
+      this.chaosCastle.phase++;
+      this.chaosCastle.safeRadius = CHAOS_CASTLE_ARENA.phaseRadii[this.chaosCastle.phase - 1] || 13;
+      this.spawnChaosCastlePhase(this.chaosCastle.phase);
+      const snap = this.getChaosCastleState();
+      this.cb.broadcastAll?.({ t: 'chaoscastle_event', ...snap });
+      this.cb.broadcastZone?.(CHAOS_CASTLE_ARENA.zoneId, {
+        t: 'banner',
+        title: `🏰 ¡CHAOS CASTLE FASE ${this.chaosCastle.phase}/3 — EL SUELO COLAPSA!`,
+        sub: `Radio seguro reducido a ${this.chaosCastle.safeRadius}m — ¡Acércate al centro!`,
+        color: '#c084fc'
+      });
+    } else {
+      this.finishChaosCastle(true);
+    }
+  }
+
+  finishChaosCastle(victory, nowMs = Date.now()) {
+    const z = this.world.zones[CHAOS_CASTLE_ARENA.zoneId];
+    if (z) z.mobs = z.mobs.filter(m => !m.ccEvent);
+
+    const zonePlayers = this.cb.getPlayersInZone?.(CHAOS_CASTLE_ARENA.zoneId) || [];
+    for (const p of zonePlayers) {
+      if (Math.hypot(p.x - CHAOS_CASTLE_ARENA.x, p.z - CHAOS_CASTLE_ARENA.z) <= CHAOS_CASTLE_ARENA.phaseRadii[0] + 10) {
+        this.chaosCastle.participants.add(p.id);
+      }
+    }
+
+    const phase = this.chaosCastle.phase;
+    this.chaosCastle.active = false;
+    this.chaosCastle.mobUids.clear();
+    this.chaosCastle.remain = 0;
+    this.chaosCastle.safeRadius = CHAOS_CASTLE_ARENA.phaseRadii[0];
+    this.chaosCastle.lastResult = { victory, phase, at: nowMs };
+
+    for (const pid of this.chaosCastle.participants) {
+      const p = this.cb.getPlayerById?.(pid);
+      if (p) this.cb.onChaosCastleReward?.(p, { victory, phase });
+    }
+    this.chaosCastle.participants.clear();
+
+    const snap = this.getChaosCastleState();
+    this.cb.broadcastAll?.({ t: 'chaoscastle_event', ...snap });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: victory ? '🏰 ¡VICTORIA EN CHAOS CASTLE!' : '🏰 CHAOS CASTLE FINALIZADO',
+      sub: victory ? '¡Pieza Ancient garantizada + Seed Sphere otorgadas a los sobrevivientes!' : 'El vacío se ha cerrado sobre Kalima.',
+      color: victory ? '#c084fc' : '#f87171'
+    });
+    if (victory) {
+      notifyDiscord('chaos_castle', {
+        title: '🏰 ¡Victoria en Chaos Castle!',
+        description: 'Los sobrevivientes conquistaron las 3 fases de la plataforma colapsable y reclamaron equipo **Ancient**.',
+        color: 'purple'
+      });
+    }
+  }
+
+  stepChaosCastle(dt, nowMs = Date.now()) {
+    if (!this.chaosCastle.active) return;
+    this.chaosCastle.remain -= dt;
+    if (this.chaosCastle.remain <= 0) {
+      this.finishChaosCastle(false, nowMs);
+      return;
+    }
+    this.chaosCastle.voidTickCd -= dt;
+    if (this.chaosCastle.voidTickCd <= 0) {
+      this.chaosCastle.voidTickCd = 1.5;
+      const players = this.cb.getPlayersInZone?.(CHAOS_CASTLE_ARENA.zoneId) || [];
+      for (const p of players) {
+        const dist = Math.hypot(p.x - CHAOS_CASTLE_ARENA.x, p.z - CHAOS_CASTLE_ARENA.z);
+        // Only damage players who entered the arena perimeter (> safeRadius and < 52u from arena center)
+        if (dist > this.chaosCastle.safeRadius && dist < 52) {
+          const dmg = Math.max(18, Math.round((p.maxHp || 240) * 0.12));
+          this.cb.sendToPlayer?.(p.id, { t: 'mob_hit', dmg, source: 'Vacío de Chaos Castle', shake: 0.6 });
+          this.cb.broadcastZone?.(CHAOS_CASTLE_ARENA.zoneId, {
+            t: 'float_text',
+            x: p.x,
+            y: (p.y || 0) + 2.0,
+            z: p.z,
+            text: `-${dmg} VACÍO`,
+            color: '#c084fc',
+            big: true
+          });
+        }
+      }
     }
   }
 
@@ -550,12 +924,19 @@ export class WorldEventsManager {
         t: 'chat', channel: 'system',
         text: `⚔ ¡${winner === 'alliance' ? 'La Alianza de la Luz' : 'La Legión de Kundun'} ganó el Asedio del Valle de Loren (${reason})!${mvpTxt}`
       });
+      notifyDiscord('loren_siege', {
+        title: `⚔ ¡${winner === 'alliance' ? 'Alianza de la Luz' : 'Legión de Kundun'} conquistó el Valle de Loren!`,
+        description: `${reason}${mvpTxt}`,
+        color: winner === 'alliance' ? 'cyan' : 'crimson'
+      });
       this.siege.merits.clear();
     }
   }
 
   step(dt, anyOnline, nowMs = Date.now()) {
     this.stepCrywolf(dt, anyOnline, nowMs);
+    this.stepDevilSquare(dt, nowMs);
+    this.stepChaosCastle(dt, nowMs);
     this.stepLorenSiege(dt);
   }
 }

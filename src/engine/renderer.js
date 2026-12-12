@@ -8,7 +8,7 @@ import {
   OutputPass,
   RoomEnvironment
 } from '../../vendor/three-engine.js';
-import { ZONES } from '../data/world.js';
+import { ZONES, RESOURCE_NODES } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
 import { CLASS_DATA } from '../data/classes.js';
 import { RARITIES, getEquipmentVisuals } from '../data/items.js';
@@ -739,6 +739,8 @@ export class GameRenderer {
     this.dropVisuals = new Map();
     this.telegraphPool = [];
     this.crywolfAltarPool = [];
+    this.resourceNodeVisuals = [];
+    this.chaosCastleRing = null;
     this.vfxPool = [];
     this.muSkillVfx = new MuSkillVfxRenderer(this.vfxGroup);
     this.mapAmbientFx = null;
@@ -1095,6 +1097,8 @@ export class GameRenderer {
     this.portalMaterials = [];
     this.portalGroups = [];
     this.loreStoneVisuals = [];
+    this.resourceNodeVisuals = [];
+    this.chaosCastleRing = null;
     this.muPropMixers = [];
 
     const loaderEl = document.getElementById('zoneLoader');
@@ -1152,7 +1156,7 @@ export class GameRenderer {
           if (this.quality === 'low') {
             muGroup.traverse(obj => { if (obj.userData?.isFoliage) obj.visible = false; });
           }
-          // Re-seat portals, capture altars, NPC bartender decks & 3D Lore Obelisks cleanly onto exact MU TerrainHeight.OZB elevation!
+          // Re-seat portals, capture altars, NPC bartender decks, 3D Lore Obelisks & Resource Nodes cleanly onto exact MU TerrainHeight.OZB elevation!
           for (const pg of this.portalGroups) {
             pg.group.position.y = terrainHeight(zoneId, pg.x, pg.z);
           }
@@ -1161,6 +1165,9 @@ export class GameRenderer {
           }
           for (const ls of this.loreStoneVisuals) {
             ls.group.position.y = terrainHeight(zoneId, ls.x, ls.z);
+          }
+          for (const rn of (this.resourceNodeVisuals || [])) {
+            rn.group.position.y = terrainHeight(zoneId, rn.x, rn.z);
           }
           for (const nd of (this.npcDecks || [])) {
             nd.mesh.position.y = terrainHeight(zoneId, nd.x, nd.z) + nd.h * 0.5;
@@ -1297,6 +1304,69 @@ export class GameRenderer {
       markSubtreeZoneOwned(sGrp);
       this.zoneGroup.add(sGrp);
       this.loreStoneVisuals.push({ id: st.id, loreId: st.loreId, group: sGrp, x: st.x, z: st.z, crystalMat, haloMat, light: sLight });
+    }
+
+    // 2C. 3D Gathering Nodes (WoW Professions: Mining Ore Veins & Herbalism Arcane Flora)
+    for (const rn of (RESOURCE_NODES || []).filter(n => n.zoneId === zoneId)) {
+      const ry = terrainHeight(zoneId, rn.x, rn.z);
+      const rGrp = new THREE.Group();
+      rGrp.position.set(rn.x, ry, rn.z);
+      const isOre = rn.kind === 'ore';
+      const baseCol = isOre ? 0x3b4252 : 0x1e4635;
+      const glowCol = new THREE.Color(rn.color || (isOre ? '#38bdf8' : '#34d399'));
+      const emisCol = glowCol.clone().multiplyScalar(0.7);
+
+      const mound = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(isOre ? 0.68 : 0.56, 0),
+        new THREE.MeshStandardMaterial({ color: baseCol, roughness: 0.78, metalness: isOre ? 0.45 : 0.1 })
+      );
+      mound.scale.set(1.25, 0.52, 1.15);
+      mound.position.y = 0.25;
+      rGrp.add(mound);
+
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: glowCol,
+        emissive: emisCol,
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+        metalness: isOre ? 0.7 : 0.15
+      });
+      const cluster = new THREE.Group();
+      const count = isOre ? 3 : 4;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + 0.4;
+        const spire = new THREE.Mesh(
+          isOre ? new THREE.OctahedronGeometry(0.26, 0) : new THREE.ConeGeometry(0.18, 0.72, 5),
+          coreMat
+        );
+        spire.scale.set(isOre ? 0.75 : 1.0, isOre ? 1.85 : 1.0, isOre ? 0.75 : 1.0);
+        spire.position.set(Math.cos(ang) * 0.26, isOre ? 0.68 : 0.62, Math.sin(ang) * 0.26);
+        spire.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.24;
+        spire.rotation.x = 0.18;
+        cluster.add(spire);
+      }
+      rGrp.add(cluster);
+
+      const haloMat = new THREE.SpriteMaterial({
+        map: this.particleSprite,
+        color: glowCol,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Sprite(haloMat);
+      halo.position.y = 0.92;
+      halo.scale.set(1.9, 1.9, 1);
+      rGrp.add(halo);
+
+      const rLight = new THREE.PointLight(glowCol, 2.8, 9, 1.6);
+      rLight.position.y = 1.0;
+      rGrp.add(rLight);
+
+      markSubtreeZoneOwned(rGrp);
+      this.zoneGroup.add(rGrp);
+      this.resourceNodeVisuals.push({ id: rn.id, kind: rn.kind, group: rGrp, cluster, x: rn.x, z: rn.z, coreMat, haloMat, light: rLight });
     }
 
     // 3. Authentic OpenMU Per-Map Ambient VFX (Leaves, Petals, Snow Squalls, Atlans Bubbles/Caustics, Icarus Clouds, Volcanic Embers!)
@@ -2553,7 +2623,7 @@ export class GameRenderer {
   updateViewmodel(state, timeSec, dt) {
     const cls = state.classData;
     const wt = cls.weaponType;
-    const vis = getEquipmentVisuals(state.equipment, state.classId);
+    const vis = getEquipmentVisuals(state.equipment, state.classId, state.transmog);
     if (vis.weaponKey) this.models.ensureItem(vis.weaponKey);
     if (vis.offhandKey) this.models.ensureItem(vis.offhandKey);
     const vmKey = `${wt}|${vis.weaponKey || 'unarmed'}:${vis.weaponPlus}:${vis.weaponRarity}|${vis.offhandKey || 'none'}:${vis.offhandPlus}|${this.models.hasItem(vis.weaponKey) ? 1 : 0}|${this.models.hasItem(vis.offhandKey) ? 1 : 0}`;
@@ -2930,6 +3000,20 @@ export class GameRenderer {
       ls.light.intensity = isRead ? 2.2 : 4.2;
     }
 
+    // 1C. Sync 3D Resource Nodes (Glowing when ready, dimmed & shrunk while regenerating)
+    const nowMs = Date.now();
+    for (const rn of (this.resourceNodeVisuals || [])) {
+      rn.group.visible = !!state.started;
+      if (!state.started) continue;
+      const onCd = (state.nodeCooldowns?.[rn.id] || 0) > nowMs;
+      rn.cluster.rotation.y = timeSec * (onCd ? 0.15 : 0.65);
+      const targetScale = onCd ? 0.55 : 1.0;
+      rn.cluster.scale.setScalar(targetScale);
+      rn.coreMat.emissiveIntensity = onCd ? 0.18 : (1.25 + Math.sin(timeSec * 3.0 + rn.x) * 0.32);
+      rn.haloMat.opacity = onCd ? 0.10 : 0.52;
+      rn.light.intensity = onCd ? 0.35 : 2.8;
+    }
+
     // 2. Sync NPCs (natural fixed post orientation; only turn smoothly to greet while actively talking!)
     const spX = zone.spawn?.x ?? 0;
     const spZ = zone.spawn?.z ?? 0;
@@ -3246,8 +3330,8 @@ export class GameRenderer {
       this.showcaseGroup.visible = false;
     }
 
-    // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + 44-Action State Machine!)
-    const localVis = state.started ? getEquipmentVisuals(state.equipment, state.classId) : null;
+    // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + Transmog + 44-Action State Machine!)
+    const localVis = state.started ? getEquipmentVisuals(state.equipment, state.classId, state.transmog) : null;
     if (localVis) {
       // Pre-warm equipped modular set & weapon/wing GLBs even in 1st-person so [V] camera switch is instant!
       this.models.ensureSet(localVis.baseSet);
@@ -3622,6 +3706,44 @@ export class GameRenderer {
         vis.ringMat.color.setHex(hpRatio > 0.45 ? 0xfacc15 : hpRatio > 0 ? 0xf97316 : 0x52525b);
         vis.ring.rotation.z = timeSec * 0.7;
       });
+    }
+
+    // 7. Chaos Castle 3D Collapsing Void Ring (Kalima Arena)
+    const ccEv = state.chaosCastleEvent;
+    const showCcRing = state.zoneId === 'kalima' && ccEv && ccEv.active;
+    if (showCcRing) {
+      if (!this.chaosCastleRing) {
+        const grp = new THREE.Group();
+        const ringGeo = new THREE.RingGeometry(0.965, 1.035, 64);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0xc084fc, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        const wallGeo = new THREE.CylinderGeometry(1.0, 1.0, 4.2, 48, 1, true);
+        const wallMat = new THREE.MeshBasicMaterial({
+          color: 0xa855f7, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+        });
+        const wall = new THREE.Mesh(wallGeo, wallMat);
+        wall.position.y = 2.1;
+        grp.add(ring, wall);
+        markSubtreeZoneOwned(grp);
+        this.vfxGroup.add(grp);
+        this.chaosCastleRing = { grp, ringMat, wallMat };
+      }
+      const cx = Number.isFinite(ccEv.cx) ? ccEv.cx : 0;
+      const cz = Number.isFinite(ccEv.cz) ? ccEv.cz : 0;
+      const safeR = Math.max(4, Number(ccEv.safeRadius) || 28);
+      const cy = terrainHeight('kalima', cx, cz) + 0.16;
+      const phaseCol = ccEv.phase >= 3 ? 0xf43f5e : ccEv.phase === 2 ? 0xf472b6 : 0xc084fc;
+      this.chaosCastleRing.grp.visible = true;
+      this.chaosCastleRing.grp.position.set(cx, cy, cz);
+      this.chaosCastleRing.grp.scale.set(safeR, 1, safeR);
+      this.chaosCastleRing.ringMat.color.setHex(phaseCol);
+      this.chaosCastleRing.wallMat.color.setHex(phaseCol);
+      this.chaosCastleRing.wallMat.opacity = 0.16 + Math.sin(timeSec * 4.2) * 0.07;
+    } else if (this.chaosCastleRing) {
+      this.chaosCastleRing.grp.visible = false;
     }
 
     // Authentic OpenMU Season 6 Skill Effects (Evil Spirit, Twisting Slash, Death Stab, Ice Storm, Meteorite, Multi-Shot, etc.)

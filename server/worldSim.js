@@ -1,12 +1,13 @@
 // Authoritative Shared World Simulation for MU: Crónicas de Lorencia
 // 13 Zones, Server-Calculated PvE & PvP Combat, Raid Bosses, Threat Table, Golden Invasions, AOI & Delta Snapshots
-import { ZONES, MOB_TEMPLATES, GOLDEN_INVASION_SPOTS } from '../src/data/world.js';
+import { ZONES, MOB_TEMPLATES, GOLDEN_INVASION_SPOTS, MYTHIC_ZONES, MYTHIC_AFFIXES, getActiveMythicAffixes } from '../src/data/world.js';
 import { CLASS_DATA } from '../src/data/classes.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
 import { computeHeroStats, computeServerHit, getMaxSkillReach, PARTY_SUPPORT_BY_CLASS } from '../shared/rules.js';
 import { WorldEventsManager } from './worldEvents.js';
+import { notifyDiscord } from './discord.js';
 
 const AOI_RADIUS = 168;
 
@@ -16,6 +17,7 @@ export class WorldSim {
     this.zones = {};
     this.uidSeq = 1;
     this.goldenEvent = { active: false, zoneId: null, mobUid: null, mobName: '', label: '', remain: 0, nextIn: 210 };
+    this.mythicRuns = {}; // zoneId -> { active, zoneId, level, affixes, remain, totalSec, volcanicCd, sanguinePools, participants, completed }
 
     for (const zId of Object.keys(ZONES)) {
       this.initZone(zId);
@@ -27,7 +29,108 @@ export class WorldSim {
   getCrywolfState() { return this.events.getCrywolfState(); }
   isCrywolfBlessingActive() { return this.events.isCrywolfBlessingActive(); }
   triggerCrywolf() { return this.events.triggerCrywolf(); }
+  getDevilSquareState() { return this.events.getDevilSquareState(); }
+  triggerDevilSquare() { return this.events.triggerDevilSquare(); }
+  getChaosCastleState() { return this.events.getChaosCastleState(); }
+  triggerChaosCastle() { return this.events.triggerChaosCastle(); }
   getSiegeState() { return this.events.getSiegeState(); }
+
+  getMythicState(zoneId = null) {
+    const affixes = getActiveMythicAffixes();
+    if (zoneId) {
+      const r = this.mythicRuns[zoneId];
+      if (!r || !r.active) return { active: false, zoneId, level: 0, affixes, remain: 0, totalSec: 0 };
+      return {
+        active: true,
+        zoneId: r.zoneId,
+        level: r.level,
+        affixes: r.affixes,
+        remain: Math.max(0, Math.round(r.remain)),
+        totalSec: r.totalSec,
+        completed: !!r.completed
+      };
+    }
+    const activeRuns = {};
+    for (const zId of MYTHIC_ZONES) {
+      const st = this.getMythicState(zId);
+      if (st.active) activeRuns[zId] = st;
+    }
+    return { affixes, activeRuns };
+  }
+
+  startMythicRun(zoneId, level = 2, starter = null) {
+    if (!MYTHIC_ZONES.has(zoneId) || !this.zones[zoneId]) {
+      return { ok: false, error: 'Piedras Angulares Míticas+ solo se activan en Blood Castle, Kalima o Kanturu.' };
+    }
+    const lv = Math.max(0, Math.min(10, Math.floor(Number(level) || 0)));
+    if (lv < 2) {
+      delete this.mythicRuns[zoneId];
+      this.initZone(zoneId);
+      const snap = this.getMythicState(zoneId);
+      this.cb.broadcastZone(zoneId, { t: 'mythic_event', ...snap });
+      return { ok: true, state: snap };
+    }
+
+    const affixes = getActiveMythicAffixes();
+    this.initZone(zoneId);
+    const z = this.zones[zoneId];
+    const baseHpScale = 1 + (lv - 1) * 0.16;
+    const baseDmgScale = 1 + (lv - 1) * 0.11;
+    const rewardScale = 1 + (lv - 1) * 0.18;
+
+    for (const m of z.mobs) {
+      let hpMult = baseHpScale;
+      let dmgMult = baseDmgScale;
+      if (m.rank === 'boss' && affixes.includes('tyrannical')) {
+        hpMult *= 1.30;
+        dmgMult *= 1.15;
+      } else if (m.rank !== 'boss' && affixes.includes('fortified')) {
+        hpMult *= 1.25;
+        dmgMult *= 1.15;
+      }
+      m.maxHp = Math.round(m.maxHp * hpMult);
+      m.hp = m.maxHp;
+      m.dmg = Math.round(m.dmg * dmgMult);
+      m.baseDmg = m.dmg;
+      m.xp = Math.round(m.xp * rewardScale);
+      m.zen = Math.round(m.zen * rewardScale);
+      m.mythicLevel = lv;
+    }
+
+    const totalSec = 360 + lv * 15;
+    const participants = new Set();
+    if (starter?.id) participants.add(starter.id);
+    for (const p of this.cb.getPlayersInZone(zoneId)) participants.add(p.id);
+
+    this.mythicRuns[zoneId] = {
+      active: true,
+      zoneId,
+      level: lv,
+      affixes,
+      remain: totalSec,
+      totalSec,
+      volcanicCd: 5.5,
+      sanguinePools: [],
+      participants,
+      completed: false
+    };
+
+    const snap = this.getMythicState(zoneId);
+    const affixNames = affixes.map(a => MYTHIC_AFFIXES[a]?.name || a).join(' + ');
+    this.cb.broadcastAll({ t: 'mythic_event', ...snap, announce: true });
+    this.cb.broadcastZone(zoneId, {
+      t: 'banner',
+      title: `🔑 ¡PIEDRA ANGULAR MÍTICA +${lv}!`,
+      sub: `${ZONES[zoneId].name} • Afijos: ${affixNames} • Tiempo: ${Math.floor(totalSec / 60)}m ${totalSec % 60}s`,
+      color: '#a855f7'
+    });
+    this.cb.broadcastAll({
+      t: 'chat',
+      channel: 'world',
+      text: `🔑 [MÍTICA +${lv}] ${starter?.name || 'Un grupo'} activó ${ZONES[zoneId].name} Mítica +${lv} (${affixNames}).`
+    });
+    return { ok: true, state: snap };
+  }
 
   initZone(zoneId) {
     const def = ZONES[zoneId];
@@ -168,6 +271,11 @@ export class WorldSim {
       channel: 'world',
       text: `★ [INVASIÓN DORADA] ¡${mob.name} invadió ${label}! Derrótalo para conseguir Box of Kundun +${mob.boxTier} y Joyas.`
     });
+    notifyDiscord('golden_invasion', {
+      title: '🐉 ¡Invasión de Dragones Dorados!',
+      description: `**${mob.name}** invadió **${label}** — drop garantizado de **Box of Kundun +${mob.boxTier}**.`,
+      color: 'gold'
+    });
     return { ok: true, mob, event: ev };
   }
 
@@ -249,7 +357,7 @@ export class WorldSim {
     const mobs = [];
     const mMap = new Map();
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden;
+      const always = m.rank === 'boss' || m.golden || m.crywolfEvent || m.dsEvent || m.ccEvent;
       if (viewer && !m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       mobs.push(sm);
@@ -262,6 +370,9 @@ export class WorldSim {
     }));
 
     const crywolf = zoneId === 'lorencia' ? this.events.getCrywolfState() : null;
+    const devilSquare = zoneId === 'dungeon' ? this.events.getDevilSquareState() : null;
+    const chaosCastle = zoneId === 'kalima' ? this.events.getChaosCastleState() : null;
+    const mythicRun = MYTHIC_ZONES.has(zoneId) ? this.getMythicState(zoneId) : null;
     const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
 
     const snap = {
@@ -273,6 +384,9 @@ export class WorldSim {
       capturePoints: z.capturePoints,
       pvpScore: z.pvpScore,
       ...(crywolf ? { crywolf } : {}),
+      ...(devilSquare ? { devilSquare } : {}),
+      ...(chaosCastle ? { chaosCastle } : {}),
+      ...(mythicRun ? { mythicRun } : {}),
       ...(siege ? { siege } : {})
     };
 
@@ -283,7 +397,12 @@ export class WorldSim {
         mobs: mMap,
         teleSig: JSON.stringify(telegraphs),
         pvpSig: JSON.stringify({ c: z.capturePoints, s: z.pvpScore, siege }),
-        crySig: crywolf ? JSON.stringify({ a: crywolf.active, w: crywolf.wave, r: crywolf.remain, al: crywolf.altars, bl: crywolf.blessingActive }) : ''
+        crySig: crywolf ? JSON.stringify({ a: crywolf.active, w: crywolf.wave, r: crywolf.remain, al: crywolf.altars, bl: crywolf.blessingActive }) : '',
+        evSig: JSON.stringify({
+          ds: devilSquare ? [devilSquare.active, devilSquare.wave, devilSquare.score, devilSquare.remain] : null,
+          cc: chaosCastle ? [chaosCastle.active, chaosCastle.phase, chaosCastle.safeRadius, chaosCastle.remain] : null,
+          my: mythicRun ? [mythicRun.active, mythicRun.level, mythicRun.remain] : null
+        })
       };
     }
     return snap;
@@ -316,7 +435,7 @@ export class WorldSim {
     const nextMobs = new Map();
     const mobsUpsert = [];
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden || m.crywolfEvent;
+      const always = m.rank === 'boss' || m.golden || m.crywolfEvent || m.dsEvent || m.ccEvent;
       if (!m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       const sig = JSON.stringify(sm);
@@ -333,23 +452,33 @@ export class WorldSim {
       elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
     }));
     const crywolf = zoneId === 'lorencia' ? this.events.getCrywolfState() : null;
+    const devilSquare = zoneId === 'dungeon' ? this.events.getDevilSquareState() : null;
+    const chaosCastle = zoneId === 'kalima' ? this.events.getChaosCastleState() : null;
+    const mythicRun = MYTHIC_ZONES.has(zoneId) ? this.getMythicState(zoneId) : null;
     const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
 
     const teleSig = JSON.stringify(telegraphs);
     const pvpSig = JSON.stringify({ c: z.capturePoints, s: z.pvpScore, siege });
     const crySig = crywolf ? JSON.stringify({ a: crywolf.active, w: crywolf.wave, r: crywolf.remain, al: crywolf.altars, bl: crywolf.blessingActive }) : '';
+    const evSig = JSON.stringify({
+      ds: devilSquare ? [devilSquare.active, devilSquare.wave, devilSquare.score, devilSquare.remain] : null,
+      cc: chaosCastle ? [chaosCastle.active, chaosCastle.phase, chaosCastle.safeRadius, chaosCastle.remain] : null,
+      my: mythicRun ? [mythicRun.active, mythicRun.level, mythicRun.remain] : null
+    });
 
     const teleChanged = teleSig !== cache.teleSig;
     const pvpChanged = pvpSig !== cache.pvpSig;
     const cryChanged = crySig !== (cache.crySig || '');
+    const evChanged = evSig !== (cache.evSig || '');
 
     cache.players = nextPlayers;
     cache.mobs = nextMobs;
     cache.teleSig = teleSig;
     cache.pvpSig = pvpSig;
     cache.crySig = crySig;
+    cache.evSig = evSig;
 
-    if (!playersUpsert.length && !playersRemove.length && !mobsUpsert.length && !mobsRemove.length && !teleChanged && !pvpChanged && !cryChanged) {
+    if (!playersUpsert.length && !playersRemove.length && !mobsUpsert.length && !mobsRemove.length && !teleChanged && !pvpChanged && !cryChanged && !evChanged) {
       return null; // Nothing changed -> send 0 bytes!
     }
 
@@ -364,8 +493,11 @@ export class WorldSim {
       delta.pvpScore = z.pvpScore;
       if (siege) delta.siege = siege;
     }
-    if (cryChanged && crywolf) {
-      delta.crywolf = crywolf;
+    if (cryChanged && crywolf) delta.crywolf = crywolf;
+    if (evChanged) {
+      if (devilSquare) delta.devilSquare = devilSquare;
+      if (chaosCastle) delta.chaosCastle = chaosCastle;
+      if (mythicRun) delta.mythicRun = mythicRun;
     }
     return delta;
   }
@@ -381,6 +513,7 @@ export class WorldSim {
     const now = Date.now();
     let dmgMult = 1.0;
     let armorMult = 1.0;
+    let critAdd = 0;
     if (player.phantomBuffUntil && now < player.phantomBuffUntil) {
       dmgMult *= 1.14;
       armorMult *= 1.18;
@@ -388,12 +521,17 @@ export class WorldSim {
     if (player.phoenixBuffUntil && now < player.phoenixBuffUntil) {
       dmgMult *= 1.18;
     }
-    if (dmgMult !== 1.0 || armorMult !== 1.0) {
+    if (player.weaponOilUntil && now < player.weaponOilUntil) {
+      dmgMult *= 1.12;
+      critAdd += 6;
+    }
+    if (dmgMult !== 1.0 || armorMult !== 1.0 || critAdd > 0) {
       return {
         ...base,
         ap: Math.round(base.ap * dmgMult),
         sp: Math.round(base.sp * dmgMult),
-        armor: Math.round(base.armor * armorMult)
+        armor: Math.round(base.armor * armorMult),
+        crit: Math.min(85, base.crit + critAdd)
       };
     }
     return base;
@@ -486,7 +624,9 @@ export class WorldSim {
       isPvp: false,
       rng
     });
-    const dmg = hit.dmg;
+    // Authentic MU S6 Crywolf Realm Benefit: -15% effective HP on open-world monsters (+18% damage vs open-world mobs)
+    const crywolfOpenBonus = this.events.isCrywolfBlessingActive() && ZONES[player.zoneId]?.type === 'open';
+    const dmg = crywolfOpenBonus ? Math.max(5, Math.round(hit.dmg * 1.18)) : hit.dmg;
 
     mob.hp -= dmg;
     mob.hitFlash = 0.22;
@@ -494,6 +634,9 @@ export class WorldSim {
     if (!mob.helperContributors) mob.helperContributors = new Map();
     mob.helperContributors.set(player.id, !!msg.helperActive);
     if (mob.crywolfEvent) this.events.registerCrywolfParticipant(player.id);
+    if (mob.dsEvent && this.events.devilSquare.active) this.events.devilSquare.participants.add(player.id);
+    if (mob.ccEvent && this.events.chaosCastle.active) this.events.chaosCastle.participants.add(player.id);
+    if (this.mythicRuns[player.zoneId]?.active) this.mythicRuns[player.zoneId].participants.add(player.id);
 
     // WoW Real Threat Table & Tank Taunt (only if skill actually has taunt!)
     const skillDef = hit.skill;
@@ -706,6 +849,54 @@ export class WorldSim {
 
     if (mob.crywolfEvent) {
       this.events.onCrywolfMobKilled(mob, recList);
+    }
+    if (mob.dsEvent) {
+      this.events.onDevilSquareMobKilled(mob, recList);
+    }
+    if (mob.ccEvent) {
+      this.events.onChaosCastleMobKilled(mob, recList);
+    }
+
+    // Mythic+ Sanguine pool on mob death + Boss completion check
+    const mRun = this.mythicRuns[z.id];
+    if (mRun && mRun.active) {
+      for (const pid of recList) mRun.participants.add(pid);
+      if (mRun.affixes.includes('sanguine') && mob.rank !== 'boss') {
+        mRun.sanguinePools.push({ x: mob.x, z: mob.z, radius: 4.5, life: 7.0, tickCd: 1.0 });
+        this.cb.broadcastZone(z.id, {
+          t: 'vfx', kind: 'ring', x: mob.x, y: mob.y, z: mob.z,
+          color: '#e11d48', radius: 4.5, life: 2.0
+        });
+      }
+      if (mob.rank === 'boss') {
+        const remainingBosses = z.mobs.filter(b => b.rank === 'boss' && !b.dead).length;
+        if (remainingBosses === 0) {
+          const timed = mRun.remain > 0;
+          const remainSec = Math.max(0, Math.round(mRun.remain));
+          const level = mRun.level;
+          const affixes = [...mRun.affixes];
+          mRun.active = false;
+          mRun.completed = true;
+          const partIds = new Set([...mRun.participants, ...recList]);
+          for (const pid of partIds) {
+            const p = this.cb.getPlayerById(pid);
+            if (p) this.cb.onMythicComplete?.(p, { zoneId: z.id, level, timed, remainSec, affixes });
+          }
+          const names = [...partIds].map(pid => this.cb.getPlayerById(pid)?.name).filter(Boolean).slice(0, 5).join(', ');
+          this.cb.broadcastAll({ t: 'mythic_event', ...this.getMythicState(z.id) });
+          this.cb.broadcastZone(z.id, {
+            t: 'banner',
+            title: timed ? `🔑 ¡MÍTICA +${level} EN TIEMPO!` : `🔑 ¡MÍTICA +${level} COMPLETADA!`,
+            sub: `${zoneDef.name} ${timed ? `(+1 Nivel de Piedra Angular • ${remainSec}s restantes)` : '(Fuera de tiempo — botín otorgado)'}`,
+            color: timed ? '#4ade80' : '#facc15'
+          });
+          notifyDiscord('mythic_plus', {
+            title: `🔑 ¡${zoneDef.name} Mítica +${level} ${timed ? 'En Tiempo' : 'Completada'}!`,
+            description: `Grupo: **${names || killer?.name || 'Héroes'}** • Afijos: ${affixes.map(a => MYTHIC_AFFIXES[a]?.name || a).join(' + ')}`,
+            color: timed ? 'purple' : 'amber'
+          });
+        }
+      }
     }
 
     if (z.id === 'loren_pvp' && mob.pvp && killer) {
@@ -975,6 +1166,11 @@ export class WorldSim {
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
 
+        // Authentic MU S6 Lord of Kundun passive dark regeneration during combat (suppressed by stun or weakness!)
+        if (m.tplId === 'kundun_boss' && m.aggroTarget && m.hp < m.maxHp && m.weakTimer <= 0) {
+          m.hp = Math.min(m.maxHp, m.hp + m.maxHp * 0.006 * dt);
+        }
+
         let target = null;
         let bestThreat = -1;
         for (const p of players) {
@@ -997,7 +1193,7 @@ export class WorldSim {
         }
 
         const distHome = Math.hypot(m.x - m.homeX, m.z - m.homeZ);
-        if (!target || (distHome > 72 && m.rank !== 'boss' && !m.golden && !m.crywolfEvent)) {
+        if (!target || (distHome > 72 && m.rank !== 'boss' && !m.golden && !m.crywolfEvent && !m.dsEvent && !m.ccEvent)) {
           m.aggroTarget = null;
           m.threatMap.clear();
           m.casting = null;
@@ -1080,6 +1276,56 @@ export class WorldSim {
         z.mobs = z.mobs.filter(m => !(m.dead && m.noRespawn && m.respawnTimer <= 0));
       }
 
+      // Step active Mythic+ run (timer + Volcanic plumes + Sanguine pools)
+      const mRun = this.mythicRuns[zId];
+      if (mRun && mRun.active) {
+        mRun.remain = Math.max(0, mRun.remain - dt);
+        if (mRun.affixes.includes('volcanic')) {
+          mRun.volcanicCd -= dt;
+          if (mRun.volcanicCd <= 0) {
+            mRun.volcanicCd = 6.5;
+            const combatPlayers = players.filter(p => !isMuSafeZone(zId, p.x, p.z));
+            if (combatPlayers.length) {
+              const victim = combatPlayers[Math.floor(Math.random() * combatPlayers.length)];
+              z.telegraphs.push({
+                mobUid: 'mythic_volcanic',
+                name: 'Pluma Volcánica (M+)',
+                x: victim.x,
+                z: victim.z,
+                radius: 3.4,
+                elapsed: 0,
+                duration: 1.9,
+                dmg: Math.round(65 + mRun.level * 18),
+                color: '#fbbf24'
+              });
+            }
+          }
+        }
+        if (mRun.sanguinePools.length) {
+          for (let si = mRun.sanguinePools.length - 1; si >= 0; si--) {
+            const pool = mRun.sanguinePools[si];
+            pool.life -= dt;
+            pool.tickCd -= dt;
+            if (pool.tickCd <= 0) {
+              pool.tickCd = 1.0;
+              for (const mm of z.mobs) {
+                if (!mm.dead && mm.hp < mm.maxHp && Math.hypot(mm.x - pool.x, mm.z - pool.z) <= pool.radius) {
+                  const heal = Math.round(mm.maxHp * 0.04);
+                  mm.hp = Math.min(mm.maxHp, mm.hp + heal);
+                }
+              }
+              for (const p of players) {
+                if (Math.hypot(p.x - pool.x, p.z - pool.z) <= pool.radius) {
+                  const dmg = Math.max(12, Math.round((p.maxHp || 240) * 0.06));
+                  this.cb.sendToPlayer(p.id, { t: 'mob_hit', dmg, source: 'Icor Sanguino (M+)' });
+                }
+              }
+            }
+            if (pool.life <= 0) mRun.sanguinePools.splice(si, 1);
+          }
+        }
+      }
+
       for (let i = z.telegraphs.length - 1; i >= 0; i--) {
         const tg = z.telegraphs[i];
         tg.elapsed += dt;
@@ -1099,7 +1345,7 @@ export class WorldSim {
       }
     }
 
-    // Step Collective Events (Crywolf Cooperative Defense + Compact Loren Valley Siege)
+    // Step Collective Events (Crywolf + Devil Square + Chaos Castle + Loren Siege)
     this.events.step(dt, anyOnline);
   }
 }

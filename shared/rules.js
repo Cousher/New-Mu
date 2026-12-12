@@ -4,6 +4,7 @@ import {
   SLOTS,
   ACHIEVEMENTS,
   canClassEquipItem,
+  createDefaultWardrobe,
   createKundunBox,
   generateItem,
   getItemEffectiveStats,
@@ -16,6 +17,7 @@ export const MAX_HERO_LEVEL = 60;
 export const MAX_MASTER_LEVEL = 40;
 export const MAX_PLUS_LEVEL = 15;
 export const MAX_INVENTORY_SLOTS = 32;
+export const MAX_GREMORY_SLOTS = 24;
 export const MAX_ACCOUNT_SLOTS = 7;
 export const MAX_STASH_SLOTS = 40;
 
@@ -23,7 +25,8 @@ export function createDefaultStash() {
   return {
     zen: 0,
     jewels: { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 },
-    items: []
+    items: [],
+    wardrobe: createDefaultWardrobe()
   };
 }
 
@@ -217,6 +220,12 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     talents: {},
     masterTalents: {},
     jewels: { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 },
+    seedSpheres: { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 },
+    materials: { ore: 0, crystal: 0, herb: 0, essence: 0 },
+    professions: { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
+    transmog: { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null },
+    gremory: [],
+    keystone: { level: 2, bestLevel: 0 },
     equipment: {
       weapon: generateItem({ level: 2, classId: safeClass, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP' }),
       offhand: generateItem({ level: 2, classId: safeClass, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),

@@ -18,15 +18,16 @@ import {
   applyServerPvpReward,
   creditVaultProgress,
   executeEconomyAction,
+  grantEventReward,
   loadLiveChar,
   onServerZoneVisited,
   onServerInterruptCredit,
   persistChar,
   syncSessionFromChar
 } from './economy.js';
-import { ZONES } from '../src/data/world.js';
+import { ZONES, MYTHIC_ZONES } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
-import { createKundunBox, getItemDisplayName, makeItemUid } from '../src/data/items.js';
+import { createKundunBox, generateItem, getItemDisplayName, makeItemUid, SEED_SPHERE_KEYS } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
@@ -79,8 +80,10 @@ export function createGameServer({
   const authLimiter = new AuthRateLimiter({ maxAttempts: 8, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 });
   const onlinePlayers = new Map(); // clientId -> session
   const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set }
+  const lfgListings = new Map();   // listingId -> { id, leaderId, partyId, activity, note, minLv, createdAt }
   const guildInvites = new Map();  // `${guildId}:${targetId}` -> { guildId, guildName, guildTag, fromName, createdAt }
   let partySeq = 1;
+  let lfgSeq = 1;
 
   const metrics = {
     startedAt: Date.now(),
@@ -156,6 +159,62 @@ export function createGameServer({
     if (p) p.ws.send(payload);
   }
 
+  function buildLfgSnapshot() {
+    const list = [];
+    for (const [id, entry] of [...lfgListings.entries()]) {
+      const leader = onlinePlayers.get(entry.leaderId);
+      if (!leader || !leader.authenticated) {
+        lfgListings.delete(id);
+        continue;
+      }
+      const party = entry.partyId ? parties.get(entry.partyId) : null;
+      const memberIds = party ? [...party.memberIds] : [leader.id];
+      const members = [];
+      const classSet = new Set();
+      for (const mid of memberIds) {
+        const mp = onlinePlayers.get(mid);
+        if (!mp || !mp.authenticated) continue;
+        members.push({ id: mp.id, name: mp.name, classId: mp.classId, level: mp.level });
+        classSet.add(mp.classId);
+      }
+      if (!members.length) {
+        lfgListings.delete(id);
+        continue;
+      }
+      list.push({
+        id: entry.id,
+        leaderId: leader.id,
+        leaderName: leader.name,
+        leaderClass: leader.classId,
+        leaderLevel: leader.level,
+        partyId: entry.partyId || null,
+        activity: entry.activity,
+        note: entry.note || '',
+        minLv: entry.minLv || 1,
+        members,
+        distinctClasses: classSet.size,
+        setPartyReady: classSet.size >= 3,
+        createdAt: entry.createdAt
+      });
+    }
+    return list;
+  }
+
+  function broadcastLfg() {
+    broadcastAll({ t: 'lfg_sync', listings: buildLfgSnapshot() });
+  }
+
+  function removeLfgByLeader(playerId) {
+    let removed = false;
+    for (const [id, entry] of [...lfgListings.entries()]) {
+      if (entry.leaderId === playerId) {
+        lfgListings.delete(id);
+        removed = true;
+      }
+    }
+    if (removed) broadcastLfg();
+  }
+
   function syncGuildForAllMembers(guildId) {
     if (!guildId) return;
     const snap = db.getGuildSnapshot(guildId);
@@ -224,6 +283,7 @@ export function createGameServer({
       }
       syncParty(pid);
     }
+    removeLfgByLeader(session.id);
     if (onlinePlayers.has(session.id)) {
       session.ws.send({ t: 'party_sync', party: null });
     }
@@ -303,44 +363,135 @@ export function createGameServer({
     onPvpVictoryReward: (player) => applyServerPvpReward(player, 'victory', db),
     onInterruptCredit: (player) => onServerInterruptCredit(player, db),
     onCrywolfReward: (player, { victory, intactAltars }) => {
-      const char = loadLiveChar(player, db);
-      if (!char) return;
       if (victory) {
         const zenBonus = 1500 + intactAltars * 500;
-        char.zen += zenBonus;
-        char.jewels.bless = (char.jewels.bless || 0) + 2;
-        char.jewels.chaos = (char.jewels.chaos || 0) + 1;
-        char.jewels.harmony = (char.jewels.harmony || 0) + 1;
-        char.reputations.lorencia = (char.reputations.lorencia || 0) + 320;
-        if ((char.inventory || []).length < 32) {
-          const box = createKundunBox(intactAltars >= 2 ? 3 : 2);
-          box.uid = 'srv_cry_' + makeItemUid();
-          char.inventory.push(box);
-        }
-        persistChar(player, char, db);
-        const updated = creditVaultProgress(player, 'events', 1, db) || char;
-        sendToPlayer(player.id, { t: 'char_sync', character: updated });
+        const box = createKundunBox(intactAltars >= 2 ? 3 : 2);
+        box.uid = 'srv_cry_' + makeItemUid();
+        const res = grantEventReward(player, {
+          source: 'Defensa de Crywolf',
+          zen: zenBonus,
+          repId: 'lorencia',
+          rep: 320,
+          jewels: { bless: 2, chaos: 1, harmony: 1 },
+          items: [box],
+          vaultTrack: 'events',
+          vaultAmount: 1
+        }, db);
+        if (!res) return;
+        sendToPlayer(player.id, { t: 'char_sync', character: res.character });
         sendToPlayer(player.id, {
           t: 'chat', channel: 'loot',
           text: `🐺 [Crywolf] ¡Recompensa de Victoria: +${zenBonus.toLocaleString()} Zen, +2 Bless, +1 Chaos, +1 Harmony, Box of Kundun +${intactAltars >= 2 ? 3 : 2} y progreso en la Bóveda del Reino!`
         });
       } else {
-        char.zen += 450;
-        char.reputations.lorencia = (char.reputations.lorencia || 0) + 80;
-        persistChar(player, char, db);
-        sendToPlayer(player.id, { t: 'char_sync', character: char });
+        const res = grantEventReward(player, { source: 'Defensa de Crywolf', zen: 450, repId: 'lorencia', rep: 80 }, db);
+        if (!res) return;
+        sendToPlayer(player.id, { t: 'char_sync', character: res.character });
         sendToPlayer(player.id, { t: 'chat', channel: 'loot', text: '🐺 [Crywolf] Recibiste +450 Zen y reputación por defender los Altares del Lobo.' });
       }
     },
-    onSiegeMeritReward: (player, meritRow) => {
+    onDevilSquareReward: (player, { victory, rank, score }) => {
+      const spEl = SEED_SPHERE_KEYS[Math.floor(Math.random() * SEED_SPHERE_KEYS.length)];
+      const zen = rank === 'S' ? 2800 : rank === 'A' ? 2000 : rank === 'B' ? 1100 : 500;
+      const xp = rank === 'S' ? 3600 : rank === 'A' ? 2500 : rank === 'B' ? 1200 : 500;
+      const jewels = rank === 'S' ? { bless: 2, soul: 2, chaos: 2 } : rank === 'A' ? { bless: 2, soul: 1, chaos: 1 } : { bless: 1 };
+      const seedSpheres = victory ? { [spEl]: rank === 'S' ? 2 : 1 } : {};
+      const items = victory ? [createKundunBox(rank === 'S' ? 3 : 2)] : [];
+      const res = grantEventReward(player, {
+        source: `Devil Square (Rango ${rank})`,
+        xp, zen, repId: 'archangel', rep: victory ? 320 : 120,
+        jewels, seedSpheres, items,
+        vaultTrack: 'events', vaultAmount: 1
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: `😈 [Devil Square Rango ${rank}] +${xp.toLocaleString()} XP, +${zen.toLocaleString()} Zen${victory ? `, +${rank === 'S' ? 2 : 1}x Seed Sphere y Box of Kundun` : ''} (${score.toLocaleString()} pts)!`
+      });
+    },
+    onChaosCastleReward: (player, { victory }) => {
       const char = loadLiveChar(player, db);
       if (!char) return;
-      char.zen += 450;
-      char.honor += 110;
-      char.reputations.pvp = (char.reputations.pvp || 0) + 120;
-      persistChar(player, char, db);
-      const updated = creditVaultProgress(player, 'events', 1, db) || char;
-      sendToPlayer(player.id, { t: 'char_sync', character: updated });
+      const spEl = SEED_SPHERE_KEYS[Math.floor(Math.random() * SEED_SPHERE_KEYS.length)];
+      const items = [];
+      if (victory) {
+        const armorSlots = ['helm', 'armor', 'pants', 'gloves', 'boots'];
+        const slot = armorSlots[Math.floor(Math.random() * armorSlots.length)];
+        const anc = generateItem({ level: Math.max(26, char.level + 4), classId: char.classId, slot, rarity: 'epic', plus: 6, bind: 'BoE' });
+        if (!anc.ancientSet) anc.ancientSet = 'Hyon';
+        anc.uid = 'srv_cc_' + makeItemUid();
+        items.push(anc);
+      }
+      const res = grantEventReward(player, {
+        source: 'Chaos Castle',
+        xp: victory ? 3400 : 750,
+        zen: victory ? 2400 : 600,
+        repId: 'archangel',
+        rep: victory ? 380 : 100,
+        jewels: victory ? { chaos: 2, harmony: 1 } : { chaos: 1 },
+        seedSpheres: victory ? { [spEl]: 1 } : {},
+        items,
+        vaultTrack: 'events',
+        vaultAmount: 1
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: victory
+          ? `🏰 [Chaos Castle] ¡Victoria! Recibiste [${getItemDisplayName(items[0])}] (Ancient), +1 Seed Sphere, +1 Harmony y progreso de Bóveda.`
+          : '🏰 [Chaos Castle] Recompensa de participación recibida (+600 Zen, +1 Chaos).'
+      });
+    },
+    onMythicComplete: (player, { zoneId, level, timed, remainSec }) => {
+      const char = loadLiveChar(player, db);
+      if (!char) return;
+      const spEl = SEED_SPHERE_KEYS[Math.floor(Math.random() * SEED_SPHERE_KEYS.length)];
+      const gearSlots = ['weapon', 'armor', 'helm', 'pants', 'gloves', 'boots', 'trinket'];
+      const slot = gearSlots[Math.floor(Math.random() * gearSlots.length)];
+      const gear = generateItem({
+        level: Math.min(60, Math.max(char.level + 4, 48 + level)),
+        classId: char.classId,
+        slot,
+        rarity: level >= 6 ? 'legendary' : 'epic',
+        plus: Math.min(11, 6 + Math.floor(level / 2)),
+        bind: 'BoP'
+      });
+      gear.uid = 'srv_mplus_' + makeItemUid();
+      const res = grantEventReward(player, {
+        source: `Mítica +${level} (${ZONES[zoneId]?.name || zoneId})`,
+        xp: 2200 + level * 650,
+        zen: 1500 + level * 480,
+        repId: 'archangel',
+        rep: 250 + level * 60,
+        jewels: { chaos: 2, harmony: level >= 4 ? 2 : 1 },
+        seedSpheres: { [spEl]: level >= 5 ? 2 : 1 },
+        items: [gear],
+        vaultTrack: 'boss',
+        vaultAmount: 2,
+        mythicClearedLevel: level,
+        timed
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: `🔑 [Mítica +${level}] ¡Completada ${timed ? `en tiempo (${remainSec}s rest.) — Piedra Angular subida a +${res.character.keystone.level}` : '(fuera de tiempo)'}! Recibiste [${getItemDisplayName(gear)}] y Seed Spheres.`
+      });
+    },
+    onSiegeMeritReward: (player, meritRow) => {
+      const res = grantEventReward(player, {
+        source: 'Mérito de Rol Loren',
+        zen: 450,
+        honor: 110,
+        repId: 'pvp',
+        rep: 120,
+        vaultTrack: 'events',
+        vaultAmount: 1
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
         text: `⚔ [Mérito de Rol Loren] ¡Desempeño destacado (${meritRow.score} pts)! +450 Zen, +110 Honor y progreso en la Bóveda del Reino.`
@@ -631,7 +782,11 @@ export function createGameServer({
         auctionHistory: db.getAuctionHistory(30),
         roster: getRosterSummary(),
         goldenEvent: world.getGoldenState(),
-        crywolfEvent: world.getCrywolfState()
+        crywolfEvent: world.getCrywolfState(),
+        devilSquareEvent: world.getDevilSquareState(),
+        chaosCastleEvent: world.getChaosCastleState(),
+        mythicState: world.getMythicState(),
+        lfgListings: buildLfgSnapshot()
       });
 
       ws.send(world.getZoneSnapshot(session.zoneId, session));
@@ -909,6 +1064,54 @@ export function createGameServer({
         return;
       }
 
+      if (msg.t === 'trigger_devilsquare') {
+        const res = world.triggerDevilSquare();
+        if (res.ok) {
+          for (const p of getPlayersInZone('dungeon')) {
+            p.ws.send(world.getZoneSnapshot('dungeon', p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `😈 [DEVIL SQUARE] Ya está activo en Catacumbas de Dungeon (Oleada ${res.state.wave}/4, ${res.state.remain}s rest.).` });
+        }
+        return;
+      }
+
+      if (msg.t === 'trigger_chaoscastle') {
+        const res = world.triggerChaosCastle();
+        if (res.ok) {
+          for (const p of getPlayersInZone('kalima')) {
+            p.ws.send(world.getZoneSnapshot('kalima', p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `🏰 [CHAOS CASTLE] Ya está activo en Kalima (Fase ${res.state.phase}/3, radio seguro ${res.state.safeRadius}m).` });
+        }
+        return;
+      }
+
+      if (msg.t === 'start_mythic') {
+        const zId = MYTHIC_ZONES.has(msg.zoneId) ? msg.zoneId : session.zoneId;
+        if (!MYTHIC_ZONES.has(zId)) {
+          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Selecciona Blood Castle, Kalima o Kanturu para activar una Piedra Angular.' });
+          return;
+        }
+        const char = loadLiveChar(session, db);
+        const maxAllowed = session.isAdmin ? 10 : Math.max(2, Math.min(10, Number(char?.keystone?.level) || 2));
+        const reqLv = Math.max(0, Math.min(10, Number(msg.level) || 0));
+        if (reqLv > maxAllowed) {
+          ws.send({ t: 'chat', channel: 'system', text: `🔑 [Mítica+] Tu Piedra Angular actual es +${maxAllowed}. Completa +${maxAllowed} en tiempo para desbloquear +${maxAllowed + 1}.` });
+          return;
+        }
+        const res = world.startMythicRun(zId, reqLv, session);
+        if (!res.ok) {
+          ws.send({ t: 'chat', channel: 'system', text: `🔑 [Mítica+] ${res.error || 'No se pudo iniciar.'}` });
+          return;
+        }
+        for (const p of getPlayersInZone(zId)) {
+          p.ws.send(world.getZoneSnapshot(zId, p));
+        }
+        return;
+      }
+
       // 4. ADMIN COMMANDS (/kick, /ban, /unban, /announce, /metrics)
       if (msg.t === 'admin_cmd') {
         if (!session.isAdmin) {
@@ -951,13 +1154,13 @@ export function createGameServer({
         return;
       }
 
-      // 5. PARTY SYSTEM
+      // 5. PARTY SYSTEM + BUSCADOR DE PARTY (LFG)
       if (msg.t === 'party_create') {
         if (session.partyId && parties.has(session.partyId)) { syncParty(session.partyId); return; }
         const pid = 'party_' + (++partySeq);
         parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
         session.partyId = pid;
-        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Creaste un Grupo de Banda (+25% XP Co-op y botín/misiones compartidas).' });
+        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Creaste un Grupo de Banda (+25% XP Co-op y +10% Set Party con 3+ clases distintas).' });
         syncParty(pid);
         broadcastRoster();
         return;
@@ -992,10 +1195,11 @@ export function createGameServer({
         for (const mid of party.memberIds) sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Grupo] ${session.name} se unió al grupo (+25% XP Co-op).` });
         syncParty(party.id);
         broadcastRoster();
+        broadcastLfg();
         return;
       }
 
-      if (msg.t === 'party_leave') { removeFromParty(session); broadcastRoster(); return; }
+      if (msg.t === 'party_leave') { removeFromParty(session); broadcastRoster(); broadcastLfg(); return; }
 
       if (msg.t === 'party_kick' && session.partyId) {
         const party = parties.get(session.partyId);
@@ -1005,7 +1209,88 @@ export function createGameServer({
           removeFromParty(target);
           target.ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Fuiste expulsado del grupo.' });
           broadcastRoster();
+          broadcastLfg();
         }
+        return;
+      }
+
+      if (msg.t === 'lfg_list') {
+        ws.send({ t: 'lfg_sync', listings: buildLfgSnapshot() });
+        return;
+      }
+
+      if (msg.t === 'lfg_post') {
+        if (!session.partyId || !parties.has(session.partyId)) {
+          const pid = 'party_' + (++partySeq);
+          parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
+          session.partyId = pid;
+          syncParty(pid);
+          broadcastRoster();
+        }
+        const party = parties.get(session.partyId);
+        if (party.leaderId !== session.id) {
+          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Solo el líder del grupo puede publicar un anuncio.' });
+          return;
+        }
+        for (const [id, entry] of [...lfgListings.entries()]) {
+          if (entry.leaderId === session.id) lfgListings.delete(id);
+        }
+        const lid = 'lfg_' + (++lfgSeq);
+        lfgListings.set(lid, {
+          id: lid,
+          leaderId: session.id,
+          partyId: party.id,
+          activity: msg.activity || 'bloodcastle',
+          note: msg.note || '',
+          minLv: msg.minLv || 1,
+          createdAt: Date.now()
+        });
+        ws.send({ t: 'chat', channel: 'system', text: `📣 [Buscador LFG] Publicaste tu grupo para ${msg.activity}.` });
+        broadcastLfg();
+        return;
+      }
+
+      if (msg.t === 'lfg_join') {
+        const entry = lfgListings.get(msg.listingId);
+        if (!entry) {
+          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Ese anuncio ya no está disponible.' });
+          ws.send({ t: 'lfg_sync', listings: buildLfgSnapshot() });
+          return;
+        }
+        const party = entry.partyId ? parties.get(entry.partyId) : null;
+        if (!party) {
+          lfgListings.delete(entry.id);
+          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] El grupo ya se disolvió.' });
+          broadcastLfg();
+          return;
+        }
+        if (party.memberIds.has(session.id)) {
+          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Ya formas parte de ese grupo.' });
+          return;
+        }
+        if (party.memberIds.size >= 5) {
+          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Ese grupo ya está completo (5/5).' });
+          return;
+        }
+        if ((session.level || 1) < (entry.minLv || 1)) {
+          ws.send({ t: 'chat', channel: 'system', text: `[Buscador LFG] Requiere Nivel ${entry.minLv}+ para unirte.` });
+          return;
+        }
+        if (session.partyId && session.partyId !== party.id) removeFromParty(session);
+        party.memberIds.add(session.id);
+        session.partyId = party.id;
+        for (const mid of party.memberIds) {
+          sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Buscador LFG] ${session.name} (${CLASS_DATA[session.classId]?.name || session.classId} Nv.${session.level}) se unió al grupo.` });
+        }
+        syncParty(party.id);
+        broadcastRoster();
+        broadcastLfg();
+        return;
+      }
+
+      if (msg.t === 'lfg_leave') {
+        removeLfgByLeader(session.id);
+        ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Retiraste tu anuncio del buscador.' });
         return;
       }
 
@@ -1352,6 +1637,7 @@ export function createGameServer({
       const wasAuth = session.authenticated;
       const oldGuild = session.guildId;
       trades.cancelTradeForPlayer(session.id, `${session.name} se desconectó.`);
+      removeLfgByLeader(session.id);
       removeFromParty(session);
       db.flush();
       onlinePlayers.delete(ws.id);

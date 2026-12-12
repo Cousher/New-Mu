@@ -8,10 +8,12 @@ export const CLIENT_MSG_TYPES = new Set([
   'chat', 'save_char', 'eco_action',
   'ah_list', 'ah_post', 'ah_buy', 'ah_cancel', 'ah_history',
   'party_create', 'party_invite', 'party_accept', 'party_leave', 'party_kick',
+  'lfg_list', 'lfg_post', 'lfg_join', 'lfg_leave',
   'guild_create', 'guild_invite', 'guild_accept', 'guild_leave', 'guild_kick', 'guild_rank',
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
-  'trigger_invasion', 'trigger_crywolf', 'admin_cmd'
+  'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'start_mythic',
+  'admin_cmd'
 ]);
 
 const STASH_ACTIONS = new Set([
@@ -20,7 +22,8 @@ const STASH_ACTIONS = new Set([
 
 const ECO_ACTIONS = new Set([
   'pickup_drop', 'open_box', 'equip_item', 'unequip_item', 'sell_item', 'sell_common', 'sort_inv',
-  'apply_jewel', 'chaos_upgrade', 'chaos_craft', 'apply_harmony', 'fuse_boxes',
+  'apply_jewel', 'chaos_upgrade', 'chaos_craft', 'apply_harmony', 'apply_pvp380', 'socket_insert', 'fuse_boxes',
+  'transmog_apply', 'gremory_claim', 'gremory_claim_all', 'harvest_node', 'profession_craft', 'moss_gamble',
   'buy_shop', 'buy_rep', 'use_potion',
   'invest_stat', 'auto_stats', 'respec_stats',
   'invest_talent', 'invest_master', 'respec_talents',
@@ -269,6 +272,18 @@ export function validateClientMessage(raw) {
       if (!ECO_ACTIONS.has(action)) {
         return { ok: false, error: `Acción de economía no permitida: ${action}` };
       }
+      const transmogRaw = raw.transmog && typeof raw.transmog === 'object' ? raw.transmog : null;
+      const transmog = transmogRaw ? {
+        hideHelm: typeof transmogRaw.hideHelm === 'boolean' ? transmogRaw.hideHelm : undefined,
+        helm: transmogRaw.helm === null ? null : (typeof transmogRaw.helm === 'string' ? MAX_STR(transmogRaw.helm, 32) : undefined),
+        armor: transmogRaw.armor === null ? null : (typeof transmogRaw.armor === 'string' ? MAX_STR(transmogRaw.armor, 32) : undefined),
+        pants: transmogRaw.pants === null ? null : (typeof transmogRaw.pants === 'string' ? MAX_STR(transmogRaw.pants, 32) : undefined),
+        gloves: transmogRaw.gloves === null ? null : (typeof transmogRaw.gloves === 'string' ? MAX_STR(transmogRaw.gloves, 32) : undefined),
+        boots: transmogRaw.boots === null ? null : (typeof transmogRaw.boots === 'string' ? MAX_STR(transmogRaw.boots, 32) : undefined),
+        weapon: transmogRaw.weapon === null ? null : (typeof transmogRaw.weapon === 'string' ? MAX_STR(transmogRaw.weapon, 32) : undefined),
+        offhand: transmogRaw.offhand === null ? null : (typeof transmogRaw.offhand === 'string' ? MAX_STR(transmogRaw.offhand, 32) : undefined),
+        wings: transmogRaw.wings === null ? null : (typeof transmogRaw.wings === 'string' ? MAX_STR(transmogRaw.wings, 32) : undefined)
+      } : null;
       return {
         ok: true,
         msg: {
@@ -276,11 +291,15 @@ export function validateClientMessage(raw) {
           action,
           dropUid: MAX_STR(raw.dropUid, 64),
           itemUid: MAX_STR(raw.itemUid, 64),
+          gremoryId: MAX_STR(raw.gremoryId, 64),
           slot: MAX_STR(raw.slot, 16),
           slotIndex: Math.max(0, Math.min(2, Math.round(FINITE(raw.slotIndex, 0)))),
+          socketIdx: Math.max(0, Math.min(2, Math.round(FINITE(raw.socketIdx, 0)))),
+          sphereKey: MAX_STR(raw.sphereKey, 16),
           jewelKey: MAX_STR(raw.jewelKey, 16),
           useHarmony: !!raw.useHarmony,
           recipeId: MAX_STR(raw.recipeId, 32),
+          chestId: MAX_STR(raw.chestId, 24),
           tier: Math.max(1, Math.min(5, Math.round(FINITE(raw.tier, 1)))),
           shopId: MAX_STR(raw.shopId, 32),
           rewardId: MAX_STR(raw.rewardId, 32),
@@ -292,7 +311,8 @@ export function validateClientMessage(raw) {
           npcId: MAX_STR(raw.npcId, 32),
           stoneId: MAX_STR(raw.stoneId, 32),
           eventId: MAX_STR(raw.eventId, 24),
-          title: MAX_STR(raw.title, 28)
+          title: MAX_STR(raw.title, 28),
+          transmog
         }
       };
     }
@@ -337,6 +357,24 @@ export function validateClientMessage(raw) {
 
     case 'party_kick':
       return { ok: true, msg: { t, targetId: MAX_STR(raw.targetId, 32) } };
+
+    case 'lfg_list':
+    case 'lfg_leave':
+      return { ok: true, msg: { t } };
+
+    case 'lfg_post':
+      return {
+        ok: true,
+        msg: {
+          t,
+          activity: MAX_STR(raw.activity, 28) || 'bloodcastle',
+          note: MAX_STR(raw.note, 72) || '',
+          minLv: Math.max(1, Math.min(60, Math.round(FINITE(raw.minLv, 1))))
+        }
+      };
+
+    case 'lfg_join':
+      return { ok: true, msg: { t, listingId: MAX_STR(raw.listingId, 32) } };
 
     case 'guild_create':
       return { ok: true, msg: { t, name: MAX_STR(raw.name, 26), tag: MAX_STR(raw.tag, 5).toUpperCase().replace(/[^A-Z0-9]/g, '') } };
@@ -389,7 +427,19 @@ export function validateClientMessage(raw) {
       return { ok: true, msg: { t, zoneId: MAX_STR(raw.zoneId, 24) } };
 
     case 'trigger_crywolf':
+    case 'trigger_devilsquare':
+    case 'trigger_chaoscastle':
       return { ok: true, msg: { t } };
+
+    case 'start_mythic':
+      return {
+        ok: true,
+        msg: {
+          t,
+          zoneId: MAX_STR(raw.zoneId, 24),
+          level: Math.max(0, Math.min(10, Math.round(FINITE(raw.level, 0))))
+        }
+      };
 
     case 'admin_cmd':
       return {

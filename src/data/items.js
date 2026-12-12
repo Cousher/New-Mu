@@ -499,8 +499,9 @@ export function resolveItemVisual(item, classId = 'dk') {
   return null;
 }
 
-export function getEquipmentVisuals(equipment, classId = 'dk') {
+export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) {
   const eq = equipment || {};
+  const tm = transmog && typeof transmog === 'object' ? transmog : {};
   const baseSet = `base_${classId}`;
   const helmVis   = resolveItemVisual(eq.helm, classId);
   const armorVis  = resolveItemVisual(eq.armor, classId);
@@ -511,33 +512,42 @@ export function getEquipmentVisuals(equipment, classId = 'dk') {
   const offVis    = resolveItemVisual(eq.offhand, classId);
   const wingVis   = resolveItemVisual(eq.wings, classId);
 
+  const helmSet   = tm.hideHelm ? baseSet : (tm.helm || helmVis?.setId || baseSet);
+  const armorSet  = tm.armor || armorVis?.setId || baseSet;
+  const pantsSet  = tm.pants || pantsVis?.setId || armorSet || baseSet;
+  const glovesSet = tm.gloves || glovesVis?.setId || baseSet;
+  const bootsSet  = tm.boots || bootsVis?.setId || baseSet;
+  const weaponKey = eq.weapon ? (tm.weapon || wpnVis?.modelKey || null) : null;
+  const offhandKey = eq.offhand ? (tm.offhand || offVis?.modelKey || null) : null;
+  const wingKey   = eq.wings ? (tm.wings || wingVis?.wingKey || null) : null;
+
   return {
     classId,
     baseSet,
-    helmSet:     helmVis?.setId   || baseSet,
-    armorSet:    armorVis?.setId  || baseSet,
-    pantsSet:    pantsVis?.setId  || armorVis?.setId || baseSet,
-    glovesSet:   glovesVis?.setId || baseSet,
-    bootsSet:    bootsVis?.setId  || baseSet,
-    helmPlus:    eq.helm?.plus    || 0,
+    helmSet,
+    armorSet,
+    pantsSet,
+    glovesSet,
+    bootsSet,
+    helmPlus:    tm.hideHelm ? 0 : (eq.helm?.plus || 0),
     armorPlus:   eq.armor?.plus   || 0,
     pantsPlus:   eq.pants ? (eq.pants.plus || 0) : (eq.armor?.plus || 0),
     glovesPlus:  eq.gloves?.plus  || 0,
     bootsPlus:   eq.boots?.plus   || 0,
-    helmRarity:   eq.helm?.rarity   || 'common',
+    helmRarity:   tm.hideHelm ? 'common' : (eq.helm?.rarity || 'common'),
     armorRarity:  eq.armor?.rarity  || 'common',
     pantsRarity:  eq.pants?.rarity  || eq.armor?.rarity || 'common',
     glovesRarity: eq.gloves?.rarity || 'common',
     bootsRarity:  eq.boots?.rarity  || 'common',
-    weaponKey:   wpnVis?.modelKey || null,
+    weaponKey,
     weaponKind:  wpnVis?.weaponKind || 'unarmed',
     weaponPlus:  eq.weapon?.plus  || 0,
     weaponRarity: eq.weapon?.rarity || 'common',
     weaponColor: eq.weapon ? (RARITIES[eq.weapon.rarity]?.color || '#f8fafc') : '#f8fafc',
-    offhandKey:  offVis?.modelKey || null,
+    offhandKey,
     offhandPlus: eq.offhand?.plus || 0,
     offhandRarity: eq.offhand?.rarity || 'common',
-    wingKey:     wingVis?.wingKey || null,
+    wingKey,
     wingsTier:   wingVis?.wingsTier || 0,
     wingColor:   eq.wings?.wingColor || null
   };
@@ -774,7 +784,7 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     weaponKind,
     allowedClasses,
     ...(item380 ? { item380: true } : {}),
-    ...(isSocket ? { isSocket: true } : {}),
+    ...(isSocket ? { isSocket: true, sockets: Array(rng() < 0.35 ? 3 : 2).fill(null) } : {}),
     bind: itemBind,
     stats,
     excOptions,
@@ -787,13 +797,15 @@ export const HARMONY_OPTIONS = {
     { id: 'sd_bypass', label: 'Harmony: Ignorar SD Enemigo +15%', stat: 'sdBypass', val: 0.15 },
     { id: 'crit_dmg',  label: 'Harmony: Daño Crítico +18%',       stat: 'critDmg',  val: 0.18 },
     { id: 'skill_pwr', label: 'Harmony: Poder de Habilidad +10%', stat: 'skillDmg', val: 0.10 },
-    { id: 'exc_harm',  label: 'Harmony: Tasa Excelente +8%',      stat: 'excRate',  val: 8 }
+    { id: 'exc_harm',  label: 'Harmony: Tasa Excelente +8%',      stat: 'excRate',  val: 8 },
+    { id: 'pvp_atk',   label: 'Harmony: Tasa Ataque PvP (+24 AP/SP)', stat: 'ap',   val: 24, stat2: 'sp', val2: 24 }
   ],
   armor: [
-    { id: 'dd_harm',   label: 'Harmony: Reducción de Daño +6%',   stat: 'dmgRed',   val: 0.06 },
-    { id: 'sd_ratio',  label: 'Harmony: Escudo SD Máximo +140',   stat: 'sdMax',    val: 140 },
-    { id: 'sd_regen',  label: 'Harmony: Regeneración SD +6%/s',   stat: 'sdRegen',  val: 0.06 },
-    { id: 'pvp_def',   label: 'Harmony: Defensa & Evasión +5%',   stat: 'dodge',    val: 5 }
+    { id: 'dd_harm',     label: 'Harmony: Reducción de Daño +6%',    stat: 'dmgRed',  val: 0.06 },
+    { id: 'sd_ratio',    label: 'Harmony: Escudo SD Máximo +160',    stat: 'sdMax',   val: 160 },
+    { id: 'sd_regen',    label: 'Harmony: Regeneración SD +6%/s',    stat: 'sdRegen', val: 0.06 },
+    { id: 'pvp_def',     label: 'Harmony: Defensa & Evasión +5%',    stat: 'dodge',   val: 5 },
+    { id: 'max_hp_harm', label: 'Harmony: Vida Máxima +180 HP',      stat: 'hp',      val: 180 }
   ]
 };
 
@@ -805,7 +817,124 @@ export function rollHarmonyOption(item) {
   return { ...src[Math.floor(Math.random() * src.length)] };
 }
 
-const SET_LABELS = {
+// Authentic MU Season 6 Level 380 Purple PvP Options (ItemAddOption.txt)
+export const PVP380_OPTIONS = {
+  weapon: {
+    id: 'pvp380_wpn',
+    label: 'Opción 380 PvP: Daño de Habilidad +10%, Ignorar SD +12% & Crítico +4%',
+    stats: { skillDmg: 0.10, sdBypass: 0.12, crit: 4 }
+  },
+  armor: {
+    id: 'pvp380_arm',
+    label: 'Opción 380 PvP: Auto-Regeneración SD +5%/s, Escudo SD +140 & Mitigación +5%',
+    stats: { sdRegen: 0.05, sdMax: 140, dmgRed: 0.05 }
+  }
+};
+
+export function rollPvp380Option(item) {
+  const isWpn = item?.slot === 'weapon';
+  const base = isWpn ? PVP380_OPTIONS.weapon : PVP380_OPTIONS.armor;
+  return { id: base.id, label: base.label, stats: { ...base.stats } };
+}
+
+// Authentic MU Season 4-6 Socket System (6 Seed Sphere Elements + Socket Package Bonus)
+export const SEED_SPHERES = {
+  fire:      { id: 'fire',      name: 'Seed Sphere (Fuego)',   short: 'Fuego',   color: '#ef4444', target: 'weapon', desc: 'Arma: +28 AP/SP y +6% Daño de Habilidad',        weaponStats: { ap: 28, sp: 28, skillDmg: 0.06 }, armorStats: { ap: 12, sp: 12 } },
+  lightning: { id: 'lightning', name: 'Seed Sphere (Rayo)',    short: 'Rayo',    color: '#facc15', target: 'weapon', desc: 'Arma: +6% Tasa Excelente y +5% Crítico',         weaponStats: { excRate: 6, crit: 5 },            armorStats: { crit: 3 } },
+  ice:       { id: 'ice',       name: 'Seed Sphere (Hielo)',   short: 'Hielo',   color: '#38bdf8', target: 'weapon', desc: 'Arma: +12% Daño Crítico y +4% Celeridad',        weaponStats: { critDmg: 0.12, haste: 4 },        armorStats: { armor: 24 } },
+  water:     { id: 'water',     name: 'Seed Sphere (Agua)',    short: 'Agua',    color: '#60a5fa', target: 'armor',  desc: 'Armadura: -5% Daño Recibido y +34 DEF',          armorStats: { dmgRed: 0.05, armor: 34 },        weaponStats: { dmgRed: 0.02 } },
+  wind:      { id: 'wind',      name: 'Seed Sphere (Viento)',  short: 'Viento',  color: '#4ade80', target: 'armor',  desc: 'Armadura: +160 HP, +5% HP Máx y +3% Robo Vida',  armorStats: { hp: 160, hpPct: 0.05, leech: 0.03 }, weaponStats: { haste: 4 } },
+  earth:     { id: 'earth',     name: 'Seed Sphere (Tierra)',  short: 'Tierra',  color: '#d97706', target: 'armor',  desc: 'Armadura: +180 Escudo SD y +4% Regeneración SD', armorStats: { sdMax: 180, sdRegen: 0.04 },      weaponStats: { hp: 90 } }
+};
+
+export const SEED_SPHERE_KEYS = Object.keys(SEED_SPHERES);
+
+export function calcSocketBonus(item) {
+  if (!item?.isSocket || !Array.isArray(item.sockets)) return null;
+  const filled = item.sockets.filter(Boolean);
+  if (filled.length < 3) return null;
+  const set = new Set(filled);
+  if (item.slot === 'weapon') {
+    if (set.has('fire') && set.has('lightning') && set.has('ice')) {
+      return {
+        id: 'sock_wpn_trinity',
+        label: 'Bono Socket (Fuego+Rayo+Hielo): +12% Daño Habilidad & +5% Crítico',
+        stats: { skillDmg: 0.12, crit: 5 }
+      };
+    }
+  } else {
+    if (set.has('water') && set.has('wind') && set.has('earth')) {
+      return {
+        id: 'sock_arm_trinity',
+        label: 'Bono Socket (Agua+Viento+Tierra): +10% Vida Máx & +42 DEF',
+        stats: { hpPct: 0.10, armor: 42 }
+      };
+    }
+  }
+  // Generic 3-socket harmony bonus for mixed combinations
+  return {
+    id: 'sock_mixed_3',
+    label: 'Bono Socket Triple (3/3): +5% Daño Total & +80 HP',
+    stats: { dmgMult: 0.05, hp: 80 }
+  };
+}
+
+// WoW Gathering & Crafting Materials + Profession Recipes
+export const MATERIALS_INFO = {
+  ore:     { id: 'ore',     name: 'Mineral de Mithril',   short: 'Mineral',  color: '#94a3b8', icon: 'shield', desc: 'Extraído de Vetas en Dungeon, Lost Tower, Tarkan y Kanturu.' },
+  crystal: { id: 'crystal', name: 'Cristal Elemental',    short: 'Cristal',  color: '#38bdf8', icon: 'gem',    desc: 'Fragmento puro de vetas de alta pureza para forjar Seed Spheres.' },
+  herb:    { id: 'herb',    name: 'Hierba Arcana',        short: 'Hierba',   color: '#4ade80', icon: 'sparkle',desc: 'Recolectada en Lorencia, Elbeland, Noria y Atlans.' },
+  essence: { id: 'essence', name: 'Esencia de Flor Viva', short: 'Esencia',  color: '#c084fc', icon: 'orb',    desc: 'Néctar raro de hierbas mágicas para Frascos y Aceites de Banda.' }
+};
+
+export const PROFESSION_RECIPES = [
+  // Alquimia (Herboristería -> Frascos y Aceites WoW)
+  {
+    id: 'alch_flask_war', prof: 'alchemy', name: 'Frasco de Furia (Alquimia)',
+    desc: 'Aplica inmediatamente el buff Frasco de Furia (10 min: +16% Daño Total, +15% HP Máx).',
+    cost: { herb: 3, essence: 1, zen: 150 },
+    kind: 'buff', buffColor: '#fb923c',
+    buff: { id: 'flask_war', name: 'Frasco de Furia (Alquimia)', dur: 600, dmgMult: 1.16, hpMult: 1.15 }
+  },
+  {
+    id: 'alch_flask_def', prof: 'alchemy', name: 'Frasco de Titán (Alquimia)',
+    desc: 'Aplica inmediatamente el buff Frasco de Titán (10 min: +25% Armadura, -12% Daño Recibido).',
+    cost: { herb: 3, essence: 1, zen: 150 },
+    kind: 'buff', buffColor: '#38bdf8',
+    buff: { id: 'flask_def', name: 'Frasco de Titán (Alquimia)', dur: 600, armorMult: 1.25, dmgTakenMult: 0.88 }
+  },
+  {
+    id: 'alch_weapon_oil', prof: 'alchemy', name: 'Aceite de Arma Afilado (WoW)',
+    desc: 'Recubre tu arma durante 15 min: +12% Daño Total y +6% Golpe Crítico (compatible con Frascos).',
+    cost: { herb: 4, essence: 2, zen: 300 },
+    kind: 'buff', buffColor: '#facc15',
+    buff: { id: 'weapon_oil', name: 'Aceite de Arma Afilado', dur: 900, dmgMult: 1.12, critFlat: 6 }
+  },
+  {
+    id: 'alch_pots', prof: 'alchemy', name: 'Destilar Lote de Pociones (+6 HP / +6 MP / +4 SD)',
+    desc: 'Transforma hierbas comunes en suministros completos para mazmorras y bandas.',
+    cost: { herb: 2, zen: 60 },
+    kind: 'pots', hp: 6, mp: 6, sd: 4
+  },
+  // Joyería / Ensamblaje (Minería -> Seed Spheres & Harmony)
+  ...SEED_SPHERE_KEYS.map(el => ({
+    id: `jc_seed_${el}`,
+    prof: 'jewelcraft',
+    name: `Ensamblar ${SEED_SPHERES[el].name}`,
+    desc: `${SEED_SPHERES[el].desc} (Engarzable en armas/armaduras Socket).`,
+    cost: { ore: 3, crystal: 1, chaos: 1, zen: 450 },
+    kind: 'seed_sphere',
+    element: el
+  })),
+  {
+    id: 'jc_refine_harmony', prof: 'jewelcraft', name: 'Refinar Piedra de Armonía (+1 Jewel of Harmony)',
+    desc: 'Sintetiza minerales y cristales de Kanturu en una Jewel of Harmony pura.',
+    cost: { ore: 5, crystal: 2, zen: 600 },
+    kind: 'jewel', jewel: 'harmony', qty: 1
+  }
+];
+
+export const SET_LABELS = {
   set_leather: 'Leather', set_bronze: 'Bronze', set_scale: 'Scale', set_brass: 'Brass',
   set_plate: 'Plate', set_dragon: 'Dragon', set_black_dragon: 'Black Dragon', set_great_dragon: 'Great Dragon',
   set_pad: 'Pad', set_bone: 'Bone', set_sphinx: 'Sphinx', set_legendary: 'Legendary', set_grand_soul: 'Grand Soul',
@@ -813,6 +942,71 @@ const SET_LABELS = {
   set_storm_crow: 'Storm Crow', set_dark_steel: 'Dark Steel', set_dark_master: 'Dark Master',
   set_mystery: 'Violent Wind', set_red_wing: 'Red Wing', set_sacred_fire: 'Sacred Fire', set_phoenix_soul: 'Phoenix Soul'
 };
+
+export const WING_LABELS = {
+  wing_satan: 'Wings of Satan / Cape',
+  wing_heaven: 'Wings of Heaven / Curse',
+  wing_fairy: 'Wings of Elf',
+  wing_dragon: 'Wings of Dragon / Darkness',
+  wing_soul: 'Wings of Soul / Despair',
+  wing_spirit: 'Wings of Spirits',
+  wing_storm: 'Wing of Storm / Ruin / Emperor',
+  wing_eternal: 'Wing of Eternal / Dimension',
+  wing_illusion: 'Wing of Illusion'
+};
+
+export function createDefaultWardrobe() {
+  return { sets: [], weapons: [], offhands: [], wings: [] };
+}
+
+export function extractWardrobeFromItems(items = [], classId = 'dk') {
+  const sets = new Set();
+  const weapons = new Set();
+  const offhands = new Set();
+  const wings = new Set();
+  for (const itm of items) {
+    if (!itm || typeof itm !== 'object' || itm.isBox || itm.slot === 'box') continue;
+    const vis = resolveItemVisual(itm, classId);
+    if (!vis) continue;
+    if (['helm', 'armor', 'pants', 'gloves', 'boots'].includes(itm.slot) && vis.setId && !vis.setId.startsWith('base_')) {
+      sets.add(vis.setId);
+    } else if (itm.slot === 'weapon' && vis.modelKey) {
+      weapons.add(vis.modelKey);
+    } else if (itm.slot === 'offhand' && vis.modelKey) {
+      offhands.add(vis.modelKey);
+    } else if (itm.slot === 'wings' && vis.wingKey) {
+      wings.add(vis.wingKey);
+    }
+  }
+  return { sets: [...sets], weapons: [...weapons], offhands: [...offhands], wings: [...wings] };
+}
+
+export function mergeWardrobe(base, extra) {
+  const b = base && typeof base === 'object' ? base : createDefaultWardrobe();
+  const e = extra && typeof extra === 'object' ? extra : createDefaultWardrobe();
+  const uniq = (a, c) => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(c) ? c : [])])].slice(0, 120);
+  return {
+    sets: uniq(b.sets, e.sets),
+    weapons: uniq(b.weapons, e.weapons),
+    offhands: uniq(b.offhands, e.offhands),
+    wings: uniq(b.wings, e.wings)
+  };
+}
+
+export function getWardrobeAppearanceLabel(kind, key) {
+  if (!key) return 'Original equipado';
+  if (kind === 'set') return SET_LABELS[key] || key.replace(/^set_/, '').replace(/_/g, ' ');
+  if (kind === 'wings') return WING_LABELS[key] || key.replace(/^wing_/, '').replace(/_/g, ' ');
+  for (const list of Object.values(WEAPON_CATALOG)) {
+    const m = list.find(w => w.modelKey === key);
+    if (m) return m.name;
+  }
+  for (const list of Object.values(OFFHAND_CATALOG)) {
+    const m = list.find(o => o.modelKey === key);
+    if (m) return m.name;
+  }
+  return key.replace(/^(item_|wpn_|shd_)/, '').replace(/_/g, ' ');
+}
 
 export function getArmorSetBonuses(equipment) {
   const armorSlots = ['helm', 'armor', 'pants', 'gloves', 'boots'];
@@ -920,6 +1114,31 @@ export function getItemEffectiveStats(item) {
   }
   if (item.harmonyOpt && item.harmonyOpt.stat) {
     out[item.harmonyOpt.stat] = (out[item.harmonyOpt.stat] || 0) + (item.harmonyOpt.val || 0);
+    if (item.harmonyOpt.stat2) {
+      out[item.harmonyOpt.stat2] = (out[item.harmonyOpt.stat2] || 0) + (item.harmonyOpt.val2 || 0);
+    }
+  }
+  if (item.pvp380Opt && item.pvp380Opt.stats) {
+    for (const [k, v] of Object.entries(item.pvp380Opt.stats)) {
+      out[k] = (out[k] || 0) + v;
+    }
+  }
+  if (Array.isArray(item.sockets)) {
+    const isWpn = item.slot === 'weapon';
+    for (const el of item.sockets) {
+      const sp = el ? SEED_SPHERES[el] : null;
+      if (!sp) continue;
+      const bonusMap = isWpn ? sp.weaponStats : sp.armorStats;
+      for (const [k, v] of Object.entries(bonusMap || {})) {
+        out[k] = (out[k] || 0) + v;
+      }
+    }
+    const sb = item.socketBonus || calcSocketBonus(item);
+    if (sb && sb.stats) {
+      for (const [k, v] of Object.entries(sb.stats)) {
+        out[k] = (out[k] || 0) + v;
+      }
+    }
   }
   return out;
 }

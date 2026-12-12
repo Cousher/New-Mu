@@ -4,7 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { JEWEL_INFO, generateAuctionListings, getItemDisplayName } from '../src/data/items.js';
+import {
+  JEWEL_INFO,
+  createDefaultWardrobe,
+  extractWardrobeFromItems,
+  mergeWardrobe,
+  generateAuctionListings,
+  getItemDisplayName
+} from '../src/data/items.js';
 import {
   MAX_ACCOUNT_SLOTS,
   MAX_STASH_SLOTS,
@@ -57,10 +64,39 @@ function safeJsonParse(raw, fallback) {
   try { return JSON.parse(raw); } catch { return fallback; }
 }
 
-function normalizeStash(raw) {
+function collectWardrobeFromChars(chars = [], stashItems = []) {
+  let w = createDefaultWardrobe();
+  for (const c of chars) {
+    if (!c || typeof c !== 'object') continue;
+    const eqItems = Object.values(c.equipment || {}).filter(Boolean);
+    const invItems = Array.isArray(c.inventory) ? c.inventory.filter(Boolean) : [];
+    w = mergeWardrobe(w, extractWardrobeFromItems([...eqItems, ...invItems], c.classId || 'dk'));
+  }
+  if (Array.isArray(stashItems) && stashItems.length) {
+    w = mergeWardrobe(w, extractWardrobeFromItems(stashItems, 'dk'));
+  }
+  return w;
+}
+
+function wardrobeCount(w) {
+  if (!w) return 0;
+  return (w.sets?.length || 0) + (w.weapons?.length || 0) + (w.offhands?.length || 0) + (w.wings?.length || 0);
+}
+
+function normalizeStash(raw, fallbackChars = null) {
   const base = createDefaultStash();
-  if (!raw || typeof raw !== 'object') return base;
+  if (!raw || typeof raw !== 'object') {
+    if (Array.isArray(fallbackChars) && fallbackChars.length) {
+      base.wardrobe = collectWardrobeFromChars(fallbackChars, []);
+    }
+    return base;
+  }
   const j = raw.jewels && typeof raw.jewels === 'object' ? raw.jewels : {};
+  const items = Array.isArray(raw.items) ? raw.items.filter(Boolean).slice(0, MAX_STASH_SLOTS) : [];
+  let wardrobe = mergeWardrobe(createDefaultWardrobe(), raw.wardrobe);
+  if (Array.isArray(fallbackChars) && fallbackChars.length && wardrobeCount(wardrobe) === 0) {
+    wardrobe = mergeWardrobe(wardrobe, collectWardrobeFromChars(fallbackChars, items));
+  }
   return {
     zen: Math.max(0, Math.floor(Number(raw.zen) || 0)),
     jewels: {
@@ -70,7 +106,8 @@ function normalizeStash(raw) {
       life: Math.max(0, Math.floor(Number(j.life) || 0)),
       harmony: Math.max(0, Math.floor(Number(j.harmony) || 0))
     },
-    items: Array.isArray(raw.items) ? raw.items.filter(Boolean).slice(0, MAX_STASH_SLOTS) : []
+    items,
+    wardrobe
   };
 }
 
@@ -405,7 +442,7 @@ export class RealmDB {
     const legacy = safeJsonParse(r.character_json, null);
     const rawChars = safeJsonParse(r.characters_json, []);
     const norm = normalizeAccountCharacters(rawChars, legacy, r.active_char_id);
-    const stash = normalizeStash(safeJsonParse(r.stash_json, null));
+    const stash = normalizeStash(safeJsonParse(r.stash_json, null), norm.characters);
     return {
       username: r.username,
       passHash: r.pass_hash,
@@ -441,8 +478,14 @@ export class RealmDB {
       character: norm.character,
       characters: norm.characters,
       activeCharId: norm.activeCharId,
-      stash: normalizeStash(a.stash)
+      stash: normalizeStash(a.stash, norm.characters)
     };
+  }
+
+  getAccountWardrobe(usernameKey) {
+    const acc = this.getAccount(usernameKey);
+    if (!acc) return createDefaultWardrobe();
+    return mergeWardrobe(acc.stash?.wardrobe, collectWardrobeFromChars(acc.characters || [], acc.stash?.items || []));
   }
 
   /**
@@ -502,6 +545,7 @@ export class RealmDB {
     const chars = safeChar ? [safeChar] : [];
     const activeCharId = safeChar ? safeChar.charId : null;
     const stash = createDefaultStash();
+    stash.wardrobe = collectWardrobeFromChars(chars, []);
     const isAdmin = isEnvAdmin(key) ? 1 : 0;
 
     if (this.engine === 'sqlite') {
@@ -594,16 +638,31 @@ export class RealmDB {
     const acc = this.getAccount(usernameKey);
     if (!acc || !charData) return false;
     const write = this.buildActiveCharWrite(acc, charData);
+    const prevStash = normalizeStash(acc.stash, write.characters);
+    const eqItems = Object.values(write.character?.equipment || {}).filter(Boolean);
+    const invItems = Array.isArray(write.character?.inventory) ? write.character.inventory.filter(Boolean) : [];
+    const nextWardrobe = mergeWardrobe(
+      prevStash.wardrobe,
+      extractWardrobeFromItems([...eqItems, ...invItems], write.character?.classId || 'dk')
+    );
+    const wardrobeChanged = wardrobeCount(nextWardrobe) !== wardrobeCount(prevStash.wardrobe);
+    const nextStash = wardrobeChanged ? { ...prevStash, wardrobe: nextWardrobe } : prevStash;
     const now = Date.now();
     if (this.engine === 'sqlite') {
-      this.sql.prepare('UPDATE accounts SET character_json = ?, characters_json = ?, active_char_id = ?, updated_at = ? WHERE username = ?')
-        .run(JSON.stringify(write.character), JSON.stringify(write.characters), write.activeCharId, now, acc.username);
+      if (wardrobeChanged) {
+        this.sql.prepare('UPDATE accounts SET character_json = ?, characters_json = ?, active_char_id = ?, stash_json = ?, updated_at = ? WHERE username = ?')
+          .run(JSON.stringify(write.character), JSON.stringify(write.characters), write.activeCharId, JSON.stringify(nextStash), now, acc.username);
+      } else {
+        this.sql.prepare('UPDATE accounts SET character_json = ?, characters_json = ?, active_char_id = ?, updated_at = ? WHERE username = ?')
+          .run(JSON.stringify(write.character), JSON.stringify(write.characters), write.activeCharId, now, acc.username);
+      }
       return true;
     }
     if (!this.mem.accounts[acc.username]) return false;
     this.mem.accounts[acc.username].character = write.character;
     this.mem.accounts[acc.username].characters = write.characters;
     this.mem.accounts[acc.username].activeCharId = write.activeCharId;
+    if (wardrobeChanged) this.mem.accounts[acc.username].stash = nextStash;
     this.mem.accounts[acc.username].updatedAt = now;
     this.dirty = true;
     return true;
@@ -640,16 +699,19 @@ export class RealmDB {
     const newChar = { ...starter, charId, slot: freeSlot };
     chars.push(newChar);
     chars.sort((a, b) => a.slot - b.slot);
+    const nextStash = normalizeStash(acc.stash, chars);
+    nextStash.wardrobe = mergeWardrobe(nextStash.wardrobe, collectWardrobeFromChars([newChar], []));
     const now = Date.now();
 
     if (this.engine === 'sqlite') {
       this.sql.prepare(
-        'UPDATE accounts SET character_json = ?, characters_json = ?, active_char_id = ?, updated_at = ? WHERE username = ?'
-      ).run(JSON.stringify(newChar), JSON.stringify(chars), charId, now, acc.username);
+        'UPDATE accounts SET character_json = ?, characters_json = ?, active_char_id = ?, stash_json = ?, updated_at = ? WHERE username = ?'
+      ).run(JSON.stringify(newChar), JSON.stringify(chars), charId, JSON.stringify(nextStash), now, acc.username);
     } else {
       this.mem.accounts[acc.username].character = newChar;
       this.mem.accounts[acc.username].characters = chars;
       this.mem.accounts[acc.username].activeCharId = charId;
+      this.mem.accounts[acc.username].stash = nextStash;
       this.mem.accounts[acc.username].updatedAt = now;
       this.dirty = true;
     }

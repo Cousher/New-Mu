@@ -428,3 +428,140 @@ test('Phase 1 WorldSim: Authoritative Trinket on-hit proc & MU S6 Set Party (+10
   assert.equal(dkReward.msg.setPartyBonus, true, '3 distinct classes in same-zone party must activate Set Party Bonus');
   assert.ok(dkReward.msg.partyBonus >= 0.60, `Expected partyBonus >= 0.60 with 3-class Set Party, got ${dkReward.msg.partyBonus}`);
 });
+
+test('Phase 2 & 3 Economy: Harmony 3-Way Exclusivity, 380 PvP, Sockets, Wardrobe/Transmog, Gremory Overflow, Professions & Moss', async () => {
+  const { grantEventReward } = await import('../server/economy.js');
+  const { RealmDB } = await import('../server/db.js');
+  const { RESOURCE_NODES } = await import('../src/data/world.js');
+  const { generateItem } = await import('../src/data/items.js');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const fs = await import('node:fs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'newmu-p23-'));
+  const db = new RealmDB({ dataDir: tmpDir });
+  const reg = await db.register('wardrobe_hero', 'StrongPass123!', { playerName: 'SirWardrobe', classId: 'dk', factionId: 'alliance' });
+  assert.equal(reg.ok, true);
+
+  const session = makeSession('dk');
+  session.accountKey = 'wardrobe_hero';
+  session.isGuest = false;
+  session.authChar = reg.account.character;
+  session.zoneId = 'lorencia';
+  const char = session.authChar;
+  char.level = 50;
+  char.zen = 50000;
+  char.jewels = { bless: 5, soul: 5, chaos: 15, life: 5, harmony: 5 };
+  char.seedSpheres = { fire: 2, water: 2, ice: 2, wind: 2, lightning: 2, earth: 2 };
+
+  // 1. MU S6 3-Way Exclusivity: Harmony blocked on Ancient and Socket, allowed on normal
+  const ancItem = { uid: 'anc_1', slot: 'armor', name: 'Hyon Dragon Armor', setId: 'set_dragon', rarity: 'epic', iLvl: 65, plus: 9, ancientSet: 'Hyon', stats: { armor: 80 }, excOptions: [] };
+  const sockItem = { uid: 'sock_1', slot: 'weapon', name: 'Flameberge', modelKey: 'sword_flameberge', rarity: 'epic', iLvl: 85, plus: 9, isSocket: true, sockets: [null, null, null], stats: { ap: 110 }, excOptions: [] };
+  const item380 = { uid: 'p380_1', slot: 'armor', name: 'Dragon Knight Armor', setId: 'set_dragon_knight', rarity: 'epic', iLvl: 82, plus: 9, item380: true, stats: { armor: 120 }, excOptions: [] };
+  char.inventory.push(ancItem, sockItem, item380);
+  db.setCharacterTrusted('wardrobe_hero', char);
+
+  const harmAnc = executeEconomyAction(session, { action: 'apply_harmony', itemUid: 'anc_1' }, db);
+  assert.equal(harmAnc.ok, false, 'Ancient items must reject Jewel of Harmony');
+  const harmSock = executeEconomyAction(session, { action: 'apply_harmony', itemUid: 'sock_1' }, db);
+  assert.equal(harmSock.ok, false, 'Socket items must reject Jewel of Harmony');
+
+  // 2. PvP 380 purple option activation (deterministic rng=0.05 guarantees success!)
+  const res380 = executeEconomyAction(session, { action: 'apply_pvp380', itemUid: 'p380_1' }, db, () => 0.05);
+  assert.equal(res380.ok, true);
+  const saved380 = res380.character.inventory.find(i => i.uid === 'p380_1');
+  assert.ok(saved380?.pvp380Opt?.label, 'PvP 380 option must be attached and persisted');
+
+  // 3. Socket insertion (3 Seed Spheres -> activates Socket Bonus!)
+  assert.equal(executeEconomyAction(session, { action: 'socket_insert', itemUid: 'sock_1', socketIdx: 0, sphereKey: 'fire' }, db).ok, true);
+  assert.equal(executeEconomyAction(session, { action: 'socket_insert', itemUid: 'sock_1', socketIdx: 1, sphereKey: 'lightning' }, db).ok, true);
+  const s3 = executeEconomyAction(session, { action: 'socket_insert', itemUid: 'sock_1', socketIdx: 2, sphereKey: 'ice' }, db);
+  assert.equal(s3.ok, true);
+  const savedSock = s3.character.inventory.find(i => i.uid === 'sock_1');
+  assert.ok(savedSock?.socketBonus, 'Inserting 3rd Seed Sphere must activate Socket Bonus');
+
+  // 4. Account-wide Wardrobe + Transmog (free hideHelm + 150 Zen per paid skin, blocks unowned)
+  const wardrobe = db.getAccountWardrobe('wardrobe_hero');
+  assert.ok(wardrobe.sets.includes('set_dragon_knight'), 'DB should auto-unlock set_dragon_knight into Account Wardrobe');
+  const tmUnowned = executeEconomyAction(session, { action: 'transmog_apply', transmog: { armor: 'set_nonexistent_xyz' } }, db);
+  assert.equal(tmUnowned.ok, false, 'Unowned transmog appearance must be blocked');
+
+  const zenBeforeFree = s3.character.zen;
+  const tmFree = executeEconomyAction(session, { action: 'transmog_apply', transmog: { hideHelm: true } }, db);
+  assert.equal(tmFree.ok, true);
+  assert.equal(tmFree.character.zen, zenBeforeFree, 'hideHelm must be free');
+  assert.equal(tmFree.character.transmog.hideHelm, true);
+
+  const tmPaid = executeEconomyAction(session, { action: 'transmog_apply', transmog: { armor: 'set_dragon_knight' } }, db);
+  assert.equal(tmPaid.ok, true);
+  assert.equal(tmPaid.character.zen, zenBeforeFree - 150, 'Applying 1 skin override should cost 150 Zen');
+  assert.equal(tmPaid.character.transmog.armor, 'set_dragon_knight');
+
+  // Second character on same account inherits the exact same Account Wardrobe!
+  const alt = db.createAccountCharacter('wardrobe_hero', { playerName: 'AltElf', classId: 'fe', factionId: 'alliance' });
+  assert.equal(alt.ok, true);
+  assert.ok(db.getAccountWardrobe('wardrobe_hero').sets.includes('set_dragon_knight'), 'Account Wardrobe must persist across characters');
+  // Switch active character back to SirWardrobe for remaining actions
+  db.selectCharacter('wardrobe_hero', reg.account.activeCharId);
+
+  // 5. Harvesting 3D Nodes (range, cooldown, materials & profession XP) + Profession Crafting
+  const lorNode = RESOURCE_NODES.find(n => n.zoneId === 'lorencia');
+  assert.ok(lorNode);
+  session.x = lorNode.x + 2;
+  session.z = lorNode.z + 2;
+  const harv1 = executeEconomyAction(session, { action: 'harvest_node', nodeId: lorNode.id }, db, () => 0.1);
+  assert.equal(harv1.ok, true);
+  assert.ok(harv1.cooldownMs >= 30000);
+  assert.ok(harv1.character.materials.herb >= 1 && harv1.character.professions.herbalism >= 2);
+  const harvCd = executeEconomyAction(session, { action: 'harvest_node', nodeId: lorNode.id }, db);
+  assert.equal(harvCd.ok, false, 'Immediate re-harvest of same node must be blocked by cooldown');
+
+  // Profession Craft: Weapon Oil (Alchemy) + Fire Seed Sphere (Jewelcraft)
+  const liveChar = db.getAccount('wardrobe_hero').character;
+  liveChar.materials = { ore: 10, crystal: 5, herb: 10, essence: 5 };
+  db.setCharacterTrusted('wardrobe_hero', liveChar);
+  const oilRes = executeEconomyAction(session, { action: 'profession_craft', recipeId: 'alch_weapon_oil' }, db);
+  assert.equal(oilRes.ok, true);
+  assert.equal(oilRes.buff?.id, 'weapon_oil');
+  assert.ok(session.weaponOilUntil > Date.now(), 'Weapon Oil buff must set authoritative session.weaponOilUntil');
+  const prevFire = oilRes.character.seedSpheres.fire || 0;
+  const jcRes = executeEconomyAction(session, { action: 'profession_craft', recipeId: 'jc_seed_fire' }, db);
+  assert.equal(jcRes.ok, true);
+  assert.equal(jcRes.character.seedSpheres.fire, prevFire + 1);
+
+  // 6. Mercader Moss Gamble + Gremory Case Automatic Overflow when Bag is 32/32
+  const fullChar = db.getAccount('wardrobe_hero').character;
+  while (fullChar.inventory.length < 32) {
+    fullChar.inventory.push(generateItem({ level: 5, classId: 'dk', slot: 'ring', rarity: 'common' }));
+  }
+  db.setCharacterTrusted('wardrobe_hero', fullChar);
+  assert.equal(fullChar.inventory.length, 32);
+  const zenBeforeMoss = fullChar.zen;
+  const mossRes = executeEconomyAction(session, { action: 'moss_gamble', chestId: 'moss_weapon' }, db, () => 0.05);
+  assert.equal(mossRes.ok, true);
+  assert.equal(mossRes.character.zen, zenBeforeMoss - 1800);
+  assert.ok(mossRes.boxReveal?.item, 'Moss gamble must return boxReveal payload');
+  assert.equal(mossRes.character.gremory.length, 1, 'Full bag (32/32) must route Moss reward into Gremory Case overflow');
+
+  // Event reward overflow into Gremory too
+  const evRes = grantEventReward(session, {
+    source: 'Chaos Castle',
+    zen: 500,
+    items: [generateItem({ level: 40, classId: 'dk', slot: 'armor', rarity: 'epic' })]
+  }, db);
+  assert.equal(evRes.character.gremory.length, 2, 'Event reward overflow should append to Gremory Case');
+
+  // Claim fails while bag is still 32/32, succeeds after freeing 2 slots!
+  assert.equal(executeEconomyAction(session, { action: 'gremory_claim_all' }, db).ok, false);
+  const roomChar = db.getAccount('wardrobe_hero').character;
+  roomChar.inventory.splice(0, 2);
+  db.setCharacterTrusted('wardrobe_hero', roomChar);
+  const claimAll = executeEconomyAction(session, { action: 'gremory_claim_all' }, db);
+  assert.equal(claimAll.ok, true);
+  assert.equal(claimAll.character.gremory.length, 0);
+  assert.equal(claimAll.character.inventory.length, 32);
+
+  db.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+

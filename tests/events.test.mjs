@@ -192,3 +192,136 @@ test('Authoritative 7-Class Party Support validates class allowlist, blocks spoo
   assert.equal(hSpoof.antiCheat.length, 1);
   assert.equal(hSpoof.antiCheat[0].kind, 'spoof_support');
 });
+
+test('Phase 3 Events: Devil Square 4 Waves (Rank S) & Chaos Castle 3 Collapsing Phases (Void Damage + Ancient Reward)', () => {
+  const dsRewards = [];
+  const ccRewards = [];
+  const players = new Map();
+  const direct = [];
+  const p1 = makePlayer('ev1', 'dk', 'alliance', 'dungeon', 0, 0);
+  players.set(p1.id, p1);
+
+  const sim = new WorldSim({
+    getPlayersInZone: zId => [...players.values()].filter(p => p.zoneId === zId),
+    getPlayerById: id => players.get(id) || null,
+    getPartyMemberIds: id => [id],
+    broadcastZone: () => {},
+    broadcastAll: () => {},
+    sendToPlayer: (id, pkt) => direct.push({ id, pkt }),
+    onDevilSquareReward: (p, info) => dsRewards.push({ id: p.id, ...info }),
+    onChaosCastleReward: (p, info) => ccRewards.push({ id: p.id, ...info })
+  });
+
+  // 1. Devil Square: 4 timed waves -> Rank S & reward callback
+  const dsStart = sim.triggerDevilSquare();
+  assert.equal(dsStart.ok, true);
+  assert.equal(dsStart.state.wave, 1);
+  for (let wave = 1; wave <= 4; wave++) {
+    const waveMobs = sim.zones.dungeon.mobs.filter(m => m.dsEvent && !m.dead);
+    assert.ok(waveMobs.length > 0, `Wave ${wave} should spawn Devil Square mobs`);
+    for (const m of waveMobs) {
+      m.dead = true;
+      m.hp = 0;
+      sim.events.onDevilSquareMobKilled(m, [p1.id]);
+    }
+  }
+  assert.equal(sim.getDevilSquareState().active, false);
+  assert.equal(dsRewards.length, 1, 'Participant must receive Devil Square completion reward');
+  assert.equal(dsRewards[0].victory, true);
+  assert.equal(dsRewards[0].rank, 'S', 'Fast 4-wave clear must award Rank S');
+
+  // 2. Chaos Castle: 3 phases shrinking safeRadius (28 -> 20 -> 13) + void damage outside ring
+  p1.zoneId = 'kalima';
+  const ccStart = sim.triggerChaosCastle();
+  assert.equal(ccStart.ok, true);
+  assert.equal(ccStart.state.safeRadius, 28);
+
+  // Place player outside safeRadius (dist = 35 > 28) and step 2s -> must take void damage!
+  p1.x = ccStart.state.cx + 35;
+  p1.z = ccStart.state.cz;
+  sim.events.stepChaosCastle(2.0);
+  assert.ok(direct.some(d => d.id === p1.id && d.pkt.t === 'mob_hit' && /Vacío de Chaos Castle/i.test(d.pkt.source)), 'Standing outside Chaos Castle safe ring must inflict void damage');
+
+  // Clear all 3 phases -> safeRadius shrinks 28 -> 20 -> 13 and fires guaranteed Ancient reward
+  const seenRadii = [sim.getChaosCastleState().safeRadius];
+  for (let ph = 1; ph <= 3; ph++) {
+    const ccMobs = sim.zones.kalima.mobs.filter(m => m.ccEvent && !m.dead);
+    assert.ok(ccMobs.length > 0, `Phase ${ph} should spawn Chaos Castle enemies`);
+    for (const m of ccMobs) {
+      m.dead = true;
+      m.hp = 0;
+      sim.events.onChaosCastleMobKilled(m, [p1.id]);
+    }
+    if (ph < 3) seenRadii.push(sim.getChaosCastleState().safeRadius);
+  }
+  assert.deepEqual(seenRadii, [28, 20, 13], 'Chaos Castle ring must collapse 28 -> 20 -> 13');
+  assert.equal(sim.getChaosCastleState().active, false);
+  assert.equal(ccRewards.length, 1, 'Chaos Castle clear must grant reward callback');
+  assert.equal(ccRewards[0].victory, true);
+});
+
+test('Phase 3 Endgame: Mythic+ Keystone Scaling/Completion, Crywolf -15% Open-World Bonus & Kundun Passive Regen', () => {
+  const mythicCompletions = [];
+  const players = new Map();
+  const hero = makePlayer('m1', 'dk', 'alliance', 'bloodcastle', 0, 0);
+  hero.authChar.level = 55;
+  players.set(hero.id, hero);
+
+  const sim = new WorldSim({
+    getPlayersInZone: zId => [...players.values()].filter(p => p.zoneId === zId),
+    getPlayerById: id => players.get(id) || null,
+    getPartyMemberIds: id => [id],
+    broadcastZone: () => {},
+    broadcastAll: () => {},
+    sendToPlayer: () => {},
+    onMythicComplete: (p, info) => mythicCompletions.push({ id: p.id, ...info })
+  });
+
+  // 1. Mythic +4 scales Blood Castle boss HP and triggers completion callback on kill
+  const normalBossHp = sim.zones.bloodcastle.mobs.find(m => m.rank === 'boss').maxHp;
+  const started = sim.startMythicRun('bloodcastle', 4, hero);
+  assert.equal(started.ok, true);
+  assert.equal(started.state.level, 4);
+  const mythicBoss = sim.zones.bloodcastle.mobs.find(m => m.rank === 'boss');
+  assert.ok(mythicBoss.maxHp > normalBossHp * 1.4, `Mythic +4 boss HP (${mythicBoss.maxHp}) must scale above normal (${normalBossHp})`);
+
+  // Destroy crystal gate if present & defeat Mythic boss
+  const gate = sim.zones.bloodcastle.mobs.find(m => m.tplId === 'crystal_gate');
+  if (gate) { gate.dead = true; gate.hp = 0; }
+  hero.x = mythicBoss.x + 1;
+  hero.z = mythicBoss.z + 1;
+  mythicBoss.hp = 1;
+  sim.handleMobDamage(hero, { mobUid: mythicBoss.uid, skillIdx: 0 }, () => 0.5);
+  assert.equal(mythicCompletions.length, 1, 'Defeating Mythic+ boss must fire onMythicComplete');
+  assert.equal(mythicCompletions[0].level, 4);
+  assert.equal(mythicCompletions[0].timed, true);
+
+  // 2. Crywolf Realm Blessing gives -15% effective open-world HP (*1.18 damage in open world)
+  hero.zoneId = 'lorencia';
+  const openMob = sim.zones.lorencia.mobs.find(m => !m.dead);
+  hero.x = openMob.x + 1;
+  hero.z = openMob.z + 1;
+  openMob.hp = 50000;
+  hero.skillLastCast = {};
+  sim.events.crywolf.blessingUntil = 0;
+  const dmgNormal = sim.handleMobDamage(hero, { mobUid: openMob.uid, skillIdx: 0 }, () => 0.99).dmg;
+  hero.skillLastCast = {};
+  sim.events.crywolf.blessingUntil = Date.now() + 600000;
+  const dmgBlessed = sim.handleMobDamage(hero, { mobUid: openMob.uid, skillIdx: 0 }, () => 0.99).dmg;
+  assert.ok(dmgBlessed > dmgNormal, `Crywolf open-world blessing should increase damage (${dmgBlessed} > ${dmgNormal})`);
+
+  // 3. Lord of Kundun passive dark combat regen (heals unless stunned/weakened)
+  const kundun = sim.zones.kalima.mobs.find(m => m.tplId === 'kundun_boss');
+  assert.ok(kundun, 'Kalima must contain Lord of Kundun');
+  hero.zoneId = 'kalima';
+  hero.x = kundun.x + 3;
+  hero.z = kundun.z + 3;
+  kundun.hp = Math.round(kundun.maxHp * 0.5);
+  kundun.aggroTarget = hero.id;
+  kundun.stunTimer = 0;
+  kundun.weakTimer = 0;
+  const hpBeforeRegen = kundun.hp;
+  sim.step(1.0);
+  assert.ok(kundun.hp > hpBeforeRegen, 'Lord of Kundun should passively regenerate HP during combat when not stunned/weakened');
+});
+

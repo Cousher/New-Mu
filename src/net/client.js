@@ -179,6 +179,34 @@ export class NetClient {
     return this.send({ t: 'stash_action', ...payload });
   }
 
+  triggerDevilSquare() {
+    return this.send({ t: 'trigger_devilsquare' });
+  }
+
+  triggerChaosCastle() {
+    return this.send({ t: 'trigger_chaoscastle' });
+  }
+
+  startMythic(zoneId, level) {
+    return this.send({ t: 'start_mythic', zoneId, level });
+  }
+
+  lfgList() {
+    return this.send({ t: 'lfg_list' });
+  }
+
+  lfgPost(activity, note = '', minLv = 1) {
+    return this.send({ t: 'lfg_post', activity, note, minLv });
+  }
+
+  lfgJoin(listingId) {
+    return this.send({ t: 'lfg_join', listingId });
+  }
+
+  lfgLeave() {
+    return this.send({ t: 'lfg_leave' });
+  }
+
   authenticate(mode, payload) {
     if (!this.connected) {
       this.onAuthResult?.({ ok: false, error: 'Servidor WebSocket no disponible. Jugando en modo local.' });
@@ -237,6 +265,10 @@ export class NetClient {
       s.roster = msg.roster || [];
       if (msg.goldenEvent) s.goldenEvent = { ...s.goldenEvent, ...msg.goldenEvent };
       if (msg.crywolfEvent) s.crywolfEvent = { ...s.crywolfEvent, ...msg.crywolfEvent };
+      if (msg.devilSquareEvent) s.devilSquareEvent = { ...s.devilSquareEvent, ...msg.devilSquareEvent };
+      if (msg.chaosCastleEvent) s.chaosCastleEvent = { ...s.chaosCastleEvent, ...msg.chaosCastleEvent };
+      if (msg.mythicState) s.mythicState = { affixes: msg.mythicState.affixes || [], activeRuns: { ...(msg.mythicState.activeRuns || {}) } };
+      if (Array.isArray(msg.lfgListings)) s.lfgListings = msg.lfgListings;
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
       if (Array.isArray(msg.auctionHistory)) s.auctionHistory = msg.auctionHistory;
       if (msg.pendingZen > 0) {
@@ -294,6 +326,13 @@ export class NetClient {
       if (msg.character && s.applyAuthoritativeSync) {
         s.applyAuthoritativeSync(msg.character);
       }
+      if (msg.wardrobe && s.accountStash) {
+        s.accountStash.wardrobe = msg.wardrobe;
+      }
+      if (msg.nodeId && msg.cooldownMs) {
+        s.nodeCooldowns = s.nodeCooldowns || {};
+        s.nodeCooldowns[msg.nodeId] = Date.now() + Number(msg.cooldownMs);
+      }
       if (msg.stopHelper && s.helper) {
         s.helper.enabled = false;
       }
@@ -301,8 +340,8 @@ export class NetClient {
         const dIdx = s.drops.findIndex(d => d && (d.uid === msg.dropUid || d.id === msg.dropUid));
         if (dIdx >= 0) {
           const dr = s.drops.splice(dIdx, 1)[0];
-          const label = dr.kind === 'jewel' ? `+${dr.qty || 1} ${dr.label}` : dr.kind === 'box' ? `+1 ${dr.label}` : dr.label;
-          s.spawnFloatingText(dr.x, s.player.y + 0.3, dr.z, label, dr.color || '#facc15', dr.kind === 'jewel' || dr.kind === 'box');
+          const label = dr.kind === 'jewel' ? `+${dr.qty || 1} ${dr.label}` : (dr.kind === 'box' || dr.kind === 'seed_sphere') ? `+1 ${dr.label}` : dr.label;
+          s.spawnFloatingText(dr.x, s.player.y + 0.3, dr.z, label, dr.color || '#facc15', dr.kind === 'jewel' || dr.kind === 'box' || dr.kind === 'seed_sphere');
         }
       }
       if (msg.buff) {
@@ -385,6 +424,38 @@ export class NetClient {
       s.crywolfEvent = { ...s.crywolfEvent, ...msg };
       if (msg.active && msg.announce) sound.playGoldenHorn();
       if (s.onUiNotify) s.onUiNotify('chaos');
+      return;
+    }
+
+    if (msg.t === 'devilsquare_event') {
+      s.devilSquareEvent = { ...s.devilSquareEvent, ...msg };
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('events');
+      return;
+    }
+
+    if (msg.t === 'chaoscastle_event') {
+      s.chaosCastleEvent = { ...s.chaosCastleEvent, ...msg };
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('events');
+      return;
+    }
+
+    if (msg.t === 'mythic_event') {
+      s.mythicState = s.mythicState || { affixes: [], activeRuns: {} };
+      if (Array.isArray(msg.affixes)) s.mythicState.affixes = msg.affixes;
+      if (msg.zoneId) {
+        if (msg.active) s.mythicState.activeRuns[msg.zoneId] = { ...msg };
+        else delete s.mythicState.activeRuns[msg.zoneId];
+      }
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('events');
+      return;
+    }
+
+    if (msg.t === 'lfg_sync') {
+      s.lfgListings = Array.isArray(msg.listings) ? msg.listings : [];
+      if (s.onUiNotify) s.onUiNotify('online');
       return;
     }
 
@@ -823,6 +894,20 @@ export class NetClient {
     if (pkt.crywolf) {
       s.crywolfEvent = { ...s.crywolfEvent, ...pkt.crywolf };
     }
+    if (pkt.devilSquare) {
+      s.devilSquareEvent = { ...s.devilSquareEvent, ...pkt.devilSquare };
+    }
+    if (pkt.chaosCastle) {
+      s.chaosCastleEvent = { ...s.chaosCastleEvent, ...pkt.chaosCastle };
+    }
+    if (pkt.mythicRun) {
+      s.mythicState = s.mythicState || { affixes: [], activeRuns: {} };
+      if (Array.isArray(pkt.mythicRun.affixes)) s.mythicState.affixes = pkt.mythicRun.affixes;
+      if (pkt.mythicRun.zoneId) {
+        if (pkt.mythicRun.active) s.mythicState.activeRuns[pkt.mythicRun.zoneId] = pkt.mythicRun;
+        else delete s.mythicState.activeRuns[pkt.mythicRun.zoneId];
+      }
+    }
   }
 
   applyMobReward(msg) {
@@ -862,6 +947,9 @@ export class NetClient {
         } else if (dr.kind === 'jewel') {
           sound.playJewelDrop();
           s.addChat('loot', `✦ ¡Sonido cristalino! Cayó [${dr.label}] de ${msg.mobName}.`);
+        } else if (dr.kind === 'seed_sphere') {
+          sound.playJewelDrop();
+          s.addChat('loot', `❖ ¡Esfera Elemental! Cayó [${dr.label}] de ${msg.mobName}.`);
         }
       }
 

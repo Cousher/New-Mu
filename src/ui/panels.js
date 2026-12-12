@@ -1,8 +1,12 @@
 // All WoW x MU Season 6 Modal Panels & Character Creation Screen
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE } from '../data/classes.js';
-import { ZONES, QUESTS, REPUTATIONS, getRepTier } from '../data/world.js';
+import { ZONES, QUESTS, REPUTATIONS, MOSS_CHESTS, MYTHIC_AFFIXES, MYTHIC_ZONES, getActiveMythicAffixes, getRepTier } from '../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
-import { RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel } from '../data/items.js';
+import {
+  RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS,
+  SEED_SPHERES, SEED_SPHERE_KEYS, MATERIALS_INFO, PROFESSION_RECIPES, getWardrobeAppearanceLabel,
+  canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel
+} from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import {
   calcUpgradeSuccessRate,
@@ -11,7 +15,8 @@ import {
   compareItemStats,
   VAULT_TRACKS,
   MAX_ACCOUNT_SLOTS,
-  MAX_STASH_SLOTS
+  MAX_STASH_SLOTS,
+  MAX_GREMORY_SLOTS
 } from '../../shared/rules.js';
 import { svgIcon } from './icons.js';
 import { askAboutSave, setUpCreation } from './creation.js';
@@ -27,19 +32,25 @@ export class PanelManager {
     this.selectedItemUid = null;
     this.selectedItemLoc = 'bag'; // 'bag' | 'eq'
     this.selectedSlot = null;
-    this.invTab = 'bag'; // 'bag' | 'stash'
+    this.invTab = 'bag'; // 'bag' | 'stash' | 'wardrobe' | 'gremory'
     this.invFilter = 'all'; // 'all' | 'gear' | 'boxes'
     this.stashSelLoc = 'stash'; // 'stash' | 'bag'
     this.stashSelUid = null;
     this.stashZenDraft = '500';
+    this.transmogDraft = null;
     this.lastBoxReveal = null;
     this.openingBoxUid = null;
     this.pendingQuestIds = new Set();
     this.pendingCompleteQuestIds = new Set();
-    this.chaosTab = 'recipes';
+    this.chaosTab = 'recipes'; // 'recipes' | 'upgrade' | 'harmony' | 'sockets380' | 'professions'
     this.chaosTargetUid = null;
     this.harmonyTargetUid = null;
+    this.pvp380TargetUid = null;
+    this.socketTargetUid = null;
+    this.socketSlotIdx = 0;
+    this.socketSphereKey = 'fire';
     this.chaosUseHarmony = true;
+    this.mythicLevelSel = 0;
     this.ahTab = 'browse';
     this.ahFilter = 'all';
     this.ahSearch = '';
@@ -50,7 +61,10 @@ export class PanelManager {
     this.questTab = 'quests';
     this.questFilter = 'all'; // 'all' | 'campaign' | 'zone'
     this.talentTab = 'class';
-    this.onlineTab = 'roster';
+    this.onlineTab = 'roster'; // 'roster' | 'lfg' | 'guild' | 'leaderboard'
+    this.lfgActivity = 'bloodcastle';
+    this.lfgNote = '';
+    this.lfgMinLv = 1;
     this.mapFilter = 'all';
     this.loreCat = 'all';
     this.selectedLoreId = 'lore_empire_mu';
@@ -743,7 +757,21 @@ export class PanelManager {
         ${item.luck ? `<div class="wt-mu">✦ Luck (Crítico +3% & +15% éxito Soul/Chaos)</div>` : ''}
         ${item.addOpt ? `<div class="wt-mu">✦ Opción Adicional de Life: +${item.addOpt}</div>` : ''}
         ${item.harmonyOpt ? `<div class="wt-harm">★ ${item.harmonyOpt.label}</div>` : ''}
+        ${item.pvp380Opt
+          ? `<div class="wt-pvp380">❖ ${item.pvp380Opt.label}</div>`
+          : (item.item380 ? `<div class="wt-pvp380-hint">❖ Equipo Nivel 380 — Activa su Opción Morada PvP en Forja [G]</div>` : '')}
+        ${item.isSocket ? `
+          <div class="wt-socket-box">
+            <div class="wt-sock-title">✦ Ranuras Socket (${(item.sockets || []).filter(Boolean).length}/${(item.sockets || [null, null]).length})</div>
+            ${(item.sockets || [null, null]).map((sp, i) => {
+              const def = sp ? SEED_SPHERES[sp] : null;
+              return `<div class="wt-sock-row" style="color:${def ? def.color : '#64748b'}">Socket #${i + 1}: ${def ? `<b>${def.name}</b> (${def.desc})` : 'Vacío — Engarzar en Forja [G]'}</div>`;
+            }).join('')}
+            ${item.socketBonus ? `<div class="wt-sock-bonus">★ ${item.socketBonus.label}</div>` : ''}
+          </div>
+        ` : ''}
         ${item.ancientSet ? `<div class="wt-anc">★ Conjunto Ancient [${item.ancientSet}] (2p: +5% Crít/+5% Daño, 4p: +8% Exc/+8% Daño)</div>` : ''}
+        ${(item.ancientSet || item.isSocket) ? `<div class="wt-excl">Regla MU S6: Exclusivo (no acepta Jewel of Harmony)</div>` : ''}
         ${(item.excOptions || []).map(o => `<div class="wt-exc">◆ ${o.label}</div>`).join('')}
         ${item.flavor && !item.proc ? `<div class="wt-flav">"${item.flavor}"</div>` : ''}
         <div class="wt-val">Valor de venta: <b>${(item.value || 50).toLocaleString()} Zen</b>${cmpHtml}</div>
@@ -756,7 +784,7 @@ export class PanelManager {
     const changed = this.modalWinEl.dataset.section !== this.activePanel;
     const prevScroll = changed ? 0 : this.bodyEl.scrollTop;
     this.modalWinEl.dataset.section = this.activePanel;
-    this.modalWinEl.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction', 'dungeon'].includes(this.activePanel));
+    this.modalWinEl.classList.toggle('wide-inv', ['inventory', 'character', 'lore', 'map', 'quests', 'auction', 'dungeon', 'chaos', 'online'].includes(this.activePanel));
     const section = sections.find(([id]) => this.activePanel === id);
     const titles = {
       quests: 'Diario de misiones', dungeon: 'Mazmorras y eventos', chaos: 'Forja del Caos',
@@ -1078,7 +1106,7 @@ export class PanelManager {
 
     const selIsBox = !!(sel && (sel.isBox || sel.slot === 'box'));
     const selCanClass = !sel || selIsBox || canClassEquipItem(sel, s.classId);
-    const selCanHarmony = !!(sel && !selIsBox && !['ring', 'wings', 'pet', 'trinket'].includes(sel.slot));
+    const selCanHarmony = !!(sel && !selIsBox && !sel.ancientSet && !sel.isSocket && !['ring', 'wings', 'pet', 'trinket'].includes(sel.slot));
     const canBless = sel && !selIsBox && sel.plus < 6 && (s.jewels.bless || 0) > 0;
     const canSoul  = sel && !selIsBox && sel.plus >= 6 && sel.plus < 9 && (s.jewels.soul || 0) > 0;
     const canLife  = sel && !selIsBox && (sel.addOpt || 0) < 16 && (s.jewels.life || 0) > 0;
@@ -1103,6 +1131,7 @@ export class PanelManager {
     ` : '';
 
     const stashCount = Array.isArray(s.accountStash?.items) ? s.accountStash.items.length : 0;
+    const gremoryCount = Array.isArray(s.gremory) ? s.gremory.length : 0;
     const heroHeaderHtml = `
       <div class="inv-hero-bar" style="border-color:${cls.color}66">
         <div class="ihb-id">
@@ -1121,18 +1150,32 @@ export class PanelManager {
         </div>
       </div>
 
-      <div class="inv-mode-tabs" role="tablist" aria-label="Inventario y Baúl Compartido">
+      <div class="inv-mode-tabs" role="tablist" aria-label="Inventario, Baúl, Guardarropa y Buzón">
         <button class="inv-mode-tab ${this.invTab === 'bag' ? 'active' : ''}" data-inv-mode="bag" role="tab" aria-selected="${this.invTab === 'bag'}">
           Mochila y Equipo <span class="inv-mode-badge">${bagItems.length}/32</span>
         </button>
         <button class="inv-mode-tab ${this.invTab === 'stash' ? 'active' : ''}" data-inv-mode="stash" role="tab" aria-selected="${this.invTab === 'stash'}">
-          Baúl Compartido (Cuenta) <span class="inv-mode-badge">${stashCount}/${MAX_STASH_SLOTS}</span>
+          Baúl Compartido <span class="inv-mode-badge">${stashCount}/${MAX_STASH_SLOTS}</span>
+        </button>
+        <button class="inv-mode-tab ${this.invTab === 'wardrobe' ? 'active' : ''}" data-inv-mode="wardrobe" role="tab" aria-selected="${this.invTab === 'wardrobe'}">
+          ✨ Guardarropa (Transmog)
+        </button>
+        <button class="inv-mode-tab ${this.invTab === 'gremory' ? 'active' : ''} ${gremoryCount > 0 ? 'has-alert' : ''}" data-inv-mode="gremory" role="tab" aria-selected="${this.invTab === 'gremory'}">
+          📬 Buzón Gremory <span class="inv-mode-badge">${gremoryCount}/${MAX_GREMORY_SLOTS}</span>
         </button>
       </div>
     `;
 
     if (this.invTab === 'stash') {
       this.renderAccountStash(heroHeaderHtml);
+      return;
+    }
+    if (this.invTab === 'wardrobe') {
+      this.renderWardrobe(heroHeaderHtml);
+      return;
+    }
+    if (this.invTab === 'gremory') {
+      this.renderGremory(heroHeaderHtml);
       return;
     }
 
@@ -1226,6 +1269,8 @@ export class PanelManager {
                   </button>
                 </div>
                 ${(s.jewels.harmony || 0) > 0 && selCanHarmony ? `<button class="btn-sub" id="actGoHarmony">★ Imbuir Opción Harmony Amarilla [G]</button>` : ''}
+                ${sel.item380 && !sel.pvp380Opt ? `<button class="btn-sub" id="actGoPvp380">❖ Activar Opción Morada PvP 380 [G]</button>` : ''}
+                ${sel.isSocket ? `<button class="btn-sub" id="actGoSocket">✦ Engarzar Seed Spheres Socket [G]</button>` : ''}
                 ${sel.plus >= 9 && sel.plus < 15 ? `<button class="btn-gold" id="actGoChaos">Subir +${sel.plus}→+${sel.plus + 1} en Chaos Machine [G]</button>` : ''}
                 ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
                 ${!isEquipped ? `<button class="btn-danger" id="actSell">Vender (${(sel.value || 50).toLocaleString()} Zen)</button>` : ''}
@@ -1422,6 +1467,22 @@ export class PanelManager {
       sound.playClick();
       this.render();
     });
+    this.bodyEl.querySelector('#actGoPvp380')?.addEventListener('click', () => {
+      this.chaosTab = 'sockets380';
+      this.pvp380TargetUid = sel.uid;
+      this.activePanel = 'chaos';
+      this.feedbackMsg = '';
+      sound.playClick();
+      this.render();
+    });
+    this.bodyEl.querySelector('#actGoSocket')?.addEventListener('click', () => {
+      this.chaosTab = 'sockets380';
+      this.socketTargetUid = sel.uid;
+      this.activePanel = 'chaos';
+      this.feedbackMsg = '';
+      sound.playClick();
+      this.render();
+    });
     this.bodyEl.querySelector('#actStashDeposit')?.addEventListener('click', () => {
       if (!sel) return;
       const res = s.stashDepositItem(sel.uid);
@@ -1435,6 +1496,185 @@ export class PanelManager {
       this.selectedItemLoc = 'bag';
       this.feedbackMsg = res.msg;
       this.render();
+    });
+  }
+
+  renderWardrobe(heroHeaderHtml) {
+    const s = this.state;
+    const wardrobe = s.getUnlockedWardrobe();
+    const cur = s.transmog || { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null };
+    if (!this.transmogDraft) this.transmogDraft = { ...cur };
+    const draft = this.transmogDraft;
+
+    const slotMeta = [
+      { id: 'helm', label: 'Yelmo', bucket: 'sets' },
+      { id: 'armor', label: 'Pecho', bucket: 'sets' },
+      { id: 'pants', label: 'Pantalones', bucket: 'sets' },
+      { id: 'gloves', label: 'Guantes', bucket: 'sets' },
+      { id: 'boots', label: 'Botas', bucket: 'sets' },
+      { id: 'weapon', label: 'Arma Principal', bucket: 'weapons' },
+      { id: 'offhand', label: 'Escudo / Mano Izq.', bucket: 'offhands' },
+      { id: 'wings', label: 'Alas / Capa', bucket: 'wings' }
+    ];
+
+    let paidChanges = 0;
+    for (const sm of slotMeta) {
+      const val = draft[sm.id] || null;
+      if (val !== (cur[sm.id] || null) && val !== null) paidChanges++;
+    }
+    const costZen = paidChanges * 150;
+    const hasDiff = !!draft.hideHelm !== !!cur.hideHelm || slotMeta.some(sm => (draft[sm.id] || null) !== (cur[sm.id] || null));
+
+    this.bodyEl.innerHTML = `
+      ${heroHeaderHtml}
+      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+      <div class="wardrobe-wrap">
+        <div class="wardrobe-top-bar">
+          <div>
+            <b style="color:#f6d784">✨ Guardarropa de Cuenta (Transfiguración WoW)</b>
+            <div class="muted">Cada set, arma, escudo o ala que obtengas se desbloquea permanentemente para todos tus personajes. <b>150 Zen</b> por ranura aplicada • <b>Ocultar Yelmo y Restaurar son gratis</b>.</div>
+          </div>
+          <div class="wardrobe-counts">
+            <span class="cp-chip">Sets: <b>${wardrobe.sets.length}</b></span>
+            <span class="cp-chip">Armas: <b>${wardrobe.weapons.length}</b></span>
+            <span class="cp-chip">Escudos: <b>${wardrobe.offhands.length}</b></span>
+            <span class="cp-chip">Alas: <b>${wardrobe.wings.length}</b></span>
+          </div>
+        </div>
+
+        <label class="harm-check" style="margin:10px 0 12px">
+          <input type="checkbox" id="chkHideHelm" ${draft.hideHelm ? 'checked' : ''} />
+          <span>Ocultar Yelmo en el modelo 3D (<b>Gratis</b> — conserva todas las estadísticas de tu casco)</span>
+        </label>
+
+        <div class="wardrobe-grid">
+          ${slotMeta.map(sm => {
+            const opts = wardrobe[sm.bucket] || [];
+            const val = draft[sm.id] || '';
+            const eqItm = s.equipment[sm.id];
+            const disabledHelm = sm.id === 'helm' && draft.hideHelm;
+            return `
+              <div class="wardrobe-slot-card ${disabledHelm ? 'dimmed' : ''}">
+                <div class="wsc-head">
+                  <b>${sm.label}</b>
+                  <span class="muted">${eqItm ? eqItm.name : 'Sin equipar'}</span>
+                </div>
+                <select class="wow-input" data-tm-slot="${sm.id}" ${disabledHelm ? 'disabled' : ''}>
+                  <option value="">(Apariencia original del equipo)</option>
+                  ${opts.map(k => `<option value="${k}" ${val === k ? 'selected' : ''}>${getWardrobeAppearanceLabel(sm.id, k)}</option>`).join('')}
+                </select>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="wardrobe-footer">
+          <div class="zen-pill gold-medallion">${svgIcon('coins', 15, '#facc15')} Tu Zen: <b>${s.zen.toLocaleString()}</b> • Coste cambios: <b style="color:${costZen > s.zen ? '#f87171' : '#4ade80'}">${costZen.toLocaleString()} Zen</b></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn-sub" id="btnResetTransmog">Restaurar Original (Gratis)</button>
+            <button class="btn-gold" id="btnApplyTransmog" ${(!hasDiff || costZen > s.zen) ? 'disabled' : ''}>
+              ✨ Aplicar Transfiguración ${costZen > 0 ? `(-${costZen.toLocaleString()} Zen)` : '(Gratis)'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.invTab = b.dataset.invMode;
+        this.transmogDraft = null;
+        this.feedbackMsg = '';
+        sound.playClick();
+        this.render();
+      });
+    });
+    this.bodyEl.querySelector('#chkHideHelm')?.addEventListener('change', e => {
+      this.transmogDraft.hideHelm = !!e.target.checked;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-tm-slot]').forEach(selEl => {
+      selEl.addEventListener('change', () => {
+        this.transmogDraft[selEl.dataset.tmSlot] = selEl.value || null;
+        this.render();
+      });
+    });
+    this.bodyEl.querySelector('#btnResetTransmog')?.addEventListener('click', () => {
+      const clearPatch = { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null };
+      this.transmogDraft = { ...clearPatch };
+      this.feedbackMsg = s.applyTransmog(clearPatch).msg;
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnApplyTransmog')?.addEventListener('click', () => {
+      const patch = { ...this.transmogDraft };
+      this.feedbackMsg = s.applyTransmog(patch).msg;
+      this.transmogDraft = null;
+      this.render();
+    });
+  }
+
+  renderGremory(heroHeaderHtml) {
+    const s = this.state;
+    const entries = Array.isArray(s.gremory) ? s.gremory.filter(Boolean) : [];
+    const bagFull = s.inventory.length >= 32;
+
+    this.bodyEl.innerHTML = `
+      ${heroHeaderHtml}
+      ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
+      <div class="gremory-wrap">
+        <div class="wardrobe-top-bar">
+          <div>
+            <b style="color:#facc15">📬 Buzón Gremory Case (MU Season 6)</b>
+            <div class="muted">Cuando tu mochila está llena (32/32), tus premios de <b>Devil Square, Chaos Castle, Crywolf, Mítica+, Bóveda y Mercader Moss</b> se guardan aquí de forma segura (hasta ${MAX_GREMORY_SLOTS} envíos).</div>
+          </div>
+          ${entries.length > 0 ? `<button class="btn-gold" id="btnClaimAllGremory" ${bagFull ? 'disabled' : ''}>📬 Reclamar Todo (${entries.length})</button>` : ''}
+        </div>
+
+        ${entries.length === 0 ? `
+          <div class="empty-tip" style="margin-top:12px">Tu Buzón Gremory Case está vacío. ¡Ningún objeto se perderá si tu mochila se llena durante un evento o mazmorra!</div>
+        ` : `
+          <div class="ah-table" style="margin-top:10px">
+            ${entries.map(en => {
+              const itm = en.item;
+              const rar = RARITIES[itm?.rarity] || RARITIES.common;
+              const ico = this.getItemIcon(itm, itm?.slot);
+              return `
+                <div class="ah-row">
+                  <div style="display:flex;align-items:center;gap:10px">
+                    <div class="tip-icon" style="width:40px;height:40px;border-color:${rar.color}">${itemArt(ico, 32)}</div>
+                    <div>
+                      <div style="font-weight:700;color:${rar.color}">${getItemDisplayName(itm)}</div>
+                      <div class="muted">Origen: <b>${en.source || 'Evento del Reino'}</b> • iLvl ${itm?.iLvl || 1}</div>
+                    </div>
+                  </div>
+                  <div class="ah-buy">
+                    <button class="btn-gold" data-grm-claim="${en.id}" ${bagFull ? 'disabled' : ''} style="padding:5px 12px;font-size:12px">${bagFull ? 'Mochila 32/32' : 'Reclamar'}</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    `;
+
+    this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.invTab = b.dataset.invMode;
+        this.feedbackMsg = '';
+        sound.playClick();
+        this.render();
+      });
+    });
+    this.bodyEl.querySelector('#btnClaimAllGremory')?.addEventListener('click', () => {
+      this.feedbackMsg = s.claimAllGremory().msg;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-grm-claim]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.feedbackMsg = s.claimGremoryItem(b.dataset.grmClaim).msg;
+        this.render();
+      });
     });
   }
 
@@ -2020,8 +2260,22 @@ export class PanelManager {
     const cwStatus = cw?.active
       ? `🔥 EN CURSO — Oleada ${cw.wave || 1}/3 (${cw.remain || 0}s) • Altares vivos: ${(cw.altars || []).filter(a => a.hp > 0).length}/2`
       : cwBlessed
-        ? `✦ Bendición de Crywolf ACTIVA (+10% éxito en Chaos Machine y +10% drop de Joyas)`
+        ? `✦ Bendición de Crywolf ACTIVA (+10% Chaos Machine, +10% Drop Joyas, -15% HP enemigos mundo abierto)`
         : 'Evento periódico automático en Lorencia (escala de 1 a 5+ defensores).';
+
+    const ds = s.devilSquareEvent;
+    const dsStatus = ds?.active
+      ? `🔥 ACTIVO en Catacumbas — Oleada ${ds.wave}/${ds.maxWaves || 4} • ${ds.score || 0} pts (${ds.remain || 0}s rest.)`
+      : ds?.lastResult
+        ? `Último resultado: Rango ${ds.lastResult.rank} (${(ds.lastResult.score || 0).toLocaleString()} pts) • Listo para iniciar`
+        : '4 oleadas cronometradas en Catacumbas de Dungeon con puntuación y Rango S/A/B/C.';
+
+    const cc = s.chaosCastleEvent;
+    const ccStatus = cc?.active
+      ? `🔥 ACTIVO en Kalima — Fase ${cc.phase}/${cc.maxPhases || 3} • Radio seguro: ${cc.safeRadius || 28}m (${cc.remain || 0}s)`
+      : cc?.lastResult
+        ? `Último Chaos Castle: ${cc.lastResult.victory ? '¡VICTORIA!' : 'Finalizado'} (Fase ${cc.lastResult.phase}/3)`
+        : 'Arena de supervivencia con suelo colapsante (28m → 20m → 13m). ¡Ancient + Seed Sphere garantizados!';
 
     const sg = s.siegeState;
     const sealAl = sg?.sealProgress?.alliance ?? 0;
@@ -2030,12 +2284,37 @@ export class PanelManager {
       ? `Switches req.: ${sg.requiredSwitches || 1} • Sello Real: Luz ${sealAl}% / Legión ${sealLg}%${sg.sealUnlockedBy ? ` (Desbloq. ${sg.sealUnlockedBy === 'alliance' ? 'Alianza' : 'Legión'})` : ''}`
       : 'Escala automáticamente: 1 Switch si hay < 4 jugadores, 2 Switches en asedio completo.';
 
+    const activeAffixes = (s.mythicState?.affixes?.length ? s.mythicState.affixes : getActiveMythicAffixes());
+    const maxKeyLv = s.isAdmin ? 10 : Math.max(2, Math.min(10, Number(s.keystone?.level) || 2));
+    if (this.mythicLevelSel > maxKeyLv) this.mythicLevelSel = maxKeyLv;
+    const activeRuns = s.mythicState?.activeRuns || {};
+
     const instances = [
+      {
+        id: 'dungeon', tag: 'EVENTO CLÁSICO MU · 4 OLEADAS', color: '#f97316',
+        title: 'Devil Square (Catacumbas)',
+        boss: '4 Oleadas de Hordas Oscuras + Señor de Devil Square',
+        mech: 'Supera 4 oleadas antes de que se agote el tiempo. Cada baja suma puntos y el tiempo restante otorga bonificación para Rango S.',
+        loot: 'XP masiva, Joyas Bless/Soul/Chaos, Box of Kundun +2/+3 y Progreso de Bóveda.',
+        status: dsStatus,
+        btnLabel: ds?.active ? 'Unirse a Devil Square' : 'Entrar e Iniciar Devil Square',
+        specialAction: 'devilsquare'
+      },
+      {
+        id: 'kalima', tag: 'ARENA COLAPSANTE MU · ANCIENT', color: '#c084fc',
+        title: 'Chaos Castle (Plaza de Kalima)',
+        boss: '3 Fases de Guardias y Campeones del Caos',
+        mech: 'El radio seguro se reduce en 3 fases (28m → 20m → 13m). Salir del círculo mágico inflige daño del vacío. ¡Sobrevive y derrota a los campeones!',
+        loot: 'Pieza de Conjunto Ancient GARANTIZADA + Seed Sphere elemental + Joyas + Bóveda.',
+        status: ccStatus,
+        btnLabel: cc?.active ? 'Entrar al Chaos Castle' : 'Entrar e Iniciar Chaos Castle',
+        specialAction: 'chaoscastle'
+      },
       {
         id: 'lorencia', tag: 'DEFENSA COOPERATIVA', color: '#38bdf8',
         title: 'Defensa de Crywolf',
         boss: '3 Oleadas (Balram, Dark Elf) + Balgass (Jefe de Guerra)',
-        mech: 'Defiende los 2 Altares del Lobo en Lorencia. Victoria otorga 30 min de Bendición del Reino (+10% Chaos Machine +10% Drop Joyas) y progreso de Bóveda.',
+        mech: 'Defiende los 2 Altares del Lobo en Lorencia. Victoria otorga 30 min de Bendición (+10% Chaos Machine, +10% Drop Joyas y -15% HP enemigos mundo abierto).',
         loot: 'Joyas Bless/Soul/Chaos, Box of Kundun +2, Zen y Bendición Global de Crywolf.',
         status: cwStatus,
         btnLabel: 'Viajar a Lorencia (Altares)',
@@ -2044,47 +2323,84 @@ export class PanelManager {
       {
         id: 'loren_pvp', tag: 'ASEDIO · PvP', color: '#f59e0b',
         boss: 'Alianza de la Luz vs Legión de Kundun (Switch → Sello Real)',
-        mech: 'Captura Switch Norte y Switch Sur (o solo 1 si hay < 4 jugadores) para desbloquear el Altar del Sello Real (0→100%). Recompensa Méritos por Switches, Sello, Interrupciones, Curas y Bajas.',
+        mech: 'Captura Switch Norte y Switch Sur (o solo 1 si hay < 4 jugadores) para desbloquear el Altar del Sello Real (0→100%). Recompensa Méritos por rol.',
         loot: 'Puntos de Honor, Zen por Mérito de Rol, Progreso de Bóveda y Equipo PvP Épico.',
         status: siegeLine
       },
       {
-        id: 'bloodcastle', tag: 'MAZMORRA · 5 JUGADORES', color: '#ef4444',
+        id: 'bloodcastle', tag: 'MAZMORRA · MÍTICA+ COMPATIBLE', color: '#ef4444',
         boss: 'Puerta de Cristal & Guardián del Puente (2 Fases)',
         mech: '¡Destruye primero la Puerta de Cristal para romper el escudo -50% del Ángel Caído! Esquiva Pilares de Sangre e interrumpe con [4].',
-        loot: 'Equipo Épico +7, Box of Kundun, Joyas Bless/Soul/Chaos, Rep Orden del Arcángel.'
+        loot: 'Equipo Épico/380, Box of Kundun, Joyas, Seed Spheres (Mítica+) y Rep Arcángel.',
+        mythicReady: true
       },
       {
-        id: 'kalima', tag: 'BANDA / RAID (NIV. 35–60)', color: '#a855f7',
-        boss: 'Lord of Kundun (3 Fases: 65% & 30% HP)',
-        mech: 'Esquiva Meteoro del Abismo y Nova de Sombras (telegraphs visibles en las 3 cámaras). ¡INTERRUMPE [4] la Regeneración de Kundun!',
-        loot: 'Conjuntos Ancient, Anillo Legendario, Joyas de Harmony & Chaos.'
+        id: 'kalima', tag: 'BANDA / RAID · MÍTICA+ COMPATIBLE', color: '#a855f7',
+        boss: 'Lord of Kundun (3 Fases + Regeneración Oscura)',
+        mech: 'Esquiva Meteoro del Abismo y Nova de Sombras. ¡Aplica Aturdir o Debilitar para frenar su regeneración pasiva e interrumpe [4]!',
+        loot: 'Conjuntos Ancient, Anillo Legendario, Joyas Harmony & Seed Spheres.',
+        mythicReady: true
       },
       {
-        id: 'kanturu', tag: 'BANDA ENDGAME MASTER (NIV. 48–60)', color: '#22d3ee',
+        id: 'kanturu', tag: 'BANDA ENDGAME MASTER · MÍTICA+', color: '#22d3ee',
         boss: 'Nightmare (Maya) & Selupan de LaCleon (3 Fases)',
         mech: 'Refinería helada con láseres AoE de Maya, tormenta venenosa de Selupan y regeneración glacial interrumpible.',
-        loot: 'Botín Legendario Endgame, Master XP masiva y Materiales de Alas Nivel 3.'
+        loot: 'Equipo Socket & Nivel 380 Endgame, Master XP masiva, Seed Spheres y Alas Lv.3.',
+        mythicReady: true
       }
     ];
 
     this.bodyEl.innerHTML = `
+      <div class="mythic-banner-box">
+        <div class="mb-top">
+          <div>
+            <b style="color:#c084fc">🔑 Piedras Angulares Míticas+ (WoW × MU Endgame)</b>
+            <div class="muted">Tu Piedra Angular: <b style="color:#fde047">+${s.keystone?.level || 2}</b> • Mejor completada: <b>+${s.keystone?.bestLevel ?? s.keystone?.bestCleared ?? 0}</b> • Escala HP/Daño, añade 2 Afijos rotativos y mejora recompensas + Seed Spheres.</div>
+          </div>
+          <div class="mb-sel-wrap">
+            <label for="selMythicLv" class="muted" style="font-size:11px">Dificultad Mazmorras/Bandas:</label>
+            <select id="selMythicLv" class="wow-input" style="min-width:150px">
+              <option value="0" ${this.mythicLevelSel < 2 ? 'selected' : ''}>Normal (Estándar)</option>
+              ${Array.from({ length: maxKeyLv - 1 }, (_, i) => i + 2).map(lv => `
+                <option value="${lv}" ${this.mythicLevelSel === lv ? 'selected' : ''}>🔑 Mítica +${lv} (+${(lv - 1) * 18}% Botín)</option>
+              `).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="mb-affixes">
+          <span class="muted" style="font-size:11px">Afijos activos de hoy:</span>
+          ${activeAffixes.map(aKey => {
+            const af = MYTHIC_AFFIXES[aKey];
+            if (!af) return '';
+            return `<span class="cp-chip mythic-af-chip" style="border-color:${af.color}88;color:${af.color}" title="${af.desc}">✦ <b>${af.name}:</b> ${af.desc}</span>`;
+          }).join('')}
+        </div>
+      </div>
 
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       <div class="df-grid">
         ${instances.map(inst => {
           const z = ZONES[inst.id];
+          const mRun = inst.mythicReady ? activeRuns[inst.id] : null;
+          const mStatus = mRun?.active ? `🔑 MÍTICA +${mRun.level} EN CURSO (${mRun.remain}s restantes)` : inst.status;
+          const btnText = inst.mythicReady && this.mythicLevelSel >= 2
+            ? `🔑 Activar Mítica +${this.mythicLevelSel} en ${z.name}`
+            : (inst.btnLabel || 'Viajar al encuentro');
           return `
             <div class="df-card">
               ${landscape(inst.isCrywolf ? 'crywolf' : inst.id)}
               <div class="df-tag" style="color:${inst.color}">${inst.tag}</div>
               <h4>${inst.title || z.name}</h4>
-              ${inst.status ? `<div class="df-status-pill">${inst.status}</div>` : ''}
+              ${mStatus ? `<div class="df-status-pill">${mStatus}</div>` : ''}
               <div class="df-row"><b>Jefes / Encuentro:</b> ${inst.boss}</div>
               <div class="df-row"><b>Mecánicas:</b> ${inst.mech}</div>
               <div class="df-row"><b>Recompensas:</b> ${inst.loot}</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                <button class="btn-gold" data-enter="${inst.id}">${inst.btnLabel || 'Viajar al encuentro'}</button>
+                ${inst.specialAction === 'devilsquare'
+                  ? `<button class="btn-gold" id="btnStartDevilSquare">${btnText}</button>`
+                  : inst.specialAction === 'chaoscastle'
+                    ? `<button class="btn-gold" id="btnStartChaosCastle">${btnText}</button>`
+                    : `<button class="btn-gold" data-enter="${inst.id}" data-mythic="${inst.mythicReady ? '1' : '0'}">${btnText}</button>`}
                 ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">Iniciar Crywolf (Admin)</button>` : ''}
               </div>
             </div>
@@ -2093,8 +2409,25 @@ export class PanelManager {
       </div>
     `;
 
+    this.bodyEl.querySelector('#selMythicLv')?.addEventListener('change', e => {
+      this.mythicLevelSel = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnStartDevilSquare')?.addEventListener('click', () => {
+      s.triggerDevilSquare();
+      this.close();
+    });
+    this.bodyEl.querySelector('#btnStartChaosCastle')?.addEventListener('click', () => {
+      s.triggerChaosCastle();
+      this.close();
+    });
     this.bodyEl.querySelectorAll('[data-enter]').forEach(b => b.addEventListener('click', () => {
-      s.enterZone(b.dataset.enter);
+      const zId = b.dataset.enter;
+      if (b.dataset.mythic === '1' && this.mythicLevelSel >= 2) {
+        s.startMythicRun(zId, this.mythicLevelSel);
+      } else {
+        s.enterZone(zId);
+      }
       this.close();
     }));
     this.bodyEl.querySelector('#btnTriggerCrywolf')?.addEventListener('click', () => {
@@ -2107,13 +2440,25 @@ export class PanelManager {
   renderChaosMachine() {
     const s = this.state;
     const allGear = [...Object.values(s.equipment).filter(Boolean), ...s.inventory].filter(i => i && !i.isBox && i.slot !== 'box');
-    const harmonyGear = allGear.filter(i => !['ring', 'wings', 'pet', 'trinket'].includes(i.slot));
+    const harmonyGear = allGear.filter(i => !i.ancientSet && !i.isSocket && !['ring', 'wings', 'pet', 'trinket'].includes(i.slot));
+    const pvp380Gear = allGear.filter(i => !!i.item380);
+    const socketGear = allGear.filter(i => !!i.isSocket);
     const eligible = allGear.filter(i => i.plus >= 9 && i.plus < 15);
     let target = eligible.find(i => i.uid === this.chaosTargetUid) || eligible[0] || null;
     if (target) this.chaosTargetUid = target.uid;
 
     let harmTarget = harmonyGear.find(i => i.uid === this.harmonyTargetUid) || harmonyGear[0] || null;
     if (harmTarget) this.harmonyTargetUid = harmTarget.uid;
+
+    let pvpTarget = pvp380Gear.find(i => i.uid === this.pvp380TargetUid) || pvp380Gear[0] || null;
+    if (pvpTarget) this.pvp380TargetUid = pvpTarget.uid;
+
+    let sockTarget = socketGear.find(i => i.uid === this.socketTargetUid) || socketGear[0] || null;
+    if (sockTarget) {
+      this.socketTargetUid = sockTarget.uid;
+      if (!Array.isArray(sockTarget.sockets) || !sockTarget.sockets.length) sockTarget.sockets = [null, null];
+      if (this.socketSlotIdx >= sockTarget.sockets.length) this.socketSlotIdx = 0;
+    }
 
     const crywolfBonus = s.isCrywolfBlessingActive && s.isCrywolfBlessingActive() ? 10 : 0;
 
@@ -2178,16 +2523,33 @@ export class PanelManager {
       `;
     }
 
+    const totalSpheres = SEED_SPHERE_KEYS.reduce((acc, k) => acc + (s.seedSpheres?.[k] || 0), 0);
+    const pvpRate = 68 + crywolfBonus;
+    const canPvp380 = !!(pvpTarget && !pvpTarget.pvp380Opt && (s.jewels.harmony || 0) >= 1 && (s.jewels.chaos || 0) >= 1 && s.zen >= 2000);
+    const canSocketInsert = !!(
+      sockTarget &&
+      Array.isArray(sockTarget.sockets) &&
+      !sockTarget.sockets[this.socketSlotIdx] &&
+      (s.seedSpheres?.[this.socketSphereKey] || 0) >= 1 &&
+      (s.jewels.chaos || 0) >= 1 &&
+      s.zen >= 800
+    );
+
+    const profs = s.professions || { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
+    const mats = s.materials || { ore: 0, crystal: 0, herb: 0, essence: 0 };
+
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
         <div class="zen-pill">${svgIcon('coins', 15, '#facc15')} <b>${s.zen.toLocaleString()} Zen</b></div>
         ${Object.values(JEWEL_INFO).map(j => `<div class="jewel-pill" style="border-color:${j.color}">${itemArt(j.id, 19)} ${j.short}: <b>${s.jewels[j.id] || 0}</b></div>`).join('')}
       </div>
-      ${crywolfBonus > 0 ? `<div class="crywolf-chaos-note"><b>Bendición de Crywolf Activa:</b> +10% de éxito en mejoras +9→+15 en Chaos Machine y +10% drop de Joyas en todo el reino.</div>` : ''}
+      ${crywolfBonus > 0 ? `<div class="crywolf-chaos-note"><b>Bendición de Crywolf Activa:</b> +10% de éxito en Chaos Machine & Opción 380, +10% drop de Joyas y -15% HP enemigos en mundo abierto.</div>` : ''}
       <div class="tab-strip">
         <button class="tab-btn ${this.chaosTab === 'recipes' ? 'active' : ''}" data-ct="recipes">Recetas</button>
-        <button class="tab-btn ${this.chaosTab === 'upgrade' ? 'active' : ''}" data-ct="upgrade">Subir Equipo +9 → +15</button>
-        <button class="tab-btn ${this.chaosTab === 'harmony' ? 'active' : ''}" data-ct="harmony">Harmony y fusión de cajas</button>
+        <button class="tab-btn ${this.chaosTab === 'upgrade' ? 'active' : ''}" data-ct="upgrade">Subir +9 → +15</button>
+        <button class="tab-btn ${this.chaosTab === 'harmony' ? 'active' : ''}" data-ct="harmony">Harmony y Cajas</button>
+        <button class="tab-btn ${this.chaosTab === 'sockets380' ? 'active' : ''}" data-ct="sockets380">❖ 380 y Sockets (${totalSpheres})</button>
+        <button class="tab-btn ${this.chaosTab === 'professions' ? 'active' : ''}" data-ct="professions">⚗️ Oficios WoW</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${this.chaosTab === 'recipes' ? `
@@ -2218,11 +2580,11 @@ export class PanelManager {
             ${upgradePreviewHtml}
           ` : `<div class="empty-tip">Aún no tienes objetos +9 a +14. ¡Usa Jewel of Bless y Soul en tu Mochila [B] para subir tu arma!</div>`}
         </div>
-      ` : `
+      ` : this.chaosTab === 'harmony' ? `
         <div class="harmony-split">
           <div>
             <div class="sec-label">★ Imbuir Opción Amarilla de Harmony (1x Harmony + 400 Zen)</div>
-            <p class="muted" style="margin-bottom:8px">Selecciona cualquier arma, escudo o pieza de armadura (incl. Pantalones) para añadir o reforjar una <b>Opción Amarilla MU</b>.</p>
+            <p class="muted" style="margin-bottom:8px">Selecciona cualquier arma, escudo o pieza de armadura estándar/Excelente para añadir o reforjar una <b>Opción Amarilla MU</b>. <span style="color:#c084fc">Regla MU S6: los objetos Ancient y Socket son exclusivos y no aceptan Harmony.</span></p>
             <div class="bag-grid small-grid">
               ${harmonyGear.slice(0, 16).map(itm => {
                 const rar = RARITIES[itm.rarity] || RARITIES.common;
@@ -2242,7 +2604,7 @@ export class PanelManager {
                   ★ Imbuir / Reforjar Harmony (1x Harmony + 400 Zen)
                 </button>
               </div>
-            ` : ''}
+            ` : `<div class="empty-tip">No tienes piezas elegibles para Harmony en tu equipo o mochila.</div>`}
           </div>
           <div>
             <div class="sec-label">✦ Fusión de Box of Kundun (3x → Tier Superior)</div>
@@ -2265,6 +2627,122 @@ export class PanelManager {
             </div>
           </div>
         </div>
+      ` : this.chaosTab === 'sockets380' ? `
+        <div class="harmony-split">
+          <div>
+            <div class="sec-label">❖ Refinación PvP Nivel 380 (Opción Morada)</div>
+            <p class="muted" style="margin-bottom:8px">Activa la <b>Opción Morada PvP</b> en equipo Nivel 380 (Dragon Knight, Venom Mist, Sylphid Ray, Bone Blade, Grand Viper, etc.). Coste: <b>1x Harmony + 1x Chaos + 2,000 Zen</b> • Éxito: <b style="color:#c084fc">${pvpRate}%</b> (nunca destruye la pieza).</p>
+            ${pvp380Gear.length ? `
+              <div class="bag-grid small-grid">
+                ${pvp380Gear.map(itm => {
+                  const rar = RARITIES[itm.rarity] || RARITIES.common;
+                  return `<button class="bag-cell ${pvpTarget?.uid === itm.uid ? 'selected' : ''}" data-p380tgt="${itm.uid}" style="border-color:${itm.pvp380Opt ? '#c084fc' : rar.color}">
+                    ${itm.pvp380Opt ? `<span class="bc-star" style="color:#c084fc">❖</span>` : ''}
+                    ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
+                    ${itemArt(this.getItemIcon(itm), 30)}
+                    <span class="bc-lbl">${itm.name}</span>
+                  </button>`;
+                }).join('')}
+              </div>
+              ${pvpTarget ? `
+                <div class="chaos-sel">
+                  <div>Objetivo 380: <b style="color:${(RARITIES[pvpTarget.rarity] || RARITIES.common).color}">${getItemDisplayName(pvpTarget)}</b></div>
+                  <div style="font-size:12px;color:#c084fc">${pvpTarget.pvp380Opt ? `✓ Activada: ❖ ${pvpTarget.pvp380Opt.label}` : 'Sin Opción Morada PvP 380 aún'}</div>
+                  <button class="btn-gold" id="btnApplyPvp380" ${canPvp380 ? '' : 'disabled'}>
+                    ${pvpTarget.pvp380Opt ? '✓ Opción 380 Ya Activada' : `❖ Activar Opción Morada 380 (${pvpRate}% Éxito)`}
+                  </button>
+                </div>
+              ` : ''}
+            ` : `<div class="empty-tip">Aún no posees equipo Nivel 380. Caza en Tarkan, Icarus, Kanturu o prueba suerte con el Mercader Moss.</div>`}
+          </div>
+
+          <div>
+            <div class="sec-label">✦ Engarzar Seed Spheres (Equipo Socket S6)</div>
+            <div class="sphere-dock">
+              ${SEED_SPHERE_KEYS.map(k => {
+                const sp = SEED_SPHERES[k];
+                const q = s.seedSpheres?.[k] || 0;
+                const selSp = this.socketSphereKey === k;
+                return `<button class="sphere-pill ${selSp ? 'selected' : ''} ${q > 0 ? 'has-stock' : ''}" data-spkey="${k}" style="border-color:${selSp ? '#fde047' : sp.color}" title="${sp.name}: ${sp.desc}">
+                  <b style="color:${sp.color}">${sp.short}</b> <span>×${q}</span>
+                </button>`;
+              }).join('')}
+            </div>
+            <div class="muted" style="margin:6px 0 8px;font-size:11.5px">Seleccionada: <b style="color:${SEED_SPHERES[this.socketSphereKey]?.color}">${SEED_SPHERES[this.socketSphereKey]?.name}</b> — ${SEED_SPHERES[this.socketSphereKey]?.desc} • Coste: <b>1x Chaos + 800 Zen</b></div>
+            ${socketGear.length ? `
+              <div class="bag-grid small-grid">
+                ${socketGear.map(itm => {
+                  const rar = RARITIES[itm.rarity] || RARITIES.common;
+                  return `<button class="bag-cell ${sockTarget?.uid === itm.uid ? 'selected' : ''}" data-socktgt="${itm.uid}" style="border-color:${rar.color}">
+                    <span class="bc-star" style="color:#38bdf8">${(itm.sockets || []).filter(Boolean).length}/${(itm.sockets || []).length}</span>
+                    ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
+                    ${itemArt(this.getItemIcon(itm), 30)}
+                    <span class="bc-lbl">${itm.name}</span>
+                  </button>`;
+                }).join('')}
+              </div>
+              ${sockTarget ? `
+                <div class="chaos-sel">
+                  <div>Pieza Socket: <b style="color:${(RARITIES[sockTarget.rarity] || RARITIES.common).color}">${getItemDisplayName(sockTarget)}</b></div>
+                  <div class="socket-slot-row">
+                    ${(sockTarget.sockets || [null, null]).map((sp, i) => {
+                      const def = sp ? SEED_SPHERES[sp] : null;
+                      return `<button class="mini-act-btn ${this.socketSlotIdx === i ? 'active' : ''}" data-sockidx="${i}" style="${def ? `border-color:${def.color};color:${def.color}` : ''}">
+                        #${i + 1}: ${def ? def.short : 'Vacío'}
+                      </button>`;
+                    }).join('')}
+                  </div>
+                  ${sockTarget.socketBonus ? `<div style="font-size:12px;color:#38bdf8">★ ${sockTarget.socketBonus.label}</div>` : `<div class="muted" style="font-size:11px">Engarza 3 Seed Spheres para activar el Bono Socket Elemental.</div>`}
+                  <button class="btn-gold" id="btnInsertSocket" ${canSocketInsert ? '' : 'disabled'}>
+                    ✦ Engarzar ${SEED_SPHERES[this.socketSphereKey]?.short} en Socket #${this.socketSlotIdx + 1} (1x Chaos + 800 Zen)
+                  </button>
+                </div>
+              ` : ''}
+            ` : `<div class="empty-tip">Aún no tienes equipo Socket (Brave, Titan, Hades, Seraphim, Royal, Flameberge...). Se obtienen en Kanturu, Mítica+, Chaos Castle y Cajas +4/+5.</div>`}
+          </div>
+        </div>
+      ` : `
+        <div class="professions-wrap">
+          <div class="prof-levels-bar">
+            <span class="cp-chip">⛏ Minería: <b>Nv.${profs.mining || 1}</b></span>
+            <span class="cp-chip">🌿 Herboristería: <b>Nv.${profs.herbalism || 1}</b></span>
+            <span class="cp-chip">⚗️ Alquimia: <b>Nv.${profs.alchemy || 1}</b></span>
+            <span class="cp-chip">💎 Joyería: <b>Nv.${profs.jewelcraft || 1}</b></span>
+          </div>
+          <div class="prof-mats-bar">
+            ${Object.values(MATERIALS_INFO).map(m => `
+              <div class="jewel-pill" style="border-color:${m.color}88">
+                <span style="color:${m.color}">◆</span> ${m.short}: <b>${mats[m.id] || 0}</b>
+              </div>
+            `).join('')}
+            <span class="muted" style="font-size:11.5px;margin-left:auto">Recolecta vetas y hierbas 3D en el mundo abierto con <b>[F]</b> (marcadas en el minimapa).</span>
+          </div>
+          <div class="chaos-grid" style="margin-top:10px">
+            ${PROFESSION_RECIPES.map(rec => {
+              let canCraft = true;
+              const costParts = Object.entries(rec.cost || {}).map(([k, v]) => {
+                let have = 0;
+                let lbl = k;
+                if (k === 'zen') { have = s.zen; lbl = 'Zen'; }
+                else if (JEWEL_INFO[k]) { have = s.jewels[k] || 0; lbl = JEWEL_INFO[k].short; }
+                else if (MATERIALS_INFO[k]) { have = mats[k] || 0; lbl = MATERIALS_INFO[k].short; }
+                const ok = have >= v;
+                if (!ok) canCraft = false;
+                return `<span style="color:${ok ? '#4ade80' : '#f87171'}"><b>${have}/${v} ${lbl}</b></span>`;
+              }).join(' + ');
+              const profTag = rec.prof === 'alchemy' ? '⚗️ Alquimia' : '💎 Joyería';
+              return `
+                <div class="chaos-card">
+                  <div class="df-tag" style="color:${rec.color || '#facc15'};margin-bottom:2px">${profTag}</div>
+                  <h4 style="margin-top:0">${rec.name}</h4>
+                  <p class="muted">${rec.desc}</p>
+                  <div class="cc-cost">Coste: ${costParts}</div>
+                  <button class="${canCraft ? 'btn-gold' : 'btn-sub'}" data-profcraft="${rec.id}" ${canCraft ? '' : 'disabled'}>Elaborar</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
       `}
     `;
 
@@ -2275,6 +2753,10 @@ export class PanelManager {
     }));
     this.bodyEl.querySelectorAll('[data-ctgt]').forEach(b => b.addEventListener('click', () => { this.chaosTargetUid = b.dataset.ctgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-htgt]').forEach(b => b.addEventListener('click', () => { this.harmonyTargetUid = b.dataset.htgt; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-p380tgt]').forEach(b => b.addEventListener('click', () => { this.pvp380TargetUid = b.dataset.p380tgt; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-socktgt]').forEach(b => b.addEventListener('click', () => { this.socketTargetUid = b.dataset.socktgt; this.socketSlotIdx = 0; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-sockidx]').forEach(b => b.addEventListener('click', () => { this.socketSlotIdx = Number(b.dataset.sockidx) || 0; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-spkey]').forEach(b => b.addEventListener('click', () => { this.socketSphereKey = b.dataset.spkey; this.render(); }));
     this.bodyEl.querySelector('#chkHarmony')?.addEventListener('change', e => {
       this.chaosUseHarmony = e.target.checked;
       this.render();
@@ -2287,6 +2769,18 @@ export class PanelManager {
       this.feedbackMsg = s.applyHarmonyOption(harmTarget).msg;
       this.render();
     });
+    this.bodyEl.querySelector('#btnApplyPvp380')?.addEventListener('click', () => {
+      this.feedbackMsg = s.applyPvp380Option(pvpTarget).msg;
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnInsertSocket')?.addEventListener('click', () => {
+      this.feedbackMsg = s.insertSocketSphere(sockTarget, this.socketSlotIdx, this.socketSphereKey).msg;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-profcraft]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.craftProfessionRecipe(b.dataset.profcraft).msg;
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-fuse]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.fuseKundunBoxes(Number(b.dataset.fuse)).msg;
       this.render();
@@ -2799,8 +3293,10 @@ export class PanelManager {
     };
 
     const isPhantom = npc.role === 'phantom_buff';
+    const isMoss = npc.role === 'moss';
     const phantomEligible = s.level <= 25;
     const phantomActive = !!s.player?.buffs?.phantom_bless;
+    const mossReveal = isMoss && this.lastBoxReveal && this.lastBoxReveal.item ? this.lastBoxReveal : null;
 
     this.bodyEl.innerHTML = `
       <div class="npc-dialog-head">
@@ -2816,11 +3312,51 @@ export class PanelManager {
 
       <div class="npc-quote-box">“${greeting}”</div>
 
+      ${mossReveal ? `
+        <div class="inv-reveal-card" style="margin-bottom:12px">
+          <div class="irc-head">
+            <div class="irc-title">${svgIcon('sparkle', 16, '#facc15')} ¡${mossReveal.boxName || 'Tesoro de Moss'} Revelado!</div>
+            <button class="irc-close" id="btnCloseMossReveal" title="Cerrar aviso">✕</button>
+          </div>
+          <div class="irc-drops">
+            <span class="irc-chip item" style="border-color:${(RARITIES[mossReveal.item.rarity] || RARITIES.common).color};color:${(RARITIES[mossReveal.item.rarity] || RARITIES.common).color}">
+              ${itemArt(this.getItemIcon(mossReveal.item), 22)} ${getItemDisplayName(mossReveal.item)}
+            </span>
+          </div>
+        </div>
+      ` : ''}
+
       ${this.activeNpcReply ? `
         <div class="npc-quote-box reply">
           <div class="npc-reply-q">Pregunta: ${this.activeNpcReply.q}</div>
           <div>“${this.activeNpcReply.a}”</div>
           ${this.activeNpcReply.loreTitle ? `<div style="margin-top:8px;font-size:11.5px;color:#fde047">📜 Capítulo disponible en Códice [J]: <b>${this.activeNpcReply.loreTitle}</b> <button class="btn-mini-link" data-openlore="${this.activeNpcReply.loreId}" style="margin-left:6px">Leer en Códice</button></div>` : ''}
+        </div>
+      ` : ''}
+
+      ${isMoss ? `
+        <div class="moss-shop-box">
+          <div class="moss-head">
+            <b style="color:#facc15">🎲 Cofres Misteriosos del Mercader Moss (Sumidero de Zen MU S6)</b>
+            <span class="zen-pill gold-medallion">${svgIcon('coins', 14, '#facc15')} Tu Zen: <b>${s.zen.toLocaleString()}</b></span>
+          </div>
+          <div class="moss-grid">
+            ${MOSS_CHESTS.map(ch => {
+              const canAfford = s.zen >= ch.cost;
+              const tagLbl = ch.tag || (ch.id === 'moss_weapon' ? 'ARMAS S6 · 380 / SOCKET' : ch.id === 'moss_trinket' ? 'ABALORIO · PROC ACTIVO' : 'MASCOTA / MONTURA MU');
+              return `
+                <div class="chaos-card moss-card" style="border-color:${ch.color}66">
+                  <div class="df-tag" style="color:${ch.color}">${tagLbl}</div>
+                  <h4 style="margin-top:2px">${ch.name}</h4>
+                  <p class="muted">${ch.desc}</p>
+                  <div class="cc-cost">Coste: <b style="color:#facc15">${ch.cost.toLocaleString()} Zen</b></div>
+                  <button class="${canAfford ? 'btn-gold' : 'btn-sub'}" data-moss="${ch.id}" ${canAfford ? '' : 'disabled'}>
+                    🎲 Probar Suerte (${ch.cost.toLocaleString()} Zen)
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
         </div>
       ` : ''}
 
@@ -2866,6 +3402,15 @@ export class PanelManager {
       ` : ''}
     `;
 
+    this.bodyEl.querySelector('#btnCloseMossReveal')?.addEventListener('click', () => {
+      this.lastBoxReveal = null;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-moss]').forEach(b => b.addEventListener('click', () => {
+      const res = s.gambleMossChest(b.dataset.moss);
+      this.feedbackMsg = res.msg || '';
+      this.render();
+    }));
     this.bodyEl.querySelector('#btnPhantomBuff')?.addEventListener('click', () => {
       const res = s.requestPhantomBuff();
       this.feedbackMsg = res.msg || '';
@@ -2965,10 +3510,25 @@ export class PanelManager {
       ? this.leaderboardData
       : [{ playerName: s.playerName, classId: s.classId, level: s.level, masterLevel: s.masterLevel, iLvl: s.computed.iLvl, honor: s.honor, factionId: s.factionId }];
 
+    const lfgList = Array.isArray(s.lfgListings) ? s.lfgListings : [];
+    const myLfg = lfgList.find(x => x.leaderId === s.myNetId) || null;
+    const LFG_ACTIVITIES = [
+      { id: 'bloodcastle', label: 'Blood Castle (Mazmorra / M+)' },
+      { id: 'kalima', label: 'Kalima — Lord of Kundun (Raid / M+)' },
+      { id: 'kanturu', label: 'Kanturu — Selupan & Maya (Endgame / M+)' },
+      { id: 'devilsquare', label: 'Devil Square (4 Oleadas)' },
+      { id: 'chaoscastle', label: 'Chaos Castle (Arena Ancient)' },
+      { id: 'crywolf', label: 'Defensa de Crywolf (Lorencia)' },
+      { id: 'loren_pvp', label: 'Asedio de Loren (PvP)' },
+      { id: 'hunt', label: 'Caza Libre / Leveo Co-op' }
+    ];
+    const actLabel = id => LFG_ACTIVITIES.find(a => a.id === id)?.label || id;
+
     this.bodyEl.innerHTML = `
       <div class="tab-strip" style="justify-content:space-between;align-items:center">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="tab-btn ${this.onlineTab === 'roster' ? 'active' : ''}" data-ot="roster">Jugadores y grupo (${list.length})</button>
+          <button class="tab-btn ${this.onlineTab === 'lfg' ? 'active' : ''}" data-ot="lfg">📣 Buscador LFG (${lfgList.length})</button>
           <button class="tab-btn ${this.onlineTab === 'guild' ? 'active' : ''}" data-ot="guild">Gremio ${guild ? `[${guild.tag}]` : ''}</button>
           <button class="tab-btn ${this.onlineTab === 'leaderboard' ? 'active' : ''}" data-ot="leaderboard">Salón de la Fama</button>
         </div>
@@ -2987,7 +3547,7 @@ export class PanelManager {
           <div class="party-box-head">
             <div>
               <b style="color:#93c5fd">⚔ Grupo</b>
-              <span class="muted"> • +25% XP Co-op, misiones compartidas, curas y auras en grupo</span>
+              <span class="muted"> • +25% XP Co-op, misiones compartidas, curas y auras • <b>Set Party +10% XP</b> con 3+ clases distintas</span>
             </div>
             <div>
               ${party
@@ -3012,7 +3572,7 @@ export class PanelManager {
                 `;
               }).join('')}
             </div>
-          ` : `<div class="muted">Aún no estás en un grupo. Crea uno o invita a cualquier jugador conectado debajo.</div>`}
+          ` : `<div class="muted">Aún no estás en un grupo. Crea uno, busca en <b>Buscador LFG</b> o invita a cualquier jugador conectado debajo.</div>`}
         </div>
 
         <div class="ah-table">
@@ -3040,6 +3600,60 @@ export class PanelManager {
               </div>
             `;
           }).join('') || '<div class="empty-tip">Conéctate al servidor multijugador para ver a los héroes del reino en vivo.</div>'}
+        </div>
+
+      ` : this.onlineTab === 'lfg' ? `
+        <div class="party-box">
+          <div class="party-box-head">
+            <div>
+              <b style="color:#f6d784">📣 Buscador de Party (LFG — MU S6 × WoW)</b>
+              <span class="muted"> • Publica tu grupo para Mazmorras M+, Devil Square, Chaos Castle o Caza Co-op. ¡Reúne 3+ clases distintas para <b>Set Party +10% XP extra</b>!</span>
+            </div>
+            <button class="mini-act-btn" id="btnRefreshLfg">↻ Actualizar</button>
+          </div>
+          <div class="lfg-form-row">
+            <select id="selLfgAct" class="wow-input">
+              ${LFG_ACTIVITIES.map(a => `<option value="${a.id}" ${this.lfgActivity === a.id ? 'selected' : ''}>${a.label}</option>`).join('')}
+            </select>
+            <input id="inpLfgMinLv" class="wow-input" type="number" min="1" max="60" value="${this.lfgMinLv}" style="width:92px" title="Nivel mínimo" placeholder="Nv. mín" />
+            <input id="inpLfgNote" class="wow-input" maxlength="80" value="${String(this.lfgNote || '').replace(/"/g, '&quot;')}" placeholder="Nota (ej. Buscamos Elf soporte o DW para M+3)" style="flex:1;min-width:160px" />
+            <button class="btn-gold" id="btnPostLfg" ${s.onlineMode ? '' : 'disabled'}>${myLfg ? 'Actualizar Anuncio' : '📣 Publicar Grupo'}</button>
+            ${myLfg ? `<button class="btn-danger" id="btnLeaveLfg" style="padding:6px 10px;font-size:12px">Retirar</button>` : ''}
+          </div>
+        </div>
+
+        <div class="ah-table">
+          ${lfgList.map(entry => {
+            const isMine = entry.leaderId === s.myNetId;
+            const inThisParty = !!(party && entry.partyId && party.id === entry.partyId);
+            const full = (entry.members?.length || 1) >= 5;
+            const meetsLv = s.level >= (entry.minLv || 1);
+            const classPills = (entry.members || []).map(m => {
+              const mc = CLASS_DATA[m.classId] || CLASS_DATA.dk;
+              return `<span class="lfg-cls-pill" style="border-color:${mc.color}88;color:${mc.color}">${mc.short || m.classId.toUpperCase()} Nv.${m.level}</span>`;
+            }).join('');
+            return `
+              <div class="ah-row">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <b style="color:#f6d784">${actLabel(entry.activity)}</b>
+                    <span class="cp-chip">${(entry.members?.length || 1)}/5 héroes</span>
+                    <span class="cp-chip">Nv.${entry.minLv || 1}+</span>
+                    ${entry.setPartyReady ? `<span class="cp-chip ok">✦ Set Party +10% XP</span>` : `<span class="cp-chip">${entry.distinctClasses || 1}/3 clases</span>`}
+                  </div>
+                  <div class="muted" style="margin-top:3px">Líder: <b>${entry.leaderName}</b>${entry.note ? ` — “${entry.note}”` : ''}</div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${classPills}</div>
+                </div>
+                <div class="ah-buy">
+                  ${isMine
+                    ? `<button class="mini-act-btn danger" id="btnLeaveLfgRow">Retirar</button>`
+                    : inThisParty
+                      ? `<span class="eq-tag" style="margin:0">✓ Tu Grupo</span>`
+                      : `<button class="btn-gold" data-lfgjoin="${entry.id}" ${(!s.onlineMode || full || !meetsLv) ? 'disabled' : ''} style="padding:5px 12px;font-size:12px">${full ? 'Lleno 5/5' : !meetsLv ? `Req. Nv.${entry.minLv}` : 'Unirse'}</button>`}
+                </div>
+              </div>
+            `;
+          }).join('') || `<div class="empty-tip">No hay grupos publicados aún. ¡Sé el primero en publicar un anuncio arriba para formar Party Co-op!</div>`}
         </div>
 
       ` : this.onlineTab === 'guild' ? `
@@ -3165,6 +3779,33 @@ export class PanelManager {
       this.feedbackMsg = '';
       if (this.onlineTab === 'leaderboard') this.leaderboardData = null;
       if (this.onlineTab === 'guild' && s.onlineMode) s.net?.send({ t: 'guild_info' });
+      if (this.onlineTab === 'lfg' && s.onlineMode) s.refreshLfg();
+      this.render();
+    }));
+    this.bodyEl.querySelector('#btnRefreshLfg')?.addEventListener('click', () => {
+      s.refreshLfg();
+      this.feedbackMsg = 'Actualizando lista de grupos LFG...';
+      this.render();
+    });
+    this.bodyEl.querySelector('#selLfgAct')?.addEventListener('change', e => { this.lfgActivity = e.target.value; });
+    this.bodyEl.querySelector('#inpLfgMinLv')?.addEventListener('input', e => { this.lfgMinLv = Math.max(1, Math.min(60, Number(e.target.value) || 1)); });
+    this.bodyEl.querySelector('#inpLfgNote')?.addEventListener('input', e => { this.lfgNote = e.target.value; });
+    this.bodyEl.querySelector('#btnPostLfg')?.addEventListener('click', () => {
+      const act = this.bodyEl.querySelector('#selLfgAct')?.value || this.lfgActivity;
+      const minLv = Math.max(1, Math.min(60, Number(this.bodyEl.querySelector('#inpLfgMinLv')?.value) || 1));
+      const note = this.bodyEl.querySelector('#inpLfgNote')?.value?.trim() || '';
+      this.lfgActivity = act; this.lfgMinLv = minLv; this.lfgNote = note;
+      this.feedbackMsg = s.postLfg(act, note, minLv).msg;
+      this.render();
+    });
+    const handleLeaveLfg = () => {
+      this.feedbackMsg = s.leaveLfg().msg;
+      this.render();
+    };
+    this.bodyEl.querySelector('#btnLeaveLfg')?.addEventListener('click', handleLeaveLfg);
+    this.bodyEl.querySelector('#btnLeaveLfgRow')?.addEventListener('click', handleLeaveLfg);
+    this.bodyEl.querySelectorAll('[data-lfgjoin]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.joinLfg(b.dataset.lfgjoin).msg;
       this.render();
     }));
     this.bodyEl.querySelector('#btnTriggerInvasion')?.addEventListener('click', () => {

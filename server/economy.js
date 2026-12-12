@@ -10,6 +10,10 @@ import {
   SHOP_CATALOG,
   REP_REWARDS,
   ACHIEVEMENTS,
+  SEED_SPHERES,
+  SEED_SPHERE_KEYS,
+  MATERIALS_INFO,
+  PROFESSION_RECIPES,
   canClassEquipItem,
   formatAllowedClasses,
   rollOpenWorldDropClass,
@@ -17,19 +21,25 @@ import {
   createPetItem,
   createTrinketItem,
   createWingsItem,
+  createDefaultWardrobe,
+  extractWardrobeFromItems,
+  mergeWardrobe,
+  calcSocketBonus,
   generateItem,
   getItemDisplayName,
   makeItemUid,
   rollHarmonyOption,
+  rollPvp380Option,
   rollKundunBoxReward
 } from '../src/data/items.js';
-import { ZONES, QUESTS, REPUTATIONS } from '../src/data/world.js';
+import { ZONES, QUESTS, REPUTATIONS, RESOURCE_NODES, MOSS_CHESTS } from '../src/data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../src/data/lore.js';
 import {
   MAX_HERO_LEVEL,
   MAX_MASTER_LEVEL,
   MAX_PLUS_LEVEL,
   MAX_INVENTORY_SLOTS,
+  MAX_GREMORY_SLOTS,
   xpForLevel,
   masterXpForLevel,
   calcUpgradeSuccessRate,
@@ -43,6 +53,7 @@ import {
   createDefaultReputations,
   createStarterLore
 } from '../shared/rules.js';
+import { notifyDiscord } from './discord.js';
 
 const BOSS_LORE_MAP = {
   gorgon_boss: 'lore_boss_gorgon',
@@ -183,6 +194,36 @@ export function creditVaultProgress(session, trackId, amount = 1, db = null) {
 function ensureCharContainers(char) {
   if (!char.muStats || typeof char.muStats !== 'object') char.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
   if (!char.jewels || typeof char.jewels !== 'object') char.jewels = { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 };
+  if (!char.seedSpheres || typeof char.seedSpheres !== 'object') {
+    char.seedSpheres = { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 };
+  }
+  for (const k of SEED_SPHERE_KEYS) {
+    char.seedSpheres[k] = Math.max(0, Math.floor(Number(char.seedSpheres[k]) || 0));
+  }
+  if (!char.materials || typeof char.materials !== 'object') {
+    char.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
+  }
+  for (const k of Object.keys(MATERIALS_INFO)) {
+    char.materials[k] = Math.max(0, Math.floor(Number(char.materials[k]) || 0));
+  }
+  if (!char.professions || typeof char.professions !== 'object') {
+    char.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
+  }
+  for (const pk of ['mining', 'herbalism', 'alchemy', 'jewelcraft']) {
+    char.professions[pk] = Math.max(1, Math.min(100, Math.floor(Number(char.professions[pk]) || 1)));
+  }
+  if (!char.transmog || typeof char.transmog !== 'object') {
+    char.transmog = { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null };
+  }
+  char.transmog.hideHelm = !!char.transmog.hideHelm;
+  if (!Array.isArray(char.gremory)) char.gremory = [];
+  if (char.gremory.length > MAX_GREMORY_SLOTS) char.gremory = char.gremory.slice(0, MAX_GREMORY_SLOTS);
+  if (!char.keystone || typeof char.keystone !== 'object') {
+    char.keystone = { level: 2, bestLevel: 0 };
+  }
+  char.keystone.level = Math.max(2, Math.min(10, Math.floor(Number(char.keystone.level) || 2)));
+  char.keystone.bestLevel = Math.max(0, Math.min(10, Math.floor(Number(char.keystone.bestLevel) || 0)));
+
   if (!char.equipment || typeof char.equipment !== 'object') char.equipment = {};
   if (!Array.isArray(char.inventory)) char.inventory = [];
   if (!char.talents || typeof char.talents !== 'object') char.talents = {};
@@ -250,16 +291,76 @@ export function persistChar(session, char, db) {
   syncSessionFromChar(session, char);
 }
 
-function addItemToCharBag(char, itm) {
-  if (!itm || char.inventory.length >= MAX_INVENTORY_SLOTS) return false;
+export function addItemToCharBag(char, itm, overflowSource = null) {
+  if (!itm) return false;
   const used = new Set([
     ...Object.values(char.equipment || {}).filter(Boolean).map(i => i.uid),
-    ...char.inventory.filter(Boolean).map(i => i.uid)
+    ...(char.inventory || []).filter(Boolean).map(i => i.uid),
+    ...(char.gremory || []).filter(Boolean).map(g => g.item?.uid)
   ]);
   const copy = { ...itm };
   if (!copy.uid || used.has(copy.uid)) copy.uid = 'srv_' + makeItemUid();
-  char.inventory.push(copy);
-  return true;
+  if ((char.inventory || []).length < MAX_INVENTORY_SLOTS) {
+    char.inventory.push(copy);
+    return 'bag';
+  }
+  if (overflowSource) {
+    if (!Array.isArray(char.gremory)) char.gremory = [];
+    if (char.gremory.length < MAX_GREMORY_SLOTS) {
+      char.gremory.push({
+        id: 'grem_' + makeItemUid(),
+        item: copy,
+        source: String(overflowSource).slice(0, 48),
+        at: Date.now()
+      });
+      return 'gremory';
+    }
+  }
+  return false;
+}
+
+export function grantEventReward(session, spec = {}, db = null) {
+  const char = loadLiveChar(session, db);
+  if (!char) return null;
+  const source = spec.source || 'Evento del Reino';
+  if (spec.xp) applyXpToChar(char, spec.xp);
+  if (spec.zen) char.zen += Math.max(0, Math.round(spec.zen));
+  if (spec.honor) char.honor += Math.max(0, Math.round(spec.honor));
+  if (spec.repId && spec.rep && REPUTATIONS[spec.repId]) {
+    char.reputations[spec.repId] = (char.reputations[spec.repId] || 0) + spec.rep;
+  }
+  if (spec.jewels) {
+    for (const [jk, qty] of Object.entries(spec.jewels)) {
+      if (qty > 0) char.jewels[jk] = (char.jewels[jk] || 0) + qty;
+    }
+  }
+  if (spec.seedSpheres) {
+    for (const [el, qty] of Object.entries(spec.seedSpheres)) {
+      if (SEED_SPHERES[el] && qty > 0) char.seedSpheres[el] = (char.seedSpheres[el] || 0) + qty;
+    }
+  }
+  const destinations = [];
+  if (Array.isArray(spec.items)) {
+    for (const itm of spec.items) {
+      if (!itm) continue;
+      const dest = addItemToCharBag(char, itm, source);
+      if (dest) destinations.push({ item: itm, dest });
+      if ((itm.plus || 0) > (char.records.maxPlus || 0)) char.records.maxPlus = itm.plus;
+    }
+  }
+  if (spec.vaultTrack) {
+    advanceVaultProgress(char, spec.vaultTrack, spec.vaultAmount || 1);
+  }
+  if (spec.mythicClearedLevel) {
+    const cleared = Math.max(2, Math.min(10, Math.floor(spec.mythicClearedLevel)));
+    if (cleared > (char.keystone.bestLevel || 0)) char.keystone.bestLevel = cleared;
+    if (spec.timed && char.keystone.level <= cleared && char.keystone.level < 10) {
+      char.keystone.level = Math.min(10, cleared + 1);
+    }
+  }
+  checkAchievementsServer(char);
+  persistChar(session, char, db);
+  return { character: char, destinations };
 }
 
 function findOwnedItem(char, uid) {
@@ -515,6 +616,18 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     drops.push(drop);
   }
 
+  // 4. MU Season 6 Seed Sphere Drop (Bosses, Elites & Golden Invaders)
+  const sphereChance = mob.rank === 'boss' ? 0.55 : mob.golden ? 0.35 : mob.rank === 'elite' ? 0.16 : 0;
+  if (sphereChance > 0 && rng() < sphereChance) {
+    const el = SEED_SPHERE_KEYS[Math.floor(rng() * SEED_SPHERE_KEYS.length)];
+    const sp = SEED_SPHERES[el];
+    const uid = makeDropUid();
+    const [dx, dz] = scatterPos();
+    const drop = { uid, id: uid, kind: 'seed_sphere', sphere: el, qty: 1, label: sp.name, color: sp.color, x: dx, z: dz, age: 0, life: 60 };
+    session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+    drops.push(drop);
+  }
+
   const unlockedAch = checkAchievementsServer(char);
   persistChar(session, char, db);
 
@@ -544,7 +657,7 @@ export function applyServerPvpReward(session, kind, db) {
     char.reputations.pvp = (char.reputations.pvp || 0) + 320;
     const reward = generateItem({ level: Math.max(10, char.level), classId: char.classId, rarity: 'epic', plus: 7, bind: 'BoP' });
     reward.uid = 'srv_' + makeItemUid();
-    addItemToCharBag(char, reward);
+    addItemToCharBag(char, reward, 'Victoria Valle de Loren');
     advanceVaultProgress(char, 'events', 1);
   }
   checkAchievementsServer(char);
@@ -564,12 +677,14 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
   const ok = (text, extra = {}) => {
     const unlockedAch = checkAchievementsServer(char);
     persistChar(session, char, db);
+    const wardrobe = session.accountKey && db ? db.getAccountWardrobe(session.accountKey) : null;
     return {
       ok: true,
       action: msg.action,
       msg: text,
       unlockedAch: unlockedAch.map(a => ({ id: a.id, name: a.name, title: a.title, rewardZen: a.rewardZen })),
       character: char,
+      ...(wardrobe ? { wardrobe } : {}),
       ...extra
     };
   };
@@ -587,6 +702,12 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         char.jewels[jk] = (char.jewels[jk] || 0) + (dr.qty || 1);
         session.pendingDrops.delete(msg.dropUid);
         return ok(`Recogiste [${dr.label}].`, { topic: 'inventory', sound: 'jewel', dropUid: msg.dropUid, drop: dr });
+      }
+      if (dr.kind === 'seed_sphere') {
+        const el = SEED_SPHERES[dr.sphere] ? dr.sphere : 'fire';
+        char.seedSpheres[el] = (char.seedSpheres[el] || 0) + (dr.qty || 1);
+        session.pendingDrops.delete(msg.dropUid);
+        return ok(`Recogiste [${dr.label}] (Engarzable en Forja [G] → 380 & Sockets).`, { topic: 'inventory', sound: 'jewel', dropUid: msg.dropUid, drop: dr });
       }
       if (dr.kind === 'zen') {
         const amt = Math.max(1, Math.round(dr.amount || 100));
@@ -772,10 +893,18 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (rng() * 100 < rate) {
         item.plus++;
         if (item.plus > (char.records.maxPlus || 0)) char.records.maxPlus = item.plus;
-        return ok(`¡FORJA EXITOSA (${rate}%)! ${getItemDisplayName(item)} ahora brilla con aura Season 6!`, {
+        const disp = getItemDisplayName(item);
+        if (item.plus >= 13) {
+          notifyDiscord('chaos_forge', {
+            title: `🔥 ¡Forja Legendaria +${item.plus} en Chaos Machine!`,
+            description: `**${char.playerName}** forjó **${disp}** con éxito (${rate}%).`,
+            color: 'gold'
+          });
+        }
+        return ok(`¡FORJA EXITOSA (${rate}%)! ${disp} ahora brilla con aura Season 6!`, {
           topic: 'chaos',
           sound: 'forge_ok',
-          banner: { title: `¡CHAOS MACHINE +${item.plus}!`, sub: getItemDisplayName(item), color: '#facc15' }
+          banner: { title: `¡CHAOS MACHINE +${item.plus}!`, sub: disp, color: '#facc15' }
         });
       }
       if (!msg.useHarmony) item.plus = Math.max(9, item.plus - 1);
@@ -816,7 +945,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         }
         const created = rec.make(char.classId, char.level);
         created.uid = 'srv_' + makeItemUid();
-        addItemToCharBag(char, created);
+        addItemToCharBag(char, created, 'Chaos Machine');
         return ok(`¡Forjaste [${getItemDisplayName(created)}]! Revisa tu mochila [B].`, {
           topic: 'chaos',
           sound: 'forge_ok',
@@ -834,6 +963,13 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (item.isBox || item.slot === 'box' || item.slot === 'ring' || item.slot === 'wings' || item.slot === 'pet' || item.slot === 'trinket') {
         return fail('Las opciones Harmony se imbuyen en armas, escudos y armaduras.', 'chaos');
       }
+      // MU Season 6 Endgame 3-Way Exclusivity (SetItemAcceptHarmonySwitch = 0, SocketItemAcceptHarmonySwitch = 0)
+      if (item.ancientSet) {
+        return fail('Exclusividad MU S6: Los sets Ancient no aceptan Jewel of Harmony (elige rama Excellent+Harmony, Ancient o Socket).', 'chaos');
+      }
+      if (item.isSocket) {
+        return fail('Exclusividad MU S6: El equipo Socket no acepta Jewel of Harmony. Engarza Seed Spheres en la pestaña "380 & Sockets".', 'chaos');
+      }
       if ((char.jewels.harmony || 0) < 1) return fail('Necesitas 1x Jewel of Harmony.', 'chaos');
       if (char.zen < 400) return fail('Necesitas 400 Zen para refinar Harmony.', 'chaos');
       char.jewels.harmony--;
@@ -842,6 +978,312 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       item.harmonyOpt = opt;
       advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
       return ok(`¡Opción Amarilla imbuida en ${item.name}: ${opt.label}!`, { topic: 'chaos', sound: 'forge_ok' });
+    }
+
+    case 'apply_pvp380': {
+      const found = findOwnedItem(char, msg.itemUid);
+      if (!found) return fail('Selecciona un arma o armadura Nivel 380.', 'chaos');
+      const item = found.item;
+      if (!item.item380) {
+        return fail('Solo las piezas Nivel 380 (Dragon Knight, Venom Mist, Sylphid Ray, Volcano, Sunlight, Bone Blade, etc.) admiten Opción Morada PvP 380.', 'chaos');
+      }
+      if (item.pvp380Opt) {
+        return fail('Esta pieza Nivel 380 ya tiene su Opción Morada PvP 380 activada.', 'chaos');
+      }
+      if ((char.jewels.harmony || 0) < 1 || (char.jewels.chaos || 0) < 1 || char.zen < 2000) {
+        return fail('Necesitas 1x Jewel of Harmony, 1x Jewel of Chaos y 2,000 Zen.', 'chaos');
+      }
+      char.jewels.harmony--;
+      char.jewels.chaos--;
+      char.zen -= 2000;
+      advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
+      const rate = 68 + (ctx?.crywolfBlessing ? 10 : 0);
+      if (rng() * 100 < rate) {
+        item.pvp380Opt = rollPvp380Option(item);
+        return ok(`¡OPCIÓN MORADA 380 ACTIVADA (${rate}%) en ${item.name}! ${item.pvp380Opt.label}`, {
+          topic: 'chaos',
+          sound: 'forge_ok',
+          banner: { title: '❖ ¡OPCIÓN 380 PvP ACTIVADA!', sub: getItemDisplayName(item), color: '#c084fc' }
+        });
+      }
+      persistChar(session, char, db);
+      return {
+        ok: false,
+        action: msg.action,
+        msg: `La refinación 380 falló (${rate}%), pero tu pieza ${item.name} permanece intacta.`,
+        topic: 'chaos',
+        sound: 'forge_fail',
+        character: char
+      };
+    }
+
+    case 'socket_insert': {
+      const found = findOwnedItem(char, msg.itemUid);
+      if (!found) return fail('Selecciona un objeto Socket válido.', 'chaos');
+      const item = found.item;
+      if (!item.isSocket) {
+        return fail('Solo el equipo Socket (Brave, Titan, Hades, Seraphim, Royal, Eternal Wing, Flameberge, etc.) acepta Seed Spheres.', 'chaos');
+      }
+      if (!Array.isArray(item.sockets) || !item.sockets.length) item.sockets = [null, null, null];
+      const idx = Math.max(0, Math.min(item.sockets.length - 1, Math.floor(Number(msg.socketIdx) || 0)));
+      if (item.sockets[idx]) {
+        return fail(`El ranurado Socket #${idx + 1} ya contiene una Seed Sphere (${SEED_SPHERES[item.sockets[idx]]?.short || item.sockets[idx]}).`, 'chaos');
+      }
+      const spKey = msg.sphereKey;
+      const spDef = SEED_SPHERES[spKey];
+      if (!spDef) return fail('Selecciona una Seed Sphere elemental válida.', 'chaos');
+      if ((char.seedSpheres[spKey] || 0) < 1) return fail(`No tienes ${spDef.name}. Consíguela derrotando Jefes o con Joyería (Oficios WoW).`, 'chaos');
+      if ((char.jewels.chaos || 0) < 1) return fail('Necesitas 1x Jewel of Chaos para engarzar una Seed Sphere.', 'chaos');
+      if (char.zen < 800) return fail('Necesitas 800 Zen para engarzar la Seed Sphere.', 'chaos');
+
+      char.seedSpheres[spKey]--;
+      char.jewels.chaos--;
+      char.zen -= 800;
+      item.sockets[idx] = spKey;
+      const bonus = calcSocketBonus(item);
+      if (bonus) item.socketBonus = bonus;
+      advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
+      const bonusMsg = bonus ? ` ¡ACTIVADO ${bonus.label}!` : '';
+      return ok(`¡Engarzaste [${spDef.name}] en Socket #${idx + 1} de ${item.name}!${bonusMsg}`, {
+        topic: 'chaos',
+        sound: bonus ? 'levelup' : 'forge_ok',
+        banner: bonus ? { title: '✦ ¡BONO SOCKET ACTIVADO!', sub: bonus.label, color: '#38bdf8' } : null
+      });
+    }
+
+    case 'transmog_apply': {
+      const patch = msg.transmog;
+      if (!patch || typeof patch !== 'object') return fail('Configuración de Guardarropa inválida.', 'inventory');
+      const wardrobe = session.accountKey && db
+        ? db.getAccountWardrobe(session.accountKey)
+        : mergeWardrobe(
+            createDefaultWardrobe(),
+            extractWardrobeFromItems([...Object.values(char.equipment || {}), ...(char.inventory || [])], char.classId)
+          );
+      const next = { ...char.transmog };
+      let paidChanges = 0;
+
+      if (typeof patch.hideHelm === 'boolean') {
+        next.hideHelm = patch.hideHelm;
+      }
+      const armorSlots = ['helm', 'armor', 'pants', 'gloves', 'boots'];
+      for (const sl of armorSlots) {
+        if (patch[sl] === undefined) continue;
+        const val = patch[sl] || null;
+        if (val !== null && !wardrobe.sets.includes(val)) {
+          return fail(`Aún no has desbloqueado la apariencia "${val}" en tu Guardarropa de cuenta.`, 'inventory');
+        }
+        if (val !== (char.transmog[sl] || null)) {
+          if (val !== null) paidChanges++;
+          next[sl] = val;
+        }
+      }
+      if (patch.weapon !== undefined) {
+        const val = patch.weapon || null;
+        if (val !== null && !wardrobe.weapons.includes(val)) {
+          return fail('Aún no has desbloqueado esa apariencia de arma en tu Guardarropa.', 'inventory');
+        }
+        if (val !== (char.transmog.weapon || null)) {
+          if (val !== null) paidChanges++;
+          next.weapon = val;
+        }
+      }
+      if (patch.offhand !== undefined) {
+        const val = patch.offhand || null;
+        if (val !== null && !wardrobe.offhands.includes(val)) {
+          return fail('Aún no has desbloqueado esa apariencia de mano izquierda en tu Guardarropa.', 'inventory');
+        }
+        if (val !== (char.transmog.offhand || null)) {
+          if (val !== null) paidChanges++;
+          next.offhand = val;
+        }
+      }
+      if (patch.wings !== undefined) {
+        const val = patch.wings || null;
+        if (val !== null && !wardrobe.wings.includes(val)) {
+          return fail('Aún no has desbloqueado esa apariencia de Alas en tu Guardarropa.', 'inventory');
+        }
+        if (val !== (char.transmog.wings || null)) {
+          if (val !== null) paidChanges++;
+          next.wings = val;
+        }
+      }
+
+      const cost = paidChanges * 150;
+      if (char.zen < cost) return fail(`Necesitas ${cost.toLocaleString()} Zen para aplicar ${paidChanges} transfiguración(es) (150 Zen c/u).`, 'inventory');
+      char.zen -= cost;
+      char.transmog = next;
+      return ok(
+        cost > 0
+          ? `✨ Transfiguración aplicada (-${cost.toLocaleString()} Zen). Tu apariencia 3D fue actualizada.`
+          : '✨ Guardarropa actualizado (sin costo).',
+        { topic: 'inventory', sound: 'forge_ok' }
+      );
+    }
+
+    case 'gremory_claim': {
+      const idx = char.gremory.findIndex(g => g && g.id === msg.gremoryId);
+      if (idx < 0) return fail('Ese envío ya fue reclamado del Buzón Gremory.', 'inventory');
+      if (char.inventory.length >= MAX_INVENTORY_SLOTS) {
+        return fail('Tu mochila está llena (32/32). Libera un espacio antes de reclamar del Buzón Gremory.', 'inventory');
+      }
+      const [entry] = char.gremory.splice(idx, 1);
+      addItemToCharBag(char, entry.item);
+      return ok(`📬 Reclamaste [${getItemDisplayName(entry.item)}] desde tu Buzón Gremory Case.`, { topic: 'inventory', sound: 'jewel' });
+    }
+
+    case 'gremory_claim_all': {
+      if (!char.gremory.length) return fail('Tu Buzón Gremory Case está vacío.', 'inventory');
+      let claimed = 0;
+      while (char.gremory.length > 0 && char.inventory.length < MAX_INVENTORY_SLOTS) {
+        const entry = char.gremory.shift();
+        if (entry?.item) {
+          addItemToCharBag(char, entry.item);
+          claimed++;
+        }
+      }
+      if (claimed === 0) return fail('Tu mochila está llena (32/32). Libera espacio primero.', 'inventory');
+      return ok(`📬 Reclamaste ${claimed} objeto${claimed === 1 ? '' : 's'} del Buzón Gremory Case.`, { topic: 'inventory', sound: 'jewel' });
+    }
+
+    case 'harvest_node': {
+      const node = RESOURCE_NODES.find(n => n.id === msg.nodeId);
+      if (!node) return fail('Nodo de recolección inválido.');
+      if (session.zoneId && node.zoneId !== session.zoneId) {
+        return fail('Ese recurso está en otra zona.');
+      }
+      if (Number.isFinite(session.x) && Number.isFinite(session.z) && Math.hypot(node.x - session.x, node.z - session.z) > 26) {
+        return fail('Acércate más al nodo para recolectarlo.');
+      }
+      const now = Date.now();
+      session.nodeCooldowns = session.nodeCooldowns || {};
+      const readyAt = session.nodeCooldowns[node.id] || 0;
+      if (now < readyAt) {
+        const sec = Math.ceil((readyAt - now) / 1000);
+        return fail(`Este recurso se regenerará en ${sec}s.`);
+      }
+      const cooldownMs = 45000;
+      session.nodeCooldowns[node.id] = now + cooldownMs;
+
+      const isOre = node.kind === 'ore';
+      const profKey = isOre ? 'mining' : 'herbalism';
+      const baseMat = isOre ? 'ore' : 'herb';
+      const rareMat = isOre ? 'crystal' : 'essence';
+      const profLv = char.professions[profKey] || 1;
+      const baseQty = 1 + (rng() < (0.35 + node.tier * 0.14 + profLv * 0.01) ? 1 : 0);
+      const rareGot = rng() < Math.min(0.85, 0.34 + node.tier * 0.14 + profLv * 0.015) ? 1 : 0;
+
+      char.materials[baseMat] = (char.materials[baseMat] || 0) + baseQty;
+      if (rareGot) char.materials[rareMat] = (char.materials[rareMat] || 0) + rareGot;
+      if (char.professions[profKey] < 100) char.professions[profKey]++;
+      const xpGain = 50 + node.tier * 35;
+      applyXpToChar(char, xpGain);
+
+      const rareTxt = rareGot ? ` + 1x ${MATERIALS_INFO[rareMat].short}` : '';
+      return ok(
+        `⛏ Recolectaste ${baseQty}x ${MATERIALS_INFO[baseMat].short}${rareTxt} (+${xpGain} XP · ${isOre ? 'Minería' : 'Herboristería'} Nv.${char.professions[profKey]}).`,
+        { topic: 'chaos', sound: 'jewel', nodeId: node.id, cooldownMs }
+      );
+    }
+
+    case 'profession_craft': {
+      const rec = PROFESSION_RECIPES.find(r => r.id === msg.recipeId);
+      if (!rec) return fail('Receta de oficio inválida.', 'chaos');
+      for (const [k, qty] of Object.entries(rec.cost || {})) {
+        if (k === 'zen') {
+          if (char.zen < qty) return fail(`Necesitas ${qty.toLocaleString()} Zen.`, 'chaos');
+        } else if (JEWEL_INFO[k]) {
+          if ((char.jewels[k] || 0) < qty) return fail(`Necesitas ${qty}x ${JEWEL_INFO[k].name}.`, 'chaos');
+        } else if (MATERIALS_INFO[k]) {
+          if ((char.materials[k] || 0) < qty) return fail(`Necesitas ${qty}x ${MATERIALS_INFO[k].name} (recolecta nodos 3D con [F]).`, 'chaos');
+        }
+      }
+      for (const [k, qty] of Object.entries(rec.cost || {})) {
+        if (k === 'zen') char.zen -= qty;
+        else if (JEWEL_INFO[k]) char.jewels[k] -= qty;
+        else if (MATERIALS_INFO[k]) char.materials[k] -= qty;
+      }
+
+      if (rec.prof && char.professions[rec.prof] < 100) {
+        char.professions[rec.prof]++;
+      }
+      applyXpToChar(char, 120);
+
+      if (rec.kind === 'buff' && rec.buff) {
+        if (rec.buff.id === 'weapon_oil') session.weaponOilUntil = Date.now() + (rec.buff.dur || 900) * 1000;
+        return ok(`⚗️ ¡Elaboraste y aplicaste ${rec.name}!`, {
+          topic: 'chaos',
+          sound: 'forge_ok',
+          buff: rec.buff,
+          buffColor: rec.buffColor || '#4ade80'
+        });
+      }
+      if (rec.kind === 'pots') {
+        char.hpPots += rec.hp || 0;
+        char.mpPots += rec.mp || 0;
+        char.sdPots += rec.sd || 0;
+        return ok(`⚗️ ¡Destilaste +${rec.hp || 0} HP / +${rec.mp || 0} MP / +${rec.sd || 0} SD Pociones!`, {
+          topic: 'chaos',
+          sound: 'forge_ok'
+        });
+      }
+      if (rec.kind === 'seed_sphere' && SEED_SPHERES[rec.element]) {
+        char.seedSpheres[rec.element] = (char.seedSpheres[rec.element] || 0) + 1;
+        return ok(`💎 ¡Ensamblaste 1x ${SEED_SPHERES[rec.element].name}! Engárzala en la pestaña "380 & Sockets".`, {
+          topic: 'chaos',
+          sound: 'forge_ok'
+        });
+      }
+      if (rec.kind === 'jewel' && JEWEL_INFO[rec.jewel]) {
+        const q = rec.qty || 1;
+        char.jewels[rec.jewel] = (char.jewels[rec.jewel] || 0) + q;
+        return ok(`💎 ¡Refinaste ${q}x ${JEWEL_INFO[rec.jewel].name}!`, {
+          topic: 'chaos',
+          sound: 'forge_ok'
+        });
+      }
+      return ok(`¡Receta completada: ${rec.name}!`, { topic: 'chaos', sound: 'forge_ok' });
+    }
+
+    case 'moss_gamble': {
+      const zDef = session.zoneId ? ZONES[session.zoneId] : null;
+      if (zDef && !(zDef.npcs || []).some(n => n.role === 'moss')) {
+        return fail('Visita al Mercader Moss en Lorencia o Elbeland para abrir sus cofres misteriosos.', 'npc_dialog');
+      }
+      const chest = MOSS_CHESTS.find(c => c.id === msg.chestId);
+      if (!chest) return fail('Cofre de Moss inválido.', 'npc_dialog');
+      if (char.zen < chest.cost) return fail(`Necesitas ${chest.cost.toLocaleString()} Zen para abrir ${chest.name}.`, 'npc_dialog');
+      char.zen -= chest.cost;
+
+      let rolled = null;
+      if (chest.id === 'moss_weapon') {
+        const r = rng();
+        const rarity = r < 0.12 ? 'legendary' : r < 0.48 ? 'epic' : 'rare';
+        const lv = char.level >= 32 ? Math.max(52, char.level + 6) : Math.max(char.level + 4, 16);
+        const plus = rarity === 'legendary' ? 8 : rarity === 'epic' ? 6 : 4;
+        rolled = generateItem({ level: Math.min(60, lv), classId: char.classId, slot: 'weapon', rarity, plus, bind: 'BoE', rng });
+      } else if (chest.id === 'moss_trinket') {
+        rolled = generateItem({ level: Math.max(char.level + 4, 22), classId: char.classId, slot: 'trinket', bind: 'BoE', rng });
+      } else {
+        const r = rng();
+        const petId = r < 0.06 ? 'fenrir_red' : r < 0.16 ? 'dinorant' : r < 0.30 ? 'spirit_guardian' : r < 0.55 ? 'panda' : r < 0.78 ? 'uniria' : 'guardian_angel';
+        rolled = createPetItem(petId, { bind: 'BoE' });
+      }
+      rolled.uid = 'srv_moss_' + makeItemUid();
+      const dest = addItemToCharBag(char, rolled, 'Mercader Moss');
+      if (!dest) return fail('Tanto tu mochila como tu Buzón Gremory están llenos.', 'npc_dialog');
+      if ((rolled.plus || 0) > (char.records.maxPlus || 0)) char.records.maxPlus = rolled.plus;
+      const disp = getItemDisplayName(rolled);
+      const isGrand = rolled.rarity === 'legendary' || rolled.rarity === 'epic' || rolled.isSocket || rolled.item380;
+      return ok(
+        `🎲 ¡Mercader Moss reveló [${disp}]${dest === 'gremory' ? ' (enviado a tu Buzón Gremory Case)' : ''}!`,
+        {
+          topic: 'npc_dialog',
+          sound: isGrand ? 'levelup' : 'forge_ok',
+          banner: isGrand ? { title: '🎲 ¡TESORO DE MOSS!', sub: disp, color: RARITIES[rolled.rarity]?.color || '#f59e0b' } : null,
+          boxReveal: { boxName: chest.name, box: { name: chest.name, boxTier: 3 }, item: rolled, zen: 0, jewel: null, jewelQty: 0 }
+        }
+      );
     }
 
     case 'fuse_boxes': {
@@ -860,7 +1302,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       });
       const nextBox = createKundunBox(t + 1);
       nextBox.uid = 'srv_' + makeItemUid();
-      addItemToCharBag(char, nextBox);
+      addItemToCharBag(char, nextBox, 'Fusión Chaos Machine');
       advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
       return ok(`¡Fusionaste ${cost.boxes}x Box +${t} en [${nextBox.name}]!`, {
         topic: 'chaos',
@@ -1047,15 +1489,17 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (r.jewels) {
         for (const [jk, qty] of Object.entries(r.jewels)) char.jewels[jk] = (char.jewels[jk] || 0) + qty;
       }
+      let gremNote = '';
       if (r.item) {
         const rewardItem = r.item.slot === 'wings'
           ? createWingsItem(r.item.tier || 1, char.classId)
           : generateItem({ level: Math.max(char.level, (q.reqLv || 1) + 2), classId: char.classId, slot: r.item.slot, rarity: r.item.rarity, plus: r.item.plus || 0, bind: 'BoP' });
         rewardItem.uid = 'srv_' + makeItemUid();
-        addItemToCharBag(char, rewardItem);
+        const dest = addItemToCharBag(char, rewardItem, `Misión: ${q.title}`);
+        if (dest === 'gremory') gremNote = ' (equipo enviado al Buzón Gremory)';
       }
       advanceVaultProgress(char, 'events', 1);
-      return ok(`¡Misión Completada: ${q.title}! (+${r.xp || 0} XP, +${r.zen || 0} Zen)`, {
+      return ok(`¡Misión Completada: ${q.title}! (+${r.xp || 0} XP, +${r.zen || 0} Zen)${gremNote}`, {
         topic: 'quests',
         sound: lvlInfo?.leveledUp ? 'levelup' : 'quest',
         banner: { title: '¡Misión Completada!', sub: `${q.title} (+${r.xp || 0} XP, +${r.zen || 0} Zen)`, color: '#4ade80' }
@@ -1160,29 +1604,28 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       const opt = v.options.find(o => o && o.slotIndex === idx);
       if (!opt) return fail('Aún no has desbloqueado esa ranura de la Bóveda. Completa su objetivo primero.', 'quests');
 
-      if ((opt.kind === 'item' || opt.kind === 'box') && char.inventory.length >= MAX_INVENTORY_SLOTS) {
-        return fail('Tu mochila está llena (32/32). Libera un espacio antes de reclamar la Bóveda.', 'quests');
-      }
-
       if (opt.zen) char.zen += opt.zen;
       if (opt.jewels) {
         for (const [jk, qty] of Object.entries(opt.jewels)) {
           char.jewels[jk] = (char.jewels[jk] || 0) + qty;
         }
       }
+      let gremNote = '';
       if (opt.kind === 'item' && opt.item) {
         const grant = { ...opt.item, uid: 'srv_vclaim_' + makeItemUid() };
-        addItemToCharBag(char, grant);
+        const dest = addItemToCharBag(char, grant, 'Bóveda del Reino');
+        if (dest === 'gremory') gremNote = ' (enviado al Buzón Gremory)';
         if ((grant.plus || 0) > (char.records.maxPlus || 0)) char.records.maxPlus = grant.plus;
       } else if (opt.kind === 'box') {
         const box = createKundunBox(opt.boxTier || 2);
         box.uid = 'srv_vbox_' + makeItemUid();
-        addItemToCharBag(char, box);
+        const dest = addItemToCharBag(char, box, 'Bóveda del Reino');
+        if (dest === 'gremory') gremNote = ' (enviado al Buzón Gremory)';
       }
 
       v.claimed = true;
       v.claimedSlot = idx;
-      return ok(`🏛 ¡Bóveda del Reino reclamada: ${opt.title}!`, {
+      return ok(`🏛 ¡Bóveda del Reino reclamada: ${opt.title}!${gremNote}`, {
         topic: 'quests',
         sound: 'levelup',
         banner: { title: '🏛 ¡BÓVEDA DEL REINO!', sub: opt.title, color: '#facc15' }

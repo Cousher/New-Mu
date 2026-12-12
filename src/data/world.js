@@ -86,7 +86,8 @@ export const ZONES = {
       { id: 'npc_lugard',      name: 'Archivista Lugard',     title: 'Cronista del Continente MU',  ...P('lorencia', 137, 137), role: 'lore',    modelKey: 'npc_lugard',       color: '#fde047', quests: ['q_lore_1', 'q_lore_2', 'q_lore_3'] },
       { id: 'npc_archangel',   name: 'Mensajero del Arcángel',title: 'Buscador de Bandas & Raids',  ...P('lorencia', 145, 123), role: 'dungeon', modelKey: 'npc_archangel',    color: '#fde047', quests: ['q_kalima_1', 'q_kanturu_1'] },
       { id: 'npc_battlemaster',name: 'Mariscal de Loren',     title: 'Campo de Batalla PvP',        ...P('lorencia', 130, 121), role: 'pvp',          modelKey: 'npc_battlemaster', color: '#f87171', quests: ['q_pvp_1'] },
-      { id: 'npc_phantom',     name: 'Soldado Fantasma',      title: 'Bendición de Inicio (Nv. 1–25)', ...P('lorencia', 135, 126), role: 'phantom_buff', modelKey: 'npc_elf',          color: '#67e8f9', quests: [] }
+      { id: 'npc_phantom',     name: 'Soldado Fantasma',      title: 'Bendición de Inicio (Nv. 1–25)', ...P('lorencia', 135, 126), role: 'phantom_buff', modelKey: 'npc_elf',          color: '#67e8f9', quests: [] },
+      { id: 'npc_moss',        name: 'Mercader Moss',         title: 'Cofres Misteriosos S6 (Zen)', ...P('lorencia', 140, 127), role: 'moss',         modelKey: 'npc_raul',         color: '#f59e0b', quests: [] }
     ],
     spotHints: [
       { name: 'Pradera Este & Sur (Budge / Bull)', bonus: '+25% Zen y Pociones', color: '#facc15' },
@@ -141,7 +142,8 @@ export const ZONES = {
       { id: 'npc_marce',     name: 'Erudito Marce',       title: 'Sellos Antiguos',         ...P('elbeland', 61, 205), role: 'quest',     modelKey: 'npc_wizard',    color: '#818cf8', quests: ['q_elb_3'] },
       { id: 'npc_silvia',    name: 'Silvia la Mercader',  title: 'Pociones de Elbeland',    ...P('elbeland', 58, 205), role: 'shop',      modelKey: 'npc_elf_merchant', color: '#38bdf8', quests: [] },
       { id: 'npc_vault_elb', name: 'Guardián del Baúl',   title: 'Bóveda de Elbeland',             ...P('elbeland', 56, 199), role: 'inventory',    modelKey: 'npc_vault', color: '#facc15', quests: [] },
-      { id: 'npc_phantom',   name: 'Soldado Fantasma',    title: 'Bendición de Inicio (Nv. 1–25)', ...P('elbeland', 64, 200), role: 'phantom_buff', modelKey: 'npc_elf',   color: '#67e8f9', quests: [] }
+      { id: 'npc_phantom',   name: 'Soldado Fantasma',    title: 'Bendición de Inicio (Nv. 1–25)', ...P('elbeland', 64, 200), role: 'phantom_buff', modelKey: 'npc_elf',   color: '#67e8f9', quests: [] },
+      { id: 'npc_moss',      name: 'Mercader Moss',       title: 'Cofres Misteriosos S6 (Zen)',    ...P('elbeland', 61, 198), role: 'moss',         modelKey: 'npc_raul',  color: '#f59e0b', quests: [] }
     ],
     spawns: [
       S('elbeland', 52,  160, 11, 'strange_rabbit',     7),
@@ -656,6 +658,91 @@ export const CRYWOLF_ALTARS = [
   { id: 'altar_south', name: 'Altar del Lobo Sur',   zoneId: 'lorencia', ...P('lorencia', 135, 100), spawnX: P('lorencia', 135, 80).x,  spawnZ: P('lorencia', 135, 80).z }
 ];
 
+// Fase 2: Nodos 3D Recolectables de Profesiones WoW (Herboristería + Minería)
+export const RESOURCE_NODES = [
+  // Herboristería (Hierba Arcana + Esencia de Flor Viva)
+  { id: 'res_lor_herb1', zoneId: 'lorencia',  kind: 'herb', name: 'Hierba de Lorencia',    color: '#4ade80', tier: 1, ...P('lorencia', 174, 124) },
+  { id: 'res_lor_herb2', zoneId: 'lorencia',  kind: 'herb', name: 'Flor de la Pradera',    color: '#86efac', tier: 1, ...P('lorencia', 129, 92) },
+  { id: 'res_elb_herb1', zoneId: 'elbeland',  kind: 'herb', name: 'Loto Crepuscular',      color: '#c084fc', tier: 2, ...P('elbeland', 54, 166) },
+  { id: 'res_elb_herb2', zoneId: 'elbeland',  kind: 'herb', name: 'Salvia de Invocadora',  color: '#a855f7', tier: 2, ...P('elbeland', 102, 210) },
+  { id: 'res_nor_herb1', zoneId: 'noria',     kind: 'herb', name: 'Hoja de Noria',         color: '#22c55e', tier: 2, ...P('noria', 156, 120) },
+  { id: 'res_nor_herb2', zoneId: 'noria',     kind: 'herb', name: 'Orquídea Feérica',      color: '#34d399', tier: 3, ...P('noria', 176, 138) },
+  { id: 'res_atl_herb1', zoneId: 'atlans',    kind: 'herb', name: 'Alga Bioluminiscente',  color: '#22d3ee', tier: 3, ...P('atlans', 36, 28) },
+  { id: 'res_atl_herb2', zoneId: 'atlans',    kind: 'herb', name: 'Coral de Esencia Viva', color: '#38bdf8', tier: 3, ...P('atlans', 22, 42) },
+  // Minería (Mineral de Mithril + Cristal Elemental)
+  { id: 'res_dun_ore1',  zoneId: 'dungeon',   kind: 'ore',  name: 'Veta de Mithril Oscuro',color: '#94a3b8', tier: 1, ...P('dungeon', 216, 118) },
+  { id: 'res_dun_ore2',  zoneId: 'dungeon',   kind: 'ore',  name: 'Cristal de la Cripta',  color: '#60a5fa', tier: 2, ...P('dungeon', 202, 123) },
+  { id: 'res_lt_ore1',   zoneId: 'losttower', kind: 'ore',  name: 'Veta de Obsidiana',     color: '#f97316', tier: 2, ...P('losttower', 214, 79) },
+  { id: 'res_lt_ore2',   zoneId: 'losttower', kind: 'ore',  name: 'Geoda de Ceniza',       color: '#fb923c', tier: 3, ...P('losttower', 208, 96) },
+  { id: 'res_tar_ore1',  zoneId: 'tarkan',    kind: 'ore',  name: 'Veta de Fuego Tarkan',  color: '#f59e0b', tier: 3, ...P('tarkan', 154, 52) },
+  { id: 'res_tar_ore2',  zoneId: 'tarkan',    kind: 'ore',  name: 'Cristal del Cañón',     color: '#facc15', tier: 3, ...P('tarkan', 142, 66) },
+  { id: 'res_kan_ore1',  zoneId: 'kanturu',   kind: 'ore',  name: 'Núcleo de Refinería',   color: '#38bdf8', tier: 4, ...P('kanturu', 42, 220) },
+  { id: 'res_kan_ore2',  zoneId: 'kanturu',   kind: 'ore',  name: 'Cristal Puro de Maya',  color: '#22d3ee', tier: 4, ...P('kanturu', 64, 226) }
+];
+
+// Fase 3: Mercader Moss (Sumidero de Zen Clásico de MU Season 6)
+export const MOSS_CHESTS = [
+  { id: 'moss_weapon',  name: 'Cofre Misterioso de Armas',     cost: 1800, color: '#f59e0b', desc: 'Arma para tu clase (Rara/Épica/Legendaria + probabilidad de Arma 380 o Socket).' },
+  { id: 'moss_trinket', name: 'Cofre Misterioso de Abalorios', cost: 2400, color: '#c084fc', desc: 'Abalorio/Colgante con efecto activo (proc) en combate.' },
+  { id: 'moss_pet',     name: 'Cofre Misterioso de Mascotas',  cost: 3000, color: '#38bdf8', desc: 'Invoca una Mascota o Montura MU (Angel, Imp, Panda, Dinorant o raro Fenrir).' }
+];
+
+// Fase 3: Arenas Clásicas MU S6 (Devil Square en Dungeon + Chaos Castle con anillo colapsable en Kalima)
+export const DEVIL_SQUARE_ARENA = {
+  zoneId: 'dungeon',
+  name: 'Devil Square (Catacumbas)',
+  ...P('dungeon', 214, 118),
+  radius: 26,
+  durationSec: 180,
+  maxWaves: 4
+};
+
+export const CHAOS_CASTLE_ARENA = {
+  zoneId: 'kalima',
+  name: 'Chaos Castle (Plaza del Abismo)',
+  ...P('kalima', 34, 16),
+  phaseRadii: [28, 20, 13],
+  durationSec: 150,
+  maxPhases: 3
+};
+
+// Fase 3: Piedras Angulares Míticas+ (WoW Mythic+ Keystones) + 4 Afijos Rotativos
+export const MYTHIC_ZONES = new Set(['bloodcastle', 'kalima', 'kanturu']);
+
+export const MYTHIC_AFFIXES = {
+  tyrannical: {
+    id: 'tyrannical',
+    name: 'Tiránica',
+    color: '#ef4444',
+    desc: 'Los Jefes de la instancia tienen +30% HP y +15% daño.'
+  },
+  fortified: {
+    id: 'fortified',
+    name: 'Reforzada',
+    color: '#f97316',
+    desc: 'Los monstruos no-jefe tienen +25% HP y +15% daño.'
+  },
+  volcanic: {
+    id: 'volcanic',
+    name: 'Volcánica',
+    color: '#fbbf24',
+    desc: 'Plumas volcánicas erupcionan periódicamente bajo los pies de los héroes en combate.'
+  },
+  sanguine: {
+    id: 'sanguine',
+    name: 'Sanguina',
+    color: '#e11d48',
+    desc: 'Al morir, los enemigos liberan icor sanguino que cura a los monstruos cercanos y hiere a los héroes.'
+  }
+};
+
+export function getActiveMythicAffixes(nowMs = Date.now()) {
+  const dayNum = Math.floor(nowMs / 86400000);
+  const primary = (dayNum % 2 === 0) ? 'tyrannical' : 'fortified';
+  const secondary = (Math.floor(dayNum / 2) % 2 === 0) ? 'volcanic' : 'sanguine';
+  return [primary, secondary];
+}
+
 export const MOB_TEMPLATES = {
   // === LORENCIA ===
   budge_dragon: { id: 'budge_dragon', name: 'Budge Dragon', level: 3,  rank: 'normal', hp: 165,  dmg: 14, xp: 68,  zen: 55,  speed: 4.2, range: 3.6, scale: 0.95, bodyColor: '#b53b2a', accentColor: '#ffaa33', shape: 'dragon' },
@@ -844,7 +931,18 @@ export const MOB_TEMPLATES = {
     mechanics: [
       { name: 'Mandoble de Balgass', type: 'aoe_ground', cd: 7.5, cast: 2.0, radius: 8.5, dmgMult: 2.1, color: '#ef4444' },
       { name: 'Grito de Guerra de Crywolf', type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.2, color: '#facc15' }
-    ] }
+    ] },
+
+  // === DEVIL SQUARE (MU SEASON 6 TIMED SURVIVAL) ===
+  ds_hound:  { id: 'ds_hound',  modelTpl: 'hell_hound',      name: 'Sabueso de Devil Square',     level: 16, rank: 'normal', hp: 620,  dmg: 36, xp: 340,  zen: 280,  speed: 5.3, range: 4.0, scale: 1.08, bodyColor: '#991b1b', accentColor: '#f97316', shape: 'brute' },
+  ds_knight: { id: 'ds_knight', modelTpl: 'dark_knight_mob', name: 'Verdugo de Devil Square',     level: 22, rank: 'elite',  hp: 1180, dmg: 52, xp: 640,  zen: 520,  speed: 4.9, range: 4.6, scale: 1.26, bodyColor: '#450a0a', accentColor: '#ef4444', shape: 'humanoid' },
+  ds_boss:   { id: 'ds_boss',   modelTpl: 'balrog_boss',     name: 'Señor de Devil Square (Jefe)',level: 28, rank: 'boss',   hp: 3400, dmg: 78, xp: 2400, zen: 2200, speed: 4.7, range: 5.6, scale: 2.05, bodyColor: '#7f1d1d', accentColor: '#fbbf24', shape: 'boss', wings: true,
+    mechanics: [{ name: 'Fuego del Cuadrado', type: 'aoe_ground', cd: 7.2, cast: 1.9, radius: 8.0, dmgMult: 2.2, color: '#f97316' }] },
+
+  // === CHAOS CASTLE (MU SEASON 6 COLLAPSING RING ARENA) ===
+  cc_guard:    { id: 'cc_guard',    modelTpl: 'dark_knight_mob', name: 'Centinela de Chaos Castle',     level: 26, rank: 'elite', hp: 1120, dmg: 54, xp: 680,  zen: 560,  speed: 5.1, range: 4.5, scale: 1.22, bodyColor: '#1e1b4b', accentColor: '#c084fc', shape: 'humanoid' },
+  cc_champion: { id: 'cc_champion', modelTpl: 'death_knight',    name: 'Campeón del Caos (Jefe Arena)', level: 34, rank: 'boss',  hp: 3600, dmg: 84, xp: 2800, zen: 2500, speed: 5.0, range: 5.4, scale: 1.95, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'boss', wings: true,
+    mechanics: [{ name: 'Explosión del Abismo', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 7.5, dmgMult: 2.2, color: '#a855f7' }] }
 };
 
 // =========================================================================

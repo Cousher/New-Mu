@@ -1,7 +1,7 @@
 // Live WoW x MU Season 6 HUD, 3D Nameplates Overlay, Real 1:1 MU Minimap & Action Bars
 import { projectToScreen, terrainHeight } from '../engine/math.js';
 import { worldToMuTile, MU_TILE_SCALE, MU_WORLD_SCALE_RATIO } from '../engine/muMapData.js';
-import { ZONES, QUESTS } from '../data/world.js';
+import { ZONES, QUESTS, RESOURCE_NODES, MYTHIC_AFFIXES } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
 import { lineIcon, portrait, sectionButtons, skillArt } from './art.js';
 import { sound } from '../engine/audio.js';
@@ -182,6 +182,10 @@ export class HudManager {
       s.triggerGoldenInvasion(true);
     } else if (lower === '/crywolf') {
       s.triggerCrywolf();
+    } else if (lower === '/devilsquare' || lower === '/ds') {
+      s.triggerDevilSquare();
+    } else if (lower === '/chaoscastle' || lower === '/cc') {
+      s.triggerChaosCastle();
     } else if (lower === '/helper') {
       s.toggleHelper();
     } else if (lower === '/portal') {
@@ -294,6 +298,21 @@ export class HudManager {
           label: isTouchUi
             ? `✦ ${read ? 'Releer' : 'Leer'}: ${st.label}`
             : `[F] ${read ? 'Releer' : 'Leer Crónica'}: ${st.label}`
+        };
+      }
+    }
+    const nowMs = Date.now();
+    for (const rn of (RESOURCE_NODES || [])) {
+      if (rn.zoneId !== s.zoneId) continue;
+      if ((s.nodeCooldowns?.[rn.id] || 0) > nowMs) continue;
+      const d = Math.hypot(rn.x - p.x, rn.z - p.z);
+      if (d < bestD) {
+        bestD = d;
+        const ico = rn.kind === 'ore' ? '⛏' : '🌿';
+        best = {
+          type: 'resource_node',
+          obj: rn,
+          label: isTouchUi ? `${ico} Recolectar: ${rn.name}` : `[F] ${ico} Recolectar: ${rn.name}`
         };
       }
     }
@@ -660,6 +679,22 @@ export class HudManager {
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(mx, my - 4.2); ctx.lineTo(mx + 3.6, my); ctx.lineTo(mx, my + 4.2); ctx.lineTo(mx - 3.6, my);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Gathering Resource Nodes (WoW Professions: Ore Veins & Arcane Herbs)
+    const nowMini = Date.now();
+    for (const rn of (RESOURCE_NODES || [])) {
+      if (rn.zoneId !== s.zoneId) continue;
+      if ((s.nodeCooldowns?.[rn.id] || 0) > nowMini) continue;
+      const [mx, my] = toMini(rn.x, rn.z);
+      ctx.fillStyle = rn.color || (rn.kind === 'ore' ? '#38bdf8' : '#34d399');
+      ctx.strokeStyle = '#090b10';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 3.6); ctx.lineTo(mx + 3.3, my + 2.8); ctx.lineTo(mx - 3.3, my + 2.8);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -1196,7 +1231,48 @@ export class HudManager {
             const pct = a.maxHp > 0 ? Math.max(0, Math.round((a.hp / a.maxHp) * 100)) : 0;
             return `<div class="tp-row"><span>${a.name.replace('Altar del Lobo ', 'Altar ')}:</span> <b style="color:${pct > 40 ? '#4ade80' : pct > 0 ? '#fb923c' : '#f87171'}">${pct}%</b></div>`;
           }).join('')}
-          <div class="tp-sub">Defiende al menos 1 altar → +10% Chaos Machine</div>
+          <div class="tp-sub">Defiende al menos 1 altar → +10% Chaos Machine & -15% HP enemigos</div>
+        </div>
+      `;
+    }
+    if (s.zoneId === 'dungeon' && s.devilSquareEvent?.active) {
+      const ds = s.devilSquareEvent;
+      const mm = Math.floor((ds.remain || 0) / 60);
+      const ss = String(Math.floor((ds.remain || 0) % 60)).padStart(2, '0');
+      html += `
+        <div class="tracker-pvp tracker-ds">
+          <div class="tp-title">😈 Devil Square · Oleada ${ds.wave}/${ds.maxWaves || 4}</div>
+          <div class="tp-row"><span>Puntos:</span> <b style="color:#facc15">${(ds.score || 0).toLocaleString()}</b></div>
+          <div class="tp-row"><span>Enemigos / Tiempo:</span> <b>${ds.mobsAlive || 0} · ${mm}:${ss}</b></div>
+          <div class="tp-sub">Limpia las 4 oleadas rápido para Rango S</div>
+        </div>
+      `;
+    }
+    if (s.zoneId === 'kalima' && s.chaosCastleEvent?.active) {
+      const cc = s.chaosCastleEvent;
+      const mm = Math.floor((cc.remain || 0) / 60);
+      const ss = String(Math.floor((cc.remain || 0) % 60)).padStart(2, '0');
+      const dist = Math.hypot((p.x || 0) - (cc.cx || 0), (p.z || 0) - (cc.cz || 0));
+      const inSafe = dist <= (cc.safeRadius || 28);
+      html += `
+        <div class="tracker-pvp tracker-cc">
+          <div class="tp-title">🏰 Chaos Castle · Fase ${cc.phase}/${cc.maxPhases || 3}</div>
+          <div class="tp-row"><span>Radio Seguro:</span> <b style="color:${inSafe ? '#4ade80' : '#f43f5e'}">${cc.safeRadius || 28}m ${inSafe ? '(Seguro)' : '(¡VACÍO!)'}</b></div>
+          <div class="tp-row"><span>Rivales / Tiempo:</span> <b>${cc.mobsAlive || 0} · ${mm}:${ss}</b></div>
+          <div class="tp-sub">Victoria → Objeto Ancient + Seed Sphere garantizados</div>
+        </div>
+      `;
+    }
+    const activeMythic = s.mythicState?.activeRuns?.[s.zoneId];
+    if (activeMythic?.active) {
+      const mm = Math.floor((activeMythic.remain || 0) / 60);
+      const ss = String(Math.floor((activeMythic.remain || 0) % 60)).padStart(2, '0');
+      const afNames = (activeMythic.affixes || []).map(a => MYTHIC_AFFIXES[a]?.name || a).join(' · ');
+      html += `
+        <div class="tracker-pvp tracker-mythic">
+          <div class="tp-title">🔑 Piedra Angular Mítica +${activeMythic.level}</div>
+          <div class="tp-row"><span>Temporizador:</span> <b style="color:${activeMythic.remain > 60 ? '#c084fc' : '#f87171'}">${mm}:${ss}</b></div>
+          <div class="tp-sub">Afijos: ${afNames || 'Estándar'}</div>
         </div>
       `;
     }
@@ -1281,7 +1357,7 @@ export class HudManager {
       }
     }
 
-    // High-Contrast Telegraph Dodge Alert (Accessible with Audio Muted & All 3 Cameras!)
+    // High-Contrast Telegraph & Chaos Castle Void Alert (Accessible with Audio Muted & All 3 Cameras!)
     const dangerEl = document.getElementById('dangerAlert');
     if (dangerEl) {
       let threatTg = null;
@@ -1292,9 +1368,15 @@ export class HudManager {
           if (rem < minRemain) { minRemain = rem; threatTg = tg; }
         }
       }
+      const ccEv = s.zoneId === 'kalima' && s.chaosCastleEvent?.active ? s.chaosCastleEvent : null;
+      const ccDist = ccEv ? Math.hypot((p.x || 0) - (ccEv.cx || 0), (p.z || 0) - (ccEv.cz || 0)) : 0;
+      const ccOutside = ccEv && ccDist > (ccEv.safeRadius || 28) && ccDist < 52;
       if (threatTg) {
         dangerEl.classList.remove('hidden');
         dangerEl.innerHTML = `⚠ ¡ESQUIVA! <b>${threatTg.name}</b> — <span>${minRemain.toFixed(1)}s</span>`;
+      } else if (ccOutside) {
+        dangerEl.classList.remove('hidden');
+        dangerEl.innerHTML = `⚠ ¡SUELO COLAPSANDO! <b>Vuelve al centro de Chaos Castle</b> — <span>${Math.round(ccDist)}m / ${ccEv.safeRadius}m</span>`;
       } else {
         dangerEl.classList.add('hidden');
       }
