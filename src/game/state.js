@@ -1891,8 +1891,10 @@ export class GameState {
     const box = this.inventory[idx];
     if (!box.isBox && box.slot !== 'box') return { ok: false, msg: 'Este objeto no es una caja de botín.' };
     if (this.onlineMode && this.net) {
-      this.net.sendEcoAction('open_box', { itemUid: uid });
-      return { ok: true, msg: `Abriendo ${box.name} en el servidor...` };
+      if (!this.net.sendEcoAction('open_box', { itemUid: uid })) {
+        return { ok: false, msg: 'Sin conexión con el servidor. Intenta abrir la caja nuevamente en un instante.' };
+      }
+      return { ok: true, pending: true, box, msg: `Abriendo ${box.name} en el servidor...` };
     }
 
     const reward = rollKundunBoxReward(box, this.classId, this.level);
@@ -2038,14 +2040,15 @@ export class GameState {
   acceptQuest(qId, silent = false) {
     if (!this.isQuestAvailable(qId)) return false;
     if (this.onlineMode && this.net) {
-      this.net.sendEcoAction('quest_accept', { questId: qId });
-      return true;
+      return !!this.net.sendEcoAction('quest_accept', { questId: qId });
     }
     const q = QUESTS[qId];
     let initProg = 0;
     if (q.objective.type === 'discover_lore') {
       initProg = Math.min(q.objective.count, Object.keys(this.discoveredStones || {}).length);
     } else if (q.objective.type === 'visit_zone' && this.visitedZones?.[q.objective.targetZone]) {
+      initProg = 1;
+    } else if (q.objective.type === 'talk_npc' && this.talkedNpcs?.[q.objective.targetNpc]) {
       initProg = 1;
     } else if (q.objective.type === 'open_box' && (this.records?.boxesOpened || 0) > 0) {
       initProg = Math.min(q.objective.count, this.records.boxesOpened);
@@ -2186,8 +2189,7 @@ export class GameState {
   completeQuest(qId) {
     if (!this.isQuestReady(qId)) return false;
     if (this.onlineMode && this.net) {
-      this.net.sendEcoAction('quest_complete', { questId: qId });
-      return true;
+      return !!this.net.sendEcoAction('quest_complete', { questId: qId });
     }
     const q = QUESTS[qId];
     delete this.activeQuests[qId];
@@ -2236,8 +2238,10 @@ export class GameState {
     const slot = SLOTS[itm.slot] ? itm.slot : null;
     if (!slot) return { ok: false, msg: 'Este objeto no se puede equipar.' };
     if (this.onlineMode && this.net) {
-      this.net.sendEcoAction('equip_item', { itemUid: uid });
-      return { ok: true, item: itm, slot, msg: `Equipando ${getItemDisplayName(itm)}...` };
+      if (!this.net.sendEcoAction('equip_item', { itemUid: uid })) {
+        return { ok: false, msg: 'Sin conexión con el servidor. Intenta equipar nuevamente en un instante.' };
+      }
+      return { ok: true, pending: true, item: itm, slot, msg: `Equipando ${getItemDisplayName(itm)}...` };
     }
     const prev = this.equipment[slot] || null;
     this.inventory.splice(idx, 1);
@@ -2254,11 +2258,13 @@ export class GameState {
   unequipItem(slot) {
     if (!SLOTS[slot] || !this.equipment[slot]) return { ok: false, msg: 'No hay objeto equipado en esa ranura.' };
     if (this.inventory.length >= 32) return { ok: false, msg: 'Tu mochila está llena (32/32). Vende un objeto primero.' };
-    if (this.onlineMode && this.net) {
-      this.net.sendEcoAction('unequip_item', { slot });
-      return { ok: true, msg: 'Desequipando...' };
-    }
     const itm = this.equipment[slot];
+    if (this.onlineMode && this.net) {
+      if (!this.net.sendEcoAction('unequip_item', { slot })) {
+        return { ok: false, msg: 'Sin conexión con el servidor. Intenta desequipar nuevamente en un instante.' };
+      }
+      return { ok: true, pending: true, item: itm, msg: `Desequipando ${getItemDisplayName(itm)}...` };
+    }
     this.equipment[slot] = null;
     this.inventory.push(itm);
     this.recalcStats(false);

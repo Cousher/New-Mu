@@ -67,6 +67,8 @@ test('Authoritative server mob reward rolls drops, prevents double-pickup & open
   const openRes = executeEconomyAction(session, { action: 'open_box', itemUid: boxDrop.item.uid }, null, () => 0.4);
   assert.equal(openRes.ok, true);
   assert.ok(openRes.boxReveal, 'Opening box should return boxReveal summary');
+  assert.equal(openRes.boxReveal.boxName, boxDrop.item.name);
+  assert.equal(openRes.boxReveal.box?.name, boxDrop.item.name);
   assert.equal(session.authChar.inventory.some(i => i.uid === boxDrop.item.uid), false, 'Opened box must be consumed');
 });
 
@@ -270,3 +272,34 @@ test('Unified Box Fusion cost (3x Box + 1x Chaos + tier*400 Zen) & Crywolf +10% 
   assert.equal(withBless.ok, true, 'rng=0.90 should succeed at 95% WITH Crywolf +10% blessing');
   assert.equal(w.plus, 10);
 });
+
+test('Quest acceptance supports accepting 6+ quests cleanly and credits retroactive open_box & talk_npc', () => {
+  const session = makeSession('dk');
+  // Open starter box first -> retroactive credit for q_side_box
+  const starterBox = session.authChar.inventory.find(i => i?.isBox);
+  assert.ok(starterBox, 'Starter character must have a Box of Kundun +1');
+  const openRes = executeEconomyAction(session, { action: 'open_box', itemUid: starterBox.uid }, null, () => 0.5);
+  assert.equal(openRes.ok, true);
+
+  // Accept 6 quests in sequence (beyond the starter 2 = 8 total active quests)
+  for (const qId of ['q_side_hanzo', 'q_side_pasi', 'q_side_box', 'q_chaos_1', 'q_main_3', 'q_pvp_1']) {
+    const res = executeEconomyAction(session, { action: 'quest_accept', questId: qId }, null);
+    assert.equal(res.ok, true, `Should accept ${qId}: ${res.msg}`);
+    assert.ok(session.authChar.activeQuests[qId], `${qId} must be in activeQuests`);
+  }
+  assert.equal(session.authChar.activeQuests.q_side_box.progress, 1, 'q_side_box should retroactively reflect opened box');
+
+  // Complete q_side_box
+  const compBox = executeEconomyAction(session, { action: 'quest_complete', questId: 'q_side_box' }, null);
+  assert.equal(compBox.ok, true);
+  assert.equal(session.authChar.completedQuests.q_side_box, true);
+
+  // Talk to npc_rhea first, complete q_lor_1 prerequisite, then accept talk_npc quest q_main_2 -> immediately ready
+  executeEconomyAction(session, { action: 'npc_talk', npcId: 'npc_rhea' }, null);
+  session.authChar.completedQuests.q_lor_1 = true;
+  delete session.authChar.activeQuests.q_lor_1;
+  const talkQuestRes = executeEconomyAction(session, { action: 'quest_accept', questId: 'q_main_2' }, null);
+  assert.equal(talkQuestRes.ok, true);
+  assert.equal(session.authChar.activeQuests.q_main_2.progress, 1, 'talk_npc quest should credit already-spoken NPC');
+});
+

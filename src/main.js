@@ -38,10 +38,18 @@ if (!renderer) showGalleryOnly();
 document.getElementById('startScreen').classList.remove('starting');
 
 state.onBoxReveal = reveal => {
-  panels.lastBoxReveal = reveal;
+  panels.openingBoxUid = null;
+  panels.lastBoxReveal = reveal || null;
+  panels.invFilter = 'all';
+  if (reveal?.item?.uid) {
+    panels.selectedItemLoc = 'bag';
+    panels.selectedSlot = null;
+    panels.selectedItemUid = reveal.item.uid;
+  }
 };
 
 state.onUiNotify = (topic, feedback) => {
+  panels.clearPendingActions?.(topic);
   if (topic === 'trade') {
     panels.open('trade');
     return;
@@ -53,7 +61,12 @@ state.onUiNotify = (topic, feedback) => {
   }
   if (!panels.isOpen()) return;
   if (feedback) panels.feedbackMsg = feedback;
-  if (!topic || panels.activePanel === topic) panels.render();
+  const matchesPanel =
+    !topic ||
+    panels.activePanel === topic ||
+    (topic === 'quests' && panels.activePanel === 'npc_dialog') ||
+    (topic === 'achievements' && panels.activePanel === 'quests');
+  if (matchesPanel) panels.render();
 };
 
 const saveBtnEl = document.getElementById('btnSaveNow');

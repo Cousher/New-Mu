@@ -1223,13 +1223,24 @@ export class HudManager {
         </div>
       `;
     }
-    const activeIds = Object.keys(s.activeQuests);
+    const activeIds = Object.keys(s.activeQuests).filter(id => QUESTS[id]);
     if (activeIds.length) {
-      html += `<div class="qt-head">Misiones Activas</div>`;
-      for (const qId of activeIds.slice(0, 4)) {
+      const ranked = activeIds
+        .map((id, idx) => {
+          const q = QUESTS[id];
+          const aq = s.activeQuests[id];
+          const done = aq.progress >= q.objective.count;
+          const inZone = q.zone === s.zoneId;
+          return { id, idx, done, inZone };
+        })
+        .sort((a, b) => (b.done - a.done) || (b.inZone - a.inZone) || (b.idx - a.idx));
+      const maxVisible = 4;
+      html += `<div class="qt-head">Misiones Activas (${activeIds.length})</div>`;
+      for (const entry of ranked.slice(0, maxVisible)) {
+        const qId = entry.id;
         const q = QUESTS[qId];
         const aq = s.activeQuests[qId];
-        const done = aq.progress >= q.objective.count;
+        const done = entry.done;
         html += `
           <button class="qt-item ${done ? 'done' : ''}" data-open-quest="${qId}">
             <div class="qt-title">${done ? '✓ ' : '• '}${q.title}</div>
@@ -1237,6 +1248,10 @@ export class HudManager {
             ${done ? '<div class="qt-ready">¡Lista! Pulsa [L] para reclamar</div>' : ''}
           </button>
         `;
+      }
+      if (ranked.length > maxVisible) {
+        const more = ranked.length - maxVisible;
+        html += `<button class="qt-item" data-open-quest="quests"><div class="qt-obj" style="color:#f6d784">+${more} ${more === 1 ? 'misión más' : 'misiones más'} — Pulsa [L]</div></button>`;
       }
     } else {
       html += `<div class="qt-empty">Habla con NPCs con <b>!</b> o abre [L] Misiones</div>`;

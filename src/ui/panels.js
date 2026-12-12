@@ -33,6 +33,9 @@ export class PanelManager {
     this.stashSelUid = null;
     this.stashZenDraft = '500';
     this.lastBoxReveal = null;
+    this.openingBoxUid = null;
+    this.pendingQuestIds = new Set();
+    this.pendingCompleteQuestIds = new Set();
     this.chaosTab = 'recipes';
     this.chaosTargetUid = null;
     this.harmonyTargetUid = null;
@@ -598,12 +601,25 @@ export class PanelManager {
     this.render();
   }
 
+  clearPendingActions(topic = '') {
+    if (!topic || topic === 'inventory') {
+      this.openingBoxUid = null;
+    }
+    if (!topic || topic === 'quests' || topic === 'npc_dialog') {
+      this.pendingQuestIds.clear();
+      this.pendingCompleteQuestIds.clear();
+    }
+  }
+
   close() {
     this.activePanel = null;
     this.activeNpc = null;
     this.activeNpcReply = null;
     this.state.talkingNpcId = null;
     this.lastBoxReveal = null;
+    this.openingBoxUid = null;
+    this.pendingQuestIds.clear();
+    this.pendingCompleteQuestIds.clear();
     this.modalWinEl?.classList.remove('wide-inv');
     this.modalEl.classList.add('hidden');
     delete this.modalWinEl.dataset.section;
@@ -1056,10 +1072,11 @@ export class PanelManager {
     const lifeHint  = !sel || selIsBox ? '' : (sel.addOpt || 0) >= 16 ? 'Máx +16' : `+${sel.addOpt || 0}→+${(sel.addOpt || 0) + 4} [${s.jewels.life || 0}]`;
 
     const r = this.lastBoxReveal;
-    const revealHtml = r ? `
+    const revealBoxName = r ? (r.boxName || r.box?.name || 'Box of Kundun') : '';
+    const revealHtml = (r && (r.item || r.zen || r.jewel)) ? `
       <div class="inv-reveal-card">
         <div class="irc-head">
-          <div class="irc-title">${svgIcon('sparkle', 16, '#facc15')} ¡${r.box.name} Abierta!</div>
+          <div class="irc-title">${svgIcon('sparkle', 16, '#facc15')} ¡${revealBoxName} Abierta!</div>
           <button class="irc-close" id="btnCloseReveal" title="Cerrar aviso">✕</button>
         </div>
         <div class="irc-drops">
@@ -1163,7 +1180,7 @@ export class PanelManager {
           ${sel ? `
             <div class="inv-actions">
               ${selIsBox ? `
-                <button class="btn-gold btn-open-box" id="actOpenBox">${svgIcon('sparkle', 16, '#1c1104')} ABRIR ${(sel.name || 'CAJA').toUpperCase()}</button>
+                <button class="btn-gold btn-open-box" id="actOpenBox" ${this.openingBoxUid === sel.uid ? 'disabled' : ''}>${svgIcon('sparkle', 16, '#1c1104')} ${this.openingBoxUid === sel.uid ? 'ABRIENDO CAJA...' : `ABRIR ${(sel.name || 'CAJA').toUpperCase()}`}</button>
                 <button class="btn-sub" id="actGoFusion">Fusionar 3x Cajas en Chaos Machine [G]</button>
                 ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
                 <button class="btn-danger" id="actSell">Vender Caja (${(sel.value || 350).toLocaleString()} Zen)</button>
@@ -1239,18 +1256,30 @@ export class PanelManager {
     };
 
     const handleOpenBox = uid => {
+      if (!uid || this.openingBoxUid === uid) return;
       const res = s.openBox(uid);
-      this.feedbackMsg = res.ok ? '' : res.msg;
-      if (res.ok) {
-        this.lastBoxReveal = res;
-        this.invFilter = 'all';
-        if (res.item) {
-          this.selectedItemLoc = 'bag';
-          this.selectedSlot = null;
-          this.selectedItemUid = res.item.uid;
-        } else {
-          this.selectedItemUid = null;
-        }
+      if (!res.ok) {
+        this.openingBoxUid = null;
+        this.feedbackMsg = res.msg;
+        this.render();
+        return;
+      }
+      if (res.pending) {
+        this.openingBoxUid = uid;
+        this.feedbackMsg = res.msg;
+        this.render();
+        return;
+      }
+      this.openingBoxUid = null;
+      this.feedbackMsg = '';
+      this.lastBoxReveal = res;
+      this.invFilter = 'all';
+      if (res.item) {
+        this.selectedItemLoc = 'bag';
+        this.selectedSlot = null;
+        this.selectedItemUid = res.item.uid;
+      } else {
+        this.selectedItemUid = null;
       }
       this.render();
     };
@@ -1272,7 +1301,7 @@ export class PanelManager {
             }
             const res = s.equipItem(b.dataset.uid);
             this.feedbackMsg = res.msg;
-            if (res.ok) {
+            if (res.ok && res.item) {
               this.selectedItemLoc = 'eq';
               this.selectedSlot = res.slot;
               this.selectedItemUid = res.item.uid;
@@ -1283,7 +1312,7 @@ export class PanelManager {
             if (res.ok) {
               this.selectedItemLoc = 'bag';
               this.selectedSlot = null;
-              this.selectedItemUid = res.item.uid;
+              this.selectedItemUid = res.item?.uid || null;
             }
           }
           this.render();
@@ -1334,9 +1363,10 @@ export class PanelManager {
       this.render();
     });
     this.bodyEl.querySelector('#actEquip')?.addEventListener('click', () => {
+      if (!sel) return;
       const res = s.equipItem(sel.uid);
       this.feedbackMsg = res.msg;
-      if (res.ok) {
+      if (res.ok && res.item) {
         this.selectedItemLoc = 'eq';
         this.selectedSlot = res.slot;
         this.selectedItemUid = res.item.uid;
@@ -1349,7 +1379,7 @@ export class PanelManager {
       if (res.ok) {
         this.selectedItemLoc = 'bag';
         this.selectedSlot = null;
-        this.selectedItemUid = res.item.uid;
+        this.selectedItemUid = res.item?.uid || null;
       }
       this.render();
     });
@@ -1721,6 +1751,8 @@ export class PanelManager {
       const q = QUESTS[qId];
       const aq = s.activeQuests[qId];
       const ready = status === 'active' && s.isQuestReady(qId);
+      const accepting = this.pendingQuestIds.has(qId);
+      const completing = this.pendingCompleteQuestIds.has(qId);
       const r = q.rewards;
       const actTag = q.campaign ? `<span class="q-act-pill">${q.act || 'CAMPAÑA'}</span>` : '';
       return `
@@ -1733,8 +1765,8 @@ export class PanelManager {
           <div class="qc-obj">${q.objective.label} ${aq ? `— <b>${aq.progress}/${q.objective.count}</b>` : ''}</div>
           <div class="qc-rew">Recompensa: <b>${r.xp.toLocaleString()} XP</b> • <b>${r.zen.toLocaleString()} Zen</b> ${r.rep ? `• +${r.rep} Rep` : ''} ${r.item ? `• Objeto ${r.item.slot === 'wings' ? 'ALAS S6' : r.item.rarity.toUpperCase()}` : ''}</div>
           <div class="qc-act">
-            ${status === 'available' ? `<button class="btn-gold" data-accept="${qId}">Aceptar Misión</button>` : ''}
-            ${ready ? `<button class="btn-gold" data-complete="${qId}">¡Entregar y Reclamar Recompensa!</button>` : ''}
+            ${status === 'available' ? `<button class="btn-gold" data-accept="${qId}" ${accepting ? 'disabled' : ''}>${accepting ? 'Aceptando...' : 'Aceptar Misión'}</button>` : ''}
+            ${ready ? `<button class="btn-gold" data-complete="${qId}" ${completing ? 'disabled' : ''}>${completing ? 'Entregando...' : '¡Entregar y Reclamar Recompensa!'}</button>` : ''}
             ${status === 'active' && !ready ? `<button class="btn-sub" data-goto="${q.zone}">Viajar a ${ZONES[q.zone]?.name}</button>` : ''}
           </div>
         </div>
@@ -1838,8 +1870,8 @@ export class PanelManager {
           <button class="pill-btn ${this.questFilter === 'zone' ? 'active' : ''}" data-qf="zone">Zona Actual (${ZONES[s.zoneId]?.name || ''})</button>
         </div>
         <div class="q-list">
-          ${active.map(id => questCard(id, 'active')).join('')}
-          ${available.map(id => questCard(id, 'available')).join('')}
+          ${active.length ? `<div class="sec-label">Activas (${active.length})</div>${active.map(id => questCard(id, 'active')).join('')}` : ''}
+          ${available.length ? `<div class="sec-label" ${active.length ? 'style="margin-top:8px"' : ''}>Disponibles (${available.length})</div>${available.map(id => questCard(id, 'available')).join('')}` : ''}
           ${(!active.length && !available.length) ? '<div class="empty-tip">No hay misiones en este filtro. Cambia a "Todas" o viaja a otro reino en el Atlas [M].</div>' : ''}
           ${completed.length ? `<div class="sec-label" style="margin-top:8px">Completadas (${completed.length}/${Object.keys(QUESTS).length})</div><div class="muted">${completed.map(id => QUESTS[id]?.title).join(' • ')}</div>` : ''}
         </div>
@@ -1917,8 +1949,36 @@ export class PanelManager {
     this.bodyEl.querySelectorAll('[data-qt]').forEach(b => b.addEventListener('click', () => { this.questTab = b.dataset.qt; this.feedbackMsg = ''; this.render(); }));
     this.bodyEl.querySelectorAll('[data-qf]').forEach(b => b.addEventListener('click', () => { this.questFilter = b.dataset.qf; this.render(); }));
     this.bodyEl.querySelector('#btnJumpLoreTab')?.addEventListener('click', () => { this.activePanel = 'lore'; this.render(); });
-    this.bodyEl.querySelectorAll('[data-accept]').forEach(b => b.addEventListener('click', () => { s.acceptQuest(b.dataset.accept); this.render(); }));
-    this.bodyEl.querySelectorAll('[data-complete]').forEach(b => b.addEventListener('click', () => { s.completeQuest(b.dataset.complete); this.render(); }));
+    this.bodyEl.querySelectorAll('[data-accept]').forEach(b => b.addEventListener('click', () => {
+      const qId = b.dataset.accept;
+      if (!qId || this.pendingQuestIds.has(qId)) return;
+      const title = QUESTS[qId]?.title || qId;
+      if (s.acceptQuest(qId)) {
+        if (s.onlineMode && s.net) {
+          this.pendingQuestIds.add(qId);
+          this.feedbackMsg = `Aceptando misión [${title}]...`;
+        } else {
+          this.feedbackMsg = `Misión aceptada: [${title}]`;
+        }
+      } else {
+        this.feedbackMsg = s.onlineMode ? 'Sin conexión con el servidor para aceptar la misión.' : 'Esta misión ya no está disponible.';
+      }
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-complete]').forEach(b => b.addEventListener('click', () => {
+      const qId = b.dataset.complete;
+      if (!qId || this.pendingCompleteQuestIds.has(qId)) return;
+      const title = QUESTS[qId]?.title || qId;
+      if (s.completeQuest(qId)) {
+        if (s.onlineMode && s.net) {
+          this.pendingCompleteQuestIds.add(qId);
+          this.feedbackMsg = `Entregando misión [${title}]...`;
+        } else {
+          this.feedbackMsg = `¡Completaste [${title}] y reclamaste tus recompensas!`;
+        }
+      }
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => { s.enterZone(b.dataset.goto); this.close(); }));
     this.bodyEl.querySelectorAll('[data-claimvault]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.claimVaultReward(Number(b.dataset.claimvault)).msg;
@@ -2695,6 +2755,8 @@ export class PanelManager {
       const q = QUESTS[qId];
       if (!q) return '';
       const aq = s.activeQuests[qId];
+      const accepting = this.pendingQuestIds.has(qId);
+      const completing = this.pendingCompleteQuestIds.has(qId);
       const r = q.rewards;
       const actTag = q.campaign ? `<span class="q-act-pill">${q.act || 'CAMPAÑA'}</span>` : '';
       return `
@@ -2707,8 +2769,9 @@ export class PanelManager {
           <div class="qc-obj">${q.objective.label} ${aq ? `— <b>${aq.progress}/${q.objective.count}</b>` : ''}</div>
           <div class="qc-rew">Recompensa: <b>${r.xp.toLocaleString()} XP</b> • <b>${r.zen.toLocaleString()} Zen</b> ${r.rep ? `• +${r.rep} Rep` : ''} ${r.item ? `• ${r.item.slot === 'wings' ? 'ALAS S6' : r.item.rarity.toUpperCase()}` : ''}</div>
           <div class="qc-act">
-            ${mode === 'avail' ? `<button class="btn-gold" data-npca="${qId}">Aceptar Misión</button>` : ''}
-            ${mode === 'ready' ? `<button class="btn-gold" data-npcc="${qId}">¡Entregar y Reclamar Recompensa!</button>` : ''}
+            ${mode === 'avail' ? `<button class="btn-gold" data-npca="${qId}" ${accepting ? 'disabled' : ''}>${accepting ? 'Aceptando...' : 'Aceptar Misión'}</button>` : ''}
+            ${mode === 'ready' ? `<button class="btn-gold" data-npcc="${qId}" ${completing ? 'disabled' : ''}>${completing ? 'Entregando...' : '¡Entregar y Reclamar Recompensa!'}</button>` : ''}
+            ${mode === 'active' ? `<span class="eq-tag" style="margin:0">✓ Misión en curso</span>` : ''}
             ${mode === 'active' && q.zone !== s.zoneId ? `<button class="btn-sub" data-npcgoto="${q.zone}">Viajar a ${ZONES[q.zone]?.name}</button>` : ''}
           </div>
         </div>
@@ -2777,17 +2840,34 @@ export class PanelManager {
       this.render();
     }));
     this.bodyEl.querySelectorAll('[data-npca]').forEach(b => b.addEventListener('click', () => {
-      if (s.acceptQuest(b.dataset.npca)) {
-        this.feedbackMsg = `¡Aceptaste la misión [${QUESTS[b.dataset.npca]?.title}]!`;
-        this.render();
+      const qId = b.dataset.npca;
+      if (!qId || this.pendingQuestIds.has(qId)) return;
+      const title = QUESTS[qId]?.title || qId;
+      if (s.acceptQuest(qId)) {
+        if (s.onlineMode && s.net) {
+          this.pendingQuestIds.add(qId);
+          this.feedbackMsg = `Aceptando misión [${title}]...`;
+        } else {
+          this.feedbackMsg = `¡Aceptaste la misión [${title}]!`;
+        }
+      } else {
+        this.feedbackMsg = s.onlineMode ? 'Sin conexión con el servidor para aceptar la misión.' : 'Esta misión ya no está disponible.';
       }
+      this.render();
     }));
     this.bodyEl.querySelectorAll('[data-npcc]').forEach(b => b.addEventListener('click', () => {
-      const title = QUESTS[b.dataset.npcc]?.title || '';
-      if (s.completeQuest(b.dataset.npcc)) {
-        this.feedbackMsg = `¡Completaste [${title}] y reclamaste tus recompensas!`;
-        this.render();
+      const qId = b.dataset.npcc;
+      if (!qId || this.pendingCompleteQuestIds.has(qId)) return;
+      const title = QUESTS[qId]?.title || qId;
+      if (s.completeQuest(qId)) {
+        if (s.onlineMode && s.net) {
+          this.pendingCompleteQuestIds.add(qId);
+          this.feedbackMsg = `Entregando misión [${title}]...`;
+        } else {
+          this.feedbackMsg = `¡Completaste [${title}] y reclamaste tus recompensas!`;
+        }
       }
+      this.render();
     }));
     this.bodyEl.querySelectorAll('[data-npcgoto]').forEach(b => b.addEventListener('click', () => {
       s.enterZone(b.dataset.npcgoto);

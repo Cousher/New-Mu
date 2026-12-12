@@ -597,7 +597,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         topic: 'inventory',
         sound: isGrand ? 'levelup' : 'forge_ok',
         banner: isGrand ? { title: `¡${box.name.toUpperCase()}!`, sub: itemName, color: RARITIES[reward.item.rarity]?.color || '#facc15' } : null,
-        boxReveal: { boxName: box.name, item: reward.item, zen: reward.zen, jewel: reward.jewel, jewelQty: reward.jewelQty }
+        boxReveal: { boxName: box.name, box: { name: box.name, boxTier: box.boxTier || 1 }, item: reward.item, zen: reward.zen, jewel: reward.jewel, jewelQty: reward.jewelQty }
       });
     }
 
@@ -983,6 +983,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       let initProg = 0;
       if (q.objective.type === 'discover_lore') initProg = Math.min(q.objective.count, Object.keys(char.discoveredStones || {}).length);
       else if (q.objective.type === 'visit_zone' && char.visitedZones?.[q.objective.targetZone]) initProg = 1;
+      else if (q.objective.type === 'talk_npc' && char.talkedNpcs?.[q.objective.targetNpc]) initProg = 1;
       else if (q.objective.type === 'open_box' && (char.records?.boxesOpened || 0) > 0) initProg = Math.min(q.objective.count, char.records.boxesOpened);
       char.activeQuests[msg.questId] = { progress: initProg };
       return ok(`Misión aceptada: [${q.title}]`, { topic: 'quests', sound: initProg >= q.objective.count ? 'quest' : 'click' });
