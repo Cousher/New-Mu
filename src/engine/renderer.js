@@ -1,3 +1,4 @@
+import { selectRegion } from './regionLighting.js';
 // MU: Crónicas de Lorencia — Three.js WebGL2 AAA Engine (PBR + HDR IBL + PCFSoftShadowMap + UnrealBloomPass + CAS Filmic Grading + GLTFLoader)
 import {
   THREE,
@@ -555,7 +556,10 @@ export class GameRenderer {
 
     // Real HDR Image-Based Lighting (PMREM RoomEnvironment)
     const pmrem = new THREE.PMREMGenerator(this.threeRenderer);
-    this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room = new RoomEnvironment();
+    this._roomTarget = pmrem.fromScene(room, 0.04);
+    this.envTexture = this._roomTarget.texture;
+    room.dispose();
     pmrem.dispose();
 
     // World Scene + Camera
@@ -863,6 +867,15 @@ export class GameRenderer {
     });
     this.canvas.addEventListener('webglcontextrestored', () => {
       this._contextLost = false;
+      const room = new RoomEnvironment();
+      const pmrem = new THREE.PMREMGenerator(this.threeRenderer);
+      this._roomTarget.dispose();
+      this._roomTarget = pmrem.fromScene(room, 0.04);
+      this.envTexture = this._roomTarget.texture;
+      room.dispose();
+      pmrem.dispose();
+      this._regionKey = undefined;
+      this.applyZoneLightingProfile();
       const banner = document.getElementById('webglLostBanner');
       if (banner) banner.style.display = 'none';
       this.resize(this.width, this.height);
@@ -1025,6 +1038,7 @@ export class GameRenderer {
   applyZoneLightingProfile() {
     const isD = this.visualStyle === 'd';
     const base = this._zoneLightBase;
+    selectRegion(this, ZONES[this.currentZoneId]);
     const p = profileFor(this.currentZoneId, isD);
     if (base) {
       this.sunLight.intensity = base.sunIntensity * p.sun;
@@ -1091,6 +1105,9 @@ export class GameRenderer {
       geometries: info.memory?.geometries ?? 0,
       textures: info.memory?.textures ?? 0,
       programs: info.programs?.length ?? 0,
+      regionalHDR: this._regionTarget ? this._regionKey : null,
+      distantBatches: this.muWorld?.farCount ?? 0,
+      cachedZones: this.muWorld?.zoneCache?.size ?? 0,
       requestedQuality: this.requestedQuality || this.quality,
       quality: this.quality,
       visualStyle: this.visualStyle,

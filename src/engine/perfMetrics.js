@@ -81,6 +81,9 @@ export function buildPerfReport(metrics, context = {}) {
       triangles: metrics.triangles || 0,
       geometries: metrics.geometries || 0,
       textures: metrics.textures || 0,
+      regionalHDR: metrics.regionalHDR ?? null,
+      distantBatches: metrics.distantBatches ?? 0,
+      cachedZones: metrics.cachedZones ?? 0,
       programs: metrics.programs || 0
     },
     viewer3d: metrics.viewerMetrics || { lastMs: 0, p95Ms: 0, calls: 0, triangles: 0, openCount: 0 },

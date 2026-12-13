@@ -1,3 +1,4 @@
+import { terrainOcclusion, useFarMesh, shadowWindow } from './regionLighting.js';
 // Authentic 1:1 MU Online Season 6 WebGL2 World Renderer
 // - 1-draw-call WebGL2 sampler2DArray splatmap terrain (EncTerrain*.map + TerrainHeight.OZB + TerrainLight.jpg)
 // - GPU-Instanced World Objects (Object1/3/4/12/25/31/38/*.glb) with exact MU AngleMatrix rotation & TerrainLight tinting
@@ -33,7 +34,7 @@ precision highp sampler2DArray;
 
 in vec2 aLayers;
 in float aAlpha;
-in vec3 aLight;
+in vec4 aLight;
 
 out vec2 vUv;
 out vec3 vNormalW;
@@ -41,13 +42,15 @@ out vec3 vWorldPos;
 out vec2 vLayers;
 out float vAlpha;
 out vec3 vLight;
+out float vCavity;
 out float vFogDepth;
 
 void main() {
   vUv = uv;
   vLayers = aLayers;
   vAlpha = aAlpha;
-  vLight = aLight;
+  vLight = aLight.rgb;
+  vCavity = aLight.a;
   vNormalW = normalize(mat3(modelMatrix) * normal);
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
@@ -91,6 +94,7 @@ in vec3 vWorldPos;
 in vec2 vLayers;
 in float vAlpha;
 in vec3 vLight;
+in float vCavity;
 in float vFogDepth;
 
 vec3 srgbToLinear(vec3 c) {
@@ -240,6 +244,8 @@ void main() {
   vec3 lightMod = mix(vec3(uAmbientLift), bakedLin * 1.36, 0.80) * (mix(0.64, 0.58, uStyleD) + sunTerm * mix(0.72, 0.80, uStyleD));
   // Plan Fase 1A: cooler sky bounce in shade, directional warmth on exposed sunlit slopes
   if (uStyleD > 0.5 && !isWater) {
+    // Preserve the darkest parts of the baked lightmap and all additive lights.
+    lightMod *= 1.0 - 0.28 * vCavity * uDetailQuality * smoothstep(0.08, 0.52, luma(bakedLin));
     lightMod *= mix(vec3(0.84, 0.89, 0.98), vec3(1.07, 1.035, 0.98), ndl);
   }
   vec3 lit = col * lightMod;
@@ -345,14 +351,18 @@ export class MuWorldRenderer {
     this.windUniforms = { uWindTime: { value: 0 } };
     this.activeZoneId = null;
     this.activeSerial = 0;
+    this.lodCells = [];
+    this.farCount = 0;
     this.activeTerrainUni = null;
     this.activeTerrainShadow = null;
+    this.moveShadow = null;
     this.activeFlickerLights = [];
     this.visualStyle = 'classic';
     this.isHeroIndoors = false;
   }
 
   setVisualStyle(style, quality = 'ultra') {
+    this.detailQuality = quality;
     this.visualStyle = style === 'd' ? 'd' : 'classic';
     const isD = this.visualStyle === 'd';
     if (this.activeTerrainUni) {
@@ -430,7 +440,17 @@ export class MuWorldRenderer {
               applyWorldStyleDMaterial(mat, worldSurface, this.maxAnisotropy);
             }
 
-            prims.push({ geometry: geo, material: mat, isAdditive });
+            // Original silhouettes retain UVs. Only cache an alternate mesh if
+            // dropping the bevels saves at least 20% of the submitted triangles.
+            const raw = obj.geometry;
+            const size = g => g.index?.count ?? g.attributes.position.count;
+            let far = null;
+            if (geo !== raw && raw.attributes.uv && size(raw) <= .8 * size(geo)) {
+              far = raw;
+              far.setAttribute('aWorldAO', new THREE.BufferAttribute(
+                new Uint8Array(raw.attributes.position.count).fill(255), 1, true));
+            }
+            prims.push({ geometry: geo, far, material: mat, isAdditive });
           });
           const entry = { prims };
           this.glbCache.set(url, entry);
@@ -482,7 +502,12 @@ export class MuWorldRenderer {
   }
 
   async loadZoneBundle(zoneId) {
-    if (this.zoneCache.has(zoneId)) return this.zoneCache.get(zoneId);
+    if (this.zoneCache.has(zoneId)) {
+      const cached = this.zoneCache.get(zoneId);
+      this.zoneCache.delete(zoneId);
+      this.zoneCache.set(zoneId, cached);
+      return cached;
+    }
     const mapBase = `${this.basePath}assets/maps/${zoneId}`;
     const [terrain, objRes, lightPixels, tilePixels] = await Promise.all([
       loadMuTerrain(zoneId),
@@ -499,6 +524,12 @@ export class MuWorldRenderer {
 
     const bundle = { terrain, objectsJson: objRes, lightPixels, tilePixels, minimapCanvas };
     this.zoneCache.set(zoneId, bundle);
+    // Bound decoded atlas pixels. GLB assets and authoritative heights are independent.
+    while (this.zoneCache.size > 3) {
+      const victim = [...this.zoneCache.keys()].find(id => id !== this.activeZoneId);
+      this.zoneCache.delete(victim);
+      this.minimapCanvases.delete(victim);
+    }
     return bundle;
   }
 
@@ -622,26 +653,25 @@ export class MuWorldRenderer {
     const uvs       = new Float32Array(vCount * 2);
     const aLayers   = new Float32Array(vCount * 2);
     const aAlpha    = new Float32Array(vCount);
-    const aLight    = new Float32Array(vCount * 3);
-    const indices   = new Uint32Array(tileCount * 6);
-
-    const writeLight = (idx, outOff) => {
-      if (lp) {
-        const p = idx * 4;
-        aLight[outOff]     = lp[p] / 255;
-        aLight[outOff + 1] = lp[p + 1] / 255;
-        aLight[outOff + 2] = lp[p + 2] / 255;
-      } else {
-        aLight[outOff] = 0.75; aLight[outOff + 1] = 0.75; aLight[outOff + 2] = 0.75;
-      }
+    const aLight = new Uint8Array(vCount * 4);
+    const indices = new Uint32Array(tileCount * 6);
+    const cavity = bundle.cavity ??= terrainOcclusion(height, 256, MU_HEIGHT_SCALE/S, att, MU_TW_NOGROUND);
+    const writeLight = (idx, vertex) => {
+      const src = idx * 4, dst = vertex * 4;
+      aLight[dst] = lp?.[src] ?? 191;
+      aLight[dst+1] = lp?.[src+1] ?? 191;
+      aLight[dst+2] = lp?.[src+2] ?? 191;
+      aLight[dst+3] = cavity[idx];
     };
 
+    const offsets = new Uint32Array(256 * 256);
     let v = 0, ind = 0;
     for (let y = 0; y < 255; y++) {
       const r0 = y * 256;
       const r1 = (y + 1) * 256;
       for (let x = 0; x < 255; x++) {
         const i1 = r0 + x;
+        offsets[i1] = ind;
         if ((att[i1] & MU_TW_NOGROUND) !== 0) continue;
         const i2 = r0 + x + 1;
         const i3 = r1 + x + 1;
@@ -665,10 +695,10 @@ export class MuWorldRenderer {
         vNormals[p + 6] = normals[i3*3]; vNormals[p+7]  = normals[i3*3+1]; vNormals[p+8]  = normals[i3*3+2];
         vNormals[p + 9] = normals[i4*3]; vNormals[p+10] = normals[i4*3+1]; vNormals[p+11] = normals[i4*3+2];
 
-        writeLight(i1, p);
-        writeLight(i2, p + 3);
-        writeLight(i3, p + 6);
-        writeLight(i4, p + 9);
+        writeLight(i1, v + 0);
+        writeLight(i2, v + 1);
+        writeLight(i3, v + 2);
+        writeLight(i4, v + 3);
 
         const u = v * 2;
         uvs[u]     = x / 256;       uvs[u + 1] = y / 256;
@@ -711,7 +741,7 @@ export class MuWorldRenderer {
     geo.setAttribute('uv',       new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('aLayers',  new THREE.BufferAttribute(aLayers, 2));
     geo.setAttribute('aAlpha',   new THREE.BufferAttribute(aAlpha, 1));
-    geo.setAttribute('aLight',   new THREE.BufferAttribute(aLight, 3));
+    geo.setAttribute('aLight',   new THREE.BufferAttribute(aLight, 4, true));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeBoundingSphere();
 
@@ -789,23 +819,28 @@ export class MuWorldRenderer {
     shadowMat.onBeforeCompile = shader => {
       shader.uniforms.uHeroPos = uniforms.uHeroPos;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec3 aLight;\nvarying vec3 vBakedLight;\nuniform vec3 uHeroPos;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBakedLight = aLight;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvec2 shDelta = abs(position.xz - uHeroPos.xz);\nif (max(shDelta.x, shDelta.y) > 54.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }');
+        .replace('#include <common>', '#include <common>\nattribute vec4 aLight;\nvarying vec3 vBakedLight;\nvarying float vShadowFade;\nuniform vec3 uHeroPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBakedLight = aLight.rgb;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvec2 shDelta = abs(position.xz - uHeroPos.xz);\nvShadowFade = 1.0 - smoothstep(38.0, 52.0, length(shDelta));');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vBakedLight;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBakedLight;\nvarying float vShadowFade;')
         .replace(
           'gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );',
-          'float bakedLum = dot(clamp(vBakedLight, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\nfloat sunArea = smoothstep(0.14, 0.58, bakedLum);\ngl_FragColor = vec4( color, opacity * sunArea * ( 1.0 - getShadowMask() ) );'
+          'float bakedLum = dot(clamp(vBakedLight, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\nfloat sunArea = smoothstep(0.14, 0.58, bakedLum);\ngl_FragColor = vec4( color, opacity * vShadowFade * sunArea * ( 1.0 - getShadowMask() ) );'
         );
     };
-    shadowMat.customProgramCacheKey = () => 'mu_terrain_shadow_d_v2';
-    const shadowMesh = new THREE.Mesh(geo, shadowMat);
+    shadowMat.customProgramCacheKey = () => 'mu_terrain_shadow_d_v3';
+    for (let y = 0; y < 255; y++) offsets[y*256+255] = y === 254 ? ind : offsets[(y+1)*256];
+    const region = shadowWindow(geo, offsets, objectsJson.origin, S);
+    this.moveShadow = region.move;
+    const shadowMesh = new THREE.Mesh(region.result, shadowMat);
     shadowMesh.name = 'MU_TerrainShadowReceiver_D';
     shadowMesh.receiveShadow = true;
     shadowMesh.frustumCulled = false;
     shadowMesh.renderOrder = 1;
-    shadowMesh.visible = isD;
+    shadowMesh.userData.zoneOwned = true;
+
+    shadowMesh.visible = isD && this.detailQuality !== 'low';
     mesh.add(shadowMesh);
     this.activeTerrainShadow = shadowMesh;
 
@@ -1116,8 +1151,11 @@ export class MuWorldRenderer {
   async mountZone(zone, targetGroup, { fogColor, fogDensity, quality = 'medium', deferObjects = false, onReady } = {}) {
     const serial = ++this.activeSerial;
     this.activeZoneId = zone.id;
+    this.lodCells = [];
+    this.farCount = 0;
     this.activeTerrainUni = null;
     this.activeTerrainShadow = null;
+    this.moveShadow = null;
     this.isHeroIndoors = false;
     this.activeFlickerLights = [];
     this.activeLightSprites = [];
@@ -1314,6 +1352,11 @@ export class MuWorldRenderer {
         for (const prim of asset.prims) {
           const roomMat = prim.material.clone();
           if (prim.isAdditive) roomMat.onBeforeCompile = fadeAdditiveFog;
+          else if (roomMat.userData.muWorldSurface) {
+            // Material.clone omits the shader hook while retaining the applied flag.
+            delete roomMat.userData.__muWorldPbrD;
+            applyWorldStyleDMaterial(roomMat, roomMat.userData.muWorldSurface, this.maxAnisotropy);
+          }
           roomMat.transparent = false;
           roomMat.opacity = 1.0;
           roomMat.depthWrite = !prim.isAdditive;
@@ -1500,6 +1543,7 @@ export class MuWorldRenderer {
             } else {
               im.frustumCulled = false;
             }
+            if (prim.far && im.boundingSphere) this.lodCells.push({im, prim});
             targetGroup.add(im);
           }
         }
@@ -1517,7 +1561,23 @@ export class MuWorldRenderer {
 
   update(timeSec, heroPos = null, spellPos = null, spellCol = null, camera = null, quality = 'medium', dt = 0.016, camMode = 0) {
     this.windUniforms.uWindTime.value = timeSec;
+    if (camera && (timeSec >= (this._nextLod ?? 0) || this._lodMode !== this.visualStyle ||
+        this._lodQuality !== quality || this._lodSize !== this.lodCells.length)) {
+      this._nextLod = timeSec + .15;
+      this._lodMode = this.visualStyle;
+      this._lodQuality = quality;
+      this._lodSize = this.lodCells.length;
+      this.farCount = 0;
+      for (const {im, prim} of this.lodCells) {
+        const bounds = im.boundingSphere;
+        const gap = camera.position.distanceTo(bounds.center) - bounds.radius;
+        const far = this.visualStyle === 'd' && useFarMesh(im.geometry === prim.far, gap, quality);
+        im.geometry = far ? prim.far : prim.geometry;
+        if (far) this.farCount++;
+      }
+    }
     const isD = this.visualStyle === 'd';
+    if (heroPos && this.activeTerrainShadow?.visible) this.moveShadow?.(heroPos);
     if (this.activeTerrainUni) {
       this.activeTerrainUni.uTime.value = timeSec;
       this.activeTerrainUni.uStyleD.value = isD ? 1.0 : 0.0;

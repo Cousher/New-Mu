@@ -1054,6 +1054,7 @@ export class HudManager {
           <div class="po-row"><span>Draw Calls / Tris:</span><b>${m.calls} · ${m.triangles.toLocaleString()}</b></div>
           <div class="po-row"><span>Geo / Tex / Prog:</span><b>${m.geometries} / ${m.textures} / ${m.programs}</b></div>
           <div class="po-row"><span>Calidad / Zona:</span><b>${qStr} • ${m.zone}${m.isIndoors ? ' (Int.)' : ''}</b></div>
+          ${m.visualStyle === 'd' ? `<div class="po-row"><span>Entorno / LOD / Mapas</span><b>${m.regionalHDR ? 'HDR' : 'Base'} · ${m.distantBatches} · ${m.cachedZones}</b></div>` : ''}
           ${vmRow}
           <div class="po-actions">
             <button type="button" class="po-btn ${m.visualStyle === 'd' ? 'active' : ''}" data-perf-act="style">${m.visualStyle === 'd' ? 'Opción D ✓' : 'Clásico → D'}</button>
