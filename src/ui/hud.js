@@ -151,13 +151,36 @@ export class HudManager {
       sound.playClick();
     };
     document.getElementById('btnGfxQuality')?.addEventListener('click', cycleQuality);
+    const syncStyleBtns = () => {
+      const styleBtn = document.getElementById('btnVisualStyle');
+      const scaleBtn = document.getElementById('btnAutoScale');
+      if (styleBtn && this.renderer) {
+        const isD = this.renderer.visualStyle === 'd';
+        styleBtn.textContent = isD ? 'Estilo · Opción D' : 'Estilo · Clásico';
+        styleBtn.setAttribute('aria-pressed', String(isD));
+      }
+      if (scaleBtn && this.renderer) {
+        const on = !!this.renderer.autoScale;
+        scaleBtn.textContent = `Escala auto · ${on ? 'Sí' : 'No'}`;
+        scaleBtn.setAttribute('aria-pressed', String(on));
+      }
+    };
     const toggleStyle = () => {
       const st = this.renderer.toggleVisualStyle();
+      syncStyleBtns();
       this.state.addChat('system', `Estilo gráfico cambiado a: ${st === 'd' ? 'OPCIÓN D (PBR Medieval)' : 'CLÁSICO'}.`);
       this._lastPerfUi = 0;
       sound.playClick();
     };
     document.getElementById('btnVisualStyle')?.addEventListener('click', toggleStyle);
+    document.getElementById('btnAutoScale')?.addEventListener('click', () => {
+      const on = this.renderer.setAutoScale(!this.renderer.autoScale);
+      syncStyleBtns();
+      this.state.addChat('system', `Escala dinámica (Opción D Ultra): ${on ? 'ACTIVADA (80%–100%)' : 'DESACTIVADA (100%)'}.`);
+      this._lastPerfUi = 0;
+      sound.playClick();
+    });
+    syncStyleBtns();
 
     // Interactive [F3] telemetry actions (Style classic/d, Bloom ON/OFF, Reduced Flash, Export JSON)
     document.getElementById('perfOverlay')?.addEventListener('click', e => {
@@ -988,13 +1011,23 @@ export class HudManager {
     if (camBtn) camBtn.textContent = 'Cámara · ' + camLabels[camIdx];
     const gfxBtn = document.getElementById('btnGfxQuality');
     const styleBtn = document.getElementById('btnVisualStyle');
+    const scaleBtn = document.getElementById('btnAutoScale');
     if (this.renderer) {
       const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : this.renderer.quality === 'medium' ? 'MEDIO' : 'BAJO';
       if (gfxBtn) gfxBtn.textContent = `Gráficos · ${qLabel}${this.renderer.fps ? " · " + this.renderer.fps + " FPS" : ""}`;
-      if (styleBtn) styleBtn.textContent = this.renderer.visualStyle === 'd' ? 'Estilo · Opción D' : 'Estilo · Clásico';
+      if (styleBtn) {
+        const isD = this.renderer.visualStyle === 'd';
+        styleBtn.textContent = isD ? 'Estilo · Opción D' : 'Estilo · Clásico';
+        styleBtn.setAttribute('aria-pressed', String(isD));
+      }
+      if (scaleBtn) {
+        const on = !!this.renderer.autoScale;
+        scaleBtn.textContent = `Escala auto · ${on ? 'Sí' : 'No'}`;
+        scaleBtn.setAttribute('aria-pressed', String(on));
+      }
     }
 
-    // Live GPU Performance Telemetry [F3] (Plan Gráfico D §6.I.2: p50/p95, programs, requested vs effective, Armería 3D & JSON export)
+    // Live GPU Performance Telemetry [F3] (Plan Gráfico D §6.I.2: p50/p95, resolution/scale, programs, requested vs effective, Armería 3D & JSON export)
     if (this.showPerf && this.renderer?.getPerfMetrics) {
       const perfEl = document.getElementById('perfOverlay');
       const perfNow = performance.now();
@@ -1004,6 +1037,9 @@ export class HudManager {
         const qStr = m.requestedQuality !== m.quality
           ? `${m.requestedQuality.toUpperCase()}→${m.quality.toUpperCase()}`
           : m.quality.toUpperCase();
+        const resStr = Array.isArray(m.resolution) && m.resolution[0]
+          ? `${m.resolution[0]}×${m.resolution[1]} · ${m.scale ?? 100}%`
+          : `${m.scale ?? 100}%`;
         const vm = m.viewerMetrics || {};
         const vmRow = vm.openCount > 0
           ? `<div class="po-row"><span>Armería 3D:</span><b>${vm.lastMs}ms (p95 ${vm.p95Ms}) · ${vm.calls}dc</b></div>`
@@ -1011,6 +1047,7 @@ export class HudManager {
         perfEl.innerHTML = `
           <div class="po-title">TELEMETRÍA 3D [F3] · ${m.visualStyle === 'd' ? 'OPCIÓN D' : 'CLÁSICO'}</div>
           <div class="po-row"><span>FPS / Med / p95:</span><b>${m.fps} · ${m.p50Ms} / ${m.p95Ms} ms</b></div>
+          <div class="po-row"><span>Resolución:</span><b>${resStr}</b></div>
           <div class="po-row"><span>Draw Calls / Tris:</span><b>${m.calls} · ${m.triangles.toLocaleString()}</b></div>
           <div class="po-row"><span>Geo / Tex / Prog:</span><b>${m.geometries} / ${m.textures} / ${m.programs}</b></div>
           <div class="po-row"><span>Calidad / Zona:</span><b>${qStr} • ${m.zone}${m.isIndoors ? ' (Int.)' : ''}</b></div>

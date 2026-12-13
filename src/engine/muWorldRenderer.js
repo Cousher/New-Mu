@@ -82,6 +82,7 @@ uniform vec3 uForgeCol;
 uniform float uZoneSpec;
 uniform float uStyleD;
 uniform float uDetailQuality;
+uniform float uContact;
 
 in vec2 vUv;
 in vec3 vNormalW;
@@ -236,6 +237,10 @@ void main() {
   vec3 shadowFill = mix(coolBounce, horLin * 0.45, 0.45);
   vec3 sunTerm = sunLin * (ndl * mix(0.62, 0.78, uStyleD) + wrapNdl * mix(0.22, 0.16, uStyleD)) + shadowFill * mix(0.38, 0.42, uStyleD);
   vec3 lightMod = mix(vec3(uAmbientLift), bakedLin * 1.36, 0.80) * (mix(0.64, 0.58, uStyleD) + sunTerm * mix(0.72, 0.80, uStyleD));
+  // Plan Fase 1A: cooler sky bounce in shade, directional warmth on exposed sunlit slopes
+  if (uStyleD > 0.5 && !isWater) {
+    lightMod *= mix(vec3(0.84, 0.89, 0.98), vec3(1.07, 1.035, 0.98), ndl);
+  }
   vec3 lit = col * lightMod;
 
   // Blinn-Phong PBR specular glint on cobblestones, ice, damp shaded eaves & relief ridges
@@ -255,13 +260,22 @@ void main() {
     lit += specTint * spec * (0.45 + 0.55 * bakedLin);
   }
 
-  // Real-time Dynamic Lantern Aura around Hero + Localized Forge Glow (Option D) + Active Spell Bounce Light!
+  // Real-time Dynamic Lantern Aura around Hero + Grounded Contact Shadow + Localized Forge Glow (Option D) + Active Spell Bounce Light!
   vec3 toHero = uHeroPos - vWorldPos;
   float heroD2 = dot(toHero, toHero);
   if (heroD2 < 160.0) {
     float att = 1.0 / (1.0 + heroD2 * 0.055);
     float hNdl = max(dot(N, normalize(toHero + vec3(0.0, 2.2, 0.0))), 0.15);
     lit += col * vec3(1.0, 0.76, 0.46) * att * hNdl * mix(0.34, 0.28, uStyleD);
+  }
+  // Local terrain contact shadow fades above the floor and never obscures spell light or flying heroes
+  if (uStyleD > 0.5 && uContact > 0.5 && !isWater && heroD2 < 9.0) {
+    vec2 axis = L.xz / max(0.001, length(L.xz));
+    vec2 footprint = vec2((dot(toHero.xz, axis) - 0.78) * 1.22,
+                          dot(toHero.xz, vec2(-axis.y, axis.x)) * 2.0);
+    float edge = 1.0 - smoothstep(0.02, 1.05, dot(footprint, footprint));
+    float grounded = 1.0 - smoothstep(0.15, 0.85, abs(toHero.y - 1.55));
+    lit *= 1.0 - 0.22 * edge * grounded * smoothstep(0.06, 0.52, dot(toHero.xz, toHero.xz));
   }
   if (uStyleD > 0.5 && dot(uForgeCol, uForgeCol) > 0.001) {
     vec3 toFg = uForgePos - vWorldPos;
@@ -731,7 +745,8 @@ export class MuWorldRenderer {
       uForgeCol:      { value: forgeCol },
       uZoneSpec:      { value: zone.id === 'devias' || zone.id === 'kanturu' ? 0.85 : zone.id === 'kalima' ? 0.65 : 0.35 },
       uStyleD:        { value: isD ? 1.0 : 0.0 },
-      uDetailQuality: { value: 1.0 }
+      uDetailQuality: { value: 1.0 },
+      uContact:       { value: 0.0 }
     };
     this.activeTerrainUni = uniforms;
 

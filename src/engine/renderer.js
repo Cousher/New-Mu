@@ -23,6 +23,7 @@ import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile, se
 import { MuSkillVfxRenderer, buildMuMapAmbientFx, createWeaponFx } from './muEffects.js';
 import { disposeZoneObjectTree, disposeEntityRig, markSubtreeZoneOwned } from './zoneDisposal.js';
 import { computeFramePercentiles, createVariantResolver, buildPerfReport } from './perfMetrics.js';
+import { profileFor, AdaptiveScale } from './visualProfile.js';
 
 // =========================================================================
 // CUSTOM GLSL SHADERS (HDR Aurora/Mountain Sky, Filmic CAS Grading, VFX)
@@ -790,6 +791,9 @@ export class GameRenderer {
     this.requestedQuality = this.quality;
     this.bloomEnabled = true;
     this.reducedFlash = false;
+    this.scaleControl = new AdaptiveScale();
+    this.autoScale = false;
+    this._skipFrameSample = false;
     this.ambientBudgetScale = 1.0;
     this._indoorBlend = 0.0;
     this._baseExposure = 1.02;
@@ -813,11 +817,13 @@ export class GameRenderer {
     let savedStyle = null;
     let savedBloom = null;
     let savedReducedFlash = null;
+    let savedAutoScale = null;
     try {
       savedQual = localStorage.getItem('mu_quality_v1');
       savedStyle = localStorage.getItem('mu_visual_style_v1');
       savedBloom = localStorage.getItem('mu_bloom_v1');
       savedReducedFlash = localStorage.getItem('mu_reduced_flash_v1');
+      savedAutoScale = localStorage.getItem('mu_auto_scale_v1');
     } catch {}
     let urlStyle = null;
     try { urlStyle = new URLSearchParams(window.location.search).get('style'); } catch {}
@@ -834,6 +840,7 @@ export class GameRenderer {
       : (savedStyle === 'd' ? 'd' : 'classic');
     if (savedBloom === '0') this.setBloomEnabled(false, { persist: false });
     if (savedReducedFlash === '1') this.setReducedFlash(true, { persist: false });
+    if (savedAutoScale === '1') this.autoScale = true;
     this.setVisualStyle(initStyle, { persist: false });
 
     this.setupDragDropGlb();
@@ -896,6 +903,9 @@ export class GameRenderer {
     const dpr = this.quality === 'ultra' ? Math.min(window.devicePixelRatio || 1, 1.75)
               : this.quality === 'medium' ? 1.0
               : 0.78;
+    this._frameSampleCount = 0;
+    this._skipFrameSample = true;
+    this.scaleControl = new AdaptiveScale();
     this.threeRenderer.setPixelRatio(dpr);
     const shadowsOn = this.quality !== 'low';
     this.threeRenderer.shadowMap.enabled = shadowsOn;
@@ -932,8 +942,24 @@ export class GameRenderer {
     return this.setQuality(next, { persist: true, manual: true });
   }
 
+  setAutoScale(enabled, { persist = true } = {}) {
+    this.autoScale = !!enabled;
+    if (persist) {
+      try { localStorage.setItem('mu_auto_scale_v1', this.autoScale ? '1' : '0'); } catch {}
+    }
+    this.resetScale();
+    return this.autoScale;
+  }
+
+  resetScale() {
+    const changed = (this.scaleControl?.step || 0) !== 0;
+    this.scaleControl = new AdaptiveScale();
+    if (changed) this.resize(this.width, this.height);
+  }
+
   // Plan Gráfico D §6.I.1: Reversible classic / d visual comparator independent of quality profile
   setVisualStyle(style, { persist = true } = {}) {
+    this.resetScale();
     this.visualStyle = style === 'd' ? 'd' : 'classic';
     const isD = this.visualStyle === 'd';
     if (persist) {
@@ -946,7 +972,10 @@ export class GameRenderer {
     }
     this.applyZoneLightingProfile();
     const styleBtn = document.getElementById('btnVisualStyle');
-    if (styleBtn) styleBtn.textContent = isD ? 'Estilo · Opción D' : 'Estilo · Clásico';
+    if (styleBtn) {
+      styleBtn.textContent = isD ? 'Estilo · Opción D' : 'Estilo · Clásico';
+      styleBtn.setAttribute('aria-pressed', String(isD));
+    }
     return this.visualStyle;
   }
 
@@ -983,30 +1012,40 @@ export class GameRenderer {
     return this._variantResolver.resolve(zoneId, slot, key, fallbackKey);
   }
 
-  // Plan Gráfico D §6.I.3 & §3: Grounded medieval lighting & localized forge/tavern warmth in Option D
+  // Plan Gráfico D §6.I.3 + Fase 1A: Per-biome calibrated Option D lighting, fog & localized forge/tavern warmth
   applyZoneLightingProfile() {
     const isD = this.visualStyle === 'd';
     const base = this._zoneLightBase;
+    const p = profileFor(this.currentZoneId, isD);
     if (base) {
-      this.sunLight.intensity = isD ? base.sunIntensity * 1.12 : base.sunIntensity;
-      this.rimLight.intensity = isD ? base.rimIntensity * 1.14 : base.rimIntensity;
-      this.hemiLight.intensity = isD ? base.hemiIntensity * 0.88 : base.hemiIntensity;
-      this.scene.environmentIntensity = isD ? 0.34 : 0.28;
-      this._baseExposure = isD ? 0.99 : 1.02;
-    } else {
-      this.scene.environmentIntensity = isD ? 0.34 : 0.28;
-      this._baseExposure = isD ? 0.99 : 1.02;
+      this.sunLight.intensity = base.sunIntensity * p.sun;
+      this.hemiLight.intensity = base.hemiIntensity * p.fill;
+      this.rimLight.intensity = base.rimIntensity * p.rim;
+      if (this.scene?.fog && Number.isFinite(base.fogDensity)) {
+        this.scene.fog.density = base.fogDensity * p.mist;
+      }
     }
+    if (this.scene) this.scene.environmentIntensity = 0.28 * p.reflections;
+    if (this.viewScene) this.viewScene.environmentIntensity = 0.26 * p.reflections;
+    this._baseExposure = p.exposure;
+    if (this.threeRenderer) this.threeRenderer.toneMappingExposure = p.exposure;
     if (this.bloomPass) {
-      this.bloomPass.strength = isD ? 0.20 : 0.26;
-      this.bloomPass.threshold = isD ? 1.28 : 1.18;
-      this.bloomPass.enabled = this.bloomEnabled;
+      this.bloomPass.strength = p.strength;
+      this.bloomPass.threshold = p.threshold;
+      this.bloomPass.enabled = this.bloomEnabled !== false;
+    }
+    const terrain = this.muWorld?.activeTerrainUni;
+    if (terrain) {
+      if (terrain.uFogDensity && this.scene?.fog) terrain.uFogDensity.value = this.scene.fog.density;
+      if (terrain.uStyleD) terrain.uStyleD.value = p.active ? 1.0 : 0.0;
     }
     const showLocalLights = isD && this.quality !== 'low';
     for (const l of (this._styleDLights || [])) {
       l.visible = true;
       l.intensity = showLocalLights ? (l.userData.baseIntensity ?? 8.5) : 0;
     }
+    this._frameSampleCount = 0;
+    this._skipFrameSample = true;
   }
 
   // Plan Gráfico D §6.I.2 & §6.IV.5: Separate 3D Armería viewer cost tracking
@@ -1027,6 +1066,7 @@ export class GameRenderer {
   getPerfMetrics() {
     const info = this.threeRenderer?.info || {};
     const pct = computeFramePercentiles(this._frameSamples, this._frameSampleCount);
+    const domEl = this.threeRenderer?.domElement;
     return {
       fps: this.fps || 0,
       frameMs: +(this.avgFrameMs || 16.7).toFixed(1),
@@ -1034,6 +1074,9 @@ export class GameRenderer {
       p95Ms: pct.p95Ms || +(this.avgFrameMs || 16.7).toFixed(1),
       maxMs: pct.maxMs || +(this.avgFrameMs || 16.7).toFixed(1),
       sampleCount: pct.sampleCount,
+      scale: Math.round((this.scaleControl?.ratio ?? 1) * 100),
+      autoScale: !!this.autoScale,
+      resolution: [domEl?.width || this.width || 0, domEl?.height || this.height || 0],
       calls: info.render?.calls ?? 0,
       triangles: info.render?.triangles ?? 0,
       geometries: info.memory?.geometries ?? 0,
@@ -1069,13 +1112,21 @@ export class GameRenderer {
     });
   }
 
-  // Uses REAL unclamped wall-clock frame delta (rawDt) for p50/p95 telemetry & gradual Performance Governor!
+  // Uses REAL unclamped wall-clock frame delta (rawDt) for p50/p95 telemetry, AdaptiveScale & gradual Performance Governor!
   updatePerformanceGovernor(rawDt, state) {
+    if (document.hidden || this._contextLost || !state?.started) {
+      this._frameSampleCount = 0;
+      this._skipFrameSample = true;
+      return;
+    }
     if (!Number.isFinite(rawDt) || rawDt <= 0 || rawDt >= 1.5) return;
-    const ms = rawDt * 1000;
-    this._frameSamples[this._frameSampleIdx] = ms;
-    this._frameSampleIdx = (this._frameSampleIdx + 1) % this._frameSamples.length;
-    if (this._frameSampleCount < this._frameSamples.length) this._frameSampleCount++;
+    if (!this._skipFrameSample) {
+      const ms = rawDt * 1000;
+      this._frameSamples[this._frameSampleIdx] = ms;
+      this._frameSampleIdx = (this._frameSampleIdx + 1) % this._frameSamples.length;
+      if (this._frameSampleCount < this._frameSamples.length) this._frameSampleCount++;
+    }
+    this._skipFrameSample = false;
 
     this._fpsFrames++;
     this._fpsAccum += rawDt;
@@ -1086,6 +1137,12 @@ export class GameRenderer {
       const sampleDur = this._fpsAccum;
       this._fpsFrames = 0;
       this._fpsAccum = 0;
+
+      // Fase 1A optional dynamic internal resolution scaler (80%–100% on intermediate passes in Option D Ultra; HUD stays native!)
+      if (this.visualStyle === 'd' && this.autoScale && this.quality === 'ultra' && state.started &&
+          !document.hidden && this.scaleControl.update(realFps, sampleDur)) {
+        this.resize(this.width, this.height);
+      }
 
       // Plan §6.VII: degrade background ambient budget first, then drop quality only if user hasn't manually pinned it
       if (!this._autoDowngraded && this.quality === 'ultra' && state.started && !navigator.webdriver) {
@@ -1215,10 +1272,16 @@ export class GameRenderer {
     this.viewCamera.aspect = aspect;
     this.viewCamera.updateProjectionMatrix();
     this.threeRenderer.setSize(this.width, this.height, false);
-    this.composer.setSize(this.width, this.height);
-    this.bloomPass.setSize(this.width, this.height);
+    // Only resize intermediate passes; output canvas & HUD remain crisp native resolution
+    const ratio = this.scaleControl?.ratio ?? 1;
+    const rw = Math.max(1, Math.round(this.width * ratio));
+    const rh = Math.max(1, Math.round(this.height * ratio));
+    this.composer.setSize(rw, rh);
+    this.bloomPass.setSize(rw, rh);
+    this._frameSampleCount = 0;
+    this._skipFrameSample = true;
     if (this.gradePass?.uniforms?.uTexel) {
-      this.gradePass.uniforms.uTexel.value.set(1 / this.width, 1 / this.height);
+      this.gradePass.uniforms.uTexel.value.set(1 / rw, 1 / rh);
     }
   }
 
@@ -1270,6 +1333,7 @@ export class GameRenderer {
   // ZONE WORLD BUILDER (Authentic 1:1 MU Online Season 6 Terrain + Objects!)
   // =========================================================================
   buildZone(zoneId, { deferObjects = false } = {}) {
+    this.resetScale();
     this.currentZoneId = zoneId;
     this.models.ensureZone(zoneId);
     const zone = ZONES[zoneId];
@@ -1347,7 +1411,7 @@ export class GameRenderer {
     this.hemiLight.groundColor.setRGB(zone.ambient[0], zone.ambient[1], zone.ambient[2], THREE.SRGBColorSpace);
     const baseHemiInt = zoneId === 'kalima' ? 0.78 : 0.86;
     this.hemiLight.intensity = baseHemiInt;
-    this._zoneLightBase = { sunIntensity: baseSunInt, rimIntensity: baseRimInt, hemiIntensity: baseHemiInt };
+    this._zoneLightBase = { sunIntensity: baseSunInt, rimIntensity: baseRimInt, hemiIntensity: baseHemiInt, fogDensity: fogDens };
 
     // Plan Gráfico D §1 & §3: localized warm Forge (Hanzo) & Tavern interior portrait fill (Lumen)
     for (const npc of (zone.npcs || [])) {
@@ -1382,6 +1446,7 @@ export class GameRenderer {
       deferObjects,
       onReady: phase => {
         if (phase === 'terrain' && this.currentZoneId === zoneId) {
+          this.applyZoneLightingProfile();
           document.getElementById('zoneLoader')?.classList.add('hidden');
           // Respect LOW quality foliage hiding
           if (this.quality === 'low') {
@@ -3584,6 +3649,12 @@ export class GameRenderer {
 
     // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + Transmog + 44-Action State Machine!)
     const localVis = state.started ? getEquipmentVisuals(state.equipment, state.classId, state.transmog) : null;
+    const groundUni = this.muWorld?.activeTerrainUni;
+    if (groundUni?.uContact) {
+      // Honor DL & RF cape flight (all wingKey items fly outside safe zone)
+      const flying = !!(localVis?.wingKey && !p.inSafeZone);
+      groundUni.uContact.value = localVis && camMode !== 0 && !flying ? 1 : 0;
+    }
     if (localVis) {
       // Pre-warm equipped modular set & weapon/wing GLBs even in 1st-person so [V] camera switch is instant!
       this.models.ensureSet(localVis.baseSet);

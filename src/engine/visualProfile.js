@@ -1,0 +1,60 @@
+// Multipliers relative to the original per-zone settings. Fog is shared by
+// the custom terrain shader and Three's standard materials.
+const regions = {
+  lorencia:   [1.18, .95, .87, 1.32, 1.28, .96],
+  tarkan:     [1.12, .84, .72, 1.18, 1.24, .91],
+  devias:     [1.10, .94, .80, 1.33, 1.18, .89],
+  noria:      [1.12, .98, .83, 1.22, 1.32, .98],
+  elbeland:   [1.09, .98, .87, 1.27, 1.19, .97],
+  dungeon:    [1.04, 1.14, .78, 1.21, 1.03, 1.06],
+  losttower:  [1.07, 1.10, .80, 1.18, 1.12, 1.03],
+  bloodcastle:[1.08, 1.07, .83, 1.15, 1.05, 1.01],
+  kalima:     [1.06, 1.15, .78, 1.32, 1.13, 1.06],
+  atlans:     [1.08, 1.08, .84, 1.34, 1.12, 1.01],
+  icarus:     [1.11, .92, .78, 1.28, 1.22, .92],
+  kanturu:    [1.13, .97, .83, 1.36, 1.15, .97],
+  loren_pvp:  [1.08, 1.05, .82, 1.15, .98, 1.00]
+};
+
+export function profileFor(zone, enabled) {
+  const active = enabled && Object.hasOwn(regions, zone);
+  const [sun, fill, rim, reflections, mist, exposure] =
+    active ? regions[zone] : [1, 1, 1, 1, 1, 1.02];
+  return {
+    sun, fill, rim, reflections, mist, exposure, active,
+    strength: active ? .19 : .26,
+    threshold: active ? 1.35 : 1.18
+  };
+}
+
+// A fixed window avoids unbounded allocations. Sort only on inspection.
+export class FrameWindow {
+  data = new Float64Array(240);
+  count = 0;
+  record(ms) {
+    if (ms > 0 && Number.isFinite(ms)) this.data[this.count++ % this.data.length] = ms;
+  }
+  report() {
+    const samples = this.data.slice(0, Math.min(this.count, this.data.length)).sort();
+    const percentile = p => samples.length ? +samples[Math.ceil(p * samples.length) - 1].toFixed(2) : null;
+    return { samples: samples.length, medianMs: percentile(.5), p95Ms: percentile(.95) };
+  }
+}
+
+// Feed half-second samples. Separate thresholds avoid oscillating around 40 FPS.
+export class AdaptiveScale {
+  step = 0;
+  slow = 0;
+  fast = 0;
+  get ratio() { return 1 - this.step * .1; }
+  update(fps, seconds) {
+    this.slow = fps < 35 ? this.slow + seconds : 0;
+    this.fast = fps > 54 ? this.fast + seconds : 0;
+    const prev = this.step;
+    if (this.slow >= 2 && prev < 2) this.step++;
+    if (this.fast >= 8 && prev > 0) this.step--;
+    if (prev === this.step) return false;
+    this.slow = this.fast = 0;
+    return true;
+  }
+}
