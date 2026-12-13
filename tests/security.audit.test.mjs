@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { escapeHtml, sanitizePlainText, evaluateChatSpam } from '../shared/escape.js';
+import { escapeHtml, sanitizePlainText, cleanPlayerText, evaluateChatSpam } from '../shared/escape.js';
 import { RealmDB } from '../server/db.js';
-import { AuthRateLimiter, isReservedAccountName, SECURITY_HEADERS } from '../server/security.js';
+import { AuthRateLimiter, isEnvAdmin, isReservedAccountName, SECURITY_HEADERS } from '../server/security.js';
+import { validateClientMessage } from '../shared/protocol.js';
 import { validateMoveStep, sanitizeCharacterSave, createAuthoritativeStarterCharacter } from '../shared/rules.js';
 import { createGameServer } from '../server/app.js';
 
@@ -102,6 +103,7 @@ test('Cabeceras de seguridad: CSP estricta, sin framing y nosniff', () => {
   assert.doesNotMatch(csp, /script-src[^;]*unsafe/);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /form-action 'self'/);
   assert.match(csp, /connect-src[^;]*blob:/, 'GLTFLoader necesita blob: para texturas embebidas en .glb');
   assert.equal(SECURITY_HEADERS['X-Frame-Options'], 'DENY');
   assert.equal(SECURITY_HEADERS['X-Content-Type-Options'], 'nosniff');
@@ -151,4 +153,43 @@ test('sanitizeCharacterSave ignora zoneId / visitedZones / Zen enviados por el c
   assert.equal(!!out.visitedZones.icarus, false);
   assert.equal(out.zen, prev.zen);
   assert.equal(out.level, prev.level);
+});
+
+test('Defensa en profundidad: cleanPlayerText neutraliza HTML en protocolo y servidor', () => {
+  const payload = '<img src=x onerror="fetch(`//e.vil/`)">';
+  assert.doesNotMatch(cleanPlayerText(payload, 72), /[<>"'`]/);
+
+  const lfg = validateClientMessage({ t: 'lfg_post', note: payload, activity: '<svg/onload=x()>' });
+  assert.equal(lfg.ok, true);
+  assert.doesNotMatch(lfg.msg.note, /[<>"'`]/);
+  assert.doesNotMatch(lfg.msg.activity, /[<>]/);
+
+  const guild = validateClientMessage({ t: 'guild_create', name: '<svg/onload=a()>', tag: 'AB' });
+  assert.doesNotMatch(guild.msg.name, /[<>]/);
+
+  const create = validateClientMessage({ t: 'char_create', name: '<svg/onload=a()>', classId: 'dk', factionId: 'alliance' });
+  assert.doesNotMatch(create.msg.name, /[<>]/);
+
+  const starter = createAuthoritativeStarterCharacter({ playerName: '<b>Evil</b>', classId: 'dk', factionId: 'alliance' });
+  assert.doesNotMatch(starter.playerName, /[<>]/);
+});
+
+test('Nombres oficiales reservados completos y evaluación en vivo de ADMIN_ACCOUNTS', () => {
+  for (const name of ['admin', 'mod', 'server', 'servidor', 'support', 'soporte', 'staff']) {
+    assert.equal(isReservedAccountName(name), true, `${name} debe estar reservado`);
+  }
+  assert.equal(isReservedAccountName('marcel'), false);
+
+  const prevEnv = process.env.ADMIN_ACCOUNTS;
+  try {
+    process.env.ADMIN_ACCOUNTS = '';
+    assert.equal(isEnvAdmin('livegm'), false);
+    process.env.ADMIN_ACCOUNTS = 'LiveGM, otro';
+    assert.equal(isEnvAdmin('livegm'), true);
+    assert.equal(isEnvAdmin('otro'), true);
+    assert.equal(isEnvAdmin('admin'), false);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ADMIN_ACCOUNTS;
+    else process.env.ADMIN_ACCOUNTS = prevEnv;
+  }
 });

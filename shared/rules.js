@@ -12,6 +12,7 @@ import {
 } from '../src/data/items.js';
 import { ZONES, REPUTATIONS } from '../src/data/world.js';
 import { LORE_ENTRIES } from '../src/data/lore.js';
+import { cleanPlayerText } from './escape.js';
 
 export const MAX_HERO_LEVEL = 60;
 export const MAX_MASTER_LEVEL = 40;
@@ -216,7 +217,7 @@ export function createStarterLore() {
 export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', classId = 'dk', factionId = 'alliance' } = {}) {
   const safeClass = CLASS_DATA[classId] ? classId : 'dk';
   const safeFaction = FACTION_DATA[factionId] ? factionId : 'alliance';
-  const safeName = String(playerName || 'Héroe').trim().slice(0, 18) || 'Héroe';
+  const safeName = cleanPlayerText(String(playerName || 'Héroe'), 18) || 'Héroe';
   const spawn = ZONES.lorencia.spawn;
 
   return {

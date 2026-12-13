@@ -134,7 +134,12 @@ const PATHS = {
     '<path d="M6 19L19 6M8 16l9-9m0 0h-4.5m4.5 0v4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
   sparkle:
     '<path d="M12 2l2.1 6.4L20.5 10l-6.4 2.1L12 18.5l-2.1-6.4L3.5 10l6.4-2.1L12 2zm6.5 13l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1 1-2.5z"/>' +
-    '<circle cx="12" cy="10" r="1.6" fill="#fff" fill-opacity="0.75"/>'
+    '<circle cx="12" cy="10" r="1.6" fill="#fff" fill-opacity="0.75"/>',
+  cube:
+    '<polygon points="12,2.5 20.5,7.2 12,12 3.5,7.2"/>' +
+    '<polygon points="3.5,7.2 12,12 12,21.5 3.5,16.8" fill-opacity="0.72"/>' +
+    '<polygon points="20.5,7.2 12,12 12,21.5 20.5,16.8" fill-opacity="0.48"/>' +
+    '<path d="M12 2.5L20.5 7.2v9.6L12 21.5 3.5 16.8V7.2L12 2.5zm0 9.5v9.5M3.5 7.2L12 12l8.5-4.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'
 };
 
 export function svgIcon(name, size = 20, color = 'currentColor') {

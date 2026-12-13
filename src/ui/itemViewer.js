@@ -1,0 +1,172 @@
+import { THREE } from '../../vendor/three-engine.js';
+import { getEquipmentVisuals } from '../data/items.js';
+import { itemDisplaySpec, createItemDisplay } from '../engine/itemDisplay.js';
+
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+function heroPreview(models, state, portrait) {
+  const vis = getEquipmentVisuals(state.equipment, state.classId, state.transmog);
+  if (portrait) {
+    // Head and shoulders only. No changes to the equipped items or wardrobe.
+    vis.helmSet = vis.baseSet;
+    vis.helmPlus = 0;
+    vis.weaponKey = vis.offhandKey = vis.wingKey = null;
+    vis.weaponKind = 'unarmed';
+  }
+  if (!models.has('player_skeleton')) return null;
+  const sets = [vis.baseSet, vis.helmSet, vis.armorSet, vis.pantsSet, vis.bootsSet, vis.glovesSet];
+  const items = [vis.weaponKey, vis.offhandKey, vis.wingKey].filter(Boolean);
+  if ([...sets.map(k => models.ensureSet(k)), ...items.map(k => models.ensureItem(k))].some(a => !a)) return null;
+  const rig = models.instantiateModularHero(vis);
+  if (!rig) return null;
+  rig.update(0.02, { timeSec: 0 });
+  rig.group.updateMatrixWorld(true);
+  const center = new THREE.Vector3(0, vis.wingKey ? 1.35 : 1.0, 0);
+  if (portrait) {
+    const head = new THREE.Box3();
+    rig.group.traverse(o => {
+      if (o.name === 'Slot_Helm_bound') head.expandByObject(o, true);
+    });
+    if (!head.isEmpty()) {
+      head.getCenter(center);
+      center.y = head.max.y - 0.23;
+    }
+  }
+  return {
+    group: rig.group, center,
+    distance: portrait ? 1.52 : vis.wingKey ? 9.1 : 6.1,
+    update(time, dt) { rig.update(dt, { timeSec: time }); },
+    dispose() { rig.dispose(); }
+  };
+}
+
+// One on-demand pass on the game's existing WebGL context. The world is redrawn
+// immediately afterwards. No additional renderer, animation loop or asset cache.
+export function openItemViewer(renderer, state, item) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'mu-viewer';
+  dialog.setAttribute('aria-labelledby', 'mu-viewer-title');
+  dialog.innerHTML = `
+    <header><div><small>Armería</small><h2 id="mu-viewer-title"></h2></div>
+      <button data-close aria-label="Cerrar vista 3D" autofocus>×</button></header>
+    <nav aria-label="Modelo">
+      <button data-mode="item">Objeto</button><button data-mode="hero">Mi personaje</button><button data-mode="portrait">Rostro</button>
+    </nav>
+    <div class="viewer-stage">
+      <canvas tabindex="0" aria-label="Girás el modelo arrastrando o con las flechas. Usá la rueda para acercar."></canvas>
+      <span role="status"></span>
+    </div>
+    <footer><button data-spin>Giro</button><label>Zoom <input type="range" min="65" max="210" step="5" value="100"></label>
+      <button data-reset>Restablecer</button></footer>`;
+  document.body.appendChild(dialog);
+  const find = selector => dialog.querySelector(selector);
+  const canvas = find('canvas'), ctx = canvas.getContext('2d');
+  const zoom = find('input'), spin = find('[data-spin]'), status = find('[role=status]');
+  const scene = new THREE.Scene();
+  scene.environment = renderer.envTexture;
+  scene.environmentIntensity = 0.58;
+  scene.background = new THREE.Color(0x111725);
+  const sun = new THREE.DirectionalLight(0xffe1bd, 2.25);
+  sun.position.set(-3, 5, 5);
+  const rim = new THREE.DirectionalLight(0x91baff, 2.6);
+  rim.position.set(3, 2.5, -4);
+  scene.add(sun, rim, new THREE.HemisphereLight(0xc4d9ff, 0x9f7356, 1.05));
+  const camera = new THREE.PerspectiveCamera(24, 1, 0.01, 60);
+  const spec = itemDisplaySpec({ kind: 'item', item }, state.classId);
+  const viewport = new THREE.Vector4(), scissor = new THREE.Vector4();
+  const origin = new THREE.Vector3();
+  let mode, model, yaw, pitch, dragging, lastFrame = 0, started, spinning;
+  const setSpin = value => { spinning = value; spin.setAttribute('aria-pressed', String(value)); };
+  function reset() {
+    yaw = 0;
+    pitch = mode === 'item' ? 0.08 : 0;
+    zoom.value = 100;
+    setSpin(false);
+  }
+  function clear() {
+    if (model) { scene.remove(model.group); model.dispose(); model = null; }
+  }
+  function select(next) {
+    clear();
+    mode = next;
+    reset();
+    started = performance.now();
+    status.textContent = 'Cargando modelo…';
+    canvas.style.visibility = 'hidden';
+    find('h2').textContent = mode === 'item' ? item.name + (item.plus ? ' +' + item.plus : '') : state.playerName || 'Mi personaje';
+    for (const b of dialog.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  }
+  for (const b of dialog.querySelectorAll('[data-mode]')) b.onclick = () => select(b.dataset.mode);
+  find('[data-close]').onclick = () => dialog.close();
+  find('[data-reset]').onclick = reset;
+  spin.onclick = () => setSpin(!spinning);
+  canvas.onpointerdown = e => {
+    canvas.setPointerCapture(e.pointerId);
+    dragging = { x: e.clientX, y: e.clientY, yaw, pitch };
+    setSpin(false);
+  };
+  canvas.onpointermove = e => {
+    if (!dragging) return;
+    yaw = dragging.yaw - (e.clientX - dragging.x) * 0.012;
+    pitch = clamp(dragging.pitch + (e.clientY - dragging.y) * 0.01, -1.32, 1.32);
+  };
+  canvas.onlostpointercapture = () => { dragging = null; };
+  canvas.onwheel = e => {
+    e.preventDefault();
+    zoom.value = Number(zoom.value) - Math.sign(e.deltaY) * 10;
+  };
+  dialog.onkeydown = e => {
+    e.stopPropagation();
+    if (e.target !== canvas || !e.key.startsWith('Arrow')) return;
+    e.preventDefault();
+    setSpin(false);
+    yaw += e.key === 'ArrowLeft' ? 0.16 : e.key === 'ArrowRight' ? -0.16 : 0;
+    pitch = clamp(pitch + (e.key === 'ArrowUp' ? 0.1 : e.key === 'ArrowDown' ? -0.1 : 0), -1.32, 1.32);
+  };
+  dialog.onclose = () => { clear(); dialog.remove(); };
+  select('item');
+  dialog.showModal();
+
+  return {
+    dialog,
+    draw(now) {
+      if (!dialog.open || now - lastFrame < 1000 / 24 || renderer._contextLost) return;
+      const dt = Math.min(0.06, (now - lastFrame) * 0.001);
+      lastFrame = now;
+      if (!model) {
+        if (now - started > 12000) { status.textContent = 'Modelo no disponible'; return; }
+        model = mode === 'item' ? createItemDisplay(renderer.models, spec) : heroPreview(renderer.models, state, mode === 'portrait');
+        if (!model) return;
+        scene.add(model.group);
+        status.textContent = '';
+        canvas.style.visibility = 'visible';
+      }
+      if (spinning) yaw += dt * 0.64;
+      const focus = model.center || origin;
+      camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+      camera.position.multiplyScalar((model.distance || 3) * 100 / Number(zoom.value)).add(focus);
+      camera.lookAt(focus);
+      model.update(now * 0.001, dt);
+      const rr = renderer.threeRenderer;
+      const ratio = rr.getPixelRatio();
+      const size = Math.min(renderer.quality === 'low' ? 320 : 576, rr.domElement.width, rr.domElement.height);
+      if (!size) return;
+      if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
+      const wasScissored = rr.getScissorTest();
+      rr.getViewport(viewport);
+      rr.getScissor(scissor);
+      try {
+        rr.setViewport(0, 0, size / ratio, size / ratio);
+        rr.setScissor(0, 0, size / ratio, size / ratio);
+        rr.setScissorTest(true);
+        rr.clear();
+        rr.render(scene, camera);
+        ctx.drawImage(rr.domElement, 0, rr.domElement.height - size, size, size, 0, 0, size, size);
+      } finally {
+        rr.setScissorTest(wasScissored);
+        rr.setScissor(scissor);
+        rr.setViewport(viewport);
+      }
+    }
+  };
+}

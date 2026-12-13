@@ -3,6 +3,7 @@
 // - Runtime high-frequency diffuse sharpening + forged metal / leather micro-grain for low-res 2003 MU textures
 // - Normalized Sobel Normal Map + Roughness/Metalness/Selective-Emissive derivation (kills flat plastic paper look!)
 // - Authentic MU Chrome01 / Chrome02 / Chrome07 / Shiny01 world-normal scrolling +7..+15 / Excellent / Ancient / Archangel shaders!
+import { applySurfaceFinish } from './surfaceFinish.js';
 import { THREE } from '../../vendor/three-engine.js';
 
 // With additive blending even a black texel adds the fog color, revealing the
@@ -185,19 +186,30 @@ function goldMask(r, g, b, l, s) {
 export function classifyMuSurface(matName = '', assetUrl = '') {
   const n = String(matName || '').toLowerCase();
   const u = String(assetUrl || '').toLowerCase();
-  if (/skin|face|hair|head_base|man0|woman0|class0|barbarian|level_man|level_woman|level_elf/i.test(n)) {
-    return 'skin';
-  }
-  if (u.includes('/items/wing_') || /wing|ndw|newww|angel_wing|devil_wing|magician_wing/i.test(n)) {
-    return 'wing';
-  }
-  if (u.includes('/items/wpn_') || u.includes('/items/shd_') || /sword|blade|staff|wand|bow|crossbow|scepter|mace|spear|shield|claw|glove|spweapon|stick/i.test(n)) {
-    return 'weapon';
-  }
-  if (u.includes('/sets/') || /upper_|lower_|head_|gloves_|boots_|helm|armor/i.test(n)) {
-    return 'armor';
-  }
+  if (/\/drop_(bless|soul|life|chaos)\.glb/.test(u)) return 'gem';
+  if (u.includes('/drop_zen.')) return 'gold';
+  if (u.includes('/drop_box.')) return 'armor';
+  if (/hair/.test(n)) return 'hair';
+  if (/^(levelclass107|tknighta|sfbody|skinclass[12]06head_n)\./.test(n)) return 'skin';
+  if (/skinclass[12]06_/.test(n)) return 'armor';
+  if (/skin|face|head_base|man0|woman0|class0|barbarian|level_man|level_woman|level_elf/.test(n)) return 'skin';
+  if (/\/(items\/wing_|item_wing_)/.test(u) || /wing|ndw|newww/.test(n)) return 'wing';
+  if (/\/set_(pad|silk|vine|wind|sphinx)\./.test(u)) return 'cloth';
+  if (u.includes('/shd_sahamutt_book') || u.includes('/set_leather.')) return 'leather';
+  if (u.includes('/sets/')) return 'armor';
+  if (/\/(items\/|item_)/.test(u) || /sword|blade|staff|wand|bow|scepter|mace|spear|shield|claw|spweapon|stick/.test(n)) return 'weapon';
+  if (/upper_|lower_|head_|gloves_|boots_|helm|armor/.test(n)) return 'armor';
   return 'prop';
+}
+
+// Keep the authored aspect ratio, including skinny belts, grips and plumes.
+// The largest native equipment/body sheets are 256px. Limit upsampling of tiny maps.
+export function detailDimensions(width, height, surface) {
+  const longest = Math.max(width, height);
+  const cap = surface === 'prop' ? 128 : 256;
+  const target = surface === 'weapon' ? 192 : surface === 'prop' ? 64 : 128;
+  const scale = Math.min(cap / longest, Math.max(1, Math.min(8, target / longest)));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 /**
@@ -218,17 +230,7 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
   }
   if (bySurf[surface]) return bySurf[surface];
 
-  // Upscale tiny MU 2003 item/armor textures (16x64, 32x64, 64x64) cleanly while keeping monsters/props snappy!
-  const isGear = surface === 'weapon' || surface === 'armor' || surface === 'wing';
-  const minTarget = surface === 'weapon' ? 128 : isGear ? 128 : 64;
-  const maxTarget = isGear ? 192 : 128;
-  let scale = 1;
-  while (Math.min(srcW * scale, srcH * scale) < minTarget && Math.max(srcW * scale, srcH * scale) * 2 <= maxTarget) {
-    scale *= 2;
-  }
-  const w = Math.min(maxTarget, Math.max(16, Math.round(srcW * scale)));
-  const h = Math.min(maxTarget, Math.max(16, Math.round(srcH * scale)));
-
+  const { width: w, height: h } = detailDimensions(srcW, srcH, surface);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -248,25 +250,24 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
 
   // Pass 1: Extract luminance & saturation
   const luma = new Float32Array(count);
-  const sat = new Float32Array(count);
+
   for (let i = 0; i < count; i++) {
     const r = src[i * 4] / 255;
     const g = src[i * 4 + 1] / 255;
     const b = src[i * 4 + 2] / 255;
-    const mx = Math.max(r, g, b);
-    const mn = Math.min(r, g, b);
     luma[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-    sat[i] = mx > 0.001 ? (mx - mn) / mx : 0;
   }
 
-  const atL = (x, y) => luma[((y + h) % h) * w + ((x + w) % w)];
+  // Clamp atlas borders instead of embossing unrelated texels on the opposite edge.
+  const address = (x, y) => Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
+  const atL = (x, y) => luma[address(x, y)];
 
   // Pass 2: Enhance Diffuse (unsharp detail + micro-contrast + tactile forged grain / weave)
   // and build heightfield for crisp Sobel normal generation!
   const outDiff = new Uint8ClampedArray(count * 4);
   const heightBuf = new Float32Array(count);
-  const sharpAmt = surface === 'weapon' ? 0.68 : surface === 'armor' ? 0.56 : surface === 'wing' ? 0.48 : 0.36;
-  const grainAmt = surface === 'weapon' ? 0.068 : surface === 'armor' ? 0.052 : surface === 'wing' ? 0.045 : 0.025;
+  const sharpAmt = surface === 'weapon' ? 0.86 : surface === 'armor' ? 0.68 : surface === 'skin' ? 0.26 : 0.48;
+  const grainAmt = surface === 'weapon' ? 0.047 : surface === 'armor' ? 0.042 : 0.032;
   const contrastGain = surface === 'skin' ? 1.04 : 1.14;
 
   for (let y = 0; y < h; y++) {
@@ -293,6 +294,10 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
         // Forged metal micro-texture on bright plates, leather pebble on dark areas
         const forge = (hash2(x, y) - 0.5) * 0.7 + (hash2(x >> 1, y >> 1) - 0.5) * 0.3;
         grain = forge * grainAmt;
+      } else if (surface === 'leather') {
+        grain = (hash2(x, y) - 0.5) * 0.052 + Math.sin(x * 1.8 + y * 0.35) * 0.009;
+      } else if (surface === 'hair') {
+        grain = (hash2(x, y >> 3) - 0.5) * 0.043;
       } else if (surface === 'wing') {
         // Fine feathered/leathery striations along the wing span
         const stria = (hash2(x * 2, y >> 1) - 0.5) * 0.7 + (hash2(x, y) - 0.5) * 0.3;
@@ -312,6 +317,8 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
       }
       outDiff[idx + 3] = a;
 
+      // Do not turn alpha cutout borders into a thick raised rim.
+      if (a < 10) { heightBuf[i] = blurL; continue; }
       // Heightfield combines enhanced luminance + micro-grain for tactile specular break-up
       heightBuf[i] = Math.max(0, Math.min(1, l + hp * 0.65 + grain * 1.4));
     }
@@ -325,7 +332,7 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
   const normalStr = surface === 'weapon' ? 2.35 : surface === 'armor' ? 1.95 : surface === 'wing' ? 1.55 : surface === 'skin' ? 0.65 : 1.35;
   const SOBEL_NORM = 1 / 8;
 
-  const atH = (x, y) => heightBuf[((y + h) % h) * w + ((x + w) % w)];
+  const atH = (x, y) => heightBuf[address(x, y)];
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -365,14 +372,26 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
 
       let metal = 0.04;
       let rough = 0.85;
-      if (surface === 'weapon') {
+      if (surface === 'gold') {
+        metal = 0.87;
+        rough = 0.37 - 0.13 * l;
+      } else if (surface === 'gem') {
+        metal = 0.22;
+        rough = 0.26 - 0.12 * l;
+      } else if (surface === 'leather' || surface === 'cloth') {
+        metal = gold * cavity * 0.76;
+        rough = 0.83 - 0.37 * metal - 0.085 * l;
+      } else if (surface === 'hair') {
+        metal = 0;
+        rough = 0.72 - 0.19 * l;
+      } else if (surface === 'weapon') {
         // Forged weapons: razor steel & gold filigree gleam; dark leather grip/grooves stay matte
         metal = Math.max(steel * 0.88, gold * 0.92, smoothstep(0.32, 0.72, l) * 0.45) * cavity;
-        rough = 0.78 - 0.44 * Math.max(metal, smoothstep(0.42, 0.88, l) * 0.65);
+        rough = 0.72 - 0.48 * Math.max(metal, smoothstep(0.42, 0.88, l) * 0.72);
       } else if (surface === 'armor') {
         // Armor: gold trim & bright steel plates gleam; crimson enamel/cloth/leather stay richly textured!
         metal = Math.max(steel * 0.76, gold * 0.86) * cavity;
-        rough = 0.86 - 0.42 * metal - 0.14 * smoothstep(0.45, 0.9, l);
+        rough = 0.82 - 0.45 * metal - 0.12 * smoothstep(0.45, 0.9, l);
       } else if (surface === 'wing') {
         // Wings: dark leathery/feathered membrane stays tactile (NEVER shiny plastic!), metallic bone spine gleams gently
         metal = Math.max(steel * 0.35, gold * 0.55) * smoothstep(0.35, 0.7, l);
@@ -386,7 +405,7 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
       }
 
       mrBytes[idx]     = Math.round(Math.max(0, Math.min(1, cavity)) * 255);
-      mrBytes[idx + 1] = Math.round(Math.max(0.24, Math.min(0.96, rough)) * 255);
+      mrBytes[idx + 1] = Math.round(Math.max(0.14, Math.min(0.96, rough)) * 255);
       mrBytes[idx + 2] = Math.round(Math.max(0.0, Math.min(0.94, metal)) * 255);
       mrBytes[idx + 3] = 255;
     }
@@ -421,7 +440,7 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
  * to a Three.js MeshStandardMaterial loaded from a MU Online GLB.
  */
 export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
-  if (!mat || mat.isMeshBasicMaterial || !mat.map) return mat;
+  if (!mat || mat.isMeshBasicMaterial || !mat.map || mat.userData.muSurface) return mat;
   const surface = classifyMuSurface(mat.name, assetUrl);
   const derived = deriveMuDetailMaps(mat.map, surface, maxAnisotropy);
   if (!derived) return mat;
@@ -435,6 +454,9 @@ export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
   mat.roughness = 1.0;
   mat.metalness = 1.0;
 
+  if (surface === 'gem') mat.flatShading = true;
+  if (mat.alphaTest > 0) mat.alphaToCoverage = true;
+
   // Strip the flat white-gray emissive wash baked into wing/item GLBs so dark membranes & steel read with real depth!
   if (mat.emissive) {
     mat.emissive.setRGB(0, 0, 0);
@@ -444,10 +466,12 @@ export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
 
   // Calibrated IBL envMap intensity so RoomEnvironment adds subtle realistic rim reflections without bleaching diffuse art!
   if ('envMapIntensity' in mat) {
-    mat.envMapIntensity = surface === 'weapon' ? 0.42
-                        : surface === 'armor'  ? 0.30
-                        : surface === 'wing'   ? 0.18
-                        : surface === 'skin'   ? 0.14
+    mat.envMapIntensity = surface === 'weapon' ? 0.86
+                        : surface === 'armor'  ? 0.60
+                        : surface === 'wing'   ? 0.35
+                        : surface === 'gold'   ? 1.05
+                        : surface === 'gem'    ? 1.40
+                        : surface === 'skin'   ? 0.19
                         : 0.24;
   }
   mat.userData.muSurface = surface;
@@ -562,22 +586,14 @@ export function injectOpenMuShader(material, uniforms) {
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vMuWorldPos;
-        varying vec3 vMuWorldNormal;
         varying vec2 vMuBaseUv;`
       )
       .replace(
-        '#include <beginnormal_vertex>',
-        `#include <beginnormal_vertex>
-        vMuWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
-      )
-      .replace(
         '#include <project_vertex>',
-        `vMuWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        #if defined(USE_UV) || defined(USE_MAP) || defined(USE_NORMALMAP) || defined(USE_ROUGHNESSMAP) || defined(USE_METALNESSMAP)
+        `#if defined(USE_UV) || defined(USE_MAP) || defined(USE_NORMALMAP) || defined(USE_ROUGHNESSMAP) || defined(USE_METALNESSMAP)
           vMuBaseUv = uv;
         #else
-          vMuBaseUv = vec2(vMuWorldPos.x * 0.5, vMuWorldPos.y * 0.5);
+          vMuBaseUv = transformed.xy * 0.5;
         #endif
         #include <project_vertex>`
       );
@@ -596,21 +612,32 @@ export function injectOpenMuShader(material, uniforms) {
         uniform sampler2D uMuChrome02;
         uniform sampler2D uMuChrome07;
         uniform sampler2D uMuShiny01;
-        varying vec3 vMuWorldPos;
-        varying vec3 vMuWorldNormal;
         varying vec2 vMuBaseUv;`
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        vec3 muN = normalize(vMuWorldNormal);
+        // Use the actual skinned, normal-mapped surface in view space.
+        vec3 muViewN = normalize(normal);
+        vec3 muN = normalize(muViewN * mat3(viewMatrix));
         // OpenMU Z-up normal remap: (world.x, world.z, world.y)
         vec3 nm = vec3(muN.x, muN.z, muN.y);
         vec3 muV = normalize(vViewPosition);
-        float muFres = pow(1.0 - clamp(abs(dot(normalize(vNormal), muV)), 0.0, 1.0), 3.4);
+        float muFres = pow(1.0 - clamp(abs(dot(muViewN, muV)), 0.0, 1.0), 3.4);
         float texLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         // Weight metallic chrome by texel brightness so dark crevices & leather keep crisp relief!
-        float trimWeight = mix(0.22, 1.0, smoothstep(0.10, 0.72, texLum));
+        float polished = smoothstep(0.08, 0.75, metalnessFactor);
+        float trimWeight = mix(0.065, 0.87, smoothstep(0.035, 0.56, texLum)) * (0.54 + 0.46 * polished);
+        // Moving pinpoints follow the reflection vector, leaving leather and
+        // deep engravings legible even with high-level enchantments and bloom.
+        vec3 reflected = reflect(-muV, muViewN);
+        float facing = max(dot(reflected, normalize(vec3(-0.42, 0.68, 0.64))), 0.0);
+        float glint = pow(facing, mix(100.0, 20.0, roughnessFactor));
+        totalEmissiveRadiance += mix(vec3(1.0), uMuChrome2Col, 0.32) * glint * polished * 0.82;
+        // Narrow, continuous light sweep along the UV of upgraded pieces.
+        float phase = 6.2831853 * (dot(vMuBaseUv, vec2(0.61, 0.34)) - uMuTime * 0.26);
+        float sweep = pow(max(0.0, cos(phase)), 26.0);
+        totalEmissiveRadiance += uMuChrome2Col * sweep * trimWeight * smoothstep(6.0, 15.0, uMuPlus) * 0.58;
 
         int muFlags = int(uMuFlags + 0.5);
         float tms = uMuTime * 1000.0;
@@ -626,7 +653,7 @@ export function injectOpenMuShader(material, uniforms) {
           vec3 sh = texture2D(uMuShiny01, uvMetal).rgb;
           vec3 ch = texture2D(uMuChrome01, fract(vMuBaseUv + vec2(0.0, uMuTime * 0.14))).rgb;
           vec3 archGold = mix(vec3(0.88, 0.90, 1.0), vec3(1.0, 0.78, 0.36), smoothstep(0.25, 0.85, sh.r));
-          totalEmissiveRadiance += (sh * 0.42 + ch * 0.36) * archGold * (0.45 + 0.55 * texLum);
+          totalEmissiveRadiance += (sh * 0.42 + ch * 0.36) * archGold * (0.14 + 0.76 * trimWeight);
         }
 
         // 3. OpenMU Bone Blade / Molten Weapon Pass (Chrome07 amber sweep)
@@ -652,7 +679,7 @@ export function injectOpenMuShader(material, uniforms) {
         // 6. Authentic OpenMU +7..+15 Gear Enhancement Passes (Chrome01 / Shiny01 / Chrome02 / Chrome4!)
         float effPlus = uMuPlus > 0.5 ? uMuPlus : (uMuLevel > 0.01 ? (6.5 + uMuLevel * 22.0) : 0.0);
         if (effPlus >= 7.0) {
-          float gain = 0.26;
+          float gain = mix(0.22, 0.40, smoothstep(7.0, 15.0, effPlus));
           // +7..+15: RENDER_CHROME | RENDER_BRIGHT (Chrome01 x PartObjectColor)
           vec3 c1 = texture2D(uMuChrome01, uvChrome1).rgb;
           totalEmissiveRadiance += c1 * uMuColor * gain * trimWeight;
@@ -677,7 +704,7 @@ export function injectOpenMuShader(material, uniforms) {
             vec3 c2 = texture2D(uMuChrome02, uv2).rgb;
             float breath = 0.78 + 0.22 * sin(uMuTime * 3.8);
             totalEmissiveRadiance += c2 * uMuChrome2Col * (effPlus >= 13.0 ? 0.34 : 0.24) * breath * trimWeight;
-            totalEmissiveRadiance += uMuChrome2Col * muFres * (effPlus >= 13.0 ? 0.34 : 0.18) * breath;
+            totalEmissiveRadiance += uMuChrome2Col * muFres * (effPlus >= 13.0 ? 0.24 : 0.14) * breath * (0.35 + 0.65 * polished);
           }
         }
 
@@ -694,6 +721,7 @@ export function injectOpenMuShader(material, uniforms) {
         }`
       );
   };
-  material.customProgramCacheKey = () => 'openmu_s6_pbr_chrome_v4';
+  material.customProgramCacheKey = () => 'openmu_s6_pbr_chrome_v5';
+  applySurfaceFinish(material);
   return uni;
 }

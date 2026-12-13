@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { THREE } from '../vendor/three-engine.js';
+import { createWingsItem, getEquipmentVisuals } from '../src/data/items.js';
+import { detailDimensions, classifyMuSurface } from '../src/engine/muDetailMaps.js';
+import { faceLayout } from '../src/engine/heroFaces.js';
+import { refineMuMesh } from '../src/engine/modelGeometry.js';
+import { itemDisplaySpec, createItemDisplay } from '../src/engine/itemDisplay.js';
+
+test('Equipment textures preserve the original UV aspect and 256px faces', () => {
+  assert.deepEqual(detailDimensions(256, 256, 'skin'), { width: 256, height: 256 });
+  assert.deepEqual(detailDimensions(256, 64, 'weapon'), { width: 256, height: 64 });
+  assert.deepEqual(detailDimensions(32, 128, 'weapon'), { width: 48, height: 192 });
+  for (const size of [8, 16, 32, 64, 256, 512]) {
+    const { width, height } = detailDimensions(size, size * 2, 'armor');
+    assert.equal(width * 2, height);
+    assert.ok(height <= 256);
+  }
+});
+
+test('S6 albedo sheets distinguish skin, hair, cloth, armor, coins and jewels', () => {
+  assert.equal(classifyMuSurface('RFighter_Hair.tga', '/sets/base_rf.glb'), 'hair');
+  assert.equal(classifyMuSurface('LevelClass107.jpg', '/sets/base_rf.glb'), 'skin');
+  assert.equal(classifyMuSurface('SkinClass106_headhelmet.jpg', '/sets/set_mystery.glb'), 'armor');
+  assert.equal(classifyMuSurface('gloves_03.jpg', '/sets/set_dragon.glb'), 'armor');
+  assert.equal(classifyMuSurface('boots.jpg', '/sets/set_leather.glb'), 'leather');
+  assert.equal(classifyMuSurface('gold.jpg', '/mu/drop_zen.glb'), 'gold');
+  assert.equal(classifyMuSurface('wolf02.jpg', '/mu/drop_life.glb'), 'gem');
+  assert.equal(classifyMuSurface('book.jpg', '/items/shd_sahamutt_book.glb'), 'leather');
+});
+
+test('All seven base GLBs expose a matching face UV layout and a shared WebP atlas', () => {
+  const atlas = readFileSync(new URL('../assets/textures/hero/faces-v1.webp', import.meta.url));
+  assert.equal(atlas.toString('ascii', 8, 12), 'WEBP');
+  const dir = new URL('../assets/models/mu/sets/', import.meta.url);
+  const files = readdirSync(dir).filter(n => n.startsWith('base_') && n.endsWith('.glb'));
+  assert.equal(files.length, 7);
+  for (const file of files) {
+    const glb = readFileSync(new URL(file, dir));
+    const data = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+    const head = data.meshes.find(m => m.name === 'Slot_Helm');
+    assert.ok(head.primitives.some(p => faceLayout(data.materials[p.material].name)), file);
+  }
+  assert.equal(faceLayout('SkinClass106_headhelmet.jpg'), null);
+});
+
+function testMesh() {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([0,0,0, 1,0,0, 0,1,0, 1,0,0, 0,0,0, 0,0,1], 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0, 1,0, 0,1, 0,1, 1,1, 1,0], 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+test('Polished strips preserve hard edges, original extent and UV splits', () => {
+  const src = testMesh();
+  const out = refineMuMesh(src, 'weapon');
+  assert.equal(out.index.count, 18);
+  assert.deepEqual(out.boundingBox.min.toArray(), [0, 0, 0]);
+  assert.deepEqual(out.boundingBox.max.toArray(), [1, 1, 1]);
+  assert.ok(out.attributes.normal.array.every(Number.isFinite));
+  assert.equal(src.index, null);
+  assert.equal(refineMuMesh(out, 'weapon'), out);
+});
+
+test('A curved head normalizes interpolated joint weights and keeps mirrored UVs apart', () => {
+  const geo = testMesh();
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([2,0,0,0, 3,0,0,0, 2,0,0,0, 3,0,0,0, 2,0,0,0, 2,0,0,0], 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Array(6).fill([1,0,0,0]).flat(), 4));
+  const result = refineMuMesh(geo, 'skin', true);
+  assert.equal(result.index.count, 24);
+  const { skinWeight, position, uv } = result.attributes;
+  const seam = new Set();
+  for (let i = 0; i < position.count; i++) {
+    const v = new THREE.Vector4().fromBufferAttribute(skinWeight, i);
+    assert.equal(v.x + v.y + v.z + v.w, 1);
+    if (position.getX(i) === 0.5 && position.getY(i) === 0 && position.getZ(i) === 0) {
+      assert.equal(v.y, 0.5);
+      seam.add(uv.getY(i));
+    }
+  }
+  assert.equal(seam.size, 2);
+});
+
+test('Real armor slots, wings and accessories resolve without altering the inventory', () => {
+  const wings = createWingsItem(3, 'dk');
+  const original = structuredClone(wings);
+  const vis = getEquipmentVisuals({ wings }, 'dk');
+  assert.equal(vis.wingPlus, wings.plus);
+  assert.equal(vis.wingRarity, wings.rarity);
+  assert.equal(itemDisplaySpec({ kind: 'item', item: wings }, 'dk').key, wings.wingKey);
+  assert.deepEqual(wings, original);
+  const armor = itemDisplaySpec({ kind: 'item', item: { slot: 'armor', setId: 'set_dragon' } }, 'dk');
+  assert.equal(armor.slot, 'Slot_Armor');
+  assert.equal(armor.key, 'set_dragon');
+  assert.equal(createItemDisplay({ ensureSet: () => null }, armor), null);
+  for (const slot of ['ring', 'trinket', 'pet']) {
+    const spec = itemDisplaySpec({ kind: 'item', item: { slot, rarity: 'epic' } });
+    const model = createItemDisplay({}, spec, 0.72);
+    const size = new THREE.Box3().setFromObject(model.group, true).getSize(new THREE.Vector3());
+    assert.ok(Math.abs(Math.max(...size) - 0.72) < 0.001);
+    model.dispose();
+  }
+});

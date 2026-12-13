@@ -1,7 +1,7 @@
 // Shared WebSocket Protocol Schema & Strict Validator (Client <-> Authoritative Server)
 // Single source of truth for all message types and field sanitization.
 
-import { sanitizePlainText } from './escape.js';
+import { sanitizePlainText, cleanPlayerText } from './escape.js';
 
 export const CLIENT_MSG_TYPES = new Set([
   'auth_register', 'auth_login', 'auth_token', 'auth_guest',
@@ -99,7 +99,7 @@ export function validateClientMessage(raw) {
         ok: true,
         msg: {
           t,
-          name: MAX_STR(raw.name || raw.playerName, 18),
+          name: cleanPlayerText(raw.name || raw.playerName, 18),
           classId: MAX_STR(raw.classId, 8),
           factionId: MAX_STR(raw.factionId, 16),
           enter: raw.enter !== false
@@ -143,7 +143,7 @@ export function validateClientMessage(raw) {
         ok: true,
         msg: {
           t,
-          name: MAX_STR(raw.name || raw.character?.playerName, 20),
+          name: cleanPlayerText(raw.name || raw.character?.playerName, 20),
           classId: MAX_STR(raw.classId || raw.character?.classId, 8),
           factionId: MAX_STR(raw.factionId || raw.character?.factionId, 16),
           resumeLive: !!raw.resumeLive
@@ -376,8 +376,8 @@ export function validateClientMessage(raw) {
         ok: true,
         msg: {
           t,
-          activity: MAX_STR(raw.activity, 28) || 'bloodcastle',
-          note: MAX_STR(raw.note, 72) || '',
+          activity: cleanPlayerText(raw.activity, 28) || 'bloodcastle',
+          note: cleanPlayerText(raw.note, 72) || '',
           minLv: Math.max(1, Math.min(60, Math.round(FINITE(raw.minLv, 1))))
         }
       };
@@ -386,7 +386,7 @@ export function validateClientMessage(raw) {
       return { ok: true, msg: { t, listingId: MAX_STR(raw.listingId, 32) } };
 
     case 'guild_create':
-      return { ok: true, msg: { t, name: MAX_STR(raw.name, 26), tag: MAX_STR(raw.tag, 5).toUpperCase().replace(/[^A-Z0-9]/g, '') } };
+      return { ok: true, msg: { t, name: cleanPlayerText(raw.name, 26), tag: MAX_STR(raw.tag, 5).toUpperCase().replace(/[^A-Z0-9]/g, '') } };
 
     case 'guild_invite':
       return { ok: true, msg: { t, targetId: MAX_STR(raw.targetId, 32), targetName: MAX_STR(raw.targetName, 24) } };

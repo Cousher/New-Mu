@@ -21,6 +21,7 @@ import {
   sanitizeCharacterSave
 } from '../shared/rules.js';
 import { isEnvAdmin, isReservedAccountName } from './security.js';
+import { cleanPlayerText } from '../shared/escape.js';
 
 const scryptAsync = promisify(crypto.scrypt);
 const DEFAULT_DATA_DIR = path.resolve(import.meta.dirname, 'data');
@@ -581,7 +582,8 @@ export class RealmDB {
     const activeCharId = safeChar ? safeChar.charId : null;
     const stash = createDefaultStash();
     stash.wardrobe = collectWardrobeFromChars(chars, []);
-    const isAdmin = isEnvAdmin(key, this.adminSet) ? 1 : 0;
+    // Admin rights come solely from ADMIN_ACCOUNTS / adminSet at runtime, never stored at sign-up.
+    const isAdmin = 0;
 
     if (this.engine === 'sqlite') {
       this.sql.prepare(`
@@ -1431,7 +1433,7 @@ export class RealmDB {
     const acc = this.getAccount(leaderAccount);
     if (!acc) return { ok: false, error: 'Debes iniciar sesión con una cuenta registrada para fundar un Gremio.' };
     if (acc.guildId) return { ok: false, error: 'Ya perteneces a un gremio. Sal primero si quieres fundar otro.' };
-    const cleanName = String(name || '').trim().slice(0, 26);
+    const cleanName = cleanPlayerText(String(name || ''), 26);
     const cleanTag = String(tag || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
     if (cleanName.length < 3) return { ok: false, error: 'El nombre del gremio debe tener al menos 3 caracteres.' };
     if (cleanTag.length < 2) return { ok: false, error: 'La etiqueta [TAG] debe tener entre 2 y 5 letras/números.' };

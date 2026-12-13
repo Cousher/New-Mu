@@ -549,6 +549,8 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
     offhandRarity: eq.offhand?.rarity || 'common',
     wingKey,
     wingsTier:   wingVis?.wingsTier || 0,
+    wingPlus:    eq.wings?.plus || 0,
+    wingRarity:  eq.wings?.rarity || 'common',
     wingColor:   eq.wings?.wingColor || null
   };
 }

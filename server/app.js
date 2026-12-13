@@ -12,7 +12,7 @@ import { WorldSim } from './worldSim.js';
 import { TradeManager } from './trade.js';
 import { AuthRateLimiter, WsRateLimiter, SECURITY_HEADERS, resolveSafeStaticPath } from './security.js';
 import { validateClientMessage } from '../shared/protocol.js';
-import { evaluateChatSpam } from '../shared/escape.js';
+import { evaluateChatSpam, cleanPlayerText } from '../shared/escape.js';
 import { validateMoveStep, createAuthoritativeStarterCharacter, MAX_ACCOUNT_SLOTS } from '../shared/rules.js';
 import {
   applyServerMobReward,
@@ -774,10 +774,10 @@ export function createGameServer({
       session.pendingDrops = new Map();
 
       if (session.isGuest) {
-        session.name = character.playerName;
+        session.name = cleanPlayerText(String(character.playerName || ''), 18) || 'Invitado';
         session.guestZen = character.zen;
       } else {
-        session.name = String(character?.playerName || fallbackName || account?.username || 'Héroe').trim().slice(0, 18) || 'Héroe';
+        session.name = cleanPlayerText(String(character?.playerName || fallbackName || account?.username || 'Héroe'), 18) || 'Héroe';
       }
       const cid = character?.classId || fallbackClassId;
       const fid = character?.factionId || fallbackFactionId;

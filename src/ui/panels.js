@@ -1254,6 +1254,7 @@ export class PanelManager {
 
         <div class="inv-right">
           <button class="btn-sub" id="backToBag">Volver al equipo y la mochila</button>
+          ${sel && this.onInspectItem ? `<button class="btn-sub inspect-gear" id="inspectGear">${svgIcon('cube', 16, '#f2d6a1')} Inspeccionar en 3D</button>` : ''}
           ${this.renderItemTooltipHtml(sel, isEquipped)}
           ${sel ? `
             <div class="inv-actions">
@@ -1300,6 +1301,7 @@ export class PanelManager {
       </div>
     `;
 
+    this.bodyEl.querySelector('#inspectGear')?.addEventListener('click', () => this.onInspectItem(sel));
     this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
       b.addEventListener('click', () => {
         this.invTab = b.dataset.invMode;

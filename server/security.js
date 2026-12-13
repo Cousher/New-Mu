@@ -3,23 +3,35 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 // 1. Admin Account Set (STRICT: NO default admin accounts when ADMIN_ACCOUNTS is unset!)
-const ENV_ADMINS = new Set(
-  String(process.env.ADMIN_ACCOUNTS || '')
-    .split(',')
-    .map(s => s.trim().toLowerCase())
-    .filter(Boolean)
-);
+// Evaluated dynamically from process.env.ADMIN_ACCOUNTS (cached by raw value) so runtime/test overrides take effect immediately.
+export function parseAdminAccounts(raw) {
+  return new Set(
+    String(raw || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+let cachedAdminsRaw = null;
+let cachedAdmins = new Set();
 
 export const RESERVED_ACCOUNT_NAMES = new Set([
   'admin', 'administrador', 'administrator', 'gm', 'gamemaster',
-  'system', 'sistema', 'root', 'moderator', 'moderador', 'webzen', 'blizzard'
+  'mod', 'moderator', 'moderador', 'system', 'sistema', 'root',
+  'server', 'servidor', 'support', 'soporte', 'staff', 'webzen', 'blizzard'
 ]);
 
 export function isEnvAdmin(username, extraSet = null) {
   if (!username) return false;
   const key = String(username).trim().toLowerCase();
   if (extraSet && extraSet.has(key)) return true;
-  return ENV_ADMINS.has(key);
+  const raw = String(process.env.ADMIN_ACCOUNTS || '');
+  if (raw !== cachedAdminsRaw) {
+    cachedAdminsRaw = raw;
+    cachedAdmins = parseAdminAccounts(raw);
+  }
+  return cachedAdmins.has(key);
 }
 
 export function isReservedAccountName(username, extraSet = null) {
@@ -30,7 +42,7 @@ export function isReservedAccountName(username, extraSet = null) {
 }
 
 export const SECURITY_HEADERS = Object.freeze({
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ws: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ws: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin'

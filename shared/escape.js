@@ -19,14 +19,29 @@ export function escapeHtml(val) {
   return String(val).replace(HTML_ESCAPE_RE, ch => HTML_ESCAPE_MAP[ch] || ch);
 }
 
+const LOOKALIKES = { '<': '‹', '>': '›', '"': '″', "'": '’', '`': 'ˋ' };
+
 /**
- * Strips raw control chars and angle brackets at protocol/storage boundaries for names, tags, and notes.
+ * Strips raw control chars for plain chat messages.
  */
 export function sanitizePlainText(val, maxLen = 72) {
   if (val === null || val === undefined) return '';
   return String(val)
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * Defense-in-depth server sanitization for stored/broadcast player identifiers (names, LFG notes, guild names):
+ * drops control chars and replaces characters that can open HTML tags or break attributes with harmless look-alikes.
+ */
+export function cleanPlayerText(val, maxLen = 64) {
+  if (typeof val !== 'string') return '';
+  return val
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[<>"'`]/g, ch => LOOKALIKES[ch])
     .trim()
     .slice(0, maxLen);
 }

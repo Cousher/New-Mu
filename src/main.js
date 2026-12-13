@@ -1,3 +1,4 @@
+import { openItemViewer } from './ui/itemViewer.js';
 // MU: Crónicas de Lorencia (Season 6 x Warcraft — First-Person 3D MMORPG) Main Loop & Controls
 import { GameRenderer } from './engine/renderer.js';
 import { GameState } from './game/state.js';
@@ -28,6 +29,11 @@ const panels = new PanelManager(state, () => {
 }, (clsId, facId) => {
   renderer?.setShowcaseHero(clsId, facId);
 });
+
+let itemViewer = null;
+if (renderer) panels.onInspectItem = item => {
+  if (!itemViewer?.dialog.open) itemViewer = openItemViewer(renderer, state, item);
+};
 
 const hud = new HudManager(state, renderer, {
   openPanel: (name, opts) => panels.open(name, opts),
@@ -383,6 +389,11 @@ function frame(now) {
     if (panels.creation.is3D) renderer.render(state, timeSec);
   } else {
     state.update(dt, input);
+    if (itemViewer) {
+      if (!itemViewer.dialog.open) itemViewer = null;
+      else if (!panels.isOpen()) itemViewer.dialog.close();
+      else itemViewer.draw(now);
+    }
     renderer.render(state, timeSec);
     hud.update(now);
   }

@@ -14,6 +14,7 @@ import { CLASS_DATA } from '../data/classes.js';
 import { RARITIES, getEquipmentVisuals } from '../data/items.js';
 import { hexToRgb, terrainHeight, lerpAngle } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
+import { createItemDisplay, itemDisplaySpec } from './itemDisplay.js';
 import { ModelLibrary } from './modelLoader.js';
 import { MuWorldRenderer } from './muWorldRenderer.js';
 import { isMuSafeZone } from './muMapData.js';
@@ -2626,7 +2627,7 @@ export class GameRenderer {
     const vis = getEquipmentVisuals(state.equipment, state.classId, state.transmog);
     if (vis.weaponKey) this.models.ensureItem(vis.weaponKey);
     if (vis.offhandKey) this.models.ensureItem(vis.offhandKey);
-    const vmKey = `${wt}|${vis.weaponKey || 'unarmed'}:${vis.weaponPlus}:${vis.weaponRarity}|${vis.offhandKey || 'none'}:${vis.offhandPlus}|${this.models.hasItem(vis.weaponKey) ? 1 : 0}|${this.models.hasItem(vis.offhandKey) ? 1 : 0}`;
+    const vmKey = `${wt}|${vis.weaponKey || 'unarmed'}:${vis.weaponPlus}:${vis.weaponRarity}|${vis.offhandKey || 'none'}:${vis.offhandPlus}:${vis.offhandRarity}|${this.models.hasItem(vis.weaponKey) ? 1 : 0}|${this.models.hasItem(vis.offhandKey) ? 1 : 0}`;
     if (!this.viewmodel || this.viewmodelType !== vmKey || this.viewmodelDirty) {
       if (this.viewmodel) this.viewScene.remove(this.viewmodel.root);
       this.viewmodel = this.createMuViewmodel(vis, wt) || createViewmodelRig(wt, this.textures);
@@ -3078,7 +3079,7 @@ export class GameRenderer {
         wingColor: rp.wingColor || null
       };
       const hasWings = !!rVis.wingKey;
-      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}|${rVis.offhandKey || ''}|${rVis.wingKey || ''}|e${this._visualAssetEpoch}`;
+      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}:${rVis.weaponPlus}|${rVis.offhandKey || ''}:${rVis.offhandPlus}|${rVis.wingKey || ''}:${rVis.wingsTier}|e${this._visualAssetEpoch}`;
       let rig = this.remoteRigs.get(rp.id);
       if (!rig || rig.sig !== sig) {
         if (rig) {
@@ -3356,7 +3357,7 @@ export class GameRenderer {
         && (!localVis.weaponKey || this.models.hasItem(localVis.weaponKey))
         && (!localVis.offhandKey || this.models.hasItem(localVis.offhandKey))
         && (!localVis.wingKey || this.models.hasItem(localVis.wingKey));
-      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}|${localVis.bootsSet}:${localVis.bootsPlus}|${localVis.weaponKey || ''}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}|${localVis.wingKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}:${localVis.glovesRarity}|${localVis.bootsSet}:${localVis.bootsPlus}:${localVis.bootsRarity}|${localVis.weaponKey || ''}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}:${localVis.offhandRarity}|${localVis.wingKey || ''}:${localVis.wingPlus}:${localVis.wingRarity}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
       if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {
@@ -3503,47 +3504,28 @@ export class GameRenderer {
       if (!dropId) continue;
       activeDrops.add(dropId);
 
-      // Desired visual key for this drop (Box -> drop_box, Jewel -> drop_bless/soul/life/chaos, Equipment -> real 3D weapon/shield GLB or rarity crystal!)
-      let dropKey = 'drop_box';
-      let useItemProp = false;
-      if (d.kind === 'zen') dropKey = 'drop_zen';
-      else if (d.kind === 'jewel') {
-        if (d.jewel === 'bless') dropKey = 'drop_bless';
-        else if (d.jewel === 'soul') dropKey = 'drop_soul';
-        else if (d.jewel === 'life') dropKey = 'drop_life';
-        else dropKey = 'drop_chaos';
-      } else if (d.kind === 'item') {
-        const mk = d.item?.modelKey;
-        if (mk) {
-          this.models.ensureItem(mk);
-          if (this.models.hasItem(mk)) { dropKey = `item:${mk}`; useItemProp = true; }
-          else dropKey = 'rarity_crystal';
-        } else {
-          dropKey = 'rarity_crystal';
+      let dv = this.dropVisuals.get(dropId);
+      if (dv?.pending && dv.epoch !== this._visualAssetEpoch) {
+        dv.epoch = this._visualAssetEpoch;
+        const loaded = createItemDisplay(this.models, dv.pending, 0.72);
+        if (loaded) {
+          dv.grp.remove(dv.gem);
+          disposeZoneObjectTree(dv.gem);
+          dv.prop = loaded;
+          dv.gem = loaded.group;
+          dv.grp.add(dv.gem);
+          dv.pending = null;
         }
       }
-
-      let dv = this.dropVisuals.get(dropId);
-      if (dv && dv.dropKey !== dropKey && (useItemProp || this.models.has(dropKey))) {
-        dv.prop?.dispose?.();
-        disposeZoneObjectTree(dv.grp);
-        this.vfxGroup.remove(dv.grp);
-        this.dropVisuals.delete(dropId);
-        dv = null;
-      }
-
       if (!dv) {
         const col = new THREE.Color(d.color || '#facc15');
         const grp = new THREE.Group();
         const dy = terrainHeight(state.zoneId, d.x, d.z);
         grp.position.set(d.x, dy, d.z);
 
-        let prop = null;
-        if (useItemProp && d.item?.modelKey) {
-          prop = this.models.instantiateItemProp(d.item.modelKey, 0.72, { fitMaxDim: true, centerOrigin: true, castShadow: false });
-        } else if (dropKey !== 'rarity_crystal' && this.models.has(dropKey)) {
-          prop = this.models.instantiateProp(dropKey, d.kind === 'box' ? 0.82 : null, { staticMesh: true, centerOrigin: true, castShadow: false });
-        }
+        const spec = itemDisplaySpec(d, state.classId);
+        const size = d.kind === 'box' ? 0.82 : d.kind === 'item' ? 0.72 : 0.48;
+        const prop = createItemDisplay(this.models, spec, size);
 
         let gem;
         if (prop) {
@@ -3598,12 +3580,13 @@ export class GameRenderer {
 
         grp.add(gem, ring, halo);
         this.vfxGroup.add(grp);
-        dv = { grp, prop, gem, ring, beamUni, dropKey: prop ? dropKey : (dropKey === 'rarity_crystal' ? 'rarity_crystal' : 'fallback') };
+        dv = { grp, prop, gem, ring, beamUni, pending: prop ? null : spec, epoch: this._visualAssetEpoch };
         this.dropVisuals.set(dropId, dv);
       }
       dv.grp.position.set(d.x, terrainHeight(state.zoneId, d.x, d.z), d.z);
       dv.gem.position.y = 0.44 + Math.sin(timeSec * 3.6 + d.x) * 0.10;
-      dv.gem.rotation.y = timeSec * 2.4;
+      dv.gem.rotation.y = timeSec * 1.1;
+      dv.prop?.update(timeSec);
       if (dv.ring) dv.ring.rotation.z = timeSec * 1.4;
       if (dv.beamUni) dv.beamUni.uTime.value = timeSec;
     }

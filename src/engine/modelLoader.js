@@ -1,11 +1,14 @@
 // Production GLTF/GLB Asset Container for Authentic MU Online Season 6 Models
 // Features:
 // - URL deduplication & per-zone lazy preloading
-// - On-demand lazy loader for 33 modular MU Armor Sets (sets/*.glb) & 46 Weapons/Shields/Wings (items/*.glb)
+// - On-demand lazy loader for 33 modular MU Armor Sets (sets/*.glb) & 55 Weapons/Shields/Wings (items/*.glb)
 // - Shared 60-bone Player.bmd Modular Hero Builder (live armor/weapon/shield/wing swapping + per-slot +7..+15 glow)
 // - Full 44-action Player.bmd Animation State Machine (Wings Hover/Fly, SafeZone Walk, Combat Run, Weapon Stances, Class Skills, Hit, Die)
 // - Full MU MonsterActionType State Machine (Idle/Idle2, Fixed Walk, Attack/Attack2/Attack3, Hit, Die)
 import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
+import { refineMuMesh } from './modelGeometry.js';
+import { applySurfaceFinish } from './surfaceFinish.js';
+import { applyHeroFace } from './heroFaces.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
 import {
   applyMuDetailToMaterial,
@@ -180,6 +183,12 @@ export class ModelLibrary {
                   return applyMuDetailToMaterial(m, rawUrl, this.maxAnisotropy);
                 };
                 obj.material = Array.isArray(obj.material) ? obj.material.map(fixMat) : fixMat(obj.material);
+                // Only refine game-owned assets, once per GLB. All heroes, previews
+                // and drops then share the same GPU buffers.
+                if (/\/mu\/(sets\/|items\/|item_)/.test(rawUrl) && obj.material.userData?.muSurface) {
+                  const head = obj.name.startsWith('Slot_Helm') || obj.parent?.name === 'Slot_Helm';
+                  obj.geometry = refineMuMesh(obj.geometry, obj.material.userData.muSurface, head);
+                }
               }
             }
           });
@@ -489,9 +498,11 @@ export class ModelLibrary {
           const c = m.clone();
           c.userData = { ...(c.userData || {}), rigOwnedMat: true };
           // Never put metallic +7..+15 chrome wash on organic skin/hair surfaces!
-          if (slotEnch && !c.isMeshBasicMaterial && c.userData?.muSurface !== 'skin') {
+          if (slotName === 'Slot_Helm' && c.userData.muSurface === 'skin') {
+            applyHeroFace(c, classId, this.basePath);
+          } else if (slotEnch && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
             injectOpenMuShader(c, slotEnch);
-          }
+          } else applySurfaceFinish(c);
           clonedMats.push(c);
           return c;
         };
@@ -527,7 +538,7 @@ export class ModelLibrary {
         itemMuRoot.rotation.set(0, 0, 0);
         itemMuRoot.scale.set(1, 1, 1);
       }
-      const itemEnch = !isWing ? makeSlotShader(itemKey, '', plus, rarity) : null;
+      const itemEnch = makeSlotShader(itemKey, '', plus, rarity);
       cloned.traverse(obj => {
         if (obj.isMesh && obj.visible) {
           obj.castShadow = !isWing;
@@ -539,6 +550,7 @@ export class ModelLibrary {
               const c = m.clone();
               c.userData = { ...(c.userData || {}), rigOwnedMat: true };
               if (itemEnch && !c.isMeshBasicMaterial) injectOpenMuShader(c, itemEnch);
+              else applySurfaceFinish(c);
               clonedMats.push(c);
               return c;
             };
@@ -587,7 +599,8 @@ export class ModelLibrary {
     let proceduralWingSides = null;
     if (visuals.wingKey) {
       if (wingAsset) {
-        mountBoneItem(wingBone, wingAsset, { itemKey: visuals.wingKey, isWing: true, animSpeed: 1.05 });
+        mountBoneItem(wingBone, wingAsset, { itemKey: visuals.wingKey, isWing: true,
+          plus: visuals.wingPlus ?? (visuals.wingsTier === 3 ? 9 : 0), rarity: visuals.wingRarity, animSpeed: 1.05 });
       } else {
         // Brief procedural wings fallback only for the few ms while wing_*.glb downloads
         const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
