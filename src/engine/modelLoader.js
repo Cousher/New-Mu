@@ -509,28 +509,30 @@ export class ModelLibrary {
       return found;
     };
 
-    // Rebind all 5 modular MU armor slots onto the single live 60-bone Player.bmd Skeleton!
-    // Missing/unequipped slots fall back STRICTLY to baseAsset (never to armorAsset/helmAsset!).
+    // Support full-body 60-bone Louis Custom Skins (Slot_FullBody) without clipping default body slots!
+    const fullBodyMeshes = collectSlotSkinnedMeshes(armorAsset, 'Slot_FullBody');
     const fallbackAsset = baseAsset;
-    const slotConfigs = [
-      ['Slot_Helm',   helmAsset,   visuals.helmSet   || baseSetId, visuals.helmPlus   || 0, visuals.helmRarity   || 'common'],
-      ['Slot_Armor',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
-      ['Slot_Pants',  pantsAsset,  visuals.pantsSet  || baseSetId, visuals.pantsPlus  || 0, visuals.pantsRarity  || 'common'],
-      ['Slot_Gloves', glovesAsset, visuals.glovesSet || baseSetId, visuals.glovesPlus || 0, visuals.glovesRarity || 'common'],
-      ['Slot_Boots',  bootsAsset,  visuals.bootsSet  || baseSetId, visuals.bootsPlus  || 0, visuals.bootsRarity  || 'common']
-    ];
+    const slotConfigs = fullBodyMeshes.length
+      ? [['Slot_FullBody', armorAsset, visuals.armorSet || baseSetId, visuals.armorPlus || 0, visuals.armorRarity || 'common']]
+      : [
+          ['Slot_Helm',   helmAsset,   visuals.helmSet   || baseSetId, visuals.helmPlus   || 0, visuals.helmRarity   || 'common'],
+          ['Slot_Armor',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
+          ['Slot_Pants',  pantsAsset,  visuals.pantsSet  || baseSetId, visuals.pantsPlus  || 0, visuals.pantsRarity  || 'common'],
+          ['Slot_Gloves', glovesAsset, visuals.glovesSet || baseSetId, visuals.glovesPlus || 0, visuals.glovesRarity || 'common'],
+          ['Slot_Boots',  bootsAsset,  visuals.bootsSet  || baseSetId, visuals.bootsPlus  || 0, visuals.bootsRarity  || 'common']
+        ];
 
     for (const [slotName, primaryAsset, setId, plus, rarity] of slotConfigs) {
-      let srcMeshes = collectSlotSkinnedMeshes(primaryAsset, slotName);
+      let srcMeshes = slotName === 'Slot_FullBody' ? fullBodyMeshes : collectSlotSkinnedMeshes(primaryAsset, slotName);
       let usedBaseFallback = setId === baseSetId;
       // Authentic MU fallback: MG Storm Crow has no Helm -> shows Class04 spiky hair; RF Sacred Fire has no Gloves -> shows base arms!
-      if (!srcMeshes.length) {
+      if (!srcMeshes.length && slotName !== 'Slot_FullBody') {
         srcMeshes = collectSlotSkinnedMeshes(fallbackAsset, slotName);
         usedBaseFallback = true;
       }
       if (!srcMeshes.length) continue;
 
-      const slotEnch = usedBaseFallback ? null : makeSlotShader('', setId, plus, rarity);
+      const slotEnch = (usedBaseFallback || slotName === 'Slot_FullBody') ? null : makeSlotShader('', setId, plus, rarity);
       for (const src of srcMeshes) {
         const cloneMat = m => {
           const c = m.clone();

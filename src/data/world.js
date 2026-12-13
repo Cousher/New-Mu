@@ -594,9 +594,10 @@ export const ZONES = {
     safeRadius: 12,
     architecture: 'kanturu',
     portals: [
-      { id: 'exit_kan',   target: 'lorencia', label: 'Portal a Lorencia',                 ...P('kanturu', 19, 214), color: '#f5b041' },
-      { id: 'kan_to_rak', target: 'raklion',  label: 'Glaciar de Raklion (Selupan 54+)',  ...P('kanturu', 24, 212), color: '#38bdf8' },
-      { id: 'kan_to_vul', target: 'vulcanus', label: 'Vulcanus Gens PvP (Niv. 46+)',      ...P('kanturu', 32, 214), color: '#f97316' }
+      { id: 'exit_kan',   target: 'lorencia',       label: 'Portal a Lorencia',                  ...P('kanturu', 19, 214), color: '#f5b041' },
+      { id: 'kan_to_rel', target: 'kanturu_relics', label: 'Kanturu Relics (Niv. 44+)',          ...P('kanturu', 24, 212), color: '#38bdf8' },
+      { id: 'kan_to_rak', target: 'raklion',        label: 'Glaciar de Raklion (Niv. 54+)',      ...P('kanturu', 29, 212), color: '#7dd3fc' },
+      { id: 'kan_to_vul', target: 'vulcanus',       label: 'Vulcanus Gens PvP (Niv. 46+)',       ...P('kanturu', 32, 214), color: '#f97316' }
     ],
     npcs: [
       { id: 'npc_elpis', name: 'Elpis de la Refinería', title: 'Guardiana de la Armonía', ...P('kanturu', 27, 220), role: 'chaos', modelKey: 'npc_elpis', color: '#22d3ee', quests: ['q_kanturu_1', 'q_lor_12'] }
@@ -605,10 +606,9 @@ export const ZONES = {
       S('kanturu', 44,  222, 7.5, 'kanturu_wolf',      4),
       S('kanturu', 66,  228, 8.0, 'kanturu_satyros',   4),
       S('kanturu', 90,  231, 8.0, 'kanturu_kentauros', 4),
-      S('kanturu', 110, 228, 7.5, 'kanturu_berserker', 3),
-      S('kanturu', 123, 224, 7.5, 'kanturu_twin',      3),
-      S('kanturu', 132, 210, 7.0, 'kanturu_genocider', 3),
-      S('kanturu', 144, 206, 1.0, 'maya_nightmare',    1)
+      S('kanturu', 110, 228, 7.5, 'kanturu_berserker', 4),
+      S('kanturu', 123, 224, 7.5, 'kanturu_twin',      4),
+      S('kanturu', 132, 210, 7.0, 'kanturu_genocider', 4)
     ]
   },
 
@@ -889,7 +889,8 @@ export const ZONES = {
     safeRadius: 10,
     architecture: 'barracks',
     portals: [
-      { id: 'bar_to_cw', target: 'crywolf', label: 'Salir a Fortaleza de Crywolf', ...P('barracks', 27, 78), color: '#38bdf8' }
+      { id: 'bar_to_cw',  target: 'crywolf', label: 'Salir a Fortaleza de Crywolf',      ...P('barracks', 27, 78), color: '#38bdf8' },
+      { id: 'bar_to_ref', target: 'refuge',  label: 'Refuge de Balgass (Dark Elf 52+)',  ...P('barracks', 33, 78), color: '#f43f5e' }
     ],
     npcs: [
       { id: 'npc_bar_gate', name: 'Guardián de Refuge', title: 'Cámara de la 3.ª Clase', ...P('barracks', 32, 82), role: 'shop', modelKey: 'npc_battlemaster', color: '#f97316', quests: [] }
@@ -898,8 +899,7 @@ export const ZONES = {
       S('barracks', 39,  101, 9, 'crywolf_balram',  6),
       S('barracks', 65,  105, 9, 'barracks_spirit', 6),
       S('barracks', 98,  96,  9, 'crywolf_soram',   6),
-      S('barracks', 127, 127, 8, 'barracks_spirit', 5),
-      S('barracks', 132, 145, 5, 'refuge_darkelf',  1)
+      S('barracks', 127, 127, 8, 'barracks_spirit', 5)
     ]
   },
 
@@ -1051,8 +1051,9 @@ export const ZONES = {
     safeRadius: 12,
     architecture: 'raklion',
     portals: [
-      { id: 'rak_to_dev', target: 'devias',  label: 'Regresar a Devias',  ...P('raklion', 225, 213), color: '#60a5fa' },
-      { id: 'rak_to_kan', target: 'kanturu', label: 'Ruinas de Kanturu',  ...P('raklion', 220, 213), color: '#22d3ee' }
+      { id: 'rak_to_dev',  target: 'devias',       label: 'Regresar a Devias',                  ...P('raklion', 225, 213), color: '#60a5fa' },
+      { id: 'rak_to_kan',  target: 'kanturu',      label: 'Ruinas de Kanturu',                  ...P('raklion', 220, 213), color: '#22d3ee' },
+      { id: 'rak_to_boss', target: 'raklion_boss', label: 'Criadero de Selupan (Jefe 58+)',     ...P('raklion', 216, 208), color: '#34d399' }
     ],
     npcs: [
       { id: 'npc_rak_scout', name: 'Explorador de LaCleon', title: 'Banda de Selupan (Socket)', ...P('raklion', 221, 209), role: 'shop', modelKey: 'npc_snow_merchant', color: '#34d399', quests: [] }
@@ -1062,8 +1063,7 @@ export const ZONES = {
       S('raklion', 171, 207, 10, 'raklion_mammoth',  5),
       S('raklion', 149, 197, 10, 'raklion_coolutin', 5),
       S('raklion', 120, 181, 10, 'raklion_giant',    5),
-      S('raklion', 114, 101, 10, 'raklion_knight',   5),
-      S('raklion', 123, 40,  5,  'selupan_boss',     1)
+      S('raklion', 114, 101, 10, 'raklion_knight',   6)
     ]
   },
 
@@ -1093,8 +1093,9 @@ export const ZONES = {
     safeRadius: 16,
     architecture: 'vulcanus',
     portals: [
-      { id: 'vul_to_kan', target: 'kanturu',  label: 'Regresar a Kanturu',  ...P('vulcanus', 120, 133), color: '#22d3ee' },
-      { id: 'vul_to_lor', target: 'lorencia', label: 'Portal a Lorencia',   ...P('vulcanus', 126, 133), color: '#f5b041' }
+      { id: 'vul_to_kan',  target: 'kanturu',   label: 'Regresar a Kanturu',      ...P('vulcanus', 120, 133), color: '#22d3ee' },
+      { id: 'vul_to_duel', target: 'duelarena', label: 'Arena de Duelo 1v1 PvP',  ...P('vulcanus', 123, 135), color: '#ef4444' },
+      { id: 'vul_to_lor',  target: 'lorencia',  label: 'Portal a Lorencia',       ...P('vulcanus', 126, 133), color: '#f5b041' }
     ],
     npcs: [
       { id: 'npc_vulc_gens', name: 'Comandante Gens', title: 'Suministros de Vulcanus', ...P('vulcanus', 123, 129), role: 'shop', modelKey: 'npc_battlemaster', color: '#f97316', quests: [] }
@@ -1135,16 +1136,19 @@ export const ZONES = {
     safeRadius: 48,
     architecture: 'lorenmarket',
     portals: [
-      { id: 'mkt_to_lor', target: 'lorencia', label: 'Regresar a Lorencia', ...P('lorenmarket', 124, 148), color: '#f5b041' },
-      { id: 'mkt_to_ar',  target: 'arena',    label: 'Stadium / Arena',     ...P('lorenmarket', 130, 148), color: '#f97316' }
+      { id: 'mkt_to_lor',   target: 'lorencia',     label: 'Regresar a Lorencia',         ...P('lorenmarket', 124, 148), color: '#f5b041' },
+      { id: 'mkt_to_ar',    target: 'arena',        label: 'Stadium / Arena',             ...P('lorenmarket', 130, 148), color: '#f97316' },
+      { id: 'mkt_to_santa', target: 'santavillage', label: 'Aldea de Santa (Invernal)',   ...P('lorenmarket', 121, 148), color: '#38bdf8' },
+      { id: 'mkt_to_ach',   target: 'acheron',      label: 'Ciudadela de Acheron (58+)',  ...P('lorenmarket', 133, 148), color: '#a855f7' }
     ],
     npcs: [
-      { id: 'npc_mkt_julia',   name: 'Julia de Loren Market', title: 'Portales del Continente',       ...P('lorenmarket', 127, 142), role: 'map',       modelKey: 'npc_julia',     color: '#38bdf8', quests: [] },
-      { id: 'npc_mkt_auction', name: 'Subastador Real',       title: 'Casa de Subastas Global',       ...P('lorenmarket', 122, 144), role: 'auction',   modelKey: 'npc_auction',   color: '#60a5fa', quests: [] },
-      { id: 'npc_mkt_vault',   name: 'Maestro de Bóveda',     title: 'Baúl Compartido de Cuenta',     ...P('lorenmarket', 132, 144), role: 'inventory', modelKey: 'npc_vault',     color: '#facc15', quests: [] },
-      { id: 'npc_mkt_moss',    name: 'Mercader Moss',         title: 'Cofres Misteriosos S6 (Zen)',   ...P('lorenmarket', 125, 140), role: 'moss',      modelKey: 'npc_raul',      color: '#f59e0b', quests: [] },
-      { id: 'npc_mkt_goblin',  name: 'Chaos Goblin Maestro',  title: 'Chaos Machine & Forja S6',      ...P('lorenmarket', 130, 140), role: 'chaos',     modelKey: 'npc_goblin',    color: '#fbbf24', quests: [] },
-      { id: 'npc_mkt_chris',   name: 'Christine la Mercader', title: 'Pociones y Suministros',        ...P('lorenmarket', 127, 149), role: 'shop',      modelKey: 'npc_christine', color: '#4ade80', quests: [] }
+      { id: 'npc_mkt_julia',   name: 'Julia de Loren Market', title: 'Portales del Continente',       ...P('lorenmarket', 127, 142), role: 'map',       modelKey: 'npc_julia',         color: '#38bdf8', quests: [] },
+      { id: 'npc_mkt_auction', name: 'Subastador Real',       title: 'Casa de Subastas Global',       ...P('lorenmarket', 122, 144), role: 'auction',   modelKey: 'npc_auction',       color: '#60a5fa', quests: [] },
+      { id: 'npc_mkt_vault',   name: 'Maestro de Bóveda',     title: 'Baúl Compartido de Cuenta',     ...P('lorenmarket', 132, 144), role: 'inventory', modelKey: 'npc_vault',         color: '#facc15', quests: [] },
+      { id: 'npc_mkt_moss',    name: 'Mercader Moss',         title: 'Cofres Misteriosos S6 (Zen)',   ...P('lorenmarket', 125, 140), role: 'moss',      modelKey: 'npc_raul',          color: '#f59e0b', quests: [] },
+      { id: 'npc_mkt_goblin',  name: 'Chaos Goblin Maestro',  title: 'Chaos Machine & Forja S6',      ...P('lorenmarket', 130, 140), role: 'chaos',     modelKey: 'npc_goblin',        color: '#fbbf24', quests: [] },
+      { id: 'npc_mkt_chris',   name: 'Christine la Mercader', title: 'Pociones y Suministros',        ...P('lorenmarket', 127, 149), role: 'shop',      modelKey: 'npc_christine',     color: '#4ade80', quests: [] },
+      { id: 'npc_mkt_zan',     name: 'Maestro Zanclair',      title: 'Skins Custom & Eventos Louis',  ...P('lorenmarket', 127, 138), role: 'inventory', modelKey: 'npc_zanclair',      color: '#c084fc', quests: [] }
     ],
     spawns: []
   },
@@ -1175,8 +1179,9 @@ export const ZONES = {
     safeRadius: 16,
     architecture: 'karutan',
     portals: [
-      { id: 'kar_to_tar', target: 'tarkan', label: 'Regresar a Tarkan',   ...P('karutan', 122, 126), color: '#fb923c' },
-      { id: 'kar_to_aid', target: 'aida',   label: 'Bosque de Aida (36+)',...P('karutan', 128, 126), color: '#34d399' }
+      { id: 'kar_to_tar', target: 'tarkan',   label: 'Regresar a Tarkan',          ...P('karutan', 122, 126), color: '#fb923c' },
+      { id: 'kar_to_aid', target: 'aida',     label: 'Bosque de Aida (36+)',       ...P('karutan', 128, 126), color: '#34d399' },
+      { id: 'kar_to_k2',  target: 'karutan2', label: 'Karutan 2 — Abismo (50+)',   ...P('karutan', 125, 128), color: '#f59e0b' }
     ],
     npcs: [
       { id: 'npc_kar_merch', name: 'Mercader de Karutan', title: 'Suministros del Cañón', ...P('karutan', 125, 121), role: 'shop', modelKey: 'npc_raul', color: '#f59e0b', quests: [] }
@@ -1189,6 +1194,452 @@ export const ZONES = {
       S('karutan', 40,  74,  10, 'karu_crypta',     5),
       S('karutan', 181, 189, 10, 'karu_condra',     5),
       S('karutan', 39,  186, 6,  'karu_narcondra',  1)
+    ]
+  },
+
+  // === LOUIS S6 CLIENT EXPANSION: 11 ADDITIONAL OFFICIAL & CUSTOM REALMS (TOTAL 37) ===
+
+  kanturu_relics: {
+    id: 'kanturu_relics',
+    name: 'Kanturu Relics',
+    subtitle: 'Ruinas Internas & Camino a la Torre (Niv. 44–54)',
+    loreBlurb: 'Corredor industrial antiguo que conecta las ruinas exteriores de Kanturu con la Torre de Refinación de Maya y Pesadilla.',
+    bossName: 'Genocider de Relics',
+    loreEntryId: 'lore_kanturu_maya',
+    type: 'open',
+    reqLv: 44,
+    repId: 'kanturu',
+    groundTex: 'darkstone',
+    roadTex: 'cobble',
+    skyTop: [0.06, 0.14, 0.24],
+    skyHorizon: [0.22, 0.44, 0.56],
+    fogColor: [0.12, 0.22, 0.30],
+    fogDensity: 0.0072,
+    sunDir: [0.44, 0.54, 0.46],
+    sunColor: [0.76, 0.94, 1.0],
+    ambient: [0.30, 0.38, 0.46],
+    skyStyle: 'arcane_nebula',
+    weather: 'embers',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('kanturu_relics', 71, 105), yaw: Math.PI * 0.5 },
+    safeRadius: 12,
+    architecture: 'kanturu_relics',
+    portals: [
+      { id: 'krel_to_kan',  target: 'kanturu',      label: 'Volver a Kanturu Ruins',                  ...P('kanturu_relics', 71, 100), color: '#22d3ee' },
+      { id: 'krel_to_core', target: 'kanturu_core', label: 'Torre de Refinación (Maya & Nightmare)',  ...P('kanturu_relics', 73, 100), color: '#c084fc' }
+    ],
+    npcs: [
+      { id: 'npc_krel_elpis', name: 'Centinela de Relics', title: 'Acceso a la Torre de Maya', ...P('kanturu_relics', 72, 100), role: 'dungeon', modelKey: 'npc_elpis', color: '#38bdf8', quests: [] }
+    ],
+    spawns: [
+      S('kanturu_relics', 85,  106, 5, 'kanturu_kentauros', 5),
+      S('kanturu_relics', 90,  106, 9, 'kanturu_berserker', 5),
+      S('kanturu_relics', 96,  92,  9, 'kanturu_twin',      5),
+      S('kanturu_relics', 100, 78,  9, 'kanturu_genocider', 5),
+      S('kanturu_relics', 118, 78,  9, 'kanturu_berserker', 5),
+      S('kanturu_relics', 136, 78,  9, 'kanturu_genocider', 5)
+    ]
+  },
+
+  kanturu_core: {
+    id: 'kanturu_core',
+    name: 'Torre de Refinación (Kanturu Core)',
+    subtitle: 'Banda Oficial S6 — Manos de Maya & Nightmare (Niv. 48–58)',
+    loreBlurb: 'Núcleo arcano de la Torre de Refinación de Kanturu donde las dos Manos de Maya protegen el santuario de Nightmare y la Armonía.',
+    bossName: 'Nightmare & Manos de Maya',
+    loreEntryId: 'lore_kanturu_maya',
+    type: 'raid',
+    reqLv: 48,
+    repId: 'kanturu',
+    groundTex: 'darkstone',
+    roadTex: 'darkstone',
+    skyTop: [0.08, 0.04, 0.16],
+    skyHorizon: [0.28, 0.14, 0.44],
+    fogColor: [0.14, 0.08, 0.22],
+    fogDensity: 0.0074,
+    sunDir: [0.42, 0.56, 0.40],
+    sunColor: [0.84, 0.72, 1.0],
+    ambient: [0.30, 0.24, 0.40],
+    skyStyle: 'arcane_nebula',
+    weather: 'embers',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('kanturu_core', 198, 56), yaw: -Math.PI * 0.5 },
+    safeRadius: 10,
+    architecture: 'kanturu_core',
+    portals: [
+      { id: 'kcore_to_rel', target: 'kanturu_relics', label: 'Salir a Kanturu Relics', ...P('kanturu_core', 195, 54), color: '#22d3ee' }
+    ],
+    npcs: [
+      { id: 'npc_kcore_elpis', name: 'Elpis del Núcleo', title: 'Refinería de Harmony', ...P('kanturu_core', 194, 54), role: 'chaos', modelKey: 'npc_elpis', color: '#c084fc', quests: [] }
+    ],
+    spawns: [
+      S('kanturu_core', 184, 56,  5, 'kanturu_genocider', 4),
+      S('kanturu_core', 182, 64,  6, 'maya_hand_boss',    1),
+      S('kanturu_core', 176, 74,  6, 'maya_hand_boss',    1),
+      S('kanturu_core', 190, 82,  5, 'maya_nightmare',    1)
+    ]
+  },
+
+  refuge: {
+    id: 'refuge',
+    name: 'Refuge de Balgass',
+    subtitle: 'Cámara Oficial de 3.ª Evolución — Dark Elf (Niv. 52–58)',
+    loreBlurb: 'Santuario interior oculto al fondo de Barracks de Balgass donde la Dark Elf de Refuge custodia el sello final de la 3.ª Clase.',
+    bossName: 'Dark Elf de Refuge',
+    loreEntryId: 'lore_crywolf_war',
+    type: 'dungeon',
+    reqLv: 52,
+    repId: 'crywolf',
+    groundTex: 'darkstone',
+    roadTex: 'darkstone',
+    skyTop: [0.16, 0.04, 0.06],
+    skyHorizon: [0.54, 0.16, 0.14],
+    fogColor: [0.26, 0.09, 0.09],
+    fogDensity: 0.0080,
+    sunDir: [0.46, 0.48, -0.36],
+    sunColor: [1.0, 0.62, 0.46],
+    ambient: [0.34, 0.20, 0.20],
+    skyStyle: 'infernal',
+    weather: 'embers',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('refuge', 105, 179), yaw: Math.PI },
+    safeRadius: 9,
+    architecture: 'refuge',
+    portals: [
+      { id: 'ref_to_bar', target: 'barracks', label: 'Salir a Barracks de Balgass', ...P('refuge', 104, 174), color: '#f97316' }
+    ],
+    npcs: [
+      { id: 'npc_ref_priest', name: 'Sacerdotisa de Refuge', title: 'Prueba de 3.ª Evolución', ...P('refuge', 102, 175), role: 'shop', modelKey: 'npc_healer_custom', color: '#f43f5e', quests: [] }
+    ],
+    spawns: [
+      S('refuge', 92,  174, 5, 'crywolf_soram',   4),
+      S('refuge', 88,  172, 7, 'barracks_spirit', 4),
+      S('refuge', 82,  188, 7, 'crywolf_balram',  4),
+      S('refuge', 94,  202, 5, 'refuge_darkelf',  1)
+    ]
+  },
+
+  raklion_boss: {
+    id: 'raklion_boss',
+    name: 'Criadero de Selupan (Raklion Hatchery)',
+    subtitle: 'Banda Oficial S6 — Guarida de Selupan (Niv. 56–60)',
+    loreBlurb: 'Cámara glacial sellada en las profundidades de LaCleon donde nacen los huevos de araña y aguarda Selupan con botín Socket de nivel 400.',
+    bossName: 'Selupan de LaCleon',
+    loreEntryId: 'lore_kanturu_maya',
+    type: 'raid',
+    reqLv: 56,
+    repId: 'devias',
+    groundTex: 'snow',
+    roadTex: 'ice',
+    skyTop: [0.06, 0.14, 0.26],
+    skyHorizon: [0.24, 0.46, 0.64],
+    fogColor: [0.16, 0.28, 0.42],
+    fogDensity: 0.0074,
+    sunDir: [0.46, 0.56, 0.42],
+    sunColor: [0.82, 0.94, 1.0],
+    ambient: [0.34, 0.42, 0.54],
+    skyStyle: 'arctic_aurora',
+    weather: 'snow',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('raklion_boss', 160, 25), yaw: -Math.PI * 0.5 },
+    safeRadius: 10,
+    architecture: 'raklion_boss',
+    portals: [
+      { id: 'rboss_to_rak', target: 'raklion', label: 'Salir al Glaciar de Raklion', ...P('raklion_boss', 160, 20), color: '#7dd3fc' }
+    ],
+    npcs: [
+      { id: 'npc_rboss_scout', name: 'Vigía del Criadero', title: 'Suministros de Banda Socket', ...P('raklion_boss', 158, 20), role: 'shop', modelKey: 'npc_snow_merchant', color: '#34d399', quests: [] }
+    ],
+    spawns: [
+      S('raklion_boss', 148, 18, 5, 'raklion_coolutin', 4),
+      S('raklion_boss', 144, 16, 7, 'raklion_knight',   4),
+      S('raklion_boss', 132, 22, 7, 'raklion_giant',    3),
+      S('raklion_boss', 138, 34, 5, 'selupan_boss',     1)
+    ]
+  },
+
+  santavillage: {
+    id: 'santavillage',
+    name: 'Aldea de Santa (Santa Village)',
+    subtitle: 'Villa Invernal Festiva S6 — Cursed Santa (Niv. 20–55)',
+    loreBlurb: 'Pueblo nevado iluminado por guirnaldas y pinos donde los Goblins Malditos y Cursed Santa asaltan los trineos cargados de joyas.',
+    bossName: 'Cursed Santa',
+    loreEntryId: 'lore_reg_devias',
+    type: 'open',
+    reqLv: 15,
+    repId: 'devias',
+    groundTex: 'snow',
+    roadTex: 'cobble',
+    skyTop: [0.08, 0.18, 0.38],
+    skyHorizon: [0.46, 0.66, 0.86],
+    fogColor: [0.36, 0.48, 0.66],
+    fogDensity: 0.0062,
+    sunDir: [0.50, 0.58, 0.44],
+    sunColor: [0.96, 0.98, 1.0],
+    ambient: [0.42, 0.48, 0.58],
+    skyStyle: 'arctic_aurora',
+    weather: 'snow',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('santavillage', 217, 29), yaw: 0 },
+    safeRadius: 16,
+    architecture: 'santavillage',
+    portals: [
+      { id: 'sv_to_dev', target: 'devias',      label: 'Regresar a Devias',   ...P('santavillage', 217, 24), color: '#60a5fa' },
+      { id: 'sv_to_mkt', target: 'lorenmarket', label: 'Loren Market',        ...P('santavillage', 215, 24), color: '#fbbf24' }
+    ],
+    npcs: [
+      { id: 'npc_sv_healer', name: 'Ayudante Invernal', title: 'Bendición de Santa (+HP/MP)', ...P('santavillage', 216, 24), role: 'shop', modelKey: 'npc_healer_custom', color: '#38bdf8', quests: [] }
+    ],
+    spawns: [
+      S('santavillage', 224, 17, 5, 'cursed_goblin', 6),
+      S('santavillage', 210, 12, 8, 'cursed_goblin', 5),
+      S('santavillage', 222, 8,  8, 'cursed_goblin', 5),
+      S('santavillage', 192, 24, 6, 'cursed_santa',  1)
+    ]
+  },
+
+  duelarena: {
+    id: 'duelarena',
+    name: 'Arena de Duelo (Duel Arena)',
+    subtitle: 'Coliseo Oficial PvP 1v1 de Vulcanus (Todos los Niveles)',
+    loreBlurb: 'Cuadriláteros cerrados de combate honorífico donde duelistas de todas las clases prueban sus builds y ganan puntos PvP.',
+    bossName: 'Campeones de Duelo PvP',
+    loreEntryId: 'lore_loren_war',
+    type: 'pvp',
+    reqLv: 10,
+    repId: 'pvp',
+    groundTex: 'darkstone',
+    roadTex: 'cobble',
+    skyTop: [0.16, 0.05, 0.06],
+    skyHorizon: [0.62, 0.24, 0.14],
+    fogColor: [0.28, 0.14, 0.12],
+    fogDensity: 0.0066,
+    sunDir: [0.48, 0.54, -0.36],
+    sunColor: [1.0, 0.72, 0.48],
+    ambient: [0.36, 0.26, 0.22],
+    skyStyle: 'infernal',
+    weather: 'embers',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('duelarena', 101, 69), yaw: 0 },
+    safeRadius: 10,
+    architecture: 'duelarena',
+    portals: [
+      { id: 'duel_to_vul', target: 'vulcanus', label: 'Regresar a Vulcanus', ...P('duelarena', 101, 64), color: '#f97316' },
+      { id: 'duel_to_lor', target: 'lorencia', label: 'Portal a Lorencia',   ...P('duelarena', 99,  64), color: '#f5b041' }
+    ],
+    npcs: [
+      { id: 'npc_duel_master', name: 'Maestro de Duelos Titus', title: 'Inscripción 1v1 & Rango PvP', ...P('duelarena', 100, 64), role: 'dungeon', modelKey: 'npc_battlemaster', color: '#ef4444', quests: [] }
+    ],
+    spawns: [
+      S('duelarena', 90,  78,  5, 'pvp_dk',  2),
+      S('duelarena', 88,  80,  7, 'pvp_dw',  2),
+      S('duelarena', 138, 72,  8, 'pvp_elf', 2),
+      S('duelarena', 96,  110, 8, 'pvp_rf',  2)
+    ]
+  },
+
+  doppelganger: {
+    id: 'doppelganger',
+    name: 'Doppelganger (Double Goer)',
+    subtitle: 'Evento Oficial MU S6 — Defensa del Portal Dimensional (Niv. 32–58)',
+    loreBlurb: 'Dimensión espejo congelada invadida por Larvas, Slaughterers furiosos y el Ice Walker de Doppelganger. ¡Defiende el portal!',
+    bossName: 'Ice Walker de Doppelganger',
+    loreEntryId: 'lore_reg_devias',
+    type: 'dungeon',
+    reqLv: 32,
+    repId: 'devias',
+    groundTex: 'snow',
+    roadTex: 'ice',
+    skyTop: [0.06, 0.14, 0.28],
+    skyHorizon: [0.34, 0.56, 0.78],
+    fogColor: [0.22, 0.34, 0.50],
+    fogDensity: 0.0070,
+    sunDir: [0.46, 0.58, 0.44],
+    sunColor: [0.86, 0.96, 1.0],
+    ambient: [0.36, 0.44, 0.56],
+    skyStyle: 'arctic_aurora',
+    weather: 'snow',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('doppelganger', 196, 29), yaw: 0 },
+    safeRadius: 12,
+    architecture: 'doppelganger',
+    portals: [
+      { id: 'dg_to_el',  target: 'elbeland', label: 'Regresar a Elbeland', ...P('doppelganger', 195, 25), color: '#c084fc' },
+      { id: 'dg_to_lor', target: 'lorencia', label: 'Portal a Lorencia',   ...P('doppelganger', 197, 25), color: '#f5b041' }
+    ],
+    npcs: [
+      { id: 'npc_dg_lugard', name: 'Lugard de Doppelganger', title: 'Inicia Evento Doppelganger', ...P('doppelganger', 196, 25), role: 'dungeon', modelKey: 'npc_lugard', color: '#38bdf8', quests: [] }
+    ],
+    spawns: [
+      S('doppelganger', 196, 43, 5, 'dg_larva',       5),
+      S('doppelganger', 196, 48, 8, 'dg_slaughterer', 5),
+      S('doppelganger', 202, 56, 8, 'dg_furious',     2),
+      S('doppelganger', 212, 66, 6, 'dg_icewalker',   1)
+    ]
+  },
+
+  imperialguardian: {
+    id: 'imperialguardian',
+    name: 'Fortaleza Imperial (Imperial Guardian)',
+    subtitle: 'Evento Oficial MU S6 — Asalto a Gaion Kharein (Niv. 44–60)',
+    loreBlurb: 'Bastión blindado de la Orden de Gaion. Abre paso entre Destler, Raymond, Vermont, Jerint y enfrenta al Emperador Gaion Kharein.',
+    bossName: 'Gaion Kharein',
+    loreEntryId: 'lore_loren_war',
+    type: 'raid',
+    reqLv: 44,
+    repId: 'lorencia',
+    groundTex: 'darkstone',
+    roadTex: 'cobble',
+    skyTop: [0.12, 0.08, 0.18],
+    skyHorizon: [0.42, 0.28, 0.20],
+    fogColor: [0.22, 0.16, 0.18],
+    fogDensity: 0.0074,
+    sunDir: [0.50, 0.52, 0.36],
+    sunColor: [1.0, 0.82, 0.56],
+    ambient: [0.34, 0.28, 0.30],
+    skyStyle: 'twilight',
+    weather: 'embers',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('imperialguardian', 232, 16), yaw: Math.PI },
+    safeRadius: 10,
+    architecture: 'imperialguardian',
+    portals: [
+      { id: 'ig_to_dev', target: 'devias',   label: 'Regresar a Devias',  ...P('imperialguardian', 235, 15), color: '#60a5fa' },
+      { id: 'ig_to_lor', target: 'lorencia', label: 'Portal a Lorencia',  ...P('imperialguardian', 237, 15), color: '#f5b041' }
+    ],
+    npcs: [
+      { id: 'npc_ig_jerint', name: 'Jerint el Asistente', title: 'Inicia Imperial Guardian', ...P('imperialguardian', 236, 15), role: 'dungeon', modelKey: 'npc_battlemaster', color: '#f59e0b', quests: [] }
+    ],
+    spawns: [
+      S('imperialguardian', 236, 34, 5, 'ig_captain',  4),
+      S('imperialguardian', 228, 34, 7, 'ig_wizard',   4),
+      S('imperialguardian', 222, 42, 7, 'ig_assassin', 4),
+      S('imperialguardian', 232, 56, 6, 'ig_destler',  1),
+      S('imperialguardian', 178, 18, 6, 'ig_jerint',   1),
+      S('imperialguardian', 210, 82, 5, 'ig_gaion',    1)
+    ]
+  },
+
+  karutan2: {
+    id: 'karutan2',
+    name: 'Karutan 2 (Abismo Árido)',
+    subtitle: 'Zona Endgame S6 — Crypos, Condra & Narcondra (Niv. 50–58)',
+    loreBlurb: 'Sector más profundo y hostil del desierto de Karutan donde las legiones de Crypos y Condras resguardan las reliquias antiguas.',
+    bossName: 'Narcondra del Abismo',
+    loreEntryId: 'lore_reg_tarkan_icarus',
+    type: 'open',
+    reqLv: 50,
+    repId: 'tarkan',
+    groundTex: 'grass',
+    roadTex: 'cobble',
+    skyTop: [0.22, 0.24, 0.36],
+    skyHorizon: [0.84, 0.48, 0.26],
+    fogColor: [0.60, 0.38, 0.24],
+    fogDensity: 0.0082,
+    sunDir: [0.58, 0.52, 0.36],
+    sunColor: [1.0, 0.82, 0.56],
+    ambient: [0.38, 0.30, 0.22],
+    skyStyle: 'desert',
+    weather: 'sand',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('karutan2', 163, 13), yaw: 0 },
+    safeRadius: 12,
+    architecture: 'karutan2',
+    portals: [
+      { id: 'k2_to_k1', target: 'karutan', label: 'Regresar a Karutan 1', ...P('karutan2', 163, 8), color: '#f59e0b' }
+    ],
+    npcs: [
+      { id: 'npc_k2_merch', name: 'Explorador de Karutan II', title: 'Suministros Endgame', ...P('karutan2', 161, 8), role: 'shop', modelKey: 'npc_raul', color: '#fb923c', quests: [] }
+    ],
+    spawns: [
+      S('karutan2', 159, 26, 5, 'karu_gollock',   6),
+      S('karutan2', 168, 30, 9, 'karu_crypta',    6),
+      S('karutan2', 182, 34, 9, 'karu_crypos',    6),
+      S('karutan2', 198, 32, 9, 'karu_condra',    5),
+      S('karutan2', 116, 40, 9, 'karu_crypos',    5),
+      S('karutan2', 98,  38, 6, 'karu_narcondra', 1)
+    ]
+  },
+
+  silentmap: {
+    id: 'silentmap',
+    name: 'Silent Map (Santuario Custom)',
+    subtitle: 'Mapa de Jefes Custom Louis S6 — Anubisath & Dinofols (Niv. 48–60)',
+    loreBlurb: 'Santuario silencioso del cliente Louis S6 repleto de criaturas custom exclusivas: Dinofols, Asesinos Carmesí y el colosal Anubisath.',
+    bossName: 'Anubisath, Guardián de Qiraj',
+    loreEntryId: 'lore_empire_mu',
+    type: 'open',
+    reqLv: 48,
+    repId: 'lorencia',
+    groundTex: 'grass',
+    roadTex: 'cobble',
+    skyTop: [0.08, 0.14, 0.28],
+    skyHorizon: [0.34, 0.46, 0.62],
+    fogColor: [0.18, 0.24, 0.34],
+    fogDensity: 0.0068,
+    sunDir: [0.52, 0.56, 0.40],
+    sunColor: [0.92, 0.94, 1.0],
+    ambient: [0.36, 0.38, 0.44],
+    skyStyle: 'fairy_aurora',
+    weather: 'pollen',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('silentmap', 228, 24), yaw: 0 },
+    safeRadius: 12,
+    architecture: 'silentmap',
+    portals: [
+      { id: 'sm_to_lor', target: 'lorencia', label: 'Portal a Lorencia',         ...P('silentmap', 228, 19), color: '#f5b041' },
+      { id: 'sm_to_ach', target: 'acheron',  label: 'Ciudadela de Acheron (56+)',...P('silentmap', 226, 19), color: '#a855f7' }
+    ],
+    npcs: [
+      { id: 'npc_sm_zan', name: 'Maestro Zanclair', title: 'Guardián de Skins Custom', ...P('silentmap', 227, 19), role: 'inventory', modelKey: 'npc_zanclair', color: '#c084fc', quests: [] }
+    ],
+    spawns: [
+      S('silentmap', 236, 13, 5, 'dinofols_mob',     5),
+      S('silentmap', 238, 10, 8, 'crimson_assassin', 5),
+      S('silentmap', 242, 20, 8, 'dinofols_mob',     5),
+      S('silentmap', 238, 34, 8, 'crimson_assassin', 5),
+      S('silentmap', 220, 36, 5, 'anubisath_boss',   1)
+    ]
+  },
+
+  acheron: {
+    id: 'acheron',
+    name: 'Ciudadela de Acheron (Custom)',
+    subtitle: 'Reino Elemental Endgame Louis — Rey Gólem & Balog (Niv. 55–60)',
+    loreBlurb: 'Fortaleza elemental ancestral portada al cliente Louis S6 (World155), custodiada por Centinelas de Reliquias, Balog del Abismo y el Rey Gólem.',
+    bossName: 'Rey Gólem Rúnico & Balog del Abismo',
+    loreEntryId: 'lore_empire_mu',
+    type: 'raid',
+    reqLv: 55,
+    repId: 'kanturu',
+    groundTex: 'darkstone',
+    roadTex: 'cobble',
+    skyTop: [0.10, 0.06, 0.24],
+    skyHorizon: [0.42, 0.26, 0.62],
+    fogColor: [0.22, 0.16, 0.34],
+    fogDensity: 0.0068,
+    sunDir: [0.48, 0.56, 0.42],
+    sunColor: [0.94, 0.86, 1.0],
+    ambient: [0.36, 0.30, 0.46],
+    skyStyle: 'arcane_nebula',
+    weather: 'pollen',
+    bounds: WORLD_BOUNDS,
+    spawn: { ...P('acheron', 89, 199), yaw: 0 },
+    safeRadius: 14,
+    architecture: 'acheron',
+    portals: [
+      { id: 'ach_to_sm',  target: 'silentmap',   label: 'Silent Map (Custom)',   ...P('acheron', 87, 194), color: '#38bdf8' },
+      { id: 'ach_to_mkt', target: 'lorenmarket', label: 'Volver a Loren Market', ...P('acheron', 89, 194), color: '#fbbf24' }
+    ],
+    npcs: [
+      { id: 'npc_ach_heal', name: 'Sacerdotisa Elemental', title: 'Suministros de Acheron', ...P('acheron', 88, 194), role: 'shop', modelKey: 'npc_healer_custom', color: '#c084fc', quests: [] }
+    ],
+    spawns: [
+      S('acheron', 102, 195, 5, 'relic_sentinel',   5),
+      S('acheron', 106, 194, 8, 'dinofols_mob',     5),
+      S('acheron', 80,  172, 8, 'crimson_assassin', 5),
+      S('acheron', 80,  160, 6, 'balog_custom',     1),
+      S('acheron', 98,  146, 5, 'king_golem_boss',  1)
     ]
   }
 };
@@ -1277,8 +1728,29 @@ export const ILLUSION_TEMPLE_ARENA = {
   maxPhases: 3
 };
 
+export const DOPPELGANGER_ARENA = {
+  zoneId: 'doppelganger',
+  name: 'Doppelganger (Double Goer)',
+  ...P('doppelganger', 196, 48),
+  radius: 26,
+  durationSec: 180,
+  maxWaves: 3
+};
+
+export const IMPERIAL_GUARDIAN_ARENA = {
+  zoneId: 'imperialguardian',
+  name: 'Fortaleza Imperial (Gaion Kharein)',
+  ...P('imperialguardian', 228, 34),
+  radius: 28,
+  durationSec: 195,
+  maxStages: 3
+};
+
 // Piedras Angulares Míticas+ (WoW Mythic+ Keystones) — Todas las Mazmorras y Bandas S6!
-export const MYTHIC_ZONES = new Set(['bloodcastle', 'kalima', 'kanturu', 'raklion', 'swamp', 'landoftrials']);
+export const MYTHIC_ZONES = new Set([
+  'bloodcastle', 'kalima', 'kanturu', 'kanturu_core', 'raklion', 'raklion_boss',
+  'swamp', 'landoftrials', 'refuge', 'imperialguardian', 'acheron'
+]);
 
 export const MYTHIC_AFFIXES = {
   tyrannical: {
@@ -1699,6 +2171,82 @@ export const MOB_TEMPLATES = {
     mechanics: [
       { name: 'Espejismo Arcano',   type: 'aoe_ground',     cd: 7.2, cast: 1.9, radius: 8.5, dmgMult: 2.3, color: '#38bdf8' },
       { name: 'Sello de Reliquia',  type: 'cast_interrupt', cd: 11,  cast: 2.5, dmgMult: 2.4, color: '#67e8f9' }
+    ] },
+
+  // === TORRE DE REFINACIÓN DE KANTURU (MAYA HAND) ===
+  maya_hand_boss: { id: 'maya_hand_boss', name: 'Mano de Maya (Guardián de la Torre)', level: 54, rank: 'boss', hp: 11800, dmg: 184, xp: 5600, zen: 5200, speed: 4.4, range: 7.5, scale: 2.25, bodyColor: '#3b0764', accentColor: '#c084fc', shape: 'boss',
+    phases: [{ hpPct: 0.45, yell: '¡FASE 2: La Mano de Maya aplasta el suelo de la Refinería!', dmgMult: 1.24, color: '#c084fc' }],
+    mechanics: [
+      { name: 'Puño Sísmico de Maya', type: 'aoe_ground', cd: 6.5, cast: 1.8, radius: 9.0, dmgMult: 2.5, color: '#a855f7' }
+    ] },
+
+  // === ALDEA DE SANTA (SANTA VILLAGE) ===
+  cursed_goblin: { id: 'cursed_goblin', name: 'Goblin Maldito de Santa', level: 26, rank: 'normal', hp: 1120, dmg: 62, xp: 540, zen: 520, speed: 5.4, range: 4.0, scale: 1.02, bodyColor: '#991b1b', accentColor: '#fde047', shape: 'humanoid' },
+  cursed_santa:  { id: 'cursed_santa',  name: 'Cursed Santa (Jefe Invernal)', level: 48, rank: 'boss', hp: 11200, dmg: 162, xp: 5400, zen: 6200, speed: 4.7, range: 8.0, scale: 2.20, bodyColor: '#b91c1c', accentColor: '#ffffff', shape: 'boss',
+    phases: [{ hpPct: 0.50, yell: '¡JO JO JO! ¡Mis regalos malditos congelarán la aldea!', dmgMult: 1.22, color: '#38bdf8' }],
+    mechanics: [
+      { name: 'Saco Explosivo de Regalos', type: 'aoe_ground', cd: 6.8, cast: 1.8, radius: 8.8, dmgMult: 2.4, color: '#ef4444' }
+    ] },
+
+  // === DOPPELGANGER (DOUBLE GOER EVENT) ===
+  dg_larva:       { id: 'dg_larva',       name: 'Larva de Doppelganger',           level: 36, rank: 'normal', hp: 1950, dmg: 92,  xp: 920,  zen: 760,  speed: 4.8, range: 4.2, scale: 1.10, bodyColor: '#155e75', accentColor: '#67e8f9', shape: 'brute' },
+  dg_slaughterer: { id: 'dg_slaughterer', name: 'Slaughterer Dimensional',         level: 42, rank: 'normal', hp: 2750, dmg: 122, xp: 1320, zen: 1080, speed: 5.0, range: 4.6, scale: 1.32, bodyColor: '#4c1d95', accentColor: '#38bdf8', shape: 'humanoid' },
+  dg_furious:     { id: 'dg_furious',     name: 'Furious Slaughterer (Subjefe)',   level: 48, rank: 'elite',  hp: 5800, dmg: 158, xp: 2950, zen: 2500, speed: 5.2, range: 5.2, scale: 1.68, bodyColor: '#7f1d1d', accentColor: '#f43f5e', shape: 'brute',
+    mechanics: [{ name: 'Tajo Frenético', type: 'aoe_ground', cd: 7.5, cast: 1.7, radius: 7.5, dmgMult: 2.2, color: '#f43f5e' }] },
+  dg_icewalker:   { id: 'dg_icewalker',   name: 'Ice Walker de Doppelganger (Jefe)', level: 54, rank: 'boss', hp: 12600, dmg: 186, xp: 6400, zen: 6000, speed: 5.0, range: 10, scale: 2.35, bodyColor: '#0c4a6e', accentColor: '#7dd3fc', shape: 'boss',
+    phases: [{ hpPct: 0.45, yell: '¡FASE 2: La brecha de Doppelganger se congela por completo!', dmgMult: 1.25, color: '#38bdf8' }],
+    mechanics: [
+      { name: 'Ventisca del Espejo', type: 'aoe_ground',     cd: 6.8, cast: 1.8, radius: 9.2, dmgMult: 2.5, color: '#38bdf8' },
+      { name: 'Escarcha Anuladora',  type: 'cast_interrupt', cd: 11,  cast: 2.4, dmgMult: 2.4, color: '#7dd3fc' }
+    ] },
+
+  // === IMPERIAL GUARDIAN (FORTALEZA DE GAION KHAREIN) ===
+  ig_captain:  { id: 'ig_captain',  name: 'Capitán de la Guardia Imperial', level: 46, rank: 'normal', hp: 3250, dmg: 138, xp: 1480, zen: 1180, speed: 4.9, range: 4.6, scale: 1.28, bodyColor: '#78350f', accentColor: '#fbbf24', shape: 'humanoid' },
+  ig_wizard:   { id: 'ig_wizard',   name: 'Gran Mago Imperial',             level: 48, rank: 'normal', hp: 3100, dmg: 152, xp: 1580, zen: 1260, speed: 4.5, range: 14,  scale: 1.26, bodyColor: '#1e3a8a', accentColor: '#93c5fd', shape: 'caster' },
+  ig_assassin: { id: 'ig_assassin', name: 'Asesino Maestro Imperial',       level: 49, rank: 'normal', hp: 3400, dmg: 156, xp: 1640, zen: 1320, speed: 5.5, range: 4.4, scale: 1.24, bodyColor: '#3f3f46', accentColor: '#f43f5e', shape: 'humanoid' },
+  ig_raymond:  { id: 'ig_raymond',  name: 'Comandante Raymond (Élite)',     level: 52, rank: 'elite',  hp: 5400, dmg: 172, xp: 2650, zen: 2200, speed: 5.0, range: 5.2, scale: 1.56, bodyColor: '#991b1b', accentColor: '#fbbf24', shape: 'humanoid', flying: true, flyHeight: 0.40 },
+  ig_ercanne:  { id: 'ig_ercanne',  name: 'Subcomandante Ercanne (Élite)',  level: 52, rank: 'elite',  hp: 5200, dmg: 176, xp: 2650, zen: 2200, speed: 5.1, range: 12,  scale: 1.52, bodyColor: '#581c87', accentColor: '#e879f9', shape: 'caster', flying: true, flyHeight: 0.44 },
+  ig_vermont:  { id: 'ig_vermont',  name: 'General Vermont (Élite)',        level: 53, rank: 'elite',  hp: 5600, dmg: 178, xp: 2800, zen: 2350, speed: 4.9, range: 5.4, scale: 1.58, bodyColor: '#7c2d12', accentColor: '#f59e0b', shape: 'brute' },
+  ig_kato:     { id: 'ig_kato',     name: 'General Kato (Élite)',           level: 54, rank: 'elite',  hp: 5800, dmg: 182, xp: 2950, zen: 2450, speed: 5.1, range: 5.4, scale: 1.60, bodyColor: '#1e293b', accentColor: '#38bdf8', shape: 'humanoid', flying: true, flyHeight: 0.42 },
+  ig_galia:    { id: 'ig_galia',    name: 'General Galia (Élite)',          level: 55, rank: 'elite',  hp: 6100, dmg: 188, xp: 3150, zen: 2600, speed: 5.2, range: 5.6, scale: 1.64, bodyColor: '#7f1d1d', accentColor: '#fb923c', shape: 'humanoid', flying: true, flyHeight: 0.45 },
+  ig_destler:  { id: 'ig_destler',  name: 'Destler, Caballero de Gaion (Subjefe)', level: 55, rank: 'boss', hp: 10800, dmg: 185, xp: 5200, zen: 4800, speed: 5.0, range: 6.0, scale: 2.10, bodyColor: '#451a03', accentColor: '#f59e0b', shape: 'boss',
+    mechanics: [{ name: 'Asalto Imperial', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 8.5, dmgMult: 2.4, color: '#f59e0b' }] },
+  ig_jerint:   { id: 'ig_jerint',   name: 'Jerint, Guardia de la Corona (Subjefe)', level: 57, rank: 'boss', hp: 12400, dmg: 196, xp: 6200, zen: 5800, speed: 5.1, range: 7.5, scale: 2.20, bodyColor: '#1e3a8a', accentColor: '#fbbf24', shape: 'boss',
+    mechanics: [{ name: 'Lanza de la Fortaleza', type: 'aoe_ground', cd: 6.6, cast: 1.8, radius: 9.0, dmgMult: 2.5, color: '#60a5fa' }] },
+  ig_gaion:    { id: 'ig_gaion',    name: 'Gaion Kharein, Emperador Imperial (Jefe)', level: 60, rank: 'boss', hp: 19200, dmg: 225, xp: 9600, zen: 9200, speed: 5.1, range: 9.5, scale: 2.55, bodyColor: '#7f1d1d', accentColor: '#fde047', shape: 'boss',
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: La Orden Imperial aplastará a los rebeldes!', dmgMult: 1.22, color: '#f59e0b' },
+      { hpPct: 0.30, yell: '¡FASE 3 (DECRETO DE GAION): Nadie sobrevive a mi espada!', dmgMult: 1.40, color: '#ef4444' }
+    ],
+    mechanics: [
+      { name: 'Decreto Imperial',      type: 'aoe_ground',     cd: 6.4, cast: 1.8, radius: 10.2, dmgMult: 2.7, color: '#f59e0b' },
+      { name: 'Resurgir del Emperador',type: 'heal_interrupt', cd: 13,  cast: 2.8, healPct: 0.14, color: '#fde047' }
+    ] },
+
+  // === CONTENIDO CUSTOM DEL CLIENTE LOUIS S6 (SILENT MAP & ACHERON) ===
+  dinofols_mob:     { id: 'dinofols_mob',     name: 'Dinofols Guerrero',                 level: 50, rank: 'normal', hp: 3850, dmg: 158, xp: 1780, zen: 1480, speed: 5.2, range: 4.8, scale: 1.34, bodyColor: '#14532d', accentColor: '#facc15', shape: 'brute' },
+  crimson_assassin: { id: 'crimson_assassin', name: 'Asesino Carmesí (PK Hunter)',       level: 52, rank: 'elite',  hp: 4500, dmg: 174, xp: 2150, zen: 1800, speed: 5.6, range: 4.6, scale: 1.32, bodyColor: '#7f1d1d', accentColor: '#f43f5e', shape: 'humanoid' },
+  relic_sentinel:   { id: 'relic_sentinel',   name: 'Centinela de Reliquias',            level: 55, rank: 'elite',  hp: 5100, dmg: 184, xp: 2450, zen: 2050, speed: 4.8, range: 5.2, scale: 1.44, bodyColor: '#312e81', accentColor: '#a855f7', shape: 'humanoid' },
+  anubisath_boss:   { id: 'anubisath_boss',   name: 'Anubisath, Guardián de Qiraj (Jefe Custom)', level: 58, rank: 'boss', hp: 16200, dmg: 210, xp: 8200, zen: 7800, speed: 4.7, range: 8.0, scale: 2.50, bodyColor: '#78350f', accentColor: '#fbbf24', shape: 'boss',
+    phases: [
+      { hpPct: 0.60, yell: '¡FASE 2: Las arenas de Qiraj reclaman vuestras almas!', dmgMult: 1.22, color: '#f59e0b' },
+      { hpPct: 0.25, yell: '¡FASE 3 (PLAGA DE ANUBISATH): Temblad ante el coloso!', dmgMult: 1.38, color: '#ef4444' }
+    ],
+    mechanics: [
+      { name: 'Trueno de Obsidiana', type: 'aoe_ground',     cd: 6.5, cast: 1.8, radius: 9.8, dmgMult: 2.6, color: '#f59e0b' },
+      { name: 'Piel de Piedra',      type: 'heal_interrupt', cd: 13,  cast: 2.8, healPct: 0.14, color: '#fbbf24' }
+    ] },
+  balog_custom:     { id: 'balog_custom',     name: 'Balog del Abismo (Jefe Custom)',    level: 58, rank: 'boss', hp: 15400, dmg: 206, xp: 7800, zen: 7400, speed: 5.0, range: 7.5, scale: 2.40, bodyColor: '#7f1d1d', accentColor: '#f97316', shape: 'boss',
+    phases: [{ hpPct: 0.45, yell: '¡FASE 2: Mi guadaña abisal parte Acheron en dos!', dmgMult: 1.26, color: '#ef4444' }],
+    mechanics: [{ name: 'Segadora Infernal', type: 'aoe_ground', cd: 6.4, cast: 1.7, radius: 9.4, dmgMult: 2.6, color: '#f97316' }] },
+  king_golem_boss:  { id: 'king_golem_boss',  name: 'Rey Gólem Rúnico (Jefe Custom)',    level: 60, rank: 'boss', hp: 18800, dmg: 222, xp: 9400, zen: 9000, speed: 4.4, range: 8.5, scale: 2.55, bodyColor: '#1e1b4b', accentColor: '#c084fc', shape: 'boss',
+    phases: [
+      { hpPct: 0.65, yell: '¡FASE 2: El núcleo elemental de Acheron sobrecarga mi coraza!', dmgMult: 1.22, color: '#c084fc' },
+      { hpPct: 0.30, yell: '¡FASE 3 (CATACLISMO RÚNICO): Polvo y cenizas!', dmgMult: 1.40, color: '#38bdf8' }
+    ],
+    mechanics: [
+      { name: 'Cataclismo Rúnico', type: 'aoe_ground',     cd: 6.5, cast: 1.9, radius: 10.5, dmgMult: 2.7, color: '#c084fc' },
+      { name: 'Recarga Elemental', type: 'heal_interrupt', cd: 13,  cast: 2.8, healPct: 0.14, color: '#38bdf8' }
     ] },
 
   // === VALLE DE LOREN PvP (Class-authentic wings & capes!) ===

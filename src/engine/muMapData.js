@@ -38,9 +38,21 @@ export const MU_MAP_ORIGINS = {
   illusiontemple: [103, 132],
   swamp:          [138, 108],
   raklion:        [223, 211],
-  vulcanus:       [123, 131],
-  lorenmarket:    [127, 145],
-  karutan:        [125, 124]
+  vulcanus:         [123, 131],
+  lorenmarket:      [127, 145],
+  karutan:          [125, 124],
+  // Louis S6 Client expansion (11 additional authentic worlds -> 37 total)
+  kanturu_relics:   [71, 105],
+  kanturu_core:     [198, 56],
+  silentmap:        [228, 24],
+  refuge:           [105, 179],
+  raklion_boss:     [160, 25],
+  santavillage:     [217, 29],
+  duelarena:        [101, 69],
+  doppelganger:     [196, 29],
+  imperialguardian: [232, 16],
+  karutan2:         [163, 13],
+  acheron:          [89, 199]
 };
 
 const terrainCache = new Map();     // zoneId -> { height, layer1, layer2, alpha, att, raw }

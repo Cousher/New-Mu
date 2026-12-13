@@ -60,7 +60,18 @@ const PLACE_ART_ALIASES = {
   raklion: 'devias',
   vulcanus: 'tarkan',
   lorenmarket: 'lorencia',
-  karutan: 'tarkan'
+  karutan: 'tarkan',
+  kanturu_relics: 'kanturu',
+  kanturu_core: 'kanturu',
+  silentmap: 'elbeland',
+  refuge: 'losttower',
+  raklion_boss: 'devias',
+  santavillage: 'devias',
+  duelarena: 'loren_pvp',
+  doppelganger: 'atlans',
+  imperialguardian: 'bloodcastle',
+  karutan2: 'tarkan',
+  acheron: 'icarus'
 };
 
 export function landscape(place) {

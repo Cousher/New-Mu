@@ -101,7 +101,13 @@ const BOSS_TRINKET_DROPS = {
   phoenix_boss: 'phoenix_feather',
   erohim_boss: 'erohim_crown',
   medusa_boss: 'medusa_gaze',
-  selupan_boss: 'selupan_seal'
+  selupan_boss: 'selupan_seal',
+  maya_nightmare: 'nightmare_core',
+  maya_hand_boss: 'nightmare_core',
+  cursed_santa: 'santa_gift',
+  ig_gaion: 'gaion_seal',
+  anubisath_boss: 'anubisath_eye',
+  king_golem_boss: 'king_golem_heart'
 };
 
 // Differentiated hunting spot reward profiles (gives each sector a distinct farming role)
@@ -1261,11 +1267,13 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (typeof patch.hideHelm === 'boolean') {
         next.hideHelm = patch.hideHelm;
       }
+      const BUILTIN_LOUIS_SKINS = new Set(['skin_sasuke', 'skin_freddy', 'skin_bann', 'skin_breeder']);
+      const BUILTIN_LOUIS_WINGS = new Set(['wing_rf_cape', 'wing_rf_master_cloak', 'wing_condor']);
       const armorSlots = ['helm', 'armor', 'pants', 'gloves', 'boots'];
       for (const sl of armorSlots) {
         if (patch[sl] === undefined) continue;
         const val = patch[sl] || null;
-        if (val !== null && !wardrobe.sets.includes(val)) {
+        if (val !== null && !wardrobe.sets.includes(val) && !(sl === 'armor' && BUILTIN_LOUIS_SKINS.has(val))) {
           return fail(`Aún no has desbloqueado la apariencia "${val}" en tu Guardarropa de cuenta.`, 'inventory');
         }
         if (val !== (char.transmog[sl] || null)) {
@@ -1295,7 +1303,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       }
       if (patch.wings !== undefined) {
         const val = patch.wings || null;
-        if (val !== null && !wardrobe.wings.includes(val)) {
+        if (val !== null && !wardrobe.wings.includes(val) && !BUILTIN_LOUIS_WINGS.has(val)) {
           return fail('Aún no has desbloqueado esa apariencia de Alas en tu Guardarropa.', 'inventory');
         }
         if (val !== (char.transmog.wings || null)) {

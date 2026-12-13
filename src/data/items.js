@@ -86,7 +86,8 @@ export const WEAPON_CATALOG = {
     { name: 'Bone Blade',           modelKey: 'wpn_bone_blade',        kind: 'sword',   allowed: ['dk'], item380: true },
     { name: 'Sword Breaker',        modelKey: 'wpn_sword_breaker',     kind: 'sword',   allowed: ['dk'], isSocket: true },
     { name: 'Flameberge',           modelKey: 'wpn_flameberge',        kind: 'sword',   allowed: ['dk'], isSocket: true },
-    { name: 'Divine Sword of Archangel', modelKey: 'wpn_archangel_sword', kind: 'sword', allowed: ['dk', 'mg'] }
+    { name: 'Divine Sword of Archangel', modelKey: 'wpn_archangel_sword', kind: 'sword', allowed: ['dk', 'mg'] },
+    { name: 'Archangelus Suprema',       modelKey: 'wpn_archangelus',     kind: 'twohand', allowed: ['dk', 'mg'], isSocket: true }
   ],
   dw: [
     { name: 'Skull Staff',           modelKey: 'wpn_skull_staff',        kind: 'wand', allowed: ['dw', 'mg'] },
@@ -156,10 +157,10 @@ export const WEAPON_CATALOG = {
   rf: [
     { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove',     kind: 'fist', allowed: ['rf'] },
     { name: 'Holly Storm Claws',   modelKey: 'wpn_holly_storm_claw', kind: 'fist', allowed: ['rf'] },
-    { name: 'Piercing Glove',      modelKey: 'wpn_piercing_glove',   kind: 'fist', allowed: ['rf'] },
-    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_claw',     kind: 'fist', allowed: ['rf'], item380: true },
-    { name: 'Garras de Kalrutan',  modelKey: 'wpn_piercing_glove',   kind: 'fist', allowed: ['rf'], isSocket: true },
-    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw',     kind: 'fist', allowed: ['rf'] }
+    { name: 'Piercing Glove',      modelKey: 'wpn_piercing_glove',     kind: 'fist', allowed: ['rf'] },
+    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_soul_star',  kind: 'fist', allowed: ['rf'], item380: true },
+    { name: 'Garras de Kalrutan',  modelKey: 'wpn_piercing_glove',     kind: 'fist', allowed: ['rf'], isSocket: true },
+    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw',       kind: 'fist', allowed: ['rf'] }
   ]
 };
 
@@ -353,8 +354,8 @@ export const PET_CATALOG = [
   { id: 'rudolf',          name: 'Pet Rudolf',              rarity: 'rare',      reqLv: 8,  iLvl: 28, icon: 'pet',      allowed: null,   value: 2200,  stats: { hp: 45, moveSpd: 0.08, zenBonus: 0.25 },                                desc: 'Reno recolector de Season 6: +25% Zen al cazar y +8% Velocidad.' },
   { id: 'unicorn',         name: 'Pet Unicorn',             rarity: 'rare',      reqLv: 14, iLvl: 36, icon: 'pet',      allowed: null,   value: 2900,  stats: { armor: 34, hp: 90, zenBonus: 0.22, dmgRed: 0.08 },                      desc: 'Unicornio protector S6: +22% Zen, +34 Armadura y -8% Daño Recibido.' },
   { id: 'dinorant',        name: 'Horn of Dinorant',        rarity: 'rare',      reqLv: 18, iLvl: 42, icon: 'pet',      allowed: null,   value: 3200,  stats: { ap: 18, sp: 18, armor: 24, moveSpd: 0.16, dmgMult: 0.08, dmgRed: 0.06 },desc: 'Montura alada forjada en Chaos Machine: +16% Vel., +8% Daño, -6% Daño recibido.' },
-  { id: 'panda',           name: 'Pet Panda',               rarity: 'rare',      reqLv: 10, iLvl: 34, icon: 'pet',      allowed: null,   value: 2800,  stats: { armor: 26, hp: 70, xpBonus: 0.18, zenBonus: 0.18 },                     desc: 'Compañero afortunado de MU: +18% XP y +18% Zen al cazar.' },
-  { id: 'skeleton_pet',    name: 'Pet Skeleton',            rarity: 'epic',      reqLv: 22, iLvl: 54, icon: 'pet_dark', allowed: null,   value: 4600,  stats: { ap: 26, sp: 26, haste: 5, xpBonus: 0.22, dmgMult: 0.12 },               desc: 'Esqueleto veterano de Season 6: +22% XP, +12% Daño Total y +5% Celeridad.' },
+  { id: 'panda',           name: 'Pet Panda',               rarity: 'rare',      reqLv: 10, iLvl: 34, icon: 'pet',      modelKey: 'pet_panda',    allowed: null,   value: 2800,  stats: { armor: 26, hp: 70, xpBonus: 0.18, zenBonus: 0.18 },                     desc: 'Compañero afortunado de MU: +18% XP y +18% Zen al cazar.' },
+  { id: 'skeleton_pet',    name: 'Pet Skeleton',            rarity: 'epic',      reqLv: 22, iLvl: 54, icon: 'pet_dark', modelKey: 'pet_skeleton', allowed: null,   value: 4600,  stats: { ap: 26, sp: 26, haste: 5, xpBonus: 0.22, dmgMult: 0.12 },               desc: 'Esqueleto veterano de Season 6: +22% XP, +12% Daño Total y +5% Celeridad.' },
   { id: 'dark_horse',      name: 'Dark Horse (DL)',         rarity: 'epic',      reqLv: 25, iLvl: 64, icon: 'pet_dark', allowed: ['dl'], value: 6800,  stats: { armor: 65, hp: 160, moveSpd: 0.20, dmgRed: 0.18 },                      desc: 'Corcel oscuro exclusivo de Dark Lord: +20% Vel. y -18% Daño Recibido.' },
   { id: 'dark_raven',      name: 'Dark Raven (DL)',         rarity: 'epic',      reqLv: 25, iLvl: 64, icon: 'pet_dark', allowed: ['dl'], value: 6800,  stats: { ap: 38, sp: 32, crit: 8, dmgMult: 0.14 },                               desc: 'Cuervo oscuro exclusivo de Dark Lord: +14% Daño Total y +8% Crítico.' },
   { id: 'spirit_guardian', name: 'Spirit of Guardian',      rarity: 'epic',      reqLv: 30, iLvl: 62, icon: 'pet',      allowed: null,   value: 5400,  stats: { armor: 46, hp: 140, dmgRed: 0.16, hpPct: 0.06 },                        desc: 'Espíritu ancestral de protección: -16% Daño Recibido y +6% Vida Máxima.' },
@@ -436,6 +437,31 @@ export const TRINKET_CATALOG = [
     id: 'selupan_seal', name: 'Sello de Selupan', rarity: 'legendary', reqLv: 54, iLvl: 108, value: 24000,
     stats: { ap: 58, sp: 58, armor: 42, crit: 8, excRate: 7 },
     proc: { id: 'selupan_lance', trigger: 'hit', chance: 0.22, cd: 7, dmgScale: 0.65, color: '#34d399', label: 'Juicio Master', desc: 'Al golpear (22%, CD 7s): lanza de hielo tóxico por +65% de tu poder.' }
+  },
+  {
+    id: 'nightmare_core', name: 'Núcleo de Pesadilla (Maya)', rarity: 'legendary', reqLv: 52, iLvl: 104, value: 22500,
+    stats: { ap: 54, sp: 54, sdMax: 160, excRate: 6 },
+    proc: { id: 'maya_pulse', trigger: 'hit', chance: 0.20, cd: 7, dmgScale: 0.64, color: '#c084fc', label: 'Pulso de Refinería', desc: 'Al golpear (20%, CD 7s): descarga arcana de Kanturu Core por +64% poder.' }
+  },
+  {
+    id: 'santa_gift', name: 'Regalo Maldito de Santa', rarity: 'epic', reqLv: 36, iLvl: 76, value: 11200,
+    stats: { ap: 34, sp: 34, hp: 150, moveSpd: 0.06, xpBonus: 0.12 },
+    proc: { id: 'santa_frost', trigger: 'hit', chance: 0.18, cd: 7, dmgScale: 0.54, slow: 3.5, color: '#38bdf8', label: 'Ventisca Festiva', desc: 'Al golpear (18%, CD 7s): regalo helado por +54% poder y ralentización.' }
+  },
+  {
+    id: 'gaion_seal', name: 'Sello de Gaion Kharein', rarity: 'legendary', reqLv: 56, iLvl: 112, value: 26500,
+    stats: { ap: 62, sp: 62, armor: 52, crit: 9, excRate: 7 },
+    proc: { id: 'gaion_decree', trigger: 'hit', chance: 0.22, cd: 7, dmgScale: 0.68, color: '#f59e0b', label: 'Decreto de Gaion', desc: 'Al golpear (22%, CD 7s): estocada imperial por +68% de tu poder.' }
+  },
+  {
+    id: 'anubisath_eye', name: 'Ojo de Anubisath', rarity: 'legendary', reqLv: 56, iLvl: 110, value: 25500,
+    stats: { ap: 60, sp: 60, hp: 220, armor: 56, dmgRed: 0.06 },
+    proc: { id: 'anubisath_quake', trigger: 'hit', chance: 0.21, cd: 7, dmgScale: 0.66, color: '#fbbf24', label: 'Trueno de Qiraj', desc: 'Al golpear (21%, CD 7s): onda sísmica de obsidiana por +66% poder.' }
+  },
+  {
+    id: 'king_golem_heart', name: 'Corazón del Rey Gólem', rarity: 'legendary', reqLv: 58, iLvl: 114, value: 28000,
+    stats: { ap: 64, sp: 64, hp: 260, sdMax: 200, excRate: 8 },
+    proc: { id: 'golem_cataclysm', trigger: 'hit', chance: 0.22, cd: 7, dmgScale: 0.70, color: '#a855f7', label: 'Cataclismo de Acheron', desc: 'Al golpear (22%, CD 7s): detonación rúnica de Acheron por +70% poder.' }
   }
 ];
 
@@ -719,8 +745,9 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
   // Transmog only applies to slots that actually have an item equipped (never renders ghost armor over empty slots!).
   // For pants: only inherit armorSet on true pre-Phase-1 legacy saves that lacked the `pants` property altogether.
   const hasPantsKey = Object.prototype.hasOwnProperty.call(eq, 'pants');
+  const isFullSkin = typeof tm.armor === 'string' && tm.armor.startsWith('skin_');
   const helmSet   = tm.hideHelm ? baseSet : (eq.helm ? (tm.helm || helmVis?.setId || baseSet) : baseSet);
-  const armorSet  = eq.armor  ? (tm.armor  || armorVis?.setId  || baseSet) : baseSet;
+  const armorSet  = isFullSkin ? tm.armor : (eq.armor ? (tm.armor || armorVis?.setId || baseSet) : baseSet);
   const pantsSet  = eq.pants
     ? (tm.pants || pantsVis?.setId || baseSet)
     : (!hasPantsKey && eq.armor ? armorSet : baseSet);
@@ -1174,8 +1201,21 @@ export const SET_LABELS = {
   set_mystery: 'Violent Wind', set_red_wing: 'Red Wing', set_ancient: 'Ancient',
   set_demonic: 'Demonic', set_lilium: 'Lilium', set_storm_blitz: 'Storm Blitz', set_queen: 'Queen',
   set_sacred_fire: 'Sacred Fire', set_storm_hard: 'Storm Hard', set_piercing: 'Piercing',
-  set_phoenix_soul: 'Phoenix Soul'
+  set_phoenix_soul: 'Phoenix Soul',
+  skin_sasuke: 'Skin Custom: Shinobi Oscuro',
+  skin_freddy: 'Skin Custom: Pesadilla Carmesí',
+  skin_bann: 'Skin Custom: Inmortal Escarlata',
+  skin_breeder: 'Skin Custom: Cazador Épico'
 };
+
+export const LOUIS_CUSTOM_SKINS = [
+  { id: 'skin_sasuke',  name: 'Shinobi Oscuro (Sasuke)',    color: '#818cf8' },
+  { id: 'skin_freddy',  name: 'Pesadilla Carmesí (Freddy)', color: '#ef4444' },
+  { id: 'skin_bann',    name: 'Inmortal Escarlata (Ban)',   color: '#f43f5e' },
+  { id: 'skin_breeder', name: 'Cazador Épico (Breeder)',    color: '#38bdf8' }
+];
+
+export const LOUIS_CLIENT_WINGS = ['wing_rf_cape', 'wing_rf_master_cloak', 'wing_condor'];
 
 export const WING_LABELS = {
   wing_satan: 'Wings of Satan',
@@ -1195,7 +1235,10 @@ export const WING_LABELS = {
   wing_despair: 'Wing of Despair',
   wing_dimension: 'Wing of Dimension',
   wing_darkness: 'Wings of Darkness',
-  wing_ruin: 'Wing of Ruin'
+  wing_ruin: 'Wing of Ruin',
+  wing_rf_cape: 'Capa del Luchador (Cliente S6)',
+  wing_rf_master_cloak: 'Manto Maestro RF (Cliente S6)',
+  wing_condor: 'Alas del Cóndor S6'
 };
 
 export function createDefaultWardrobe() {

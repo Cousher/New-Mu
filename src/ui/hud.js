@@ -281,6 +281,10 @@ export class HudManager {
       s.triggerChaosCastle();
     } else if (lower === '/illusiontemple' || lower === '/it') {
       s.triggerIllusionTemple();
+    } else if (lower === '/doppelganger' || lower === '/dg') {
+      s.triggerDoppelganger();
+    } else if (lower === '/imperial' || lower === '/ig' || lower === '/imperialguardian') {
+      s.triggerImperialGuardian();
     } else if (lower === '/helper') {
       s.toggleHelper();
     } else if (lower === '/portal') {
@@ -1507,6 +1511,32 @@ export class HudManager {
           <div class="tp-row"><span>Reliquias:</span> <b style="color:#38bdf8">${it.relicsSecured || 0}/3</b></div>
           <div class="tp-row"><span>Espíritus / Tiempo:</span> <b>${it.aliveMobs ?? 0} · ${mm}:${ss}</b></div>
           <div class="tp-sub">Victoria → Box of Kundun +4 + Seed Sphere + Joyas</div>
+        </div>
+      `;
+    }
+    if (s.zoneId === (s.doppelgangerEvent?.zoneId || 'doppelganger') && s.doppelgangerEvent?.active) {
+      const dg = s.doppelgangerEvent;
+      const mm = Math.floor((dg.remain || 0) / 60);
+      const ss = String(Math.floor((dg.remain || 0) % 60)).padStart(2, '0');
+      html += `
+        <div class="tracker-pvp tracker-cc" style="border-color:rgba(56,189,248,0.75)">
+          <div class="tp-title">🪞 Doppelganger · Oleada ${dg.wave}/${dg.maxWaves || 3}</div>
+          <div class="tp-row"><span>Puntos:</span> <b style="color:#38bdf8">${(dg.score || 0).toLocaleString()}</b></div>
+          <div class="tp-row"><span>Invasores / Tiempo:</span> <b>${dg.aliveMobs ?? 0} · ${mm}:${ss}</b></div>
+          <div class="tp-sub">Defiende el portal y vence a Ice Walker → Box +4 &amp; Creation</div>
+        </div>
+      `;
+    }
+    if (s.zoneId === (s.imperialGuardianEvent?.zoneId || 'imperialguardian') && s.imperialGuardianEvent?.active) {
+      const ig = s.imperialGuardianEvent;
+      const mm = Math.floor((ig.remain || 0) / 60);
+      const ss = String(Math.floor((ig.remain || 0) % 60)).padStart(2, '0');
+      html += `
+        <div class="tracker-pvp tracker-ds" style="border-color:rgba(245,158,11,0.75)">
+          <div class="tp-title">👑 Fortaleza Imperial · Sector ${ig.stage}/${ig.maxStages || 3}</div>
+          <div class="tp-row"><span>Puntos:</span> <b style="color:#f59e0b">${(ig.score || 0).toLocaleString()}</b></div>
+          <div class="tp-row"><span>Guardias / Tiempo:</span> <b>${ig.aliveMobs ?? 0} · ${mm}:${ss}</b></div>
+          <div class="tp-sub">Vence a Destler, Jerint y Gaion Kharein → Box +5 &amp; Seed Sphere</div>
         </div>
       `;
     }

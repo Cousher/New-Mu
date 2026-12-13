@@ -57,13 +57,13 @@ test('Plan Gráfico D §6.I.1: reversible classic/d variant resolver falls back 
   assert.equal(logged[0], 'lorencia:weapon:wpn_knight_blade_d');
 });
 
-test('Plan Gráfico D §6.I.6 & §6.III: asset manifest, 44-clip player skeleton & 26 map manifests validate cleanly', () => {
+test('Plan Gráfico D §6.I.6 & §6.III: asset manifest, 44-clip player skeleton & 37 map manifests validate cleanly', () => {
   const res = validateAssets();
   assert.equal(res.ok, true, `Asset validation failed: ${res.errors.join('; ')}`);
   assert.ok(res.skeleton.clips >= 44, `Expected >=44 player clips, got ${res.skeleton.clips}`);
   assert.equal(res.skeleton.joints, 60, `Expected 60 skeleton joints, got ${res.skeleton.joints}`);
-  assert.equal(res.mapsCount, 26, 'All 26 MU Season 6 map manifests must be present');
-  assert.ok(res.totalPlacements > 75000, 'Map placements catalog intact across 26 maps');
+  assert.equal(res.mapsCount, 37, 'All 37 MU Season 6 + Louis Client map manifests must be present');
+  assert.ok(res.totalPlacements > 85000, 'Map placements catalog intact across 37 maps');
 });
 
 test('Plan Gráfico D §6.IV.1, §6.IV.3 & §6.IV.6: 100% item-to-3D visual coverage matrix with explicit slot exceptions', () => {

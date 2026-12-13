@@ -4,7 +4,10 @@
 // 3. Chaos Castle (Fortaleza Chaos Castle — 3 fases colapsables, botín Ancient)
 // 4. Illusion Temple (Templo Sagrado Illusion Temple — 3 fases de reliquias)
 // 5. Asedio Compacto del Valle de Loren (Switch Norte + Switch Sur -> Sello Real + Marcador de Méritos por Rol)
-import { CRYWOLF_ALTARS, DEVIL_SQUARE_ARENA, CHAOS_CASTLE_ARENA, ILLUSION_TEMPLE_ARENA, ZONES } from '../src/data/world.js';
+import {
+  CRYWOLF_ALTARS, DEVIL_SQUARE_ARENA, CHAOS_CASTLE_ARENA, ILLUSION_TEMPLE_ARENA,
+  DOPPELGANGER_ARENA, IMPERIAL_GUARDIAN_ARENA, ZONES
+} from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { notifyDiscord } from './discord.js';
 
@@ -65,6 +68,32 @@ export class WorldEventsManager {
       phase: 0,
       maxPhases: ILLUSION_TEMPLE_ARENA.maxPhases,
       relicsSecured: 0,
+      score: 0,
+      scale: 1,
+      remain: 0,
+      mobUids: new Set(),
+      participants: new Set(),
+      lastResult: null
+    };
+
+    this.doppelganger = {
+      active: false,
+      zoneId: DOPPELGANGER_ARENA.zoneId,
+      wave: 0,
+      maxWaves: DOPPELGANGER_ARENA.maxWaves,
+      score: 0,
+      scale: 1,
+      remain: 0,
+      mobUids: new Set(),
+      participants: new Set(),
+      lastResult: null
+    };
+
+    this.imperialGuardian = {
+      active: false,
+      zoneId: IMPERIAL_GUARDIAN_ARENA.zoneId,
+      stage: 0,
+      maxStages: IMPERIAL_GUARDIAN_ARENA.maxStages,
       score: 0,
       scale: 1,
       remain: 0,
@@ -901,6 +930,288 @@ export class WorldEventsManager {
     }
   }
 
+  // ==================== DOPPELGANGER (DOUBLE GOER — MAPA DEDICADO) ====================
+  getDoppelgangerState() {
+    const z = this.world.zones[this.doppelganger.zoneId];
+    const aliveMobs = this.doppelganger.active && z
+      ? z.mobs.filter(m => !m.dead && m.dgEvent).length
+      : 0;
+    return {
+      active: this.doppelganger.active,
+      zoneId: this.doppelganger.zoneId,
+      name: DOPPELGANGER_ARENA.name,
+      cx: DOPPELGANGER_ARENA.x,
+      cz: DOPPELGANGER_ARENA.z,
+      radius: DOPPELGANGER_ARENA.radius,
+      wave: this.doppelganger.wave,
+      maxWaves: this.doppelganger.maxWaves,
+      score: this.doppelganger.score,
+      remain: Math.max(0, Math.round(this.doppelganger.remain)),
+      aliveMobs,
+      lastResult: this.doppelganger.lastResult
+    };
+  }
+
+  triggerDoppelganger(nowMs = Date.now()) {
+    if (this.doppelganger.active) {
+      return { ok: false, active: true, state: this.getDoppelgangerState() };
+    }
+    const z = this.world.zones[DOPPELGANGER_ARENA.zoneId];
+    if (!z) return { ok: false };
+    const players = this.cb.getPlayersInZone?.(DOPPELGANGER_ARENA.zoneId) || [];
+    const scale = Math.max(1, Math.min(5, players.length || 1));
+
+    this.doppelganger.active = true;
+    this.doppelganger.wave = 1;
+    this.doppelganger.score = 0;
+    this.doppelganger.scale = scale;
+    this.doppelganger.remain = DOPPELGANGER_ARENA.durationSec;
+    this.doppelganger.mobUids = new Set();
+    this.doppelganger.participants = new Set(players.map(p => p.id));
+
+    this.spawnDoppelgangerWave(1);
+    const snap = this.getDoppelgangerState();
+    this.cb.broadcastAll?.({ t: 'doppelganger_event', ...snap, announce: true });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: '🪞 ¡DOPPELGANGER ABIERTO!',
+      sub: `Defiende el portal dimensional contra 3 oleadas e Ice Walker (${DOPPELGANGER_ARENA.durationSec}s)!`,
+      color: '#38bdf8'
+    });
+    this.cb.broadcastAll?.({
+      t: 'chat',
+      channel: 'world',
+      text: '🪞 [DOPPELGANGER] ¡La brecha dimensional se ha abierto en Doppelganger! Detén las oleadas de Slaughterers y derrota a Ice Walker.'
+    });
+    return { ok: true, state: snap };
+  }
+
+  spawnDoppelgangerWave(waveNum) {
+    const z = this.world.zones[DOPPELGANGER_ARENA.zoneId];
+    if (!z) return;
+    const s = this.doppelganger.scale;
+    const hpMult = 0.78 + s * 0.22;
+    const list = [];
+    if (waveNum === 1) {
+      for (let i = 0; i < 3 + s; i++) list.push('dg_larva');
+      list.push('dg_slaughterer', 'dg_slaughterer');
+    } else if (waveNum === 2) {
+      for (let i = 0; i < 3 + s; i++) list.push('dg_slaughterer');
+      list.push('dg_furious');
+    } else {
+      list.push('dg_furious', 'dg_slaughterer', 'dg_icewalker');
+    }
+    list.forEach((tplId, i) => {
+      const mob = this.world.createMob(DOPPELGANGER_ARENA.zoneId, tplId, DOPPELGANGER_ARENA.x, DOPPELGANGER_ARENA.z, 10, i, list.length);
+      mob.noRespawn = true;
+      mob.dgEvent = true;
+      mob.maxHp = Math.max(360, Math.round(mob.maxHp * hpMult));
+      mob.hp = mob.maxHp;
+      z.mobs.push(mob);
+      this.doppelganger.mobUids.add(mob.uid);
+    });
+  }
+
+  onDoppelgangerMobKilled(mob, contributorIds = []) {
+    if (!this.doppelganger.active || !mob?.dgEvent) return;
+    this.doppelganger.mobUids.delete(mob.uid);
+    for (const pid of contributorIds) this.doppelganger.participants.add(pid);
+    this.doppelganger.score += mob.rank === 'boss' ? 1600 : mob.rank === 'elite' ? 650 : 320;
+
+    const z = this.world.zones[DOPPELGANGER_ARENA.zoneId];
+    const alive = z ? z.mobs.filter(m => m.dgEvent && !m.dead).length : 0;
+    if (alive > 0) return;
+
+    if (this.doppelganger.wave < this.doppelganger.maxWaves) {
+      this.doppelganger.wave++;
+      this.spawnDoppelgangerWave(this.doppelganger.wave);
+      const isFinal = this.doppelganger.wave === this.doppelganger.maxWaves;
+      this.cb.broadcastAll?.({ t: 'doppelganger_event', ...this.getDoppelgangerState() });
+      this.cb.broadcastZone?.(DOPPELGANGER_ARENA.zoneId, {
+        t: 'banner',
+        title: isFinal ? '🪞 ¡DOPPELGANGER — ICE WALKER HA APARECIDO!' : `🪞 ¡DOPPELGANGER OLEADA ${this.doppelganger.wave}/3!`,
+        sub: isFinal ? '¡Elimina a Ice Walker para reclamar el Cofre Dorado de Doppelganger!' : `Puntos: ${this.doppelganger.score.toLocaleString()}`,
+        color: '#38bdf8'
+      });
+    } else {
+      this.finishDoppelganger(true);
+    }
+  }
+
+  finishDoppelganger(victory, nowMs = Date.now()) {
+    const z = this.world.zones[DOPPELGANGER_ARENA.zoneId];
+    if (z) z.mobs = z.mobs.filter(m => !m.dgEvent);
+    const totalScore = this.doppelganger.score + (victory ? Math.round(this.doppelganger.remain * 16) : 0);
+    const wave = this.doppelganger.wave;
+    for (const p of (this.cb.getPlayersInZone?.(DOPPELGANGER_ARENA.zoneId) || [])) {
+      this.doppelganger.participants.add(p.id);
+    }
+    this.doppelganger.active = false;
+    this.doppelganger.mobUids.clear();
+    this.doppelganger.remain = 0;
+    this.doppelganger.lastResult = { victory, wave, score: totalScore, at: nowMs };
+
+    for (const pid of this.doppelganger.participants) {
+      const p = this.cb.getPlayerById?.(pid);
+      if (p) this.cb.onDoppelgangerReward?.(p, { victory, wave, score: totalScore });
+    }
+    this.doppelganger.participants.clear();
+
+    this.cb.broadcastAll?.({ t: 'doppelganger_event', ...this.getDoppelgangerState() });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: victory ? '🪞 ¡VICTORIA EN DOPPELGANGER!' : '🪞 DOPPELGANGER FINALIZADO',
+      sub: victory ? `¡Portal sellado (${totalScore.toLocaleString()} pts) — Box of Kundun +4, Creation & Guardian!` : `Oleadas superadas: ${wave}/3`,
+      color: victory ? '#38bdf8' : '#f87171'
+    });
+  }
+
+  stepDoppelganger(dt, nowMs = Date.now()) {
+    if (!this.doppelganger.active) return;
+    this.doppelganger.remain -= dt;
+    if (this.doppelganger.remain <= 0) this.finishDoppelganger(false, nowMs);
+  }
+
+  // ==================== IMPERIAL GUARDIAN (FORTALEZA DE GAION — MAPA DEDICADO) ====================
+  getImperialGuardianState() {
+    const z = this.world.zones[this.imperialGuardian.zoneId];
+    const aliveMobs = this.imperialGuardian.active && z
+      ? z.mobs.filter(m => !m.dead && m.igEvent).length
+      : 0;
+    return {
+      active: this.imperialGuardian.active,
+      zoneId: this.imperialGuardian.zoneId,
+      name: IMPERIAL_GUARDIAN_ARENA.name,
+      cx: IMPERIAL_GUARDIAN_ARENA.x,
+      cz: IMPERIAL_GUARDIAN_ARENA.z,
+      radius: IMPERIAL_GUARDIAN_ARENA.radius,
+      stage: this.imperialGuardian.stage,
+      maxStages: this.imperialGuardian.maxStages,
+      score: this.imperialGuardian.score,
+      remain: Math.max(0, Math.round(this.imperialGuardian.remain)),
+      aliveMobs,
+      lastResult: this.imperialGuardian.lastResult
+    };
+  }
+
+  triggerImperialGuardian(nowMs = Date.now()) {
+    if (this.imperialGuardian.active) {
+      return { ok: false, active: true, state: this.getImperialGuardianState() };
+    }
+    const z = this.world.zones[IMPERIAL_GUARDIAN_ARENA.zoneId];
+    if (!z) return { ok: false };
+    const players = this.cb.getPlayersInZone?.(IMPERIAL_GUARDIAN_ARENA.zoneId) || [];
+    const scale = Math.max(1, Math.min(5, players.length || 1));
+
+    this.imperialGuardian.active = true;
+    this.imperialGuardian.stage = 1;
+    this.imperialGuardian.score = 0;
+    this.imperialGuardian.scale = scale;
+    this.imperialGuardian.remain = IMPERIAL_GUARDIAN_ARENA.durationSec;
+    this.imperialGuardian.mobUids = new Set();
+    this.imperialGuardian.participants = new Set(players.map(p => p.id));
+
+    this.spawnImperialGuardianStage(1);
+    const snap = this.getImperialGuardianState();
+    this.cb.broadcastAll?.({ t: 'imperialguardian_event', ...snap, announce: true });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: '👑 ¡FORTALEZA IMPERIAL ABIERTA!',
+      sub: `Asalta los 3 bastiones y vence al Emperador Gaion Kharein (${IMPERIAL_GUARDIAN_ARENA.durationSec}s)!`,
+      color: '#f59e0b'
+    });
+    this.cb.broadcastAll?.({
+      t: 'chat',
+      channel: 'world',
+      text: '👑 [IMPERIAL GUARDIAN] ¡Las puertas de la Fortaleza Imperial se han abierto! Derrota a Destler, Jerint y Gaion Kharein por botín Ancient & Socket.'
+    });
+    return { ok: true, state: snap };
+  }
+
+  spawnImperialGuardianStage(stageNum) {
+    const z = this.world.zones[IMPERIAL_GUARDIAN_ARENA.zoneId];
+    if (!z) return;
+    const s = this.imperialGuardian.scale;
+    const hpMult = 0.78 + s * 0.22;
+    const list = [];
+    if (stageNum === 1) {
+      list.push('ig_captain', 'ig_wizard', 'ig_assassin', 'ig_raymond', 'ig_destler');
+    } else if (stageNum === 2) {
+      list.push('ig_ercanne', 'ig_vermont', 'ig_kato', 'ig_jerint');
+    } else {
+      list.push('ig_galia', 'ig_captain', 'ig_gaion');
+    }
+    list.forEach((tplId, i) => {
+      const mob = this.world.createMob(IMPERIAL_GUARDIAN_ARENA.zoneId, tplId, IMPERIAL_GUARDIAN_ARENA.x, IMPERIAL_GUARDIAN_ARENA.z, 11, i, list.length);
+      mob.noRespawn = true;
+      mob.igEvent = true;
+      mob.maxHp = Math.max(420, Math.round(mob.maxHp * hpMult));
+      mob.hp = mob.maxHp;
+      z.mobs.push(mob);
+      this.imperialGuardian.mobUids.add(mob.uid);
+    });
+  }
+
+  onImperialGuardianMobKilled(mob, contributorIds = []) {
+    if (!this.imperialGuardian.active || !mob?.igEvent) return;
+    this.imperialGuardian.mobUids.delete(mob.uid);
+    for (const pid of contributorIds) this.imperialGuardian.participants.add(pid);
+    this.imperialGuardian.score += mob.rank === 'boss' ? 2000 : mob.rank === 'elite' ? 800 : 380;
+
+    const z = this.world.zones[IMPERIAL_GUARDIAN_ARENA.zoneId];
+    const alive = z ? z.mobs.filter(m => m.igEvent && !m.dead).length : 0;
+    if (alive > 0) return;
+
+    if (this.imperialGuardian.stage < this.imperialGuardian.maxStages) {
+      this.imperialGuardian.stage++;
+      this.spawnImperialGuardianStage(this.imperialGuardian.stage);
+      const isFinal = this.imperialGuardian.stage === this.imperialGuardian.maxStages;
+      this.cb.broadcastAll?.({ t: 'imperialguardian_event', ...this.getImperialGuardianState() });
+      this.cb.broadcastZone?.(IMPERIAL_GUARDIAN_ARENA.zoneId, {
+        t: 'banner',
+        title: isFinal ? '👑 ¡GAION KHAREIN DESCIENDE AL TRONO!' : `👑 ¡FORTALEZA IMPERIAL — SECTOR ${this.imperialGuardian.stage}/3!`,
+        sub: isFinal ? '¡Derrota a Gaion Kharein para conquistar la Fortaleza Imperial!' : `Puntos: ${this.imperialGuardian.score.toLocaleString()}`,
+        color: '#f59e0b'
+      });
+    } else {
+      this.finishImperialGuardian(true);
+    }
+  }
+
+  finishImperialGuardian(victory, nowMs = Date.now()) {
+    const z = this.world.zones[IMPERIAL_GUARDIAN_ARENA.zoneId];
+    if (z) z.mobs = z.mobs.filter(m => !m.igEvent);
+    const totalScore = this.imperialGuardian.score + (victory ? Math.round(this.imperialGuardian.remain * 18) : 0);
+    const stage = this.imperialGuardian.stage;
+    for (const p of (this.cb.getPlayersInZone?.(IMPERIAL_GUARDIAN_ARENA.zoneId) || [])) {
+      this.imperialGuardian.participants.add(p.id);
+    }
+    this.imperialGuardian.active = false;
+    this.imperialGuardian.mobUids.clear();
+    this.imperialGuardian.remain = 0;
+    this.imperialGuardian.lastResult = { victory, stage, score: totalScore, at: nowMs };
+
+    for (const pid of this.imperialGuardian.participants) {
+      const p = this.cb.getPlayerById?.(pid);
+      if (p) this.cb.onImperialGuardianReward?.(p, { victory, stage, score: totalScore });
+    }
+    this.imperialGuardian.participants.clear();
+
+    this.cb.broadcastAll?.({ t: 'imperialguardian_event', ...this.getImperialGuardianState() });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: victory ? '👑 ¡GAION KHAREIN DERROTADO!' : '👑 FORTALEZA IMPERIAL FINALIZADA',
+      sub: victory ? `¡Bastión conquistado (${totalScore.toLocaleString()} pts) — Box of Kundun +5 & Sello de Gaion!` : `Sectores superados: ${stage}/3`,
+      color: victory ? '#f59e0b' : '#f87171'
+    });
+  }
+
+  stepImperialGuardian(dt, nowMs = Date.now()) {
+    if (!this.imperialGuardian.active) return;
+    this.imperialGuardian.remain -= dt;
+    if (this.imperialGuardian.remain <= 0) this.finishImperialGuardian(false, nowMs);
+  }
+
   // ==================== ASEDIO COMPACTO DEL VALLE DE LOREN ====================
   ensureMeritRow(player) {
     if (!player?.id) return null;
@@ -1118,6 +1429,8 @@ export class WorldEventsManager {
     this.stepDevilSquare(dt, nowMs);
     this.stepChaosCastle(dt, nowMs);
     this.stepIllusionTemple(dt, nowMs);
+    this.stepDoppelganger(dt, nowMs);
+    this.stepImperialGuardian(dt, nowMs);
     this.stepLorenSiege(dt);
   }
 }

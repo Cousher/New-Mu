@@ -58,6 +58,10 @@ export class WorldSim {
   triggerChaosCastle() { return this.events.triggerChaosCastle(); }
   getIllusionTempleState() { return this.events.getIllusionTempleState(); }
   triggerIllusionTemple() { return this.events.triggerIllusionTemple(); }
+  getDoppelgangerState() { return this.events.getDoppelgangerState(); }
+  triggerDoppelganger() { return this.events.triggerDoppelganger(); }
+  getImperialGuardianState() { return this.events.getImperialGuardianState(); }
+  triggerImperialGuardian() { return this.events.triggerImperialGuardian(); }
   getSiegeState() { return this.events.getSiegeState(); }
 
   recordPlayerDamage(player, dmg, now = Date.now()) {
@@ -473,7 +477,7 @@ export class WorldSim {
     const mobs = [];
     const mMap = new Map();
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent || m.itEvent;
+      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent || m.itEvent || m.dgEvent || m.igEvent;
       if (viewer && !m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       mobs.push(sm);
@@ -489,6 +493,8 @@ export class WorldSim {
     const devilSquare = zoneId === 'devilsquare' ? this.events.getDevilSquareState() : null;
     const chaosCastle = zoneId === 'chaoscastle' ? this.events.getChaosCastleState() : null;
     const illusionTemple = zoneId === 'illusiontemple' ? this.events.getIllusionTempleState() : null;
+    const doppelganger = zoneId === 'doppelganger' ? this.events.getDoppelgangerState() : null;
+    const imperialGuardian = zoneId === 'imperialguardian' ? this.events.getImperialGuardianState() : null;
     const mythicRun = MYTHIC_ZONES.has(zoneId) ? this.getMythicState(zoneId) : null;
     const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
 
@@ -504,6 +510,8 @@ export class WorldSim {
       ...(devilSquare ? { devilSquare } : {}),
       ...(chaosCastle ? { chaosCastle } : {}),
       ...(illusionTemple ? { illusionTemple } : {}),
+      ...(doppelganger ? { doppelganger } : {}),
+      ...(imperialGuardian ? { imperialGuardian } : {}),
       ...(mythicRun ? { mythicRun } : {}),
       ...(siege ? { siege } : {})
     };
@@ -520,6 +528,8 @@ export class WorldSim {
           ds: devilSquare ? [devilSquare.active, devilSquare.wave, devilSquare.score, devilSquare.remain] : null,
           cc: chaosCastle ? [chaosCastle.active, chaosCastle.phase, chaosCastle.safeRadius, chaosCastle.remain] : null,
           it: illusionTemple ? [illusionTemple.active, illusionTemple.phase, illusionTemple.relicsSecured, illusionTemple.score, illusionTemple.remain] : null,
+          dg: doppelganger ? [doppelganger.active, doppelganger.wave, doppelganger.score, doppelganger.remain, doppelganger.aliveMobs] : null,
+          ig: imperialGuardian ? [imperialGuardian.active, imperialGuardian.stage, imperialGuardian.score, imperialGuardian.remain, imperialGuardian.aliveMobs] : null,
           my: mythicRun ? [mythicRun.active, mythicRun.level, mythicRun.remain] : null
         })
       };
@@ -554,7 +564,7 @@ export class WorldSim {
     const nextMobs = new Map();
     const mobsUpsert = [];
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent || m.itEvent;
+      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent || m.itEvent || m.dgEvent || m.igEvent;
       if (!m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       const sig = JSON.stringify(sm);
@@ -574,6 +584,8 @@ export class WorldSim {
     const devilSquare = zoneId === 'devilsquare' ? this.events.getDevilSquareState() : null;
     const chaosCastle = zoneId === 'chaoscastle' ? this.events.getChaosCastleState() : null;
     const illusionTemple = zoneId === 'illusiontemple' ? this.events.getIllusionTempleState() : null;
+    const doppelganger = zoneId === 'doppelganger' ? this.events.getDoppelgangerState() : null;
+    const imperialGuardian = zoneId === 'imperialguardian' ? this.events.getImperialGuardianState() : null;
     const mythicRun = MYTHIC_ZONES.has(zoneId) ? this.getMythicState(zoneId) : null;
     const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
 
@@ -584,6 +596,8 @@ export class WorldSim {
       ds: devilSquare ? [devilSquare.active, devilSquare.wave, devilSquare.score, devilSquare.remain] : null,
       cc: chaosCastle ? [chaosCastle.active, chaosCastle.phase, chaosCastle.safeRadius, chaosCastle.remain] : null,
       it: illusionTemple ? [illusionTemple.active, illusionTemple.phase, illusionTemple.relicsSecured, illusionTemple.score, illusionTemple.remain] : null,
+      dg: doppelganger ? [doppelganger.active, doppelganger.wave, doppelganger.score, doppelganger.remain, doppelganger.aliveMobs] : null,
+      ig: imperialGuardian ? [imperialGuardian.active, imperialGuardian.stage, imperialGuardian.score, imperialGuardian.remain, imperialGuardian.aliveMobs] : null,
       my: mythicRun ? [mythicRun.active, mythicRun.level, mythicRun.remain] : null
     });
 
@@ -619,6 +633,8 @@ export class WorldSim {
       if (devilSquare) delta.devilSquare = devilSquare;
       if (chaosCastle) delta.chaosCastle = chaosCastle;
       if (illusionTemple) delta.illusionTemple = illusionTemple;
+      if (doppelganger) delta.doppelganger = doppelganger;
+      if (imperialGuardian) delta.imperialGuardian = imperialGuardian;
       if (mythicRun) delta.mythicRun = mythicRun;
     }
     return delta;
@@ -943,10 +959,13 @@ export class WorldSim {
     if (mob.crywolfEvent) this.events.registerCrywolfParticipant(player.id);
     if (mob.dsEvent && this.events.devilSquare.active) this.events.devilSquare.participants.add(player.id);
     if (mob.ccEvent && this.events.chaosCastle.active) this.events.chaosCastle.participants.add(player.id);
+    if (mob.itEvent && this.events.illusionTemple.active) this.events.illusionTemple.participants.add(player.id);
+    if (mob.dgEvent && this.events.doppelganger.active) this.events.doppelganger.participants.add(player.id);
+    if (mob.igEvent && this.events.imperialGuardian.active) this.events.imperialGuardian.participants.add(player.id);
     if (this.mythicRuns[player.zoneId]?.active) this.mythicRuns[player.zoneId].participants.add(player.id);
 
     // Social Pack Aggro ("Call for Help"): idle camp mates within 8u assist when attacked!
-    if (wasIdle && mob.rank !== 'boss' && !mob.golden && !mob.crywolfEvent && !mob.dsEvent && !mob.ccEvent) {
+    if (wasIdle && mob.rank !== 'boss' && !mob.golden && !mob.crywolfEvent && !mob.dsEvent && !mob.ccEvent && !mob.itEvent && !mob.dgEvent && !mob.igEvent) {
       let alerted = 0;
       for (const ally of z.mobs) {
         if (alerted >= 2) break;
@@ -1232,6 +1251,12 @@ export class WorldSim {
     }
     if (mob.itEvent) {
       this.events.onIllusionTempleMobKilled(mob, recList);
+    }
+    if (mob.dgEvent) {
+      this.events.onDoppelgangerMobKilled(mob, recList);
+    }
+    if (mob.igEvent) {
+      this.events.onImperialGuardianMobKilled(mob, recList);
     }
 
     // Mythic+ Sanguine pool on mob death + Boss completion check

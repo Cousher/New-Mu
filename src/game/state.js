@@ -14,7 +14,8 @@ import {
   createDefaultWardrobe, extractWardrobeFromItems, mergeWardrobe,
   canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
   getItemDisplayName, getEquipmentVisuals, getEquipmentVisualSummary, RARITIES, SLOTS, JEWEL_INFO,
-  CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings
+  CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings,
+  LOUIS_CUSTOM_SKINS, LOUIS_CLIENT_WINGS
 } from '../data/items.js';
 import { hexToRgb, terrainHeight, lerpAngle } from '../engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
@@ -190,6 +191,8 @@ export class GameState {
     this.devilSquareEvent = { active: false, zoneId: 'devilsquare', wave: 0, maxWaves: 4, score: 0, remain: 0, mobsAlive: 0, lastResult: null };
     this.chaosCastleEvent = { active: false, zoneId: 'chaoscastle', cx: 0, cz: 0, phase: 0, maxPhases: 3, safeRadius: 28, remain: 0, mobsAlive: 0, lastResult: null };
     this.illusionTempleEvent = { active: false, zoneId: 'illusiontemple', phase: 0, maxPhases: 3, relicsSecured: 0, score: 0, remain: 0, aliveMobs: 0, lastResult: null };
+    this.doppelgangerEvent = { active: false, zoneId: 'doppelganger', wave: 0, maxWaves: 3, score: 0, remain: 0, aliveMobs: 0, lastResult: null };
+    this.imperialGuardianEvent = { active: false, zoneId: 'imperialguardian', stage: 0, maxStages: 3, score: 0, remain: 0, aliveMobs: 0, lastResult: null };
     this.mythicState = { affixes: getActiveMythicAffixes(), activeRuns: {} };
     this.lfgListings = [];
     this.siegeState = null;
@@ -780,8 +783,8 @@ export class GameState {
     this.enterZone('lorencia');
     this.started = true;
 
-    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — 26 Reinos Season 6 Update 43 (MU S6 × WoW)!`);
-    this.addChat('system', `Tips: Pulsa [F] frente a cualquier NPC o Piedra de Lore, [J] Códice de Lore, [M] Atlas de 26 Reinos, [I] Eventos Oficiales, [L] Campaña.`);
+    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — 37 Reinos Season 6 Update 43 (MU S6 × WoW)!`);
+    this.addChat('system', `Tips: Pulsa [F] frente a cualquier NPC o Piedra de Lore, [J] Códice de Lore, [M] Atlas de 37 Reinos, [I] Eventos Oficiales, [L] Campaña.`);
     this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Habla conmigo [F] o consulta tu rastreador.`);
     this.save(true);
   }
@@ -2907,10 +2910,12 @@ export class GameState {
     const next = { ...this.transmog };
     let paid = 0;
     if (typeof patch.hideHelm === 'boolean') next.hideHelm = patch.hideHelm;
+    const builtinSkins = new Set(LOUIS_CUSTOM_SKINS.map(x => x.id));
+    const builtinWings = new Set(LOUIS_CLIENT_WINGS);
     for (const sl of ['helm', 'armor', 'pants', 'gloves', 'boots']) {
       if (patch[sl] === undefined) continue;
       const val = patch[sl] || null;
-      if (val && !wardrobe.sets.includes(val)) return { ok: false, msg: 'Apariencia no desbloqueada aún.' };
+      if (val && !wardrobe.sets.includes(val) && !(sl === 'armor' && builtinSkins.has(val))) return { ok: false, msg: 'Apariencia no desbloqueada aún.' };
       if (val !== (this.transmog[sl] || null)) {
         if (val) paid++;
         next[sl] = val;
@@ -2919,7 +2924,7 @@ export class GameState {
     for (const [sl, bucket] of [['weapon', 'weapons'], ['offhand', 'offhands'], ['wings', 'wings']]) {
       if (patch[sl] === undefined) continue;
       const val = patch[sl] || null;
-      if (val && !wardrobe[bucket].includes(val)) return { ok: false, msg: 'Apariencia no desbloqueada aún.' };
+      if (val && !wardrobe[bucket].includes(val) && !(sl === 'wings' && builtinWings.has(val))) return { ok: false, msg: 'Apariencia no desbloqueada aún.' };
       if (val !== (this.transmog[sl] || null)) {
         if (val) paid++;
         next[sl] = val;
@@ -3090,6 +3095,26 @@ export class GameState {
     }
     this.pushBanner('🔮 ILLUSION TEMPLE (MODO LOCAL)', 'Conéctate al servidor para recuperar las 3 Reliquias Sagradas.', '#38bdf8');
     return { ok: false, msg: 'Illusion Temple requiere conexión al servidor multijugador.' };
+  }
+
+  triggerDoppelganger() {
+    if (this.zoneId !== 'doppelganger') this.enterZone('doppelganger');
+    if (this.onlineMode && this.net) {
+      this.net.triggerDoppelganger();
+      return { ok: true, msg: 'Iniciando Doppelganger en la Brecha Dimensional...' };
+    }
+    this.pushBanner('🪞 DOPPELGANGER (MODO LOCAL)', 'Conéctate al servidor para defender el portal y vencer a Ice Walker.', '#38bdf8');
+    return { ok: false, msg: 'Doppelganger requiere conexión al servidor multijugador.' };
+  }
+
+  triggerImperialGuardian() {
+    if (this.zoneId !== 'imperialguardian') this.enterZone('imperialguardian');
+    if (this.onlineMode && this.net) {
+      this.net.triggerImperialGuardian();
+      return { ok: true, msg: 'Iniciando Fortaleza Imperial (Gaion Kharein)...' };
+    }
+    this.pushBanner('👑 IMPERIAL GUARDIAN (MODO LOCAL)', 'Conéctate al servidor para asaltar los 3 sectores de Gaion Kharein.', '#f59e0b');
+    return { ok: false, msg: 'Imperial Guardian requiere conexión al servidor multijugador.' };
   }
 
   startMythicRun(zoneId, level) {

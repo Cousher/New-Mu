@@ -11,7 +11,7 @@ import {
   SEED_SPHERES, SEED_SPHERE_KEYS, MATERIALS_INFO, PROFESSION_RECIPES, getWardrobeAppearanceLabel,
   ANCIENT_SET_BY_CLASS, canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
   canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel,
-  getEquipmentVisuals, getActiveTransmogList
+  getEquipmentVisuals, getActiveTransmogList, LOUIS_CUSTOM_SKINS, LOUIS_CLIENT_WINGS
 } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import {
@@ -1591,6 +1591,9 @@ export class PanelManager {
     const costZen = paidChanges * 150;
     const hasDiff = !!draft.hideHelm !== !!cur.hideHelm || slotMeta.some(sm => (draft[sm.id] || null) !== (cur[sm.id] || null));
 
+    const builtinSkinIds = LOUIS_CUSTOM_SKINS.map(x => x.id);
+    const activeSkin = builtinSkinIds.includes(cur.armor) ? cur.armor : '';
+
     this.bodyEl.innerHTML = `
       ${heroHeaderHtml}
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
@@ -1604,7 +1607,24 @@ export class PanelManager {
             <span class="cp-chip">Sets: <b>${wardrobe.sets.length}</b></span>
             <span class="cp-chip">Armas: <b>${wardrobe.weapons.length}</b></span>
             <span class="cp-chip">Escudos: <b>${wardrobe.offhands.length}</b></span>
-            <span class="cp-chip">Alas: <b>${wardrobe.wings.length}</b></span>
+            <span class="cp-chip">Alas: <b>${wardrobe.wings.length + LOUIS_CLIENT_WINGS.length}</b></span>
+          </div>
+        </div>
+
+        <div class="wardrobe-slot-card" style="margin:10px 0 12px;border-color:rgba(129,140,248,0.45)">
+          <div class="wsc-head" style="margin-bottom:8px">
+            <b style="color:#c4b5fd">🎭 Skins Custom 3D (Cliente Louis S6 — Cuerpo Completo con 60 Huesos)</b>
+            <span class="muted">${activeSkin ? `Activa: ${getWardrobeAppearanceLabel('set', activeSkin)}` : 'Conserva tu arma, alas y animaciones'}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${LOUIS_CUSTOM_SKINS.map(sk => `
+              <button type="button" class="${activeSkin === sk.id ? 'btn-gold' : 'btn-sub'}" data-louis-skin="${sk.id}" style="border-color:${sk.color}88">
+                ${activeSkin === sk.id ? '✓ ' : '✦ '}${sk.name}
+              </button>
+            `).join('')}
+            <button type="button" class="${!activeSkin ? 'btn-gold' : 'btn-sub'}" data-louis-skin="">
+              Sin Skin (Gratis)
+            </button>
           </div>
         </div>
 
@@ -1615,7 +1635,12 @@ export class PanelManager {
 
         <div class="wardrobe-grid">
           ${slotMeta.map(sm => {
-            const opts = wardrobe[sm.bucket] || [];
+            const baseOpts = wardrobe[sm.bucket] || [];
+            const opts = sm.id === 'wings'
+              ? [...new Set([...baseOpts, ...LOUIS_CLIENT_WINGS])]
+              : sm.id === 'armor'
+                ? [...new Set([...baseOpts, ...builtinSkinIds])]
+                : baseOpts;
             const val = draft[sm.id] || '';
             const eqItm = s.equipment[sm.id];
             const disabledHelm = sm.id === 'helm' && draft.hideHelm;
@@ -1652,6 +1677,14 @@ export class PanelManager {
         this.transmogDraft = null;
         this.feedbackMsg = '';
         sound.playClick();
+        this.render();
+      });
+    });
+    this.bodyEl.querySelectorAll('[data-louis-skin]').forEach(b => {
+      b.addEventListener('click', () => {
+        const skinId = b.dataset.louisSkin || null;
+        this.feedbackMsg = s.applyTransmog({ armor: skinId }).msg;
+        this.transmogDraft = null;
         this.render();
       });
     });
@@ -2529,6 +2562,20 @@ export class PanelManager {
         ? `Último Illusion Temple: ${it.lastResult.victory ? '¡VICTORIA!' : 'Finalizado'} (${it.lastResult.relicsSecured || 0}/3 Reliquias)`
         : 'Templo Sagrado de Miragen: recupera las 3 Reliquias y derrota al Guardián de la Reliquia.';
 
+    const dg = s.doppelgangerEvent;
+    const dgStatus = dg?.active
+      ? `🔥 ACTIVO en Doppelganger — Oleada ${dg.wave}/${dg.maxWaves || 3} • ${dg.score || 0} pts (${dg.remain || 0}s)`
+      : dg?.lastResult
+        ? `Último Doppelganger: ${dg.lastResult.victory ? '¡VICTORIA!' : 'Finalizado'} (Oleada ${dg.lastResult.wave}/3 · ${(dg.lastResult.score || 0).toLocaleString()} pts)`
+        : 'Defiende la brecha dimensional contra 3 oleadas de Slaughterers y derrota a Ice Walker.';
+
+    const ig = s.imperialGuardianEvent;
+    const igStatus = ig?.active
+      ? `🔥 ACTIVO en Fortaleza Imperial — Sector ${ig.stage}/${ig.maxStages || 3} • ${ig.score || 0} pts (${ig.remain || 0}s)`
+      : ig?.lastResult
+        ? `Última Fortaleza Imperial: ${ig.lastResult.victory ? '¡VICTORIA!' : 'Finalizado'} (Sector ${ig.lastResult.stage}/3 · ${(ig.lastResult.score || 0).toLocaleString()} pts)`
+        : 'Asalta los 3 bastiones de Gaion Kharein (Destler → Jerint → Emperador Gaion).';
+
     const sg = s.siegeState;
     const sealAl = sg?.sealProgress?.alliance ?? 0;
     const sealLg = sg?.sealProgress?.legion ?? 0;
@@ -2585,6 +2632,26 @@ export class PanelManager {
         specialAction: 'illusiontemple'
       },
       {
+        id: 'doppelganger', tag: 'EVENTO S6 · BRECHA DIMENSIONAL', color: '#38bdf8',
+        title: 'Doppelganger (Double Goer)',
+        boss: '3 Oleadas (Slaughterers, Furious) + Ice Walker',
+        mech: 'Defiende el portal dimensional contra 3 oleadas cada vez más feroces hasta abatir a Ice Walker antes de que venza el reloj.',
+        loot: 'Box of Kundun +4, Joyas Creation/Guardian/Bless/Soul, Cupones y Bóveda.',
+        status: dgStatus,
+        btnLabel: dg?.active ? 'Unirse a Doppelganger' : 'Entrar e Iniciar Doppelganger',
+        specialAction: 'doppelganger'
+      },
+      {
+        id: 'imperialguardian', tag: 'EVENTO S6 · FORTALEZA DE GAION', color: '#f59e0b',
+        title: 'Imperial Guardian (Fortaleza Imperial)',
+        boss: '3 Sectores: Destler → Jerint → Emperador Gaion Kharein',
+        mech: 'Asalta la Fortaleza Imperial a través de sus tres bastiones custodiados por Raymond, Ercanne, Kato y Galia hasta el trono de Gaion.',
+        loot: 'Box of Kundun +5, Seed Sphere, Sello de Gaion (Abalorio), Joyas Creation/Guardian/Harmony y +2 Bóveda.',
+        status: igStatus,
+        btnLabel: ig?.active ? 'Unirse a Fortaleza Imperial' : 'Entrar e Iniciar Fortaleza Imperial',
+        specialAction: 'imperialguardian'
+      },
+      {
         id: 'crywolf', tag: 'DEFENSA COOPERATIVA · MAPA OFICIAL', color: '#38bdf8',
         title: 'Defensa de Crywolf (Fortaleza)',
         boss: '3 Oleadas (Balram, Dark Elf) + General Balgass',
@@ -2602,6 +2669,14 @@ export class PanelManager {
         status: siegeLine
       },
       {
+        id: 'duelarena', tag: 'ARENA PvP 1v1 · CLIENTE S6', color: '#f43f5e',
+        title: 'Arena de Duelo PvP (Vulcanus)',
+        boss: 'Combates 1v1 en el Coliseo Oficial de Duelos',
+        mech: 'Arena oficial de MU Season 6 para poner a prueba builds, combos, escudos SD y reflejos en duelos directos.',
+        loot: 'Honor PvP, gloria de duelo y entrenamiento de combate sin penalización.',
+        btnLabel: 'Entrar a Arena de Duelo'
+      },
+      {
         id: 'bloodcastle', tag: 'MAZMORRA · MÍTICA+ COMPATIBLE', color: '#ef4444',
         boss: 'Puerta de Cristal & Guardián del Puente (2 Fases)',
         mech: '¡Destruye primero la Puerta de Cristal para romper el escudo -50% del Ángel Caído! Esquiva Pilares de Sangre e interrumpe con [4].',
@@ -2616,10 +2691,19 @@ export class PanelManager {
         mythicReady: true
       },
       {
-        id: 'kanturu', tag: 'BANDA ENDGAME · MÍTICA+ COMPATIBLE', color: '#22d3ee',
-        boss: 'Nightmare — Mano de Maya (3 Fases)',
-        mech: 'Refinería de Kanturu custodiada por Kentauros y Genociders. Esquiva los Láseres de Refinería e interrumpe el Pulso de Maya [4].',
-        loot: 'Joyas de Armonía, Equipo Nivel 380, Master XP masiva, Seed Spheres y Puntuación M+.',
+        id: 'kanturu_core', tag: 'BANDA OFICIAL MAYA · MÍTICA+ COMPATIBLE', color: '#22d3ee',
+        title: 'Torre de Refinería (Núcleo de Maya)',
+        boss: '2× Manos de Maya + Nightmare (Modelo 3D Oficial · 3 Fases)',
+        mech: 'Arena oficial de Maya y Nightmare (World 40): derriba las Manos de Maya, esquiva Láseres de Refinería e interrumpe el Pulso de Maya [4].',
+        loot: 'Núcleo de Pesadilla (Abalorio), Joyas de Armonía, Equipo 380, Seed Spheres y Puntuación M+.',
+        mythicReady: true
+      },
+      {
+        id: 'refuge', tag: 'SANTUARIO 3ª CLASE · MÍTICA+ COMPATIBLE', color: '#c084fc',
+        title: 'Refugio de Balgass (3ª Evolución)',
+        boss: 'Dark Elf del Refugio (Jefe Oficial · 3 Fases)',
+        mech: 'Santuario tras Barracks of Balgass (World 43): esquiva las Lluvias de Sombras e interrumpe [4] el Pacto Oscuro.',
+        loot: 'Equipo Master/380, Joyas Harmony/Guardian, Master XP masiva y Puntuación M+.',
         mythicReady: true
       },
       {
@@ -2637,10 +2721,35 @@ export class PanelManager {
         mythicReady: true
       },
       {
-        id: 'raklion', tag: 'BANDA ENDGAME MASTER · MÍTICA+', color: '#38bdf8',
-        boss: 'Selupan de LaCleon — Jefe Master (3 Fases)',
-        mech: 'Glaciar oficial de Raklion: evade la Tormenta Venenosa de LaCleon e interrumpe [4] su Regeneración Glacial.',
+        id: 'raklion_boss', tag: 'CRIADERO DE SELUPAN · MÍTICA+ COMPATIBLE', color: '#38bdf8',
+        title: 'Criadero de Selupan (Hatchery Oficial)',
+        boss: 'Selupan de LaCleon — Guarida Oficial (3 Fases)',
+        mech: 'Cámara glacial oficial de Selupan (World 59): evade la Tormenta Venenosa de LaCleon e interrumpe [4] su Regeneración Glacial.',
         loot: 'Equipo Socket 400 Endgame (Titan, Brave, Hades, Seraphim), Sello de Selupan, Alas Lv.3 y Puntuación M+.',
+        mythicReady: true
+      },
+      {
+        id: 'santavillage', tag: 'EVENTO ESTACIONAL · ALDEA DE SANTA', color: '#ef4444',
+        title: 'Aldea de Santa (Santa Village)',
+        boss: 'Santa Maldito + Duendes Malditos',
+        mech: 'Aldea nevada oficial de MU S6 (World 63): derrota a Santa Maldito y sus Duendes para conseguir regalos navideños exclusivos.',
+        loot: 'Regalo de Santa Maldito (Abalorio), Joyas Bless/Soul/Chaos y Cupones del Viajero.',
+        btnLabel: 'Viajar a Aldea de Santa'
+      },
+      {
+        id: 'silentmap', tag: 'ZONA CUSTOM LOUIS S6 · JEFE ÉPICO', color: '#a855f7',
+        title: 'Mapa del Silencio (Silent Map)',
+        boss: 'Anubisath, Coloso del Silencio + Dinofols y Asesinos Carmesí',
+        mech: 'Planicie astral (World 41) poblada con los monstruos custom del Cliente Louis S6. ¡Anubisath desencadena tormentas arcanas!',
+        loot: 'Ojo de Anubisath (Abalorio), Equipo Socket/380, Joyas Creation/Harmony y Master XP.',
+        mythicReady: true
+      },
+      {
+        id: 'acheron', tag: 'REINO CUSTOM ENDGAME · MÍTICA+ COMPATIBLE', color: '#facc15',
+        title: 'Ciudadela de Acheron (Reino Elemental)',
+        boss: 'Rey Gólem de Acheron + Balog del Abismo',
+        mech: 'Reino custom World 155 del Cliente Louis S6: vence a los Centinelas de Reliquias, Balog del Abismo y al colosal Rey Gólem.',
+        loot: 'Corazón del Rey Gólem (Abalorio), Archangelus Suprema, Seed Spheres, Joyas y Puntuación M+.',
         mythicReady: true
       }
     ];
@@ -2763,7 +2872,11 @@ export class PanelManager {
                     ? `<button class="btn-gold" id="btnStartChaosCastle">${btnText}</button>`
                     : inst.specialAction === 'illusiontemple'
                       ? `<button class="btn-gold" id="btnStartIllusionTemple">${btnText}</button>`
-                      : `<button class="btn-gold" data-enter="${inst.id}" data-mythic="${inst.mythicReady ? '1' : '0'}">${btnText}</button>`}
+                      : inst.specialAction === 'doppelganger'
+                        ? `<button class="btn-gold" id="btnStartDoppelganger">${btnText}</button>`
+                        : inst.specialAction === 'imperialguardian'
+                          ? `<button class="btn-gold" id="btnStartImperialGuardian">${btnText}</button>`
+                          : `<button class="btn-gold" data-enter="${inst.id}" data-mythic="${inst.mythicReady ? '1' : '0'}">${btnText}</button>`}
                 ${hasPortal ? `<button class="btn-sub" data-mportal="${inst.id}" title="Teletransporte instantáneo desbloqueado por completar Mítica +10 en tiempo">⚡ Portal Mítico</button>` : ''}
                 ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">Iniciar Crywolf (Admin)</button>` : ''}
               </div>
@@ -2814,6 +2927,14 @@ export class PanelManager {
     });
     this.bodyEl.querySelector('#btnStartIllusionTemple')?.addEventListener('click', () => {
       s.triggerIllusionTemple();
+      this.close();
+    });
+    this.bodyEl.querySelector('#btnStartDoppelganger')?.addEventListener('click', () => {
+      s.triggerDoppelganger();
+      this.close();
+    });
+    this.bodyEl.querySelector('#btnStartImperialGuardian')?.addEventListener('click', () => {
+      s.triggerImperialGuardian();
       this.close();
     });
     this.bodyEl.querySelectorAll('[data-mportal]').forEach(b => {
@@ -3658,7 +3779,7 @@ export class PanelManager {
         <button class="pill-btn ${this.mapFilter === 'all' ? 'active' : ''}" data-mf="all">Todos (${allZones.length})</button>
         <button class="pill-btn ${this.mapFilter === 'open' ? 'active' : ''}" data-mf="open">Continente Abierto (${allZones.filter(z => z.type === 'open').length})</button>
         <button class="pill-btn ${this.mapFilter === 'inst' ? 'active' : ''}" data-mf="inst">Mazmorras & Bandas (${allZones.filter(z => z.type === 'dungeon' || z.type === 'raid').length})</button>
-        <button class="pill-btn ${this.mapFilter === 'pvp' ? 'active' : ''}" data-mf="pvp">PvP & Asedio (1)</button>
+        <button class="pill-btn ${this.mapFilter === 'pvp' ? 'active' : ''}" data-mf="pvp">PvP & Asedio (${allZones.filter(z => z.type === 'pvp').length})</button>
       </div>
       <div class="map-grid">
         ${zones.map(z => {
@@ -3722,7 +3843,7 @@ export class PanelManager {
 
     this.bodyEl.innerHTML = `
       <div class="lore-progress-bar">
-        <div><b>Crónicas del Continente de MU</b> — Descubre historia hablando con NPCs, explorando los 13 Reinos y leyendo Piedras de Lore [F].</div>
+        <div><b>Crónicas del Continente de MU</b> — Descubre historia hablando con NPCs, explorando los 37 Reinos y leyendo Piedras de Lore [F].</div>
         <div style="color:#fde68a;font-family:var(--font-mono)">
           Códice: <b>${unlockedCount}/${allEntries.length}</b> • Piedras 3D: <b>${stonesFound}/${LORE_STONES.length}</b>
         </div>
@@ -3810,7 +3931,7 @@ export class PanelManager {
       else if (npc.role === 'auction') svc = { panel: 'auction', label: 'Abrir Casa de Subastas [H]' };
       else if (npc.role === 'dungeon' || npc.role === 'pvp') svc = { panel: 'dungeon', label: 'Buscador de Mazmorras y PvP [I]' };
       else if (npc.role === 'lore') svc = { panel: 'lore', label: 'Abrir Códice de Lore [J]' };
-      else if (npc.role === 'map') svc = { panel: 'map', label: 'Abrir Atlas de los 26 Reinos [M]' };
+      else if (npc.role === 'map') svc = { panel: 'map', label: 'Abrir Atlas de los 37 Reinos [M]' };
       else if (npc.role === 'inventory') svc = { panel: 'inventory', label: 'Abrir Arsenal & Bóveda [B]' };
     }
 
@@ -4064,15 +4185,22 @@ export class PanelManager {
     const LFG_ACTIVITIES = [
       { id: 'bloodcastle', label: 'Blood Castle (Mazmorra / M+)' },
       { id: 'kalima', label: 'Kalima — Lord of Kundun (Raid / M+)' },
-      { id: 'kanturu', label: 'Kanturu — Nightmare / Maya (Raid / M+)' },
-      { id: 'raklion', label: 'Raklion — Selupan de LaCleon (Master / M+)' },
+      { id: 'kanturu_core', label: 'Torre de Refinería — Maya y Nightmare (Raid / M+)' },
+      { id: 'refuge', label: 'Refugio de Balgass — Dark Elf (3ª Clase / M+)' },
+      { id: 'raklion_boss', label: 'Criadero de Selupan — Hatchery (Master / M+)' },
       { id: 'swamp', label: 'Swamp of Calmness — Medusa (Raid / M+)' },
       { id: 'landoftrials', label: 'Land of Trials — Erohim (Raid / M+)' },
       { id: 'devilsquare', label: 'Devil Square (4 Oleadas)' },
       { id: 'chaoscastle', label: 'Chaos Castle (Arena Ancient)' },
       { id: 'illusiontemple', label: 'Illusion Temple (3 Reliquias)' },
+      { id: 'doppelganger', label: 'Doppelganger — Ice Walker (3 Oleadas)' },
+      { id: 'imperialguardian', label: 'Fortaleza Imperial — Gaion Kharein (3 Sectores)' },
       { id: 'crywolf', label: 'Defensa de Crywolf (Fortaleza)' },
       { id: 'loren_pvp', label: 'Asedio de Loren (PvP)' },
+      { id: 'duelarena', label: 'Arena de Duelo PvP (1v1)' },
+      { id: 'santavillage', label: 'Aldea de Santa — Santa Maldito' },
+      { id: 'silentmap', label: 'Mapa del Silencio — Anubisath (Custom / M+)' },
+      { id: 'acheron', label: 'Ciudadela de Acheron — Rey Gólem (Custom / M+)' },
       { id: 'hunt', label: 'Caza Libre / Leveo Co-op' }
     ];
     const actLabel = id => LFG_ACTIVITIES.find(a => a.id === id)?.label || id;

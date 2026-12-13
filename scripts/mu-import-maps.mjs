@@ -11,6 +11,7 @@ import { dedup, prune } from '@gltf-transform/functions';
 
 const RAW_BASE = 'https://raw.githubusercontent.com/Ignies/OpenMu-Client-Babylon/main/Data';
 const CACHE_DIR = '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/60817dfd-5d27-44c8-b653-96764dfd49f6/scratch/mu_data_cache';
+const LOUIS_CLIENT_DIR = '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/60817dfd-5d27-44c8-b653-96764dfd49f6/scratch/mu_client_louis/Data';
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const MAPS_OUT = path.join(ROOT_DIR, 'assets', 'maps');
 const MODELS_OUT = path.join(ROOT_DIR, 'assets', 'models', 'mu');
@@ -348,11 +349,17 @@ function decodeTgaRaw(tgaBuf) {
 const folderIndexCache = new Map();
 function getFolderIndex(folder) {
   if (folderIndexCache.has(folder)) return folderIndexCache.get(folder);
+  const merged = new Map();
+  const louisDir = path.join(LOUIS_CLIENT_DIR, folder);
+  if (fs.existsSync(louisDir)) {
+    for (const f of fs.readdirSync(louisDir)) merged.set(f.toLowerCase(), f);
+  }
   const idxFile = path.join(CACHE_DIR, `_index_${folder.replace(/\//g, '_')}.json`);
-  let list = [];
   if (fs.existsSync(idxFile)) {
-    list = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
-  } else {
+    for (const f of JSON.parse(fs.readFileSync(idxFile, 'utf8'))) {
+      if (!merged.has(f.toLowerCase())) merged.set(f.toLowerCase(), f);
+    }
+  } else if (merged.size === 0) {
     const raw = execSync(`gh api "repos/Ignies/OpenMu-Client-Babylon/git/trees/main?recursive=1"`, { maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
     const tree = JSON.parse(raw).tree;
     const byFolder = {};
@@ -364,15 +371,19 @@ function getFolderIndex(folder) {
     }
     for (const [fld, files] of Object.entries(byFolder)) {
       fs.writeFileSync(path.join(CACHE_DIR, `_index_${fld}.json`), JSON.stringify(files));
-      folderIndexCache.set(fld, files);
+      if (fld === folder) {
+        for (const f of files) if (!merged.has(f.toLowerCase())) merged.set(f.toLowerCase(), f);
+      }
     }
-    list = byFolder[folder] || [];
   }
+  const list = Array.from(merged.values());
   folderIndexCache.set(folder, list);
   return list;
 }
 
 async function fetchDataFile(folder, filename) {
+  const louisPath = path.join(LOUIS_CLIENT_DIR, folder, filename);
+  if (fs.existsSync(louisPath)) return fs.readFileSync(louisPath);
   const localDir = path.join(CACHE_DIR, folder);
   fs.mkdirSync(localDir, { recursive: true });
   const localPath = path.join(localDir, filename);
@@ -878,6 +889,136 @@ const MAP_CONFIGS = [
     lightTypes: { 18: { hex: 0xf59e0b, range: 18, dy: 2.2 } },
     windTypes: id => (id >= 0 && id <= 6),
     bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  // --- LOUIS S6 CLIENT EXPANSION: 11 ADDITIONAL AUTHENTIC 1:1 WORLDS (TOTAL 37) ---
+  {
+    zoneId: 'kanturu_relics',
+    worldNum: 39,
+    origin: [71, 105],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 24: { hex: 0x38bdf8, range: 18, dy: 2.2 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'kanturu_core',
+    worldNum: 40,
+    origin: [198, 56],
+    tiles: [
+      'TileGrass01','TileGrass02','TileGround01','TileGround01','TileGround01',
+      'TileGrass01','TileGround01','TileGrass02','TileGround01','TileGrass02',
+      'TileGround01','TileGrass01'
+    ],
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 20: { hex: 0xc084fc, range: 20, dy: 2.4 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'silentmap',
+    worldNum: 41,
+    origin: [228, 24],
+    tiles: [
+      'TileGrass01','TileGrass02','TileGround01','TileGround02','TileGround03',
+      'TileWater01','TileRock01','TileRock01','TileRock02','TileRock03',
+      'TileRock03','TileRock05','TileRock06','TileRock07'
+    ],
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 18: { hex: 0x60a5fa, range: 18, dy: 2.2 } },
+    windTypes: id => (id >= 0 && id <= 6),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'refuge',
+    worldNum: 43,
+    origin: [105, 179],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 14: { hex: 0xf97316, range: 20, dy: 2.4 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'raklion_boss',
+    worldNum: 59,
+    origin: [160, 25],
+    tiles: FULL_TILES,
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 10: { hex: 0x38bdf8, range: 22, dy: 2.6 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'santavillage',
+    worldNum: 63,
+    origin: [217, 29],
+    tiles: FULL_TILES,
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 12: { hex: 0xfde047, range: 20, dy: 2.5 } },
+    windTypes: id => (id >= 0 && id <= 5),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'duelarena',
+    worldNum: 65,
+    origin: [101, 69],
+    tiles: FULL_TILES.slice(0, 12),
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 10: { hex: 0xff5a22, range: 22, dy: 2.4 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'doppelganger',
+    worldNum: 66,
+    origin: [196, 29],
+    tiles: FULL_TILES,
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 14: { hex: 0x7dd3fc, range: 20, dy: 2.4 } },
+    windTypes: id => (id >= 0 && id <= 5),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'imperialguardian',
+    worldNum: 70,
+    origin: [232, 16],
+    tiles: FULL_TILES,
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 22: { hex: 0xf59e0b, range: 20, dy: 2.5 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'karutan2',
+    worldNum: 82,
+    origin: [163, 13],
+    tiles: FULL_TILES,
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 18: { hex: 0xf59e0b, range: 18, dy: 2.2 } },
+    windTypes: id => (id >= 0 && id <= 6),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'acheron',
+    worldNum: 155,
+    origin: [89, 199],
+    tiles: FULL_TILES,
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 16: { hex: 0xa855f7, range: 22, dy: 2.6 } },
+    windTypes: id => (id >= 0 && id <= 6),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
   }
 ];
 
@@ -896,6 +1037,11 @@ async function convertWorldBmdToGlb(folder, bmdFile, outPath, blendMeshIdx = -1,
     return null;
   }
   if (!bmd.meshes.length) return null;
+  // Auto-skip MU invisible particle/emitter marker boxes (12-triangle helper cubes)
+  if (bmd.meshes.length === 1 && bmd.meshes[0].triangles.length <= 12) {
+    const tBase = path.basename((bmd.meshes[0].textureName || '').replace(/\\/g, '/')).toLowerCase();
+    if (/^(br001|runeword_r|bosbb|angeflo_r|treeange_r|wind_r|mcloud_r)\./.test(tBase)) return null;
+  }
 
   // Compute rest-pose bone world matrices (action 0, key 0) and bake directly into mesh vertices!
   // This gives ZERO skinning overhead and allows 100% GPU InstancedMesh rendering!
@@ -1074,7 +1220,9 @@ async function importMap(cfg) {
   fs.writeFileSync(path.join(outMapDir, 'terrain.bin'), terrainBin);
 
   // Save TerrainLight.jpg (256x256 JPEG) + extract raw RGB for object lighting tint!
-  const lightJpgRaw = (lightBuf[0] === 0xFF && lightBuf[1] === 0xD8) ? lightBuf : lightBuf.subarray(24);
+  const lightJpgRaw = (lightBuf.length > 26 && lightBuf[24] === 0xFF && lightBuf[25] === 0xD8)
+    ? lightBuf.subarray(24)
+    : ((lightBuf[0] === 0xFF && lightBuf[1] === 0xD8) ? lightBuf : lightBuf.subarray(24));
   const lightJpg = await sharp(lightJpgRaw).resize(256, 256).jpeg({ quality: 88 }).toBuffer();
   fs.writeFileSync(path.join(outMapDir, 'light.jpg'), lightJpg);
 

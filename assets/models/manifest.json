@@ -99,8 +99,9 @@
     "kundun_boss":  { "url": "assets/models/mu/boss_kundun.glb",         "zone": "kalima", "height": 2.55, "yawOffset": 0, "isMu": true },
 
     "kanturu_twin":   { "url": "assets/models/mu/mob_twin_tale.glb",    "zone": "kanturu", "height": 2.35, "yawOffset": 0, "isMu": true },
-    "maya_nightmare": { "url": "assets/models/mu/boss_nightmare.glb",   "zone": "kanturu", "height": 2.85, "yawOffset": 0, "isMu": true },
-    "selupan_boss":   { "url": "assets/models/mu/boss_selupan.glb",     "zone": "raklion", "height": 2.85, "yawOffset": 0, "isMu": true },
+    "maya_nightmare": { "url": "assets/models/mu/boss_nightmare.glb",   "zone": "kanturu_core", "height": 2.95, "yawOffset": 0, "isMu": true },
+    "maya_hand_boss": { "url": "assets/models/mu/boss_maya_hand.glb",   "zone": "kanturu_core", "height": 2.90, "yawOffset": 0, "isMu": true },
+    "selupan_boss":   { "url": "assets/models/mu/boss_selupan.glb",     "zone": "raklion_boss", "height": 2.95, "yawOffset": 0, "isMu": true },
 
     "pvp_dk":  { "url": "assets/models/mu/dk_dragon.glb",      "zone": "loren_pvp", "height": 2.18, "yawOffset": 0, "attackClip": "Spin", "tint": "#fca5a5", "isMu": true },
     "pvp_dw":  { "url": "assets/models/mu/dw_legendary.glb",   "zone": "loren_pvp", "height": 2.15, "yawOffset": 0, "attackClip": "Spell", "tint": "#93c5fd", "isMu": true },
@@ -182,6 +183,35 @@
     "it_guardian":      { "url": "assets/models/mu/mob_illusion_spirit.glb", "zone": "illusiontemple", "height": 2.85, "yawOffset": 0, "tint": "#67e8f9", "isMu": true },
     "cc_guard":         { "url": "assets/models/mu/mob_chaos_guard.glb",     "zone": "chaoscastle",    "height": 2.35, "yawOffset": 0, "isMu": true },
     "cc_champion":      { "url": "assets/models/mu/mob_chaos_guard.glb",     "zone": "chaoscastle",    "height": 2.80, "yawOffset": 0, "tint": "#e879f9", "isMu": true },
-    "golden_dragon":    { "url": "assets/models/mu/mob_golden_dragon.glb",   "zone": "core",           "height": 2.75, "yawOffset": 0, "tint": "#facc15", "isMu": true }
+    "golden_dragon":    { "url": "assets/models/mu/mob_golden_dragon.glb",   "zone": "core",           "height": 2.75, "yawOffset": 0, "tint": "#facc15", "isMu": true },
+
+    "cursed_santa":     { "url": "assets/models/mu/boss_cursed_santa.glb",   "zone": "santavillage",     "height": 2.85, "yawOffset": 0, "isMu": true },
+    "cursed_goblin":    { "url": "assets/models/mu/mob_cursed_goblin.glb",   "zone": "santavillage",     "height": 1.85, "yawOffset": 0, "isMu": true },
+
+    "ig_gaion":         { "url": "assets/models/mu/boss_gaion.glb",          "zone": "imperialguardian", "height": 3.10, "yawOffset": 0, "isMu": true },
+    "ig_jerint":        { "url": "assets/models/mu/boss_jerint.glb",         "zone": "imperialguardian", "height": 2.85, "yawOffset": 0, "isMu": true },
+    "ig_destler":       { "url": "assets/models/mu/boss_destler.glb",        "zone": "imperialguardian", "height": 2.80, "yawOffset": 0, "isMu": true },
+    "ig_raymond":       { "url": "assets/models/mu/mob_ig_raymond.glb",      "zone": "imperialguardian", "height": 2.65, "yawOffset": 0, "isMu": true },
+    "ig_ercanne":       { "url": "assets/models/mu/mob_ig_ercanne.glb",      "zone": "imperialguardian", "height": 2.60, "yawOffset": 0, "isMu": true },
+    "ig_vermont":       { "url": "assets/models/mu/mob_ig_vermont.glb",      "zone": "imperialguardian", "height": 2.60, "yawOffset": 0, "isMu": true },
+    "ig_kato":          { "url": "assets/models/mu/mob_ig_kato.glb",         "zone": "imperialguardian", "height": 2.65, "yawOffset": 0, "isMu": true },
+    "ig_galia":         { "url": "assets/models/mu/mob_ig_galia.glb",        "zone": "imperialguardian", "height": 2.70, "yawOffset": 0, "isMu": true },
+    "ig_captain":       { "url": "assets/models/mu/mob_ig_captain.glb",      "zone": "imperialguardian", "height": 2.40, "yawOffset": 0, "isMu": true },
+    "ig_wizard":        { "url": "assets/models/mu/mob_ig_wizard.glb",       "zone": "imperialguardian", "height": 2.38, "yawOffset": 0, "isMu": true },
+    "ig_assassin":      { "url": "assets/models/mu/mob_ig_assassin.glb",     "zone": "imperialguardian", "height": 2.32, "yawOffset": 0, "isMu": true },
+
+    "dg_slaughterer":   { "url": "assets/models/mu/mob_dg_slaughterer.glb",  "zone": "doppelganger",     "height": 2.45, "yawOffset": 0, "isMu": true },
+    "dg_furious":       { "url": "assets/models/mu/boss_dg_furious.glb",     "zone": "doppelganger",     "height": 2.75, "yawOffset": 0, "isMu": true },
+    "dg_larva":         { "url": "assets/models/mu/mob_dg_larva.glb",        "zone": "doppelganger",     "height": 1.95, "yawOffset": 0, "isMu": true },
+    "dg_icewalker":     { "url": "assets/models/mu/boss_dg_icewalker.glb",   "zone": "doppelganger",     "height": 2.90, "yawOffset": 0, "isMu": true },
+
+    "anubisath_boss":   { "url": "assets/models/mu/boss_anubisath.glb",      "zone": "silentmap",        "height": 3.15, "yawOffset": 0, "isMu": true },
+    "king_golem_boss":  { "url": "assets/models/mu/boss_king_golem.glb",     "zone": "acheron",          "height": 3.10, "yawOffset": 0, "isMu": true },
+    "dinofols_mob":     { "url": "assets/models/mu/mob_dinofols.glb",        "zone": "silentmap",        "height": 2.45, "yawOffset": 0, "isMu": true },
+    "balog_custom":     { "url": "assets/models/mu/boss_balog_custom.glb",   "zone": "acheron",          "height": 2.95, "yawOffset": 0, "isMu": true },
+    "crimson_assassin": { "url": "assets/models/mu/mob_crimson_assassin.glb","zone": "silentmap",        "height": 2.38, "yawOffset": 0, "isMu": true },
+    "relic_sentinel":   { "url": "assets/models/mu/mob_relic_sentinel.glb",  "zone": "acheron",          "height": 2.45, "yawOffset": 0, "isMu": true },
+    "npc_zanclair":     { "url": "assets/models/mu/npc_zanclair.glb",        "zone": "core",             "height": 2.35, "yawOffset": 0, "isMu": true },
+    "npc_healer_custom":{ "url": "assets/models/mu/npc_healer_custom.glb",   "zone": "core",             "height": 2.15, "yawOffset": 0, "isMu": true }
   }
 }

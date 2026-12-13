@@ -4,9 +4,9 @@ import { ZONES } from '../src/data/world.js';
 import { skyRadiance, selectRegion, terrainOcclusion, useFarMesh } from '../src/engine/regionLighting.js';
 import { buildPerfReport } from '../src/engine/perfMetrics.js';
 
-test('Los 26 cielos regionales generan radiancia HDR finita y diferenciada', () => {
+test('Los 37 cielos regionales generan radiancia HDR finita y diferenciada', () => {
   const skies = Object.values(ZONES).map(z => skyRadiance(z, 64));
-  assert.equal(skies.length, 26);
+  assert.equal(skies.length, 37);
   for (const pixels of skies) {
     assert.equal(pixels.length, 64*32*4);
     assert.ok(pixels.every(n => Number.isFinite(n) && n >= 0));

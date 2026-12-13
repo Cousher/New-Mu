@@ -198,6 +198,8 @@ test('Dedicated Event Maps: Devil Square (devilsquare), Chaos Castle (chaoscastl
   const dsRewards = [];
   const ccRewards = [];
   const itRewards = [];
+  const dgRewards = [];
+  const igRewards = [];
   const players = new Map();
   const direct = [];
   const p1 = makePlayer('ev1', 'dk', 'alliance', 'devilsquare', 0, 0);
@@ -212,7 +214,9 @@ test('Dedicated Event Maps: Devil Square (devilsquare), Chaos Castle (chaoscastl
     sendToPlayer: (id, pkt) => direct.push({ id, pkt }),
     onDevilSquareReward: (p, info) => dsRewards.push({ id: p.id, ...info }),
     onChaosCastleReward: (p, info) => ccRewards.push({ id: p.id, ...info }),
-    onIllusionTempleReward: (p, info) => itRewards.push({ id: p.id, ...info })
+    onIllusionTempleReward: (p, info) => itRewards.push({ id: p.id, ...info }),
+    onDoppelgangerReward: (p, info) => dgRewards.push({ id: p.id, ...info }),
+    onImperialGuardianReward: (p, info) => igRewards.push({ id: p.id, ...info })
   });
 
   // 1. Devil Square: 4 timed waves on dedicated devilsquare map -> Rank S & reward callback
@@ -287,14 +291,63 @@ test('Dedicated Event Maps: Devil Square (devilsquare), Chaos Castle (chaoscastl
   assert.equal(itRewards[0].victory, true);
   assert.equal(itRewards[0].relicsSecured, 3);
 
-  // 4. Dedicated Louis S6 Raid & Open-World Boss placement
-  assert.ok(sim.zones.raklion.mobs.some(m => m.tplId === 'selupan_boss'), 'Selupan must spawn in Raklion');
+  // 4. Doppelganger (Double Goer): 3 waves culminating in Ice Walker on dedicated doppelganger map
+  p1.zoneId = 'doppelganger';
+  const dgStart = sim.triggerDoppelganger();
+  assert.equal(dgStart.ok, true);
+  assert.equal(dgStart.state.zoneId, 'doppelganger');
+  assert.equal(dgStart.state.wave, 1);
+  for (let w = 1; w <= 3; w++) {
+    const dgMobs = sim.zones.doppelganger.mobs.filter(m => m.dgEvent && !m.dead);
+    assert.ok(dgMobs.length > 0, `Wave ${w} should spawn Doppelganger mobs`);
+    if (w === 3) {
+      assert.ok(dgMobs.some(m => m.tplId === 'dg_icewalker'), 'Wave 3 must spawn Ice Walker boss');
+    }
+    for (const m of dgMobs) {
+      m.dead = true;
+      m.hp = 0;
+      sim.events.onDoppelgangerMobKilled(m, [p1.id]);
+    }
+  }
+  assert.equal(sim.getDoppelgangerState().active, false);
+  assert.equal(dgRewards.length, 1, 'Doppelganger clear must fire reward callback');
+  assert.equal(dgRewards[0].victory, true);
+  assert.equal(dgRewards[0].wave, 3);
+
+  // 5. Imperial Guardian: 3 fortress stages (Destler -> Jerint -> Gaion Kharein) on dedicated imperialguardian map
+  p1.zoneId = 'imperialguardian';
+  const igStart = sim.triggerImperialGuardian();
+  assert.equal(igStart.ok, true);
+  assert.equal(igStart.state.zoneId, 'imperialguardian');
+  assert.equal(igStart.state.stage, 1);
+  const expectedStageBoss = { 1: 'ig_destler', 2: 'ig_jerint', 3: 'ig_gaion' };
+  for (let st = 1; st <= 3; st++) {
+    const igMobs = sim.zones.imperialguardian.mobs.filter(m => m.igEvent && !m.dead);
+    assert.ok(igMobs.length > 0, `Stage ${st} should spawn Imperial Guardian defenders`);
+    assert.ok(igMobs.some(m => m.tplId === expectedStageBoss[st]), `Stage ${st} must spawn ${expectedStageBoss[st]}`);
+    for (const m of igMobs) {
+      m.dead = true;
+      m.hp = 0;
+      sim.events.onImperialGuardianMobKilled(m, [p1.id]);
+    }
+  }
+  assert.equal(sim.getImperialGuardianState().active, false);
+  assert.equal(igRewards.length, 1, 'Imperial Guardian clear must fire reward callback');
+  assert.equal(igRewards[0].victory, true);
+  assert.equal(igRewards[0].stage, 3);
+
+  // 6. Official Louis S6 Boss Arenas & Custom Boss placement across all 37 maps
+  assert.ok(sim.zones.raklion_boss.mobs.some(m => m.tplId === 'selupan_boss'), 'Selupan must spawn in Raklion Hatchery (raklion_boss)');
   assert.ok(!sim.zones.kanturu.mobs.some(m => m.tplId === 'selupan_boss'), 'Selupan must no longer spawn in Kanturu');
-  assert.ok(sim.zones.kanturu.mobs.some(m => m.tplId === 'maya_nightmare'), 'Nightmare (Maya) remains in Kanturu');
+  assert.ok(sim.zones.kanturu_core.mobs.some(m => m.tplId === 'maya_nightmare'), 'Nightmare (Maya) must spawn in Kanturu Core (kanturu_core)');
+  assert.ok(sim.zones.kanturu_core.mobs.some(m => m.tplId === 'maya_hand_boss'), 'Maya Hands must guard Kanturu Core');
+  assert.ok(sim.zones.refuge.mobs.some(m => m.tplId === 'refuge_darkelf'), 'Dark Elf of Refuge must spawn in Refuge of Balgass (refuge)');
   assert.ok(sim.zones.swamp.mobs.some(m => m.tplId === 'medusa_boss'), 'Medusa must spawn in Swamp of Calmness');
   assert.ok(sim.zones.landoftrials.mobs.some(m => m.tplId === 'erohim_boss'), 'Erohim must spawn in Land of Trials');
   assert.ok(sim.zones.aida.mobs.some(m => m.tplId === 'hell_maine_boss'), 'Hell Maine must spawn in Aida');
-  assert.ok(sim.zones.barracks.mobs.some(m => m.tplId === 'refuge_darkelf'), 'Dark Elf Refuge boss must spawn in Barracks');
+  assert.ok(sim.zones.santavillage.mobs.some(m => m.tplId === 'cursed_santa'), 'Cursed Santa must spawn in Santa Village');
+  assert.ok(sim.zones.silentmap.mobs.some(m => m.tplId === 'anubisath_boss'), 'Anubisath must spawn in Silent Map');
+  assert.ok(sim.zones.acheron.mobs.some(m => m.tplId === 'king_golem_boss'), 'King Golem must spawn in Acheron');
 });
 
 test('Phase 3 Endgame: Mythic+ Keystone Scaling/Completion, Crywolf -15% Open-World Bonus & Kundun Passive Regen', () => {

@@ -86,7 +86,7 @@ export function createGameServer({
   const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set, readyCheck?: object }
   const lfgListings = new Map();   // listingId -> { id, leaderId, partyId, activity, note, minLv, createdAt }
   const guildInvites = new Map();  // `${guildId}:${targetId}` -> { guildId, guildName, guildTag, fromName, createdAt }
-  const eventCooldowns = { devilSquareAt: 0, chaosCastleAt: 0, illusionTempleAt: 0 };
+  const eventCooldowns = { devilSquareAt: 0, chaosCastleAt: 0, illusionTempleAt: 0, doppelgangerAt: 0, imperialGuardianAt: 0 };
   let partySeq = 1;
   let lfgSeq = 1;
 
@@ -502,6 +502,58 @@ export function createGameServer({
           : '🔮 [Illusion Temple] Recompensa de participación recibida (+750 Zen, +12 Cupones, +1 Bless, +1 Chaos).'
       });
     },
+    onDoppelgangerReward: (player, { victory, wave, score }) => {
+      const char = loadLiveChar(player, db);
+      if (!char) return;
+      const items = victory ? [createKundunBox(4)] : [];
+      const res = grantEventReward(player, {
+        source: 'Doppelganger',
+        xp: victory ? 4800 : 1000,
+        zen: victory ? 3400 : 850,
+        traderCoins: victory ? 35 : 14,
+        repId: 'archangel',
+        rep: victory ? 420 : 130,
+        jewels: victory ? { creation: 2, guardian: 2, bless: 2, soul: 2 } : { creation: 1, bless: 1 },
+        items,
+        vaultTrack: 'events',
+        vaultAmount: 1
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: victory
+          ? `🪞 [Doppelganger] ¡Victoria (${wave}/3 Oleadas · ${score.toLocaleString()} pts)! Recibiste Box of Kundun +4, +35 Cupones, +2 Creation, +2 Guardian, +2 Bless y +2 Soul.`
+          : '🪞 [Doppelganger] Recompensa de participación recibida (+850 Zen, +14 Cupones, +1 Creation, +1 Bless).'
+      });
+    },
+    onImperialGuardianReward: (player, { victory, stage, score }) => {
+      const char = loadLiveChar(player, db);
+      if (!char) return;
+      const spEl = SEED_SPHERE_KEYS[Math.floor(Math.random() * SEED_SPHERE_KEYS.length)];
+      const items = victory ? [createKundunBox(5)] : [];
+      const res = grantEventReward(player, {
+        source: 'Fortaleza Imperial (Gaion)',
+        xp: victory ? 5600 : 1200,
+        zen: victory ? 4200 : 950,
+        traderCoins: victory ? 40 : 16,
+        repId: 'archangel',
+        rep: victory ? 480 : 150,
+        jewels: victory ? { creation: 2, guardian: 2, harmony: 2, chaos: 2 } : { guardian: 1, chaos: 1 },
+        seedSpheres: victory ? { [spEl]: 1 } : {},
+        items,
+        vaultTrack: 'events',
+        vaultAmount: 2
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: victory
+          ? `👑 [Imperial Guardian] ¡Victoria (${stage}/3 Sectores · ${score.toLocaleString()} pts)! Recibiste Box of Kundun +5, +1 Seed Sphere, +40 Cupones, +2 Creation, +2 Guardian, +2 Harmony y +2 Chaos.`
+          : '👑 [Imperial Guardian] Recompensa de participación recibida (+950 Zen, +16 Cupones, +1 Guardian, +1 Chaos).'
+      });
+    },
     onMythicComplete: (player, { zoneId, level, timed, remainSec }) => {
       const char = loadLiveChar(player, db);
       if (!char) return;
@@ -872,6 +924,8 @@ export function createGameServer({
         devilSquareEvent: world.getDevilSquareState(),
         chaosCastleEvent: world.getChaosCastleState(),
         illusionTempleEvent: world.getIllusionTempleState(),
+        doppelgangerEvent: world.getDoppelgangerState(),
+        imperialGuardianEvent: world.getImperialGuardianState(),
         mythicState: world.getMythicState(),
         lfgListings: buildLfgSnapshot()
       });
@@ -1261,6 +1315,44 @@ export function createGameServer({
           }
         } else if (res.active) {
           ws.send({ t: 'chat', channel: 'world', text: `🔮 [ILLUSION TEMPLE] Ya está activo en Illusion Temple (Fase ${res.state.phase}/3, ${res.state.remain}s rest.).` });
+        }
+        return;
+      }
+
+      if (msg.t === 'trigger_doppelganger') {
+        const nowMs = Date.now();
+        if (!session.isAdmin && eventCooldowns.doppelgangerAt && (nowMs - eventCooldowns.doppelgangerAt) < 90000 && !world.getDoppelgangerState()?.active) {
+          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.doppelgangerAt)) / 1000);
+          ws.send({ t: 'chat', channel: 'system', text: `🪞 [DOPPELGANGER] La brecha dimensional reabrirá en ${waitSec}s.` });
+          return;
+        }
+        const res = world.triggerDoppelganger();
+        if (res.ok) {
+          eventCooldowns.doppelgangerAt = nowMs;
+          for (const p of getPlayersInZone('doppelganger')) {
+            p.ws.send(world.getZoneSnapshot('doppelganger', p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `🪞 [DOPPELGANGER] Ya está activo en Doppelganger (Oleada ${res.state.wave}/3, ${res.state.remain}s rest.).` });
+        }
+        return;
+      }
+
+      if (msg.t === 'trigger_imperialguardian') {
+        const nowMs = Date.now();
+        if (!session.isAdmin && eventCooldowns.imperialGuardianAt && (nowMs - eventCooldowns.imperialGuardianAt) < 90000 && !world.getImperialGuardianState()?.active) {
+          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.imperialGuardianAt)) / 1000);
+          ws.send({ t: 'chat', channel: 'system', text: `👑 [IMPERIAL GUARDIAN] La fortaleza reabrirá en ${waitSec}s.` });
+          return;
+        }
+        const res = world.triggerImperialGuardian();
+        if (res.ok) {
+          eventCooldowns.imperialGuardianAt = nowMs;
+          for (const p of getPlayersInZone('imperialguardian')) {
+            p.ws.send(world.getZoneSnapshot('imperialguardian', p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `👑 [IMPERIAL GUARDIAN] Ya está activo en Fortaleza Imperial (Sector ${res.state.stage}/3, ${res.state.remain}s rest.).` });
         }
         return;
       }

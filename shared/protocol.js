@@ -15,7 +15,8 @@ export const CLIENT_MSG_TYPES = new Set([
   'guild_create', 'guild_invite', 'guild_accept', 'guild_leave', 'guild_kick', 'guild_rank',
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
-  'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'trigger_illusiontemple', 'start_mythic',
+  'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'trigger_illusiontemple',
+  'trigger_doppelganger', 'trigger_imperialguardian', 'start_mythic',
   'raid_utility', 'mythic_teleport', 'trigger_seasonal_boss',
   'admin_cmd', 'ping'
 ]);
@@ -439,6 +440,8 @@ export function validateClientMessage(raw) {
     case 'trigger_devilsquare':
     case 'trigger_chaoscastle':
     case 'trigger_illusiontemple':
+    case 'trigger_doppelganger':
+    case 'trigger_imperialguardian':
     case 'trigger_seasonal_boss':
       return { ok: true, msg: { t } };
 

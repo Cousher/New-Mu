@@ -17,6 +17,7 @@ import { dedup, prune } from '@gltf-transform/functions';
 
 const RAW_BASE = 'https://raw.githubusercontent.com/Ignies/OpenMu-Client-Babylon/main/Data';
 const CACHE_DIR = '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/60817dfd-5d27-44c8-b653-96764dfd49f6/scratch/mu_data_cache';
+const LOUIS_CLIENT_DIR = '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/60817dfd-5d27-44c8-b653-96764dfd49f6/scratch/mu_client_louis/Data';
 const OUT_ROOT = path.resolve(import.meta.dirname, '..', 'assets', 'models', 'mu');
 const OUT_SETS = path.join(OUT_ROOT, 'sets');
 const OUT_ITEMS = path.join(OUT_ROOT, 'items');
@@ -250,11 +251,17 @@ function decodeTgaRaw(tgaBuf) {
 const folderIndexCache = new Map();
 function getFolderIndex(folder) {
   if (folderIndexCache.has(folder)) return folderIndexCache.get(folder);
+  const merged = new Map();
+  const louisDir = path.join(LOUIS_CLIENT_DIR, folder);
+  if (fs.existsSync(louisDir)) {
+    for (const f of fs.readdirSync(louisDir)) merged.set(f.toLowerCase(), f);
+  }
   const idxFile = path.join(CACHE_DIR, `_index_${folder.replace(/\//g, '_')}.json`);
-  let list = [];
   if (fs.existsSync(idxFile)) {
-    list = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
-  } else {
+    for (const f of JSON.parse(fs.readFileSync(idxFile, 'utf8'))) {
+      if (!merged.has(f.toLowerCase())) merged.set(f.toLowerCase(), f);
+    }
+  } else if (merged.size === 0) {
     const raw = execSync(`gh api "repos/Ignies/OpenMu-Client-Babylon/git/trees/main?recursive=1"`, { maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
     const tree = JSON.parse(raw).tree;
     const byFolder = {};
@@ -266,10 +273,12 @@ function getFolderIndex(folder) {
     }
     for (const [fld, files] of Object.entries(byFolder)) {
       fs.writeFileSync(path.join(CACHE_DIR, `_index_${fld}.json`), JSON.stringify(files));
-      folderIndexCache.set(fld, files);
+      if (fld === folder) {
+        for (const f of files) if (!merged.has(f.toLowerCase())) merged.set(f.toLowerCase(), f);
+      }
     }
-    list = byFolder[folder] || [];
   }
+  const list = Array.from(merged.values());
   folderIndexCache.set(folder, list);
   return list;
 }
@@ -278,6 +287,8 @@ async function fetchDataFile(folder, filename) {
   const files = getFolderIndex(folder);
   const actual = files.find(f => f.toLowerCase() === filename.toLowerCase());
   if (!actual) return null;
+  const louisPath = path.join(LOUIS_CLIENT_DIR, folder, actual);
+  if (fs.existsSync(louisPath)) return fs.readFileSync(louisPath);
   const localDir = path.join(CACHE_DIR, folder);
   fs.mkdirSync(localDir, { recursive: true });
   const localPath = path.join(localDir, actual);
@@ -799,15 +810,16 @@ const ITEM_MODELS = [
 ];
 
 async function exportItemOrWing(item) {
-  const raw = await fetchDataFile('Item', item.file);
-  if (!raw) { console.log(`SKIP missing Item/${item.file}`); return 0; }
+  const folder = item.folder || 'Item';
+  const raw = await fetchDataFile(folder, item.file);
+  if (!raw) { console.log(`SKIP missing ${folder}/${item.file}`); return 0; }
   const bmd = parseBmd(raw);
   const doc = new Document();
   const buffer = doc.createBuffer();
   const hasAnim = bmd.bones.length > 1 && bmd.actions.some(a => a.numKeys > 1);
   const { rootNode, boneNodes, worldBindMats, skin } = buildSkeletonInDoc(doc, buffer, bmd, 0);
   const texCache = new Map();
-  const node = await addBmdMeshesToNode(doc, buffer, 'Item', bmd, worldBindMats, hasAnim ? skin : null, item.id, texCache, {
+  const node = await addBmdMeshesToNode(doc, buffer, folder, bmd, worldBindMats, hasAnim ? skin : null, item.id, texCache, {
     metallic: item.metallic ?? 0.35,
     roughness: item.roughness ?? 0.38,
     additiveGlow: !!item.additiveGlow,
@@ -1126,7 +1138,105 @@ const LOUIS_MONSTERS = [
   { outName: 'mob_golden_dragon',    file: 'Monster32.bmd',  metallic: 0.58, roughness: 0.32 }
 ];
 
+const LOUIS_CLIENT_MONSTERS = [
+  // Official S6 bosses upgraded & missing (Kanturu Core, Santa Village, Imperial Guardian, Doppelganger)
+  { outName: 'boss_nightmare',       folder: 'Monster', file: 'monster118.bmd', metallic: 0.50, roughness: 0.36 },
+  { outName: 'boss_maya_hand',       folder: 'Monster', file: 'monster120.bmd', metallic: 0.44, roughness: 0.42 },
+  { outName: 'boss_cursed_santa',    folder: 'Monster', file: 'Monster156.bmd', metallic: 0.30, roughness: 0.50 },
+  { outName: 'mob_cursed_goblin',    folder: 'Monster', file: 'Monster157.bmd', metallic: 0.28, roughness: 0.52 },
+  { outName: 'boss_gaion',           folder: 'Monster', file: 'Monster165.bmd', metallic: 0.54, roughness: 0.34 },
+  { outName: 'boss_jerint',          folder: 'Monster', file: 'Monster166.bmd', metallic: 0.48, roughness: 0.38 },
+  { outName: 'mob_ig_raymond',       folder: 'Monster', file: 'Monster167.bmd', metallic: 0.46, roughness: 0.40 },
+  { outName: 'mob_ig_ercanne',       folder: 'Monster', file: 'Monster168.bmd', metallic: 0.44, roughness: 0.42 },
+  { outName: 'boss_destler',         folder: 'Monster', file: 'monster169.bmd', metallic: 0.50, roughness: 0.38 },
+  { outName: 'mob_ig_vermont',       folder: 'Monster', file: 'Monster170.bmd', metallic: 0.46, roughness: 0.40 },
+  { outName: 'mob_ig_kato',          folder: 'Monster', file: 'Monster171.bmd', metallic: 0.48, roughness: 0.38 },
+  { outName: 'mob_ig_galia',         folder: 'Monster', file: 'monster172.bmd', metallic: 0.46, roughness: 0.40 },
+  { outName: 'mob_ig_captain',       folder: 'Monster', file: 'Monster175.bmd', metallic: 0.48, roughness: 0.40 },
+  { outName: 'mob_ig_wizard',        folder: 'Monster', file: 'Monster176.bmd', metallic: 0.36, roughness: 0.44 },
+  { outName: 'mob_ig_assassin',      folder: 'Monster', file: 'Monster177.bmd', metallic: 0.42, roughness: 0.44 },
+  { outName: 'mob_dg_slaughterer',   folder: 'Monster', file: 'monster190.bmd', metallic: 0.40, roughness: 0.46 },
+  { outName: 'boss_dg_furious',      folder: 'Monster', file: 'monster191.bmd', metallic: 0.46, roughness: 0.40 },
+  { outName: 'mob_dg_larva',         folder: 'Monster', file: 'monster192.bmd', metallic: 0.28, roughness: 0.42 },
+  { outName: 'boss_dg_icewalker',    folder: 'Monster', file: 'Monster209.bmd', metallic: 0.48, roughness: 0.34 },
+  // Custom Louis Client Bosses & NPCs (Data/Custom/Monster)
+  { outName: 'boss_anubisath',       folder: 'Custom/Monster', file: 'Monster_Anubis.bmd', metallic: 0.46, roughness: 0.38 },
+  { outName: 'boss_king_golem',      folder: 'Custom/Monster', file: 'CustomNpc03.bmd',    metallic: 0.44, roughness: 0.42 },
+  { outName: 'mob_dinofols',         folder: 'Custom/Monster', file: 'Dinofols Mob.bmd',   metallic: 0.34, roughness: 0.48 },
+  { outName: 'boss_balog_custom',    folder: 'Custom/Monster', file: 'Monster171.bmd',     metallic: 0.48, roughness: 0.38 },
+  { outName: 'mob_crimson_assassin', folder: 'Custom/Monster', file: 'assassin_dier.bmd',  metallic: 0.44, roughness: 0.42 },
+  { outName: 'mob_relic_sentinel',   folder: 'Custom/Monster', file: 'Monster27.bmd',      metallic: 0.42, roughness: 0.44 },
+  { outName: 'npc_zanclair',         folder: 'Custom/Monster', file: 'CustomNpc01.bmd',    metallic: 0.36, roughness: 0.44 },
+  { outName: 'npc_healer_custom',    folder: 'Custom/Monster', file: 'CustomNpc02.bmd',    metallic: 0.30, roughness: 0.48 }
+];
+
+const LOUIS_CLIENT_ITEMS = [
+  // Fix Piercing Glove missing texture using authentic Louis Custom RF Gauntlet!
+  { id: 'wpn_piercing_glove',    folder: 'Custom/Item', file: 'Sword34.bmd',      metallic: 0.64, roughness: 0.28 },
+  { id: 'wpn_phoenix_soul_star', folder: 'Item',        file: 'sword36wing.bmd',  metallic: 0.66, roughness: 0.26 },
+  { id: 'wpn_archangelus',       folder: 'Item',        file: 'Archangelus.bmd',  metallic: 0.72, roughness: 0.22 },
+  { id: 'wing_rf_cape',          folder: 'Item',        file: 'Wing50.bmd',       wing: true, additiveGlow: false },
+  { id: 'wing_rf_master_cloak',  folder: 'Item',        file: 'Wing51.bmd',       wing: true, additiveGlow: false },
+  { id: 'wing_condor',           folder: 'Item',        file: 'condolwing.bmd',   wing: true, additiveGlow: true },
+  { id: 'pet_panda',             folder: 'Item',        file: 'PandaPet.bmd',     metallic: 0.16, roughness: 0.65 },
+  { id: 'pet_skeleton',          folder: 'Item',        file: 'skeletonpet.bmd',  metallic: 0.32, roughness: 0.50 }
+];
+
+const LOUIS_CLIENT_SKINS = [
+  { id: 'skin_breeder', file: 'Breeder.bmd',       metallic: 0.34, roughness: 0.48 },
+  { id: 'skin_freddy',  file: 'FreddyKrueger.bmd', metallic: 0.32, roughness: 0.52 },
+  { id: 'skin_sasuke',  file: 'sasuke.bmd',        metallic: 0.26, roughness: 0.54 },
+  { id: 'skin_bann',    file: 'bann.bmd',          metallic: 0.30, roughness: 0.50 }
+];
+
+async function exportCustomSkinSet(playerBmd, skinDef) {
+  const raw = await fetchDataFile('Custom/Skin', skinDef.file);
+  if (!raw) { console.log(`SKIP missing Custom/Skin/${skinDef.file}`); return 0; }
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const { rootNode, worldBindMats, skin } = buildSkeletonInDoc(doc, buffer, playerBmd, 1);
+  const texCache = new Map();
+  const bmd = parseBmd(raw);
+  const node = await addBmdMeshesToNode(doc, buffer, 'Custom/Skin', bmd, worldBindMats, skin, 'Slot_FullBody', texCache, {
+    metallic: skinDef.metallic,
+    roughness: skinDef.roughness,
+    maxTex: 256
+  });
+  if (!node) return 0;
+  rootNode.addChild(node);
+  await doc.transform(dedup());
+  const outPath = path.join(OUT_SETS, `${skinDef.id}.glb`);
+  await nodeIO.write(outPath, doc);
+  const sz = fs.statSync(outPath).size;
+  console.log(`OK sets/${skinDef.id}.glb (${(sz / 1024).toFixed(1)} KB, fullbody 60-bone skin)`);
+  return sz;
+}
+
 async function main() {
+  if (process.argv.includes('--louis-client')) {
+    const playerRaw = await fetchDataFile('Player', 'player.bmd');
+    if (!playerRaw) throw new Error('Missing Player/player.bmd');
+    const playerBmd = parseBmd(playerRaw);
+
+    console.log('=== LOUIS CLIENT: Exporting 27 Official + Custom Monsters/Bosses/NPCs ===');
+    let mobBytes = 0;
+    for (const m of LOUIS_CLIENT_MONSTERS) {
+      try { mobBytes += await exportMonster(m, m.folder || 'Monster'); } catch (e) { console.error(`FAIL mob ${m.outName}:`, e.message); }
+    }
+    console.log('\n=== LOUIS CLIENT: Exporting 8 RF Gloves, Pets & S6 Capes/Wings ===');
+    let itemBytes = 0;
+    for (const it of LOUIS_CLIENT_ITEMS) {
+      try { itemBytes += await exportItemOrWing(it); } catch (e) { console.error(`FAIL item ${it.id}:`, e.message); }
+    }
+    console.log('\n=== LOUIS CLIENT: Exporting 4 Rigged 60-Bone Custom Skins ===');
+    let skinBytes = 0;
+    for (const sk of LOUIS_CLIENT_SKINS) {
+      try { skinBytes += await exportCustomSkinSet(playerBmd, sk); } catch (e) { console.error(`FAIL skin ${sk.id}:`, e.message); }
+    }
+    console.log(`\nLOUIS CLIENT DONE! Mobs=${(mobBytes/1024/1024).toFixed(2)}MB, Items=${(itemBytes/1024/1024).toFixed(2)}MB, Skins=${(skinBytes/1024/1024).toFixed(2)}MB`);
+    return;
+  }
+
   if (process.argv.includes('--louis')) {
     const playerRaw = await fetchDataFile('Player', 'player.bmd');
     if (!playerRaw) throw new Error('Missing Player/player.bmd');

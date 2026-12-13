@@ -197,6 +197,14 @@ export class NetClient {
     return this.send({ t: 'trigger_illusiontemple' });
   }
 
+  triggerDoppelganger() {
+    return this.send({ t: 'trigger_doppelganger' });
+  }
+
+  triggerImperialGuardian() {
+    return this.send({ t: 'trigger_imperialguardian' });
+  }
+
   startMythic(zoneId, level) {
     return this.send({ t: 'start_mythic', zoneId, level });
   }
@@ -308,6 +316,8 @@ export class NetClient {
       if (msg.devilSquareEvent) s.devilSquareEvent = { ...s.devilSquareEvent, ...msg.devilSquareEvent };
       if (msg.chaosCastleEvent) s.chaosCastleEvent = { ...s.chaosCastleEvent, ...msg.chaosCastleEvent };
       if (msg.illusionTempleEvent) s.illusionTempleEvent = { ...s.illusionTempleEvent, ...msg.illusionTempleEvent };
+      if (msg.doppelgangerEvent) s.doppelgangerEvent = { ...s.doppelgangerEvent, ...msg.doppelgangerEvent };
+      if (msg.imperialGuardianEvent) s.imperialGuardianEvent = { ...s.imperialGuardianEvent, ...msg.imperialGuardianEvent };
       if (msg.mythicState) s.mythicState = { affixes: msg.mythicState.affixes || [], activeRuns: { ...(msg.mythicState.activeRuns || {}) } };
       if (Array.isArray(msg.lfgListings)) s.lfgListings = msg.lfgListings;
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
@@ -523,6 +533,20 @@ export class NetClient {
 
     if (msg.t === 'illusiontemple_event') {
       s.illusionTempleEvent = { ...s.illusionTempleEvent, ...msg };
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('events');
+      return;
+    }
+
+    if (msg.t === 'doppelganger_event') {
+      s.doppelgangerEvent = { ...s.doppelgangerEvent, ...msg };
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('events');
+      return;
+    }
+
+    if (msg.t === 'imperialguardian_event') {
+      s.imperialGuardianEvent = { ...s.imperialGuardianEvent, ...msg };
       if (msg.active && msg.announce) sound.playGoldenHorn();
       if (s.onUiNotify) s.onUiNotify('events');
       return;
@@ -1089,6 +1113,12 @@ export class NetClient {
     }
     if (pkt.illusionTemple) {
       s.illusionTempleEvent = { ...s.illusionTempleEvent, ...pkt.illusionTemple };
+    }
+    if (pkt.doppelganger) {
+      s.doppelgangerEvent = { ...s.doppelgangerEvent, ...pkt.doppelganger };
+    }
+    if (pkt.imperialGuardian) {
+      s.imperialGuardianEvent = { ...s.imperialGuardianEvent, ...pkt.imperialGuardian };
     }
     if (pkt.mythicRun) {
       s.mythicState = s.mythicState || { affixes: [], activeRuns: {} };
