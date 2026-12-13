@@ -9,7 +9,7 @@ import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
 import { refineMuMesh } from './modelGeometry.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { applyHeroFace } from './heroFaces.js';
-import { isCustomBackpiece, isCapeBackpiece, createClassBackpiece } from './classBackpieces.js';
+import { isCustomBackpiece, createClassBackpiece } from './classBackpieces.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
 import {
   applyMuDetailToMaterial,
@@ -393,7 +393,7 @@ export class ModelLibrary {
   // Instantiate a modular Weapon / Shield / Wing GLB from items/*.glb (used for 1st-Person Viewmodel!)
   instantiateItemProp(itemKey, targetHeight = 1.0, opts = {}) {
     const asset = this.ensureItem(itemKey);
-    if (!asset) return null;
+    if (!asset || asset.isCustomBackpiece) return null;
     return this._instantiateAssetProp(asset, targetHeight, opts);
   }
 
@@ -598,10 +598,10 @@ export class ModelLibrary {
     }
 
     // Mount Authentic Animated MU Wings or Class Capes directly onto Bone05 (Bone 47) + OpenMU FX!
+    // In MU Online Season 6, both Wings AND DL/RF Capes grant full flight (IdleFly / Fly)!
     let proceduralWingSides = null;
     let customBackpiece = null;
-    const isCapeEquipped = isCapeBackpiece(visuals.wingKey);
-    const hasFlyingWings = !!(visuals.wingKey && !isCapeEquipped);
+    const hasFlyingBackpiece = !!visuals.wingKey;
     if (visuals.wingKey) {
       if (wingAsset?.isCustomBackpiece) {
         customBackpiece = createClassBackpiece(visuals.wingKey, {
@@ -684,7 +684,7 @@ export class ModelLibrary {
     };
 
     const pickMoveClip = (hasWings, wk, inSafeZone, sprinting) => {
-      // Wearing Wings -> SOAR / FLY (NEVER jog on foot with wings!)
+      // Wearing Wings or Class Cape -> SOAR / FLY (authentic MU Online flight!)
       if (hasWings) return wk === 'bow' ? 'FlyBow' : 'Fly';
       if (inSafeZone && !sprinting) {
         if (wk === 'bow') return 'WalkBow';
@@ -720,8 +720,8 @@ export class ModelLibrary {
       return (seq % 2 === 1) ? 'AttackSword2' : 'AttackSword1';
     };
 
-    // Start immediately in the exact authentic stance (IdleFly for wings; grounded heroic stance for capes!)
-    const startClip = pickIdleClip(hasFlyingWings, visuals.weaponKind || 'unarmed');
+    // Start immediately in the exact authentic stance (IdleFly for both Wings and DL/RF Capes!)
+    const startClip = pickIdleClip(hasFlyingBackpiece, visuals.weaponKind || 'unarmed');
     switchAction(startClip, 1.0, 0.01, true);
 
     return {
@@ -740,7 +740,7 @@ export class ModelLibrary {
           isMoving    = !!animOrWalk.isMoving;
           sprinting   = !!animOrWalk.sprinting;
           inSafeZone  = !!animOrWalk.inSafeZone;
-          hasWings    = !isCapeEquipped && (animOrWalk.hasWings !== undefined ? !!animOrWalk.hasWings : hasFlyingWings);
+          hasWings    = animOrWalk.hasWings !== undefined ? !!animOrWalk.hasWings : hasFlyingBackpiece;
           wk          = animOrWalk.weaponKind || visuals.weaponKind || 'unarmed';
           swingAnim   = animOrWalk.swingAnim || 0;
           attackStyle = animOrWalk.attackStyle || 'slash';
@@ -753,7 +753,7 @@ export class ModelLibrary {
           isMoving    = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
           sprinting   = false;
           inSafeZone  = false;
-          hasWings    = hasFlyingWings;
+          hasWings    = hasFlyingBackpiece;
           wk          = visuals.weaponKind || 'unarmed';
           swingAnim   = swingAnimArg || 0;
           attackStyle = attackStyleArg || 'slash';
@@ -806,13 +806,13 @@ export class ModelLibrary {
 
         mixer.update(dt);
         for (const smx of subMixers) smx.update(dt);
-        if (customBackpiece) customBackpiece.update(timeSec, isMoving);
+        if (customBackpiece) customBackpiece.update(timeSec, movingNow, hasWings);
         if (proceduralWingSides) {
           const flap = Math.sin(timeSec * 4.6 + walkPhase * 0.5) * 0.24;
           for (const w of proceduralWingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
         }
 
-        // Dynamic AO contact shadow shrinks subtly while hovering/flying above ground with Wings!
+        // Dynamic AO contact shadow shrinks subtly while hovering/flying above ground with Wings or Cape!
         const targetShadowR = hasWings ? aoBaseR * 0.72 : aoBaseR;
         aoShadow.scale.setScalar(targetShadowR);
 
@@ -897,45 +897,57 @@ export class ModelLibrary {
       }
     });
 
-    // Normalize character height & snap feet cleanly to y = 0
+    // Normalize character height & snap feet cleanly to y = 0 inside a hoverable bodyGroup
     const desiredH = (cfg.height || 2.15) * targetScale;
     const s = desiredH / asset.baseHeight;
+    const bodyGroup = new THREE.Group();
     cloned.scale.setScalar(s);
     cloned.position.set(-asset.centerX * s, -asset.minY * s, -asset.centerZ * s);
     cloned.rotation.y = cfg.yawOffset || 0;
-    wrapper.add(cloned);
+    bodyGroup.add(cloned);
+    wrapper.add(bodyGroup);
 
-    // Grounded soft Ambient Occlusion contact shadow
+    // Native airborne hover/flight for flying MU monsters (NO Dark Knight wings glued on!)
+    const isFlyingMob = !!opts.flying;
+    const baseFlyLift = isFlyingMob ? (Number(opts.flyHeight) > 0 ? Number(opts.flyHeight) : 0.55) : 0;
+    const flyPhase = Math.random() * Math.PI * 2;
+    let curFlyLift = baseFlyLift;
+    bodyGroup.position.y = curFlyLift;
+
+    // Grounded soft Ambient Occlusion contact shadow (stays on ground and shrinks subtly when flying!)
     const aoShadow = getContactShadow();
     const aoR = Math.max(0.75, Math.min(3.6, desiredH * (isBoss ? 0.52 : 0.42)));
-    aoShadow.scale.setScalar(aoR);
+    aoShadow.scale.setScalar(isFlyingMob ? aoR * 0.74 : aoR);
     aoShadow.position.y = 0.03;
     wrapper.add(aoShadow);
 
-    // Optional Wings for NPCs / PvP champions (non-modular)
-    const geos = getSharedGeos();
-    let wingSides = null;
+    // Explicit class backpiece ONLY when opts.wingKey is passed (e.g. PvP rival player champions)
     let wingMixer = null;
     let wingProp = null;
+    let customBackpiece = null;
+    let backpieceFx = null;
 
-    if (opts.wings && !isBoss && !key.includes('archangel')) {
-      const wingKey = (opts.wingsTier || 2) >= 3 && this.has('wing_storm') ? 'wing_storm'
-                    : this.has('wing_dragon') ? 'wing_dragon' : null;
-      if (wingKey) {
-        const wProp = this.instantiateProp(wingKey, 2.75 * targetScale, { fitMaxDim: true, centerOrigin: true, castShadow: false, animSpeed: 1.05 });
+    if (opts.wingKey) {
+      if (isCustomBackpiece(opts.wingKey)) {
+        customBackpiece = createClassBackpiece(opts.wingKey, { plus: 11, rarity: 'legendary' });
+        if (customBackpiece) {
+          const muScale = desiredH / 205;
+          customBackpiece.group.scale.setScalar(muScale);
+          customBackpiece.group.rotation.x = -Math.PI / 2;
+          customBackpiece.group.position.set(0, desiredH * 0.70, -0.10 * targetScale);
+          bodyGroup.add(customBackpiece.group);
+          backpieceFx = createWingFx(customBackpiece.group, bodyGroup, opts.wingKey);
+        }
+      } else {
+        const wProp = this.instantiateItemProp(opts.wingKey, 2.75 * targetScale, { fitMaxDim: true, centerOrigin: true, castShadow: false, animSpeed: 1.05 })
+          || this.instantiateProp(opts.wingKey, 2.75 * targetScale, { fitMaxDim: true, centerOrigin: true, castShadow: false, animSpeed: 1.05 });
         if (wProp) {
           wProp.group.position.set(0, desiredH * 0.72, -0.22 * targetScale);
           wProp.group.rotation.y = Math.PI;
-          wrapper.add(wProp.group);
+          bodyGroup.add(wProp.group);
           wingMixer = wProp.mixer;
           wingProp = wProp;
         }
-      } else {
-        const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
-        const wp = makeWingPair(wCol, geos, 0.95 * targetScale, 5);
-        wp.wingRoot.position.set(0, desiredH * 0.66, -0.22 * targetScale);
-        wrapper.add(wp.wingRoot);
-        wingSides = wp.sides;
       }
     }
 
@@ -1006,6 +1018,7 @@ export class ModelLibrary {
       group: wrapper,
       isGlb: true,
       isMu,
+      isFlying: isFlyingMob,
       getActiveClipName() { return currentClipName; },
       setCastShadow(enabled) {
         for (const m of shadowMeshes) m.castShadow = enabled;
@@ -1065,11 +1078,26 @@ export class ModelLibrary {
           mixer.update(dt);
         }
 
-        if (wingMixer) wingMixer.update(dt);
-        if (wingSides) {
-          const flap = Math.sin(timeSec * 4.2 + walkPhase * 0.5) * 0.22;
-          for (const w of wingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
+        // Smooth native flight hover & landing on death (without needing player/DK wings!)
+        if (isFlyingMob) {
+          if (dead || isDeadPlayed) {
+            curFlyLift = Math.max(0, curFlyLift - dt * 2.4);
+            bodyGroup.position.y = curFlyLift;
+            bodyGroup.rotation.x *= Math.max(0, 1 - dt * 8);
+          } else {
+            curFlyLift = baseFlyLift;
+            const bob = Math.sin(timeSec * 2.4 + flyPhase) * 0.14 + Math.cos(timeSec * 1.4 + flyPhase) * 0.05;
+            bodyGroup.position.y = Math.max(0.08, curFlyLift + bob);
+            const targetPitch = moveCooldown > 0 ? 0.07 : 0;
+            bodyGroup.rotation.x += (targetPitch - bodyGroup.rotation.x) * Math.min(1, dt * 6);
+          }
+          const liftRatio = baseFlyLift > 0 ? (curFlyLift / baseFlyLift) : 0;
+          aoShadow.scale.setScalar(aoR * (1 - 0.26 * liftRatio));
         }
+
+        if (wingMixer) wingMixer.update(dt);
+        if (customBackpiece) customBackpiece.update(timeSec, moveCooldown > 0, isFlyingMob && !dead && !isDeadPlayed);
+        if (backpieceFx) backpieceFx.update(dt, timeSec);
         if (muUniforms) muUniforms.uMuTime.value = timeSec;
 
         for (const m of clonedMats) {
@@ -1085,6 +1113,8 @@ export class ModelLibrary {
         }
       },
       dispose() {
+        backpieceFx?.dispose?.();
+        customBackpiece?.dispose?.();
         wingProp?.dispose?.();
         for (const m of clonedMats) m?.dispose?.();
         cloned.traverse(obj => { if (obj.isSkinnedMesh && obj.skeleton) obj.skeleton.dispose?.(); });

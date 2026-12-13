@@ -834,7 +834,7 @@ export function getActiveSeasonalEvent(nowMs = Date.now()) {
 
 export const MOB_TEMPLATES = {
   // === LORENCIA ===
-  budge_dragon: { id: 'budge_dragon', name: 'Budge Dragon', level: 3,  rank: 'normal', hp: 165,  dmg: 14, xp: 68,  zen: 55,  speed: 4.2, range: 3.6, scale: 0.95, bodyColor: '#b53b2a', accentColor: '#ffaa33', shape: 'dragon' },
+  budge_dragon: { id: 'budge_dragon', name: 'Budge Dragon', level: 3,  rank: 'normal', hp: 165,  dmg: 14, xp: 68,  zen: 55,  speed: 4.2, range: 3.6, scale: 0.95, bodyColor: '#b53b2a', accentColor: '#ffaa33', shape: 'dragon', flying: true, flyHeight: 0.42 },
   bull_fighter: { id: 'bull_fighter', name: 'Bull Fighter', level: 6,  rank: 'normal', hp: 255,  dmg: 20, xp: 105, zen: 85,  speed: 4.5, range: 4.0, scale: 1.15, bodyColor: '#7c3f2c', accentColor: '#d9c6a5', shape: 'brute' },
   skeleton_war: { id: 'skeleton_war', name: 'Skeleton Warrior', level: 10, rank: 'normal', hp: 380, dmg: 28, xp: 160, zen: 130, speed: 4.8, range: 4.0, scale: 1.05, bodyColor: '#d8d4c5', accentColor: '#8899aa', shape: 'humanoid' },
   lich_elite:   { id: 'lich_elite',   name: 'Lich de Lorencia', level: 14, rank: 'elite', hp: 920, dmg: 44, xp: 420, zen: 340, speed: 4.0, range: 14, scale: 1.35, bodyColor: '#4a2c6b', accentColor: '#58e1ff', shape: 'caster',
@@ -842,7 +842,7 @@ export const MOB_TEMPLATES = {
 
   // === ELBELAND ===
   strange_rabbit:     { id: 'strange_rabbit',     name: 'Conejo Corrompido', level: 9,  rank: 'normal', hp: 310,  dmg: 23, xp: 135, zen: 115, speed: 5.0, range: 3.8, scale: 0.96, bodyColor: '#a855f7', accentColor: '#e9d5ff', shape: 'brute' },
-  polluted_butterfly: { id: 'polluted_butterfly', name: 'Mariposa Maldita',  level: 12, rank: 'normal', hp: 410,  dmg: 30, xp: 185, zen: 155, speed: 5.2, range: 5.5, scale: 1.05, bodyColor: '#c084fc', accentColor: '#86efac', shape: 'caster', wings: true },
+  polluted_butterfly: { id: 'polluted_butterfly', name: 'Mariposa Maldita',  level: 12, rank: 'normal', hp: 410,  dmg: 30, xp: 185, zen: 155, speed: 5.2, range: 5.5, scale: 1.05, bodyColor: '#c084fc', accentColor: '#86efac', shape: 'caster', flying: true, flyHeight: 0.48 },
   cursed_lich:        { id: 'cursed_lich',        name: 'Lich de Elbeland',  level: 15, rank: 'normal', hp: 540,  dmg: 38, xp: 245, zen: 205, speed: 4.3, range: 13,  scale: 1.18, bodyColor: '#581c87', accentColor: '#38bdf8', shape: 'caster',
     mechanics: [{ name: 'Sello Maldito', type: 'cast_interrupt', cd: 10, cast: 2.4, dmgMult: 2.0, color: '#c084fc' }] },
   totem_golem:        { id: 'totem_golem',        name: 'Golem Tótem Ancestral (Jefe)', level: 18, rank: 'boss', hp: 2800, dmg: 64, xp: 1350, zen: 1200, speed: 3.9, range: 5.2, scale: 1.85, bodyColor: '#6b21a8', accentColor: '#fde047', shape: 'brute',
@@ -863,9 +863,9 @@ export const MOB_TEMPLATES = {
     ] },
 
   // === GOLDEN INVASION MONSTERS ===
-  golden_budge:     { id: 'golden_budge',     modelTpl: 'budge_dragon',    name: 'Golden Budge Dragon', level: 10, rank: 'golden', golden: true, boxTier: 1, hp: 780,  dmg: 32, xp: 520,  zen: 850,  speed: 4.8, range: 4.2, scale: 1.35, bodyColor: '#facc15', accentColor: '#fef08a', shape: 'dragon',
+  golden_budge:     { id: 'golden_budge',     modelTpl: 'budge_dragon',    name: 'Golden Budge Dragon', level: 10, rank: 'golden', golden: true, boxTier: 1, hp: 780,  dmg: 32, xp: 520,  zen: 850,  speed: 4.8, range: 4.2, scale: 1.35, bodyColor: '#facc15', accentColor: '#fef08a', shape: 'dragon', flying: true, flyHeight: 0.48,
     mechanics: [{ name: 'Aliento Dorado', type: 'aoe_ground', cd: 8, cast: 1.9, radius: 6.5, dmgMult: 1.9, color: '#facc15' }] },
-  golden_dragon:    { id: 'golden_dragon',    modelTpl: 'budge_dragon',    name: 'Golden Dragon (Invasión)', level: 22, rank: 'golden', golden: true, boxTier: 3, hp: 2200, dmg: 68, xp: 1450, zen: 2200, speed: 5.0, range: 5.5, scale: 1.95, bodyColor: '#eab308', accentColor: '#fef08a', shape: 'dragon', wings: true,
+  golden_dragon:    { id: 'golden_dragon',    modelTpl: 'budge_dragon',    name: 'Golden Dragon (Invasión)', level: 22, rank: 'golden', golden: true, boxTier: 3, hp: 2200, dmg: 68, xp: 1450, zen: 2200, speed: 5.0, range: 5.5, scale: 1.95, bodyColor: '#eab308', accentColor: '#fef08a', shape: 'dragon', flying: true, flyHeight: 0.85,
     mechanics: [{ name: 'Llamarada Imperial Dorada', type: 'aoe_ground', cd: 7.5, cast: 1.9, radius: 8.5, dmgMult: 2.2, color: '#f59e0b' }] },
   golden_tantallos: { id: 'golden_tantallos', modelTpl: 'tarkan_tantallos',name: 'Golden Tantallos (Invasión)', level: 28, rank: 'golden', golden: true, boxTier: 3, hp: 2900, dmg: 82, xp: 1850, zen: 2700, speed: 4.3, range: 5.0, scale: 1.75, bodyColor: '#facc15', accentColor: '#fde047', shape: 'brute',
     mechanics: [{ name: 'Terremoto Áureo', type: 'aoe_ground', cd: 8, cast: 2.0, radius: 8.0, dmgMult: 2.3, color: '#facc15' }] },
@@ -892,10 +892,10 @@ export const MOB_TEMPLATES = {
     ] },
 
   // === LOST TOWER ===
-  lt_shadow:    { id: 'lt_shadow',    name: 'Sombra de la Torre',     level: 29, rank: 'normal', hp: 1420, dmg: 76,  xp: 630,  zen: 500,  speed: 5.0, range: 4.4, scale: 1.15, bodyColor: '#312e81', accentColor: '#a855f7', shape: 'caster' },
-  lt_devil:     { id: 'lt_devil',     name: 'Demonio de Lost Tower',  level: 32, rank: 'normal', hp: 1680, dmg: 88,  xp: 740,  zen: 590,  speed: 4.9, range: 5.2, scale: 1.25, bodyColor: '#7f1d1d', accentColor: '#fb923c', shape: 'humanoid', wings: true },
+  lt_shadow:    { id: 'lt_shadow',    name: 'Sombra de la Torre',     level: 29, rank: 'normal', hp: 1420, dmg: 76,  xp: 630,  zen: 500,  speed: 5.0, range: 4.4, scale: 1.15, bodyColor: '#312e81', accentColor: '#a855f7', shape: 'caster', flying: true, flyHeight: 0.42 },
+  lt_devil:     { id: 'lt_devil',     name: 'Demonio de Lost Tower',  level: 32, rank: 'normal', hp: 1680, dmg: 88,  xp: 740,  zen: 590,  speed: 4.9, range: 5.2, scale: 1.25, bodyColor: '#7f1d1d', accentColor: '#fb923c', shape: 'humanoid', flying: true, flyHeight: 0.58 },
   death_knight: { id: 'death_knight', name: 'Caballero de la Muerte', level: 35, rank: 'normal', hp: 2050, dmg: 102, xp: 880,  zen: 710,  speed: 4.8, range: 4.8, scale: 1.32, bodyColor: '#1e293b', accentColor: '#ef4444', shape: 'humanoid' },
-  balrog_boss:  { id: 'balrog_boss',  name: 'Balrog, Señor de la Torre (Jefe)', level: 38, rank: 'boss', hp: 7200, dmg: 132, xp: 3600, zen: 3100, speed: 4.7, range: 6.0, scale: 2.15, bodyColor: '#991b1b', accentColor: '#f97316', shape: 'boss', wings: true,
+  balrog_boss:  { id: 'balrog_boss',  name: 'Balrog, Señor de la Torre (Jefe)', level: 38, rank: 'boss', hp: 7200, dmg: 132, xp: 3600, zen: 3100, speed: 4.7, range: 6.0, scale: 2.15, bodyColor: '#991b1b', accentColor: '#f97316', shape: 'boss',
     phases: [
       { hpPct: 0.60, yell: '¡FASE 2: La Torre Perdida arde con mi guadaña infernal!', dmgMult: 1.18, color: '#f97316' },
       { hpPct: 0.28, yell: '¡FASE 3 (FURIA DE BALROG): Cenizas seréis bajo mis pies!', dmgMult: 1.34, color: '#ef4444' }
@@ -906,9 +906,9 @@ export const MOB_TEMPLATES = {
     ] },
 
   // === ATLANS ===
-  atlans_bahamut:  { id: 'atlans_bahamut',  name: 'Bahamut de Atlans',  level: 34, rank: 'normal', hp: 1850, dmg: 94,  xp: 810,  zen: 650,  speed: 5.0, range: 4.5, scale: 1.18, bodyColor: '#0e7490', accentColor: '#67e8f9', shape: 'brute' },
-  atlans_vepar:    { id: 'atlans_vepar',    name: 'Vepar Abisal',       level: 37, rank: 'normal', hp: 2050, dmg: 106, xp: 920,  zen: 740,  speed: 4.8, range: 14,  scale: 1.15, bodyColor: '#155e75', accentColor: '#a5f3fc', shape: 'caster' },
-  silver_valkyrie: { id: 'silver_valkyrie', name: 'Valquiria de Plata', level: 40, rank: 'normal', hp: 2380, dmg: 118, xp: 1060, zen: 850,  speed: 5.2, range: 15,  scale: 1.24, bodyColor: '#64748b', accentColor: '#38bdf8', shape: 'humanoid', wings: true },
+  atlans_bahamut:  { id: 'atlans_bahamut',  name: 'Bahamut de Atlans',  level: 34, rank: 'normal', hp: 1850, dmg: 94,  xp: 810,  zen: 650,  speed: 5.0, range: 4.5, scale: 1.18, bodyColor: '#0e7490', accentColor: '#67e8f9', shape: 'brute', flying: true, flyHeight: 0.45 },
+  atlans_vepar:    { id: 'atlans_vepar',    name: 'Vepar Abisal',       level: 37, rank: 'normal', hp: 2050, dmg: 106, xp: 920,  zen: 740,  speed: 4.8, range: 14,  scale: 1.15, bodyColor: '#155e75', accentColor: '#a5f3fc', shape: 'caster', flying: true, flyHeight: 0.42 },
+  silver_valkyrie: { id: 'silver_valkyrie', name: 'Valquiria de Plata', level: 40, rank: 'normal', hp: 2380, dmg: 118, xp: 1060, zen: 850,  speed: 5.2, range: 15,  scale: 1.24, bodyColor: '#64748b', accentColor: '#38bdf8', shape: 'humanoid', flying: true, flyHeight: 0.48 },
   lizard_king:     { id: 'lizard_king',     name: 'Rey Lagarto',        level: 42, rank: 'elite',  hp: 3900, dmg: 132, xp: 1720, zen: 1300, speed: 4.6, range: 5.2, scale: 1.52, bodyColor: '#0f766e', accentColor: '#22d3ee', shape: 'brute',
     mechanics: [{ name: 'Chorro Abisal', type: 'aoe_ground', cd: 8.0, cast: 1.9, radius: 7.5, dmgMult: 2.2, color: '#22d3ee' }] },
   hydra_boss:      { id: 'hydra_boss',      name: 'Hidra de las Profundidades (Jefe)', level: 44, rank: 'boss', hp: 9200, dmg: 148, xp: 4500, zen: 4000, speed: 4.4, range: 12, scale: 2.25, bodyColor: '#0e7490', accentColor: '#38bdf8', shape: 'dragon',
@@ -937,13 +937,13 @@ export const MOB_TEMPLATES = {
       { name: 'Lanza de Magma',             type: 'cast_interrupt', cd: 11,  cast: 2.5, dmgMult: 2.6, color: '#facc15' }
     ] },
 
-  // === ICARUS ===
-  icarus_alquamos: { id: 'icarus_alquamos', name: 'Alquamos Celestial',  level: 50, rank: 'normal', hp: 3550, dmg: 158, xp: 1620, zen: 1320, speed: 5.1, range: 6.0, scale: 1.28, bodyColor: '#1d4ed8', accentColor: '#93c5fd', shape: 'caster', wings: true },
-  queen_rainier:   { id: 'queen_rainier',   name: 'Reina Rainier',       level: 53, rank: 'normal', hp: 3950, dmg: 170, xp: 1820, zen: 1480, speed: 5.0, range: 14,  scale: 1.32, bodyColor: '#4338ca', accentColor: '#c4b5fd', shape: 'caster', wings: true },
-  great_drakan:    { id: 'great_drakan',    name: 'Gran Drakan',         level: 55, rank: 'normal', hp: 4450, dmg: 182, xp: 2050, zen: 1680, speed: 4.9, range: 6.5, scale: 1.48, bodyColor: '#1e3a8a', accentColor: '#38bdf8', shape: 'dragon', wings: true },
-  phantom_knight:  { id: 'phantom_knight',  name: 'Caballero Fantasma',  level: 57, rank: 'elite',  hp: 5800, dmg: 194, xp: 2650, zen: 2150, speed: 5.3, range: 5.5, scale: 1.45, bodyColor: '#312e81', accentColor: '#e0e7ff', shape: 'humanoid', wings: true,
+  // === ICARUS (Native airborne sky creatures — NO Dark Knight wings attached!) ===
+  icarus_alquamos: { id: 'icarus_alquamos', name: 'Alquamos Celestial',  level: 50, rank: 'normal', hp: 3550, dmg: 158, xp: 1620, zen: 1320, speed: 5.1, range: 6.0, scale: 1.28, bodyColor: '#1d4ed8', accentColor: '#93c5fd', shape: 'caster', flying: true, flyHeight: 0.75 },
+  queen_rainier:   { id: 'queen_rainier',   name: 'Reina Rainier',       level: 53, rank: 'normal', hp: 3950, dmg: 170, xp: 1820, zen: 1480, speed: 5.0, range: 14,  scale: 1.32, bodyColor: '#4338ca', accentColor: '#c4b5fd', shape: 'caster', flying: true, flyHeight: 0.70 },
+  great_drakan:    { id: 'great_drakan',    name: 'Gran Drakan',         level: 55, rank: 'normal', hp: 4450, dmg: 182, xp: 2050, zen: 1680, speed: 4.9, range: 6.5, scale: 1.48, bodyColor: '#1e3a8a', accentColor: '#38bdf8', shape: 'dragon', flying: true, flyHeight: 0.90 },
+  phantom_knight:  { id: 'phantom_knight',  name: 'Caballero Fantasma',  level: 57, rank: 'elite',  hp: 5800, dmg: 194, xp: 2650, zen: 2150, speed: 5.3, range: 5.5, scale: 1.45, bodyColor: '#312e81', accentColor: '#e0e7ff', shape: 'humanoid', flying: true, flyHeight: 0.65,
     mechanics: [{ name: 'Tajo Astral', type: 'aoe_ground', cd: 8, cast: 1.8, radius: 7.5, dmgMult: 2.3, color: '#818cf8' }] },
-  phoenix_boss:    { id: 'phoenix_boss',    name: 'Fénix de la Oscuridad (Jefe)', level: 59, rank: 'boss', hp: 15200, dmg: 202, xp: 7600, zen: 7000, speed: 5.1, range: 14, scale: 2.45, bodyColor: '#3b0764', accentColor: '#f59e0b', shape: 'dragon', wings: true,
+  phoenix_boss:    { id: 'phoenix_boss',    name: 'Fénix de la Oscuridad (Jefe)', level: 59, rank: 'boss', hp: 15200, dmg: 202, xp: 7600, zen: 7000, speed: 5.1, range: 14, scale: 2.45, bodyColor: '#3b0764', accentColor: '#f59e0b', shape: 'dragon', flying: true, flyHeight: 1.05,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: Los cielos de Ícaro arden en fuego astral!', dmgMult: 1.18, color: '#818cf8' },
       { hpPct: 0.30, yell: '¡FASE 3 (RENACER DEL FÉNIX): ¡Caed al vacío eterno!', dmgMult: 1.38, color: '#f59e0b' }
@@ -957,7 +957,7 @@ export const MOB_TEMPLATES = {
   bc_skeleton:  { id: 'bc_skeleton',  name: 'Caballero de Sangre', level: 24, rank: 'elite', hp: 1350, dmg: 64, xp: 550, zen: 480, speed: 4.9, range: 4.5, scale: 1.2, bodyColor: '#7f1d1d', accentColor: '#fca5a5', shape: 'humanoid' },
   bc_sorcerer:  { id: 'bc_sorcerer',  name: 'Mago de Espíritus',   level: 26, rank: 'elite', hp: 1250, dmg: 76, xp: 620, zen: 520, speed: 4.2, range: 16,  scale: 1.2, bodyColor: '#581c87', accentColor: '#f87171', shape: 'caster' },
   crystal_gate: { id: 'crystal_gate', name: 'Puerta de Cristal',   level: 28, rank: 'elite', hp: 2600, dmg: 22, xp: 900, zen: 750, speed: 0,   range: 8,   scale: 2.4, bodyColor: '#67e8f9', accentColor: '#ffffff', shape: 'crystal' },
-  bc_boss:      { id: 'bc_boss',      name: 'Guardián del Puente (Jefe)', level: 30, rank: 'boss', hp: 5800, dmg: 112, xp: 2800, zen: 2400, speed: 4.6, range: 5.5, scale: 2.0, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss', wings: true,
+  bc_boss:      { id: 'bc_boss',      name: 'Guardián del Puente (Jefe)', level: 30, rank: 'boss', hp: 5800, dmg: 112, xp: 2800, zen: 2400, speed: 4.6, range: 5.5, scale: 2.0, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss', flying: true, flyHeight: 0.55,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: La sangre del puente arde bajo vuestros pies!', dmgMult: 1.15, color: '#ef4444' },
       { hpPct: 0.30, yell: '¡FASE 3 (ENFURECIDO): Nadie reclamará la Espada del Arcángel!', dmgMult: 1.32, color: '#dc2626' }
@@ -969,7 +969,7 @@ export const MOB_TEMPLATES = {
 
   // === KALIMA RAID ===
   kalima_guard: { id: 'kalima_guard', name: 'Centinela de Kalima', level: 48, rank: 'elite', hp: 3200, dmg: 130, xp: 1400, zen: 1050, speed: 4.8, range: 5.0, scale: 1.4, bodyColor: '#3b0764', accentColor: '#c084fc', shape: 'humanoid' },
-  kundun_boss:  { id: 'kundun_boss',  name: 'Lord of Kundun (Jefe de Banda)', level: 58, rank: 'boss', hp: 14500, dmg: 185, xp: 6800, zen: 6500, speed: 4.5, range: 15, scale: 2.45, bodyColor: '#2e1065', accentColor: '#f59e0b', shape: 'boss', wings: true,
+  kundun_boss:  { id: 'kundun_boss',  name: 'Lord of Kundun (Jefe de Banda)', level: 58, rank: 'boss', hp: 14500, dmg: 185, xp: 6800, zen: 6500, speed: 4.5, range: 15, scale: 2.45, bodyColor: '#2e1065', accentColor: '#f59e0b', shape: 'boss', flying: true, flyHeight: 0.38,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: Contemplad el Abismo de Kalima!', dmgMult: 1.18, color: '#c084fc' },
       { hpPct: 0.30, yell: '¡FASE 3 (IRA DE KUNDUN): Vuestras almas me pertenecen!', dmgMult: 1.36, color: '#f97316' }
@@ -982,7 +982,7 @@ export const MOB_TEMPLATES = {
 
   // === KANTURU / SELUPAN ENDGAME RAID ===
   kanturu_twin:   { id: 'kanturu_twin',   name: 'Twin Tale de Kanturu', level: 54, rank: 'elite', hp: 4100, dmg: 155, xp: 1800, zen: 1400, speed: 5.0, range: 5.2, scale: 1.45, bodyColor: '#1e3a5f', accentColor: '#38bdf8', shape: 'brute' },
-  maya_nightmare: { id: 'maya_nightmare', name: 'Nightmare (Mano de Maya)', level: 58, rank: 'boss', hp: 13800, dmg: 195, xp: 6500, zen: 6200, speed: 4.8, range: 10, scale: 2.25, bodyColor: '#1e293b', accentColor: '#22d3ee', shape: 'boss', wings: true,
+  maya_nightmare: { id: 'maya_nightmare', name: 'Nightmare (Mano de Maya)', level: 58, rank: 'boss', hp: 13800, dmg: 195, xp: 6500, zen: 6200, speed: 4.8, range: 10, scale: 2.25, bodyColor: '#1e293b', accentColor: '#22d3ee', shape: 'boss', flying: true, flyHeight: 0.65,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: Refinería de Kanturu en sobrecarga!', dmgMult: 1.18, color: '#22d3ee' },
       { hpPct: 0.30, yell: '¡FASE 3: Colapso del Núcleo de Maya!', dmgMult: 1.35, color: '#818cf8' }
@@ -991,7 +991,7 @@ export const MOB_TEMPLATES = {
       { name: 'Láser de Refinería', type: 'aoe_ground', cd: 7.0, cast: 1.9, radius: 9.0, dmgMult: 2.5, color: '#22d3ee' },
       { name: 'Pulso de Maya', type: 'cast_interrupt', cd: 12, cast: 2.6, dmgMult: 2.8, color: '#818cf8' }
     ] },
-  selupan_boss:   { id: 'selupan_boss',   name: 'Selupan de LaCleon (Jefe Master)', level: 60, rank: 'boss', hp: 18500, dmg: 220, xp: 9200, zen: 8800, speed: 5.1, range: 12, scale: 2.55, bodyColor: '#0f172a', accentColor: '#34d399', shape: 'dragon', wings: true,
+  selupan_boss:   { id: 'selupan_boss',   name: 'Selupan de LaCleon (Jefe Master)', level: 60, rank: 'boss', hp: 18500, dmg: 220, xp: 9200, zen: 8800, speed: 5.1, range: 12, scale: 2.55, bodyColor: '#0f172a', accentColor: '#34d399', shape: 'dragon', flying: true, flyHeight: 0.55,
     phases: [
       { hpPct: 0.65, yell: '¡FASE 2: El hielo tóxico de LaCleon os consumirá!', dmgMult: 1.20, color: '#10b981' },
       { hpPct: 0.30, yell: '¡FASE 3 (FURIA MASTER): Selupan desata el invierno eterno!', dmgMult: 1.40, color: '#38bdf8' }
@@ -1001,21 +1001,21 @@ export const MOB_TEMPLATES = {
       { name: 'Regeneración Glacial', type: 'heal_interrupt', cd: 13, cast: 3.0, healPct: 0.14, color: '#38bdf8' }
     ] },
 
-  // === VALLE DE LOREN PvP ===
-  pvp_dk:  { id: 'pvp_dk',  name: 'Campeón Rival [Blade Master]', level: 10, pvp: true, rank: 'pvp', hp: 1200, dmg: 55, xp: 450, zen: 500, speed: 5.6, range: 4.8, scale: 1.15, bodyColor: '#b91c1c', accentColor: '#fbbf24', shape: 'humanoid', wings: true,
+  // === VALLE DE LOREN PvP (Class-authentic wings & capes!) ===
+  pvp_dk:  { id: 'pvp_dk',  name: 'Campeón Rival [Blade Master]', level: 10, pvp: true, rank: 'pvp', hp: 1200, dmg: 55, xp: 450, zen: 500, speed: 5.6, range: 4.8, scale: 1.15, bodyColor: '#b91c1c', accentColor: '#fbbf24', shape: 'humanoid', wingKey: 'wing_storm',    flying: true, flyHeight: 0.45,
     mechanics: [{ name: 'Twisting Slash PvP', type: 'aoe_ground', cd: 8, cast: 1.6, radius: 6.5, dmgMult: 1.8, color: '#ef4444' }] },
-  pvp_dw:  { id: 'pvp_dw',  name: 'Archimago Rival [Grand Master]', level: 10, pvp: true, rank: 'pvp', hp: 960, dmg: 64, xp: 450, zen: 500, speed: 5.2, range: 17, scale: 1.12, bodyColor: '#1d4ed8', accentColor: '#93c5fd', shape: 'caster', wings: true,
+  pvp_dw:  { id: 'pvp_dw',  name: 'Archimago Rival [Grand Master]', level: 10, pvp: true, rank: 'pvp', hp: 960, dmg: 64, xp: 450, zen: 500, speed: 5.2, range: 17, scale: 1.12, bodyColor: '#1d4ed8', accentColor: '#93c5fd', shape: 'caster', wingKey: 'wing_eternal',  flying: true, flyHeight: 0.45,
     mechanics: [{ name: 'Ice Storm PvP', type: 'aoe_ground', cd: 8, cast: 1.7, radius: 7.0, dmgMult: 1.9, color: '#60a5fa' }] },
-  pvp_elf: { id: 'pvp_elf', name: 'Centinela Rival [High Elf]', level: 10, pvp: true, rank: 'pvp', hp: 1050, dmg: 50, xp: 450, zen: 500, speed: 5.8, range: 19, scale: 1.1, bodyColor: '#15803d', accentColor: '#86efac', shape: 'caster', wings: true,
+  pvp_elf: { id: 'pvp_elf', name: 'Centinela Rival [High Elf]', level: 10, pvp: true, rank: 'pvp', hp: 1050, dmg: 50, xp: 450, zen: 500, speed: 5.8, range: 19, scale: 1.1, bodyColor: '#15803d', accentColor: '#86efac', shape: 'caster', wingKey: 'wing_illusion', flying: true, flyHeight: 0.45,
     mechanics: [{ name: 'Greater Heal PvP', type: 'heal_interrupt', cd: 11, cast: 2.4, healPct: 0.25, color: '#4ade80' }] },
-  pvp_rf:  { id: 'pvp_rf',  name: 'Luchador Rival [Fist Master]', level: 10, pvp: true, rank: 'pvp', hp: 1320, dmg: 68, xp: 480, zen: 540, speed: 6.0, range: 5.0, scale: 1.2, bodyColor: '#c2410c', accentColor: '#fde047', shape: 'humanoid', wings: true,
+  pvp_rf:  { id: 'pvp_rf',  name: 'Luchador Rival [Fist Master]', level: 10, pvp: true, rank: 'pvp', hp: 1320, dmg: 68, xp: 480, zen: 540, speed: 6.0, range: 5.0, scale: 1.2, bodyColor: '#c2410c', accentColor: '#fde047', shape: 'humanoid', wingKey: 'cape_death',    flying: true, flyHeight: 0.45,
     mechanics: [{ name: 'Dragon Roar PvP', type: 'aoe_ground', cd: 8.5, cast: 1.5, radius: 7.0, dmgMult: 2.0, color: '#f97316' }] },
 
   // === DEFENSA COOPERATIVA DE CRYWOLF ===
   crywolf_balram:  { id: 'crywolf_balram',  modelTpl: 'dark_knight_mob', name: 'Balram Asaltante de Crywolf', level: 12, rank: 'normal', hp: 560,  dmg: 28, xp: 240, zen: 240, speed: 5.0, range: 4.2, scale: 1.12, bodyColor: '#7f1d1d', accentColor: '#f59e0b', shape: 'humanoid' },
   crywolf_darkelf: { id: 'crywolf_darkelf', modelTpl: 'death_knight',    name: 'Dark Elf de Crywolf (Élite)', level: 18, rank: 'elite',  hp: 1180, dmg: 46, xp: 580, zen: 520, speed: 4.8, range: 6.5, scale: 1.28, bodyColor: '#4c1d95', accentColor: '#f43f5e', shape: 'humanoid',
     mechanics: [{ name: 'Lluvia Oscura de Crywolf', type: 'aoe_ground', cd: 8.5, cast: 2.0, radius: 6.8, dmgMult: 1.9, color: '#f43f5e' }] },
-  balgass_boss:    { id: 'balgass_boss',    modelTpl: 'balrog_boss',     name: 'Balgass, General de Crywolf (Jefe)', level: 24, rank: 'boss', hp: 2900, dmg: 66, xp: 1800, zen: 1650, speed: 4.6, range: 5.6, scale: 1.95, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss', wings: true,
+  balgass_boss:    { id: 'balgass_boss',    modelTpl: 'balrog_boss',     name: 'Balgass, General de Crywolf (Jefe)', level: 24, rank: 'boss', hp: 2900, dmg: 66, xp: 1800, zen: 1650, speed: 4.6, range: 5.6, scale: 1.95, bodyColor: '#991b1b', accentColor: '#facc15', shape: 'boss',
     phases: [{ hpPct: 0.45, yell: '¡FASE 2: Los Altares del Lobo caerán ante la Legión de Balgass!', dmgMult: 1.20, color: '#ef4444' }],
     mechanics: [
       { name: 'Mandoble de Balgass', type: 'aoe_ground', cd: 7.5, cast: 2.0, radius: 8.5, dmgMult: 2.1, color: '#ef4444' },
@@ -1025,12 +1025,12 @@ export const MOB_TEMPLATES = {
   // === DEVIL SQUARE (MU SEASON 6 TIMED SURVIVAL) ===
   ds_hound:  { id: 'ds_hound',  modelTpl: 'hell_hound',      name: 'Sabueso de Devil Square',     level: 16, rank: 'normal', hp: 620,  dmg: 36, xp: 340,  zen: 280,  speed: 5.3, range: 4.0, scale: 1.08, bodyColor: '#991b1b', accentColor: '#f97316', shape: 'brute' },
   ds_knight: { id: 'ds_knight', modelTpl: 'dark_knight_mob', name: 'Verdugo de Devil Square',     level: 22, rank: 'elite',  hp: 1180, dmg: 52, xp: 640,  zen: 520,  speed: 4.9, range: 4.6, scale: 1.26, bodyColor: '#450a0a', accentColor: '#ef4444', shape: 'humanoid' },
-  ds_boss:   { id: 'ds_boss',   modelTpl: 'balrog_boss',     name: 'Señor de Devil Square (Jefe)',level: 28, rank: 'boss',   hp: 3400, dmg: 78, xp: 2400, zen: 2200, speed: 4.7, range: 5.6, scale: 2.05, bodyColor: '#7f1d1d', accentColor: '#fbbf24', shape: 'boss', wings: true,
+  ds_boss:   { id: 'ds_boss',   modelTpl: 'balrog_boss',     name: 'Señor de Devil Square (Jefe)',level: 28, rank: 'boss',   hp: 3400, dmg: 78, xp: 2400, zen: 2200, speed: 4.7, range: 5.6, scale: 2.05, bodyColor: '#7f1d1d', accentColor: '#fbbf24', shape: 'boss',
     mechanics: [{ name: 'Fuego del Cuadrado', type: 'aoe_ground', cd: 7.2, cast: 1.9, radius: 8.0, dmgMult: 2.2, color: '#f97316' }] },
 
   // === CHAOS CASTLE (MU SEASON 6 COLLAPSING RING ARENA) ===
   cc_guard:    { id: 'cc_guard',    modelTpl: 'dark_knight_mob', name: 'Centinela de Chaos Castle',     level: 26, rank: 'elite', hp: 1120, dmg: 54, xp: 680,  zen: 560,  speed: 5.1, range: 4.5, scale: 1.22, bodyColor: '#1e1b4b', accentColor: '#c084fc', shape: 'humanoid' },
-  cc_champion: { id: 'cc_champion', modelTpl: 'death_knight',    name: 'Campeón del Caos (Jefe Arena)', level: 34, rank: 'boss',  hp: 3600, dmg: 84, xp: 2800, zen: 2500, speed: 5.0, range: 5.4, scale: 1.95, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'boss', wings: true,
+  cc_champion: { id: 'cc_champion', modelTpl: 'death_knight',    name: 'Campeón del Caos (Jefe Arena)', level: 34, rank: 'boss',  hp: 3600, dmg: 84, xp: 2800, zen: 2500, speed: 5.0, range: 5.4, scale: 1.95, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'boss',
     mechanics: [{ name: 'Explosión del Abismo', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 7.5, dmgMult: 2.2, color: '#a855f7' }] },
 
   // === FASE 4: ACECHADORES DE CONTRATO DE PRESA (PREY) & JEFE ESTACIONAL ===
@@ -1041,7 +1041,7 @@ export const MOB_TEMPLATES = {
   },
   prey_stalker_hard: {
     id: 'prey_stalker_hard', modelTpl: 'death_knight', name: 'Acechador Glacial [Difícil]', level: 32, rank: 'elite', isPreyStalker: true, preyTier: 'hard',
-    hp: 3900, dmg: 108, xp: 2400, zen: 2100, speed: 5.4, range: 5.0, scale: 1.52, bodyColor: '#78350f', accentColor: '#f59e0b', shape: 'humanoid', wings: true,
+    hp: 3900, dmg: 108, xp: 2400, zen: 2100, speed: 5.4, range: 5.0, scale: 1.52, bodyColor: '#78350f', accentColor: '#f59e0b', shape: 'humanoid',
     mechanics: [
       { name: 'Emboscada Sombría', type: 'aoe_ground', cd: 7.0, cast: 1.8, radius: 8.0, dmgMult: 2.2, color: '#f59e0b' },
       { name: 'Marca de Ejecución', type: 'cast_interrupt', cd: 11, cast: 2.5, dmgMult: 2.4, color: '#fbbf24' }
@@ -1049,7 +1049,7 @@ export const MOB_TEMPLATES = {
   },
   prey_stalker_nightmare: {
     id: 'prey_stalker_nightmare', modelTpl: 'phantom_knight', name: 'Acechador del Vacío [Pesadilla]', level: 50, rank: 'boss', isPreyStalker: true, preyTier: 'nightmare',
-    hp: 8600, dmg: 168, xp: 5200, zen: 4600, speed: 5.5, range: 5.6, scale: 1.82, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'humanoid', wings: true,
+    hp: 8600, dmg: 168, xp: 5200, zen: 4600, speed: 5.5, range: 5.6, scale: 1.82, bodyColor: '#3b0764', accentColor: '#e879f9', shape: 'humanoid', flying: true, flyHeight: 0.60,
     mechanics: [
       { name: 'Fisura de Medianoche', type: 'aoe_ground', cd: 6.5, cast: 1.8, radius: 9.0, dmgMult: 2.5, color: '#e879f9' },
       { name: 'Drenaje del Vacío', type: 'heal_interrupt', cd: 12, cast: 2.8, healPct: 0.14, color: '#c084fc' }

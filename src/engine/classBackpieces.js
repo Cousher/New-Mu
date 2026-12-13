@@ -653,9 +653,9 @@ function createCapeBackpiece(key, cfg, { plus = 0, forDisplay = false } = {}) {
   return {
     group: root,
     isCape: true,
-    update(timeSec, isMoving = false) {
-      const speed = isMoving ? 4.8 : 2.3;
-      const moveLift = isMoving ? 18.0 : 0.0;
+    update(timeSec, isMoving = false, isFlying = false) {
+      const speed = isMoving ? 5.2 : isFlying ? 3.1 : 2.3;
+      const moveLift = isFlying ? (isMoving ? 22.0 : 9.5) : (isMoving ? 16.0 : 0.0);
       for (const cl of animatedCloths) {
         const attr = cl.geo.attributes.position;
         const arr = attr.array;
@@ -671,7 +671,7 @@ function createCapeBackpiece(key, cfg, { plus = 0, forDisplay = false } = {}) {
             const waveX = Math.sin(timeSec * (speed * 0.7) - v * 3.0 + cl.phase) * 2.4 * weight;
             arr[idx] = base[idx] + waveX;
             arr[idx + 1] = base[idx + 1] + waveY + moveLift * weight;
-            arr[idx + 2] = base[idx + 2] + moveLift * 0.22 * weight;
+            arr[idx + 2] = base[idx + 2] + moveLift * 0.24 * weight;
           }
         }
         attr.needsUpdate = true;

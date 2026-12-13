@@ -268,7 +268,7 @@ const EXC_OPTIONS = [
 ];
 
 // Authentic 7-Class MU Season 6 Wings & Capes (Item.txt Sec 12 & 13:30)
-const WINGS_BY_CLASS_TIER = {
+export const WINGS_BY_CLASS_TIER = {
   1: {
     dk:  { wingKey: 'wing_satan',   name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] },
     dw:  { wingKey: 'wing_heaven',  name: 'Wings of Heaven (Lv.1)',   color: '#60a5fa', allowed: ['dw', 'mg'] },

@@ -145,7 +145,8 @@ test('All 7 classes use authentic MU Season 6 wings/capes and migrate legacy sav
   for (const key of CUSTOM_BACKPIECE_KEYS) {
     const bp = createClassBackpiece(key, { plus: 13 });
     assert.ok(bp && bp.group && bp.group.userData.fxBones.length >= 4, `${key} has FX anchors`);
-    bp.update(1.25, true);
+    bp.update(1.25, true, true);
+    bp.update(2.10, false, true);
     bp.dispose();
 
     const disp = createItemDisplay({}, { kind: 'item', key, plus: 13, rarity: 'legendary' }, 1.0);
@@ -156,3 +157,44 @@ test('All 7 classes use authentic MU Season 6 wings/capes and migrate legacy sav
     disp.dispose();
   }
 });
+
+test('DL/RF capes enable flight like DK wings, and flying mobs hover natively without attaching DK wings', async () => {
+  const { MOB_TEMPLATES } = await import('../src/data/world.js');
+  const fs = await import('node:fs');
+
+  // Non-PvP mobs must NEVER carry legacy `wings: true` or player `wingKey` (no DK wings glued onto monsters!)
+  for (const [id, tpl] of Object.entries(MOB_TEMPLATES)) {
+    assert.equal(tpl.wings, undefined, `${id} should not use legacy wings flag`);
+    if (!tpl.pvp) {
+      assert.equal(tpl.wingKey, undefined, `non-PvP mob ${id} must not attach player/DK wingKey`);
+    }
+  }
+
+  // Iconic MU airborne / floating creatures fly natively using their own model
+  for (const id of [
+    'budge_dragon', 'golden_budge', 'golden_dragon', 'polluted_butterfly',
+    'lt_shadow', 'lt_devil', 'atlans_bahamut', 'atlans_vepar', 'silver_valkyrie',
+    'icarus_alquamos', 'queen_rainier', 'great_drakan', 'phantom_knight', 'phoenix_boss',
+    'bc_boss', 'kundun_boss', 'maya_nightmare', 'selupan_boss', 'prey_stalker_nightmare'
+  ]) {
+    assert.equal(MOB_TEMPLATES[id].flying, true, `${id} flies natively`);
+    assert.ok(MOB_TEMPLATES[id].flyHeight > 0, `${id} has positive flyHeight`);
+  }
+
+  // PvP rival champions each wear their own authentic class wing/cape and fly
+  assert.equal(MOB_TEMPLATES.pvp_dk.wingKey, 'wing_storm');
+  assert.equal(MOB_TEMPLATES.pvp_dw.wingKey, 'wing_eternal');
+  assert.equal(MOB_TEMPLATES.pvp_elf.wingKey, 'wing_illusion');
+  assert.equal(MOB_TEMPLATES.pvp_rf.wingKey, 'cape_death');
+  for (const id of ['pvp_dk', 'pvp_dw', 'pvp_elf', 'pvp_rf']) {
+    assert.equal(MOB_TEMPLATES[id].flying, true, `${id} flies with class wings/cape`);
+  }
+
+  // Regression guard: DL/RF capes are never blocked from IdleFly/Fly in modelLoader or showcase renderer
+  const modelLoaderSrc = fs.readFileSync(new URL('../src/engine/modelLoader.js', import.meta.url), 'utf8');
+  const rendererSrc = fs.readFileSync(new URL('../src/engine/renderer.js', import.meta.url), 'utf8');
+  assert.ok(!modelLoaderSrc.includes('!isCapeEquipped'), 'modelLoader must allow DL/RF capes to fly');
+  assert.ok(!rendererSrc.includes("!sVis.wingKey.startsWith('cape_')"), 'showcase renderer must allow DL/RF capes to fly');
+  assert.ok(!modelLoaderSrc.includes("if (opts.wings && !isBoss"), 'modelLoader must not glue DK wings onto mobs');
+});
+

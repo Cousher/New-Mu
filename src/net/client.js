@@ -966,7 +966,7 @@ export class NetClient {
         aggroName: sm.aggroName || '',
         evading: !!sm.evading,
         auras: Array.isArray(sm.auras) ? sm.auras : [],
-        shape: tpl.shape, wings: !!tpl.wings, scale: tpl.scale,
+        shape: tpl.shape, flying: !!tpl.flying, flyHeight: Number(tpl.flyHeight) || 0, wingKey: tpl.wingKey || null, scale: tpl.scale,
         bodyRgb: hexToRgb(tpl.bodyColor), accentRgb: hexToRgb(tpl.accentColor),
         x: sm.x, y: sm.y, z: sm.z, yaw: sm.yaw,
         tx: sm.x, ty: sm.y, tz: sm.z, tyaw: sm.yaw,

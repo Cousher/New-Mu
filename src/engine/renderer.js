@@ -11,7 +11,7 @@ import {
 import { ZONES, RESOURCE_NODES } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
 import { CLASS_DATA } from '../data/classes.js';
-import { RARITIES, getEquipmentVisuals } from '../data/items.js';
+import { RARITIES, getEquipmentVisuals, WINGS_BY_CLASS_TIER } from '../data/items.js';
 import { hexToRgb, terrainHeight, lerpAngle } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
 import { createItemDisplay, itemDisplaySpec } from './itemDisplay.js';
@@ -3036,9 +3036,7 @@ export class GameRenderer {
         scale: 0.90,
         bodyRgb: [0.24, 0.30, 0.42],
         accentRgb: hexToRgb(npc.color),
-        isNpc: true,
-        wings: npc.role === 'dungeon',
-        wingColor: [1.0, 0.88, 0.36]
+        isNpc: true
       });
       if (!Number.isFinite(rig.restYaw)) {
         if (Number.isFinite(npc.yaw)) {
@@ -3059,7 +3057,7 @@ export class GameRenderer {
       if (state.started) rig.update(dt, 0, 0, 0, timeSec);
     }
 
-    // 3. Sync Remote Multiplayer Players (Modular MU Season 6 Armor, Weapons, Wings & Flight!)
+    // 3. Sync Remote Multiplayer Players (Modular MU Season 6 Armor, Weapons, Wings/Capes & Flight!)
     const activeRemotes = new Set();
     for (const rp of (state.remotePlayers?.values() || [])) {
       activeRemotes.add(rp.id);
@@ -3067,28 +3065,32 @@ export class GameRenderer {
       const bodyRgb = rp.factionId === 'legion' ? [0.42, 0.14, 0.20] : [0.16, 0.28, 0.48];
       const accentRgb = hexToRgb(rCls.color);
       const rv = rp.vis;
-      const rBase = `base_${rp.classId || 'dk'}`;
+      const rClsId = rp.classId || 'dk';
+      const rBase = `base_${rClsId}`;
+      const rTier = Math.max(0, Math.min(3, Number(rv?.wt ?? rp.wingsTier) || 0));
+      const fallbackWingKey = rTier > 0 ? (WINGS_BY_CLASS_TIER[rTier]?.[rClsId]?.wingKey || WINGS_BY_CLASS_TIER[rTier]?.def?.wingKey || null) : null;
       const rVis = rv ? {
-        classId: rp.classId || 'dk',
+        classId: rClsId,
         baseSet: rBase,
         helmSet: rv.h || rBase, armorSet: rv.a || rBase, pantsSet: rv.p || rv.a || rBase, glovesSet: rv.g || rBase, bootsSet: rv.b || rBase,
         helmPlus: rv.hp || 0, armorPlus: rv.ap || 0, pantsPlus: rv.pp ?? rv.ap ?? 0, glovesPlus: rv.gp || 0, bootsPlus: rv.bp || 0,
         weaponKey: rv.w || null, weaponKind: rv.wk || 'unarmed', weaponPlus: rv.wp || 0,
         offhandKey: rv.o || null, offhandPlus: rv.op || 0,
-        wingKey: rv.wg || ((rp.wingsTier || 0) >= 3 ? 'wing_storm' : (rp.wingsTier || 0) > 0 ? 'wing_dragon' : null),
-        wingsTier: rv.wt || rp.wingsTier || 0,
+        wingKey: rv.wg || fallbackWingKey,
+        wingsTier: rTier,
         wingColor: rv.wc || rp.wingColor || null
       } : {
-        classId: rp.classId || 'dk',
+        classId: rClsId,
         baseSet: rBase,
         helmSet: rBase, armorSet: rBase, pantsSet: rBase, glovesSet: rBase, bootsSet: rBase,
         helmPlus: 0, armorPlus: 0, pantsPlus: 0, glovesPlus: 0, bootsPlus: 0,
         weaponKey: null, weaponKind: 'unarmed', weaponPlus: 0,
         offhandKey: null, offhandPlus: 0,
-        wingKey: (rp.wingsTier || 0) >= 3 ? 'wing_storm' : (rp.wingsTier || 0) > 0 ? 'wing_dragon' : null,
-        wingsTier: rp.wingsTier || 0,
+        wingKey: fallbackWingKey,
+        wingsTier: rTier,
         wingColor: rp.wingColor || null
       };
+      if (rVis.wingKey) this.models.ensureItem(rVis.wingKey);
       const hasWings = !!rVis.wingKey;
       const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}:${rVis.weaponPlus}|${rVis.offhandKey || ''}:${rVis.offhandPlus}|${rVis.wingKey || ''}:${rVis.wingsTier}|e${this._visualAssetEpoch}`;
       let rig = this.remoteRigs.get(rp.id);
@@ -3155,13 +3157,18 @@ export class GameRenderer {
       const dx = m.x - p.x, dz = m.z - p.z;
       const d2 = dx * dx + dz * dz;
       const my = terrainHeight(state.zoneId, m.x, m.z);
+      if (m.wingKey) this.models.ensureItem(m.wingKey);
+      const wingReady = !m.wingKey || this.models.hasItem(m.wingKey);
       const rig = this.getOrCreateRig(this.mobRigs, m.uid, m.modelTpl || m.tplId, {
-        sig: `${m.tplId}_${m.wings ? 1 : 0}_${m.golden ? 'g' : ''}`,
+        sig: `${m.tplId}_${m.flying ? 'f' : ''}_${m.wingKey || ''}_${wingReady ? 1 : 0}_${m.golden ? 'g' : ''}`,
         scale: m.scale,
         shape: m.shape,
         bodyRgb: m.bodyRgb,
         accentRgb: m.accentRgb,
-        wings: !!m.wings,
+        flying: !!m.flying,
+        flyHeight: m.flyHeight || 0,
+        wingKey: m.wingKey || null,
+        wings: !!(m.wingKey && !m.wingKey.startsWith('cape_')),
         golden: !!m.golden
       });
       rig.group.position.set(m.x, my, m.z);
@@ -3295,7 +3302,7 @@ export class GameRenderer {
         && (!sVis.wingKey || this.models.hasItem(sVis.wingKey));
       const sKey = `${cid}|${this.showcaseFactionId}|${this.showcaseCustomVisKey || 'preset'}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canBuild = !this.showcaseRig || !this.showcaseRig.isModularHero || allReady;
-      const showcaseHasFlyingWings = !!(sVis.wingKey && !sVis.wingKey.startsWith('cape_'));
+      const showcaseHasFlyingWings = !!sVis.wingKey;
       if (canBuild && (!this.showcaseRig || this.showcaseRigKey !== sKey)) {
         const sOpts = {
           scale: 1.18,
