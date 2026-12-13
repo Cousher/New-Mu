@@ -1803,9 +1803,18 @@ export function getMythicAffixesForLevel(level = 2, nowMs = Date.now()) {
 }
 
 export const MYTHIC_RATING_MILESTONES = [
-  { rating: 500,  id: 'mplus_500',  title: 'Campeón Mítico',       bonusCatalyst: 1, rewardLabel: 'Título "Campeón Mítico" + 1 Carga de Catalizador' },
+  { rating: 500,  id: 'mplus_500',  title: 'Campeón Mítico',         bonusCatalyst: 1, rewardLabel: 'Título "Campeón Mítico" + 1 Carga de Catalizador' },
+  { rating: 750,  id: 'mplus_750',  rewardZen: 15000, rewardSeals: { mythic: 2 }, rewardCoins: 30, rewardLabel: '15.000 Zen + 2 Sellos Míticos + 30 Cupones' },
   { rating: 1000, id: 'mplus_1000', wardrobe: { sets: ['set_phoenix_soul'], wings: ['wing_illusion'] }, rewardLabel: 'Guardarropa: Set Phoenix Soul + Wing of Illusion' },
-  { rating: 1500, id: 'mplus_1500', title: 'Señor de las Piedras', wardrobe: { wings: ['wing_storm'], weapons: ['wpn_archangel_sword'] }, rewardLabel: 'Título "Señor de las Piedras" + Wing of Storm' }
+  { rating: 1250, id: 'mplus_1250', rewardZen: 25000, rewardSeals: { mythic: 3 }, rewardJewels: { chaos: 1 }, rewardLabel: '25.000 Zen + 3 Sellos Míticos + 1 Jewel of Chaos' },
+  { rating: 1500, id: 'mplus_1500', title: 'Señor de las Piedras',   wardrobe: { wings: ['wing_storm'], weapons: ['wpn_archangel_sword'] }, rewardLabel: 'Título "Señor de las Piedras" + Wing of Storm' },
+  { rating: 1750, id: 'mplus_1750', rewardZen: 35000, rewardSeals: { raid: 2 }, rewardCoins: 40, rewardLabel: '35.000 Zen + 2 Sellos de Banda + 40 Cupones' },
+  { rating: 2000, id: 'mplus_2000', title: 'Conquistador Mítico',    bonusCatalyst: 1, wardrobe: { wings: ['wing_eternal'] }, rewardLabel: 'Título "Conquistador Mítico" + 1 Catalizador + Wing of Eternal' },
+  { rating: 2250, id: 'mplus_2250', rewardZen: 50000, rewardSeals: { raid: 3 }, rewardJewels: { harmony: 2 }, rewardLabel: '50.000 Zen + 3 Sellos de Banda + 2x Harmony' },
+  { rating: 2500, id: 'mplus_2500', title: 'Heraldo del Abismo',     rewardCoins: 60, wardrobe: { sets: ['set_titan', 'set_brave', 'set_hades'] }, rewardLabel: 'Título "Heraldo del Abismo" + Guardarropa Tier 380 + 60 Cupones' },
+  { rating: 2750, id: 'mplus_2750', rewardZen: 75000, rewardSeals: { raid: 4 }, rewardJewels: { chaos: 2 }, rewardLabel: '75.000 Zen + 4 Sellos de Banda + 2x Chaos' },
+  { rating: 3000, id: 'mplus_3000', title: 'Leyenda Mítica +20',     rewardCoins: 100, wardrobe: { wings: ['wing_spacetime'] }, rewardLabel: 'Título "Leyenda Mítica +20" + Wing of Space-Time + 100 Cupones' },
+  { rating: 3500, id: 'mplus_3500', title: 'Soberano de Temporada',  rewardZen: 150000, rewardJewels: { chaos: 3 }, rewardCoins: 150, rewardLabel: 'Título "Soberano de Temporada" + 150k Zen + 3x Chaos + 150 Cupones' }
 ];
 
 // Contratos de Presa en Mundo Abierto

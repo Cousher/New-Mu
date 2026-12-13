@@ -34,11 +34,11 @@ test('XP curve & Chaos Machine probabilities are monotonic and bounded', () => {
 });
 
 test('Chaos +9->+15 cost, Box Fusion cost, stat comparator, MU Helper & 7-class support rules', () => {
-  assert.deepEqual(calcChaosUpgradeCost(9),  { chaos: 1, bless: 1, soul: 1, zen: 400 });
-  assert.deepEqual(calcChaosUpgradeCost(14), { chaos: 1, bless: 6, soul: 6, zen: 2400 });
+  assert.deepEqual(calcChaosUpgradeCost(9),  { chaos: 1, bless: 1, soul: 1, zen: 2500 });
+  assert.deepEqual(calcChaosUpgradeCost(14), { chaos: 3, bless: 6, soul: 6, zen: 110000 });
 
-  assert.deepEqual(calcBoxFusionCost(1), { boxes: 3, chaos: 1, zen: 400 });
-  assert.deepEqual(calcBoxFusionCost(4), { boxes: 3, chaos: 1, zen: 1600 });
+  assert.deepEqual(calcBoxFusionCost(1), { boxes: 3, chaos: 1, zen: 2000 });
+  assert.deepEqual(calcBoxFusionCost(4), { boxes: 3, chaos: 1, zen: 8000 });
 
   const weak = { slot: 'weapon', iLvl: 10, plus: 2, stats: { ap: 25, crit: 2 }, luck: false, excOptions: [] };
   const strong = { slot: 'weapon', iLvl: 22, plus: 6, stats: { ap: 50, crit: 5 }, luck: true, excOptions: [{ id: 'e1' }], harmonyOpt: { id: 'h1' } };
@@ -408,7 +408,7 @@ test('Phase 4 WoW: Midnight × MU S6: Tiered M+ Affixes, Mythic Score, Heroic Pa
   const m10 = getMythicAffixesForLevel(10, ts);
   assert.equal(m10.length, 3);
   assert.ok(m10.includes('tyrannical') && m10.includes('fortified'));
-  assert.equal(MYTHIC_RATING_MILESTONES.length, 3);
+  assert.ok(MYTHIC_RATING_MILESTONES.length >= 12);
 
   // Mythic+ Run Score scaling
   const s2 = calcMythicRunScore(2, true, 60, 300);

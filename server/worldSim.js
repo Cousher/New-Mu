@@ -21,6 +21,8 @@ import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js'
 import {
   MAX_MYTHIC_LEVEL,
   MAX_MYTHIC_LOOT_LEVEL,
+  WORLD_BOSS_IDS,
+  scaleMobCombatStats,
   calcWorldBossHpMultiplier,
   computeHeroStats,
   computeServerHit,
@@ -320,6 +322,8 @@ export class WorldSim {
     const rz = cz + Math.sin(angle) * dist;
     const safe = findNearestMuWalkable(zoneId, rx, rz, { avoidSafe: def.type === 'open' || zoneId === 'kanturu', maxRadiusTiles: 16 });
     const x = safe.x, z = safe.z;
+    const scaled = scaleMobCombatStats(tpl);
+    const isWorldBoss = WORLD_BOSS_IDS.has(tplId) || !!tpl.isSeasonalBoss;
     return {
       uid: 'smob_' + (++this.uidSeq),
       tplId,
@@ -331,6 +335,7 @@ export class WorldSim {
       isPreyStalker: !!tpl.isPreyStalker,
       preyTier: tpl.preyTier || null,
       isSeasonalBoss: !!tpl.isSeasonalBoss,
+      scalableWorldBoss: isWorldBoss,
       boxTier: tpl.boxTier || 1,
       pvp: !!tpl.pvp,
       shape: tpl.shape,
@@ -341,8 +346,8 @@ export class WorldSim {
       homeX: cx, homeZ: cz, homeR: radius,
       x, z, y: terrainHeight(zoneId, x, z),
       yaw: Math.random() * Math.PI * 2,
-      hp: tpl.hp, maxHp: tpl.hp,
-      dmg: tpl.dmg, baseDmg: tpl.dmg,
+      hp: scaled.hp, maxHp: scaled.hp, baseMaxHp: scaled.hp,
+      dmg: scaled.dmg, baseDmg: scaled.dmg,
       xp: tpl.xp, zen: tpl.zen,
       speed: tpl.speed, range: tpl.range,
       mechanics: tpl.mechanics || [],
@@ -1044,6 +1049,9 @@ export class WorldSim {
       isReflect,
       targetSundered: mob.sunderTimer > 0,
       isPvp: false,
+      targetIsBoss: mob.rank === 'boss',
+      targetHpRatio: mob.maxHp > 0 ? mob.hp / mob.maxHp : 1,
+      attackerHpRatio: (player.maxHp || attackerStats.maxHp || 1) > 0 ? (player.hp || 0) / (player.maxHp || attackerStats.maxHp || 1) : 1,
       rng
     });
     // Deduct server MP cost once per cast; a cast without enough MP is rejected
@@ -1130,6 +1138,11 @@ export class WorldSim {
       if (apexMech?.kind === 'hit_sd_barrier') {
         const sdGain = Math.max(4, Math.round(maxSd * (apexMech.sdRestorePct || 0.06)));
         player.sd = Math.min(maxSd, (player.sd || 0) + sdGain);
+        vitalsChanged = true;
+      }
+      if (attackerStats.leech > 0 && dmg > 0 && (player.hp || 0) < maxHp) {
+        const leechHeal = Math.max(2, Math.round(dmg * attackerStats.leech));
+        player.hp = Math.min(maxHp, (player.hp || maxHp) + leechHeal);
         vitalsChanged = true;
       }
       if (apexMech?.kind === 'hybrid_leech_burst') {
@@ -1412,7 +1425,18 @@ export class WorldSim {
     mob.aggroTarget = null;
     mob.threatMap.clear();
     if (mob.auras) mob.auras.clear();
-    mob.respawnTimer = mob.noRespawn ? 1.5 : (mob.rank === 'boss' ? 32 : (mob.rank === 'elite' || mob.pvp) ? 14 : 8);
+    if (mob.noRespawn) {
+      mob.respawnTimer = 1.5;
+    } else if (mob.rank === 'boss') {
+      // World Bosses respawn every 30-45 minutes; dungeon/field bosses respawn in 3 minutes (instead of 32s faucet!)
+      mob.respawnTimer = WORLD_BOSS_IDS.has(mob.tplId)
+        ? (1800 + Math.floor(Math.random() * 900))
+        : 180;
+    } else if (mob.rank === 'elite' || mob.pvp) {
+      mob.respawnTimer = 28;
+    } else {
+      mob.respawnTimer = 10;
+    }
 
     const zoneDef = ZONES[z.id];
     const recipients = new Set(mob.contributors.keys());
@@ -2259,7 +2283,8 @@ export class WorldSim {
               m.hp = Math.min(m.maxHp, m.hp + hAmt);
               this.cb.broadcastZone(zId, { t: 'float_text', x: m.x, y: m.y + 1.8, z: m.z, text: `+${hAmt} CURA`, color: '#4ade80', big: true });
             } else if (mech.type === 'cast_interrupt') {
-              this.applyMobDamageToPlayer(target, Math.round(m.dmg * mech.dmgMult), `${m.name}: ${mech.name}`, { mobUid: m.uid });
+              const effMult = m.rank === 'boss' ? Math.max(3.2, mech.dmgMult || 2.5) : (mech.dmgMult || 2.0);
+              this.applyMobDamageToPlayer(target, Math.round(m.dmg * effMult), `${m.name}: ${mech.name}`, { mobUid: m.uid });
               this.cb.broadcastZone(zId, { t: 'vfx', kind: 'pillar', x: target.x, y: target.y, z: target.z, color: mech.color, radius: 2.2, life: 0.55 });
             }
           }
@@ -2273,11 +2298,12 @@ export class WorldSim {
               m.mechCds[mech.name] = mech.cd;
               m.casting = { mech, name: mech.name, elapsed: 0, duration: mech.cast, interruptible: mech.type !== 'aoe_ground' };
               if (mech.type === 'aoe_ground') {
+                const aoeMult = m.rank === 'boss' ? Math.max(3.2, mech.dmgMult || 2.4) : (mech.dmgMult || 1.9);
                 z.telegraphs.push({
                   mobUid: m.uid, name: mech.name,
                   x: target.x, z: target.z, radius: mech.radius,
                   elapsed: 0, duration: mech.cast,
-                  dmg: Math.round(m.dmg * mech.dmgMult),
+                  dmg: Math.round(m.dmg * aoeMult),
                   color: mech.color
                 });
                 this.cb.broadcastZone(zId, { t: 'banner', title: `¡ALERTA: ${mech.name}!`, sub: '¡Esquiva la zona marcada en el suelo!', color: mech.color });

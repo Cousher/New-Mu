@@ -449,7 +449,8 @@ test('Punto 5: Boss Bad Luck Protection increments pity on trinket miss and rese
   assert.equal(char.bossPity.kundun_boss, 1);
   assert.equal(r1.bossPityInfo?.dropped, false);
 
-  // Simulate 5 misses -> chance is now 0.38 + 0.50 = 0.88!
+  // Simulate next UTC day & 5 misses -> chance is now 0.38 + 0.50 = 0.88!
+  char.bossDailyLocks.killed = {};
   char.bossPity.kundun_boss = 5;
   // With rng = 0.80 (would have failed base 0.38, succeeds with pity 0.88!)
   const rDrop = applyServerMobReward(session, bossMob, ZONES.kalima, 1.0, null, () => 0.80);
@@ -636,7 +637,8 @@ test('Punto 5 (Completado): Class-Group Set Tokens cover all 7 classes, spread 5
   assert.equal(missRes.tokenDropInfo.dropped, false);
   assert.equal(ch.bossTokenPity.kundun_boss, 1);
 
-  // Hit roll resets pity and spawns a Set Token drop
+  // Hit roll on next daily lockout resets pity and spawns a Set Token drop
+  ch.bossDailyLocks.killed = {};
   const hitRes = applyServerMobReward(session, boss, ZONES.kalima, 1.0, null, () => 0.05);
   assert.equal(hitRes.tokenDropInfo.dropped, true);
   assert.equal(ch.bossTokenPity.kundun_boss, 0);

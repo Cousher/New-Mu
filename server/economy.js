@@ -8,6 +8,7 @@ import {
   JEWEL_INFO,
   CHAOS_RECIPES,
   SHOP_CATALOG,
+  HONOR_SHOP_CATALOG,
   REP_REWARDS,
   ACHIEVEMENTS,
   SEED_SPHERES,
@@ -69,6 +70,16 @@ import {
   LEGACY_KILLS_PER_RUN,
   MAX_INVENTORY_SLOTS,
   MAX_GREMORY_SLOTS,
+  isTalentPointLevel,
+  getActiveSeasonInfo,
+  MAX_PRESTIGE_RESETS,
+  RESET_BONUS_STAT_POINTS,
+  calcPrestigeResetZenCost,
+  getPrestigeResetTitle,
+  createDefaultPrestige,
+  getDailyCycleKey,
+  createDefaultBossDailyLocks,
+  RAID_FINAL_BOSS_IDS,
   getWeeklyCycleKey,
   createDefaultLegacyReturn,
   createDefaultAbyss,
@@ -328,6 +339,21 @@ function ensureCharContainers(char) {
   }
   if (!char.bossPity || typeof char.bossPity !== 'object') char.bossPity = {};
   if (!char.bossTokenPity || typeof char.bossTokenPity !== 'object') char.bossTokenPity = {};
+  const curDayKey = getDailyCycleKey();
+  if (!char.bossDailyLocks || typeof char.bossDailyLocks !== 'object' || char.bossDailyLocks.dayKey !== curDayKey) {
+    char.bossDailyLocks = createDefaultBossDailyLocks();
+  }
+  if (!char.bossDailyLocks.killed || typeof char.bossDailyLocks.killed !== 'object') {
+    char.bossDailyLocks.killed = {};
+  }
+  if (!char.prestige || typeof char.prestige !== 'object') {
+    char.prestige = createDefaultPrestige();
+  }
+  char.prestige.resets = Math.max(0, Math.min(MAX_PRESTIGE_RESETS, Math.floor(Number(char.prestige.resets) || 0)));
+  char.prestige.bonusStatPoints = Math.max(0, Math.min(MAX_PRESTIGE_RESETS * RESET_BONUS_STAT_POINTS, Math.floor(Number(char.prestige.bonusStatPoints) || (char.prestige.resets * RESET_BONUS_STAT_POINTS))));
+  char.prestige.totalLifetimeLevels = Math.max(0, Math.floor(Number(char.prestige.totalLifetimeLevels) || 0));
+  if (!char.seasonHistory || typeof char.seasonHistory !== 'object') char.seasonHistory = {};
+
   const curWk = getWeeklyCycleKey();
   if (!char.legacyReturn || typeof char.legacyReturn !== 'object') {
     char.legacyReturn = createDefaultLegacyReturn();
@@ -383,6 +409,29 @@ function ensureCharContainers(char) {
   if (!char.keystone.portals || typeof char.keystone.portals !== 'object') char.keystone.portals = {};
   if (!char.keystone.claimedMilestones || typeof char.keystone.claimedMilestones !== 'object') char.keystone.claimedMilestones = {};
   char.keystone.rating = Object.values(char.keystone.scores).reduce((a, b) => a + Math.max(0, Math.floor(Number(b) || 0)), 0);
+
+  // Automatic 12-week Season Rollover (resets Mythic+ scores & Seals for new season, preserves gear/titles/wardrobe/resets)
+  const activeSeason = getActiveSeasonInfo();
+  if (!char.seasonKey) {
+    char.seasonKey = activeSeason.seasonKey;
+  } else if (char.seasonKey !== activeSeason.seasonKey) {
+    if ((char.keystone.rating || 0) > 0 || (char.keystone.bestLevel || 0) > 0) {
+      char.seasonHistory[char.seasonKey] = {
+        rating: char.keystone.rating || 0,
+        bestLevel: char.keystone.bestLevel || 0,
+        archivedAt: Date.now()
+      };
+    }
+    char.seasonKey = activeSeason.seasonKey;
+    char.keystone.level = 2;
+    char.keystone.bestLevel = 0;
+    char.keystone.scores = {};
+    char.keystone.rating = 0;
+    char.keystone.claimedMilestones = {};
+    const freshSeals = createDefaultSeals();
+    char.seals = freshSeals.seals;
+    char.sealCap = freshSeals.sealCap;
+  }
 
   char.heroicPath = typeof char.heroicPath === 'string' && char.heroicPath ? char.heroicPath : null;
   char.apexPoints = Math.max(0, Math.min(4, Math.floor(Number(char.apexPoints) || 0)));
@@ -559,11 +608,23 @@ export function grantEventReward(session, spec = {}, db = null) {
       if (char.keystone.rating >= ms.rating && !char.keystone.claimedMilestones[ms.id]) {
         char.keystone.claimedMilestones[ms.id] = Date.now();
         if (ms.title) grantTitleToChar(char, ms.title);
+        if (ms.rewardZen) char.zen += Math.max(0, Math.round(ms.rewardZen));
+        if (ms.rewardCoins) char.traderCoins = (char.traderCoins || 0) + Math.max(0, Math.round(ms.rewardCoins));
+        if (ms.rewardJewels) {
+          for (const [jk, qty] of Object.entries(ms.rewardJewels)) {
+            if (qty > 0) char.jewels[jk] = (char.jewels[jk] || 0) + qty;
+          }
+        }
+        if (ms.rewardSeals) {
+          for (const [sk, qty] of Object.entries(ms.rewardSeals)) {
+            if (SEAL_TIERS[sk] && qty > 0) grantSealWithCap(char, sk, qty);
+          }
+        }
         if (ms.bonusCatalyst) {
           char.catalyst = refreshCatalystCharges(char.catalyst);
           char.catalyst.charges = Math.min(5, (char.catalyst.charges || 0) + ms.bonusCatalyst);
         }
-        if (ms.wardrobe && session.accountKey && db) {
+        if (ms.wardrobe && session.accountKey && db?.unlockAccountWardrobe) {
           db.unlockAccountWardrobe(session.accountKey, ms.wardrobe);
         }
         milestonesUnlocked.push(ms);
@@ -572,7 +633,7 @@ export function grantEventReward(session, spec = {}, db = null) {
   }
   checkAchievementsServer(char);
   persistChar(session, char, db);
-  const wardrobe = session.accountKey && db ? db.getAccountWardrobe(session.accountKey) : null;
+  const wardrobe = session.accountKey && db?.getAccountWardrobe ? db.getAccountWardrobe(session.accountKey) : null;
   return { character: char, destinations, milestonesUnlocked, portalUnlocked, ...(wardrobe ? { wardrobe } : {}) };
 }
 
@@ -596,7 +657,11 @@ function applyXpToChar(char, amount) {
     while (char.level < MAX_HERO_LEVEL && char.xp >= xpForLevel(char.level)) {
       char.xp -= xpForLevel(char.level);
       char.level++;
-      char.talentPoints = (char.talentPoints || 0) + 1;
+      if (isTalentPointLevel(char.level)) {
+        const spentTal = Object.values(char.talents || {}).reduce((a, b) => a + Math.max(0, Number(b) || 0), 0);
+        const totalTal = spentTal + (char.talentPoints || 0) + (char.apexSpentTalent || 0);
+        if (totalTal < 31) char.talentPoints = (char.talentPoints || 0) + 1;
+      }
       char.statPoints = (char.statPoints || 0) + 5;
       out.leveledUp = true;
       out.newLevel = char.level;
@@ -782,6 +847,20 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
         ? 'dungeon'
         : 'world';
 
+  // Híbrido MU+WoW: Botín personal completo por jefe 1 vez/día (ciclo UTC). Kills extra el mismo día siguen dando XP, Zen, Misiones y Reputación.
+  const isLockableBoss = mob.rank === 'boss' && !mob.golden && !mob.isPreyStalker && !mob.isSeasonalBoss && !mob.abyssOwnerId;
+  let bossLockedToday = false;
+  let bossLockoutInfo = null;
+  if (isLockableBoss && mob.tplId) {
+    if (char.bossDailyLocks.killed[mob.tplId]) {
+      bossLockedToday = true;
+      bossLockoutInfo = { locked: true, bossId: mob.tplId, bossName: mob.name, dayKey: char.bossDailyLocks.dayKey };
+    } else {
+      char.bossDailyLocks.killed[mob.tplId] = Date.now();
+      bossLockoutInfo = { locked: false, bossId: mob.tplId, bossName: mob.name, dayKey: char.bossDailyLocks.dayKey };
+    }
+  }
+
   // Active play advances Weekly Difficulty-Scaled Bóveda del Reino & awards Seals (MU Helper AFK does not!)
   let vaultUnlocked = false;
   let sealGrant = null;
@@ -790,16 +869,18 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     : Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(mob.level || char.level || 1)));
   if (!helperActive) {
     if (advanceVaultProgress(char, 'hunt', 1, mobDiffLv)) vaultUnlocked = true;
-    if (mob.rank === 'boss' || mob.rank === 'elite' || mob.golden) {
+    if ((mob.rank === 'boss' && !bossLockedToday) || mob.rank === 'elite' || mob.golden) {
       if (advanceVaultProgress(char, 'boss', 1, mobDiffLv)) vaultUnlocked = true;
     }
     if (mob.golden || mob.isSeasonalBoss) {
       if (advanceVaultProgress(char, 'events', 1, mobDiffLv)) vaultUnlocked = true;
     }
-    const sealRollChance = mob.rank === 'boss' ? 1.0 : (mob.rank === 'elite' || mob.golden) ? 0.45 : 0.10;
-    if (rng() < sealRollChance) {
-      const sg = grantSealWithCap(char, dropOrigin, 1);
-      if (sg.granted > 0) sealGrant = sg;
+    if (!bossLockedToday) {
+      const sealRollChance = mob.rank === 'boss' ? 1.0 : (mob.rank === 'elite' || mob.golden) ? 0.45 : 0.10;
+      if (rng() < sealRollChance) {
+        const sg = grantSealWithCap(char, dropOrigin, 1);
+        if (sg.granted > 0) sealGrant = sg;
+      }
     }
   }
 
@@ -833,7 +914,8 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
       const coins = pDef.traderCoins || 25;
       char.zen += bonusZen;
       char.traderCoins = (char.traderCoins || 0) + coins;
-      char.jewels.chaos = (char.jewels.chaos || 0) + 1;
+      if (pDef.tier === 'nightmare') char.jewels.chaos = (char.jewels.chaos || 0) + 1;
+      else char.jewels.bless = (char.jewels.bless || 0) + 1;
       if (pDef.tier !== 'normal') char.jewels.harmony = (char.jewels.harmony || 0) + 1;
       grantSealWithCap(char, preyOrigin, 1);
       advanceVaultProgress(char, 'boss', 1, preyDiffLv);
@@ -873,6 +955,8 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   }
 
   const drops = [];
+  let bossPityInfo = null;
+  let tokenDropInfo = null;
   const scatterPos = () => {
     const a = rng() * Math.PI * 2;
     const r = 1.2 + rng() * 2.0;
@@ -880,167 +964,170 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   };
   const makeDropUid = () => 'sdrop_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex');
 
-  // 1. Box of Kundun drop (scaled down if MU Helper is active)
-  const baseBoxChance = (mob.rank === 'boss' || mob.golden) ? 1.0 : Math.min(0.85, (mob.rank === 'elite' ? 0.34 : mob.pvp ? 0.25 : 0.07) + spot.boxBonus);
-  const boxChance = (mob.rank === 'boss' || mob.golden) ? baseBoxChance : baseBoxChance * (helperActive ? HELPER_RATES.boxChanceMult : 1);
-  if (rng() < boxChance) {
-    const boxTier = mob.golden
-      ? (mob.boxTier || 1)
-      : mob.rank === 'boss'
-        ? (mob.level >= 48 ? 5 : mob.level >= 34 ? 4 : mob.level >= 22 ? 3 : 2)
-        : (mob.level >= 38 ? 3 : mob.level >= 18 ? 2 : 1);
-    const box = createKundunBox(boxTier);
-    box.uid = 'srv_' + makeItemUid();
-    const uid = makeDropUid();
-    const [dx, dz] = scatterPos();
-    const drop = { uid, id: uid, kind: 'box', item: box, label: box.name, color: '#facc15', x: dx, z: dz, age: 0, life: 60 };
-    session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
-    drops.push(drop);
-  }
-
-  // 2. Hybrid Smart Loot + Open-World BoE Drop + Boss Bad Luck Protection (char.bossPity)
-  const isSmartLoot = mob.rank === 'boss' || mob.rank === 'elite' || !!mob.golden;
-  const bossTrinketId = mob.rank === 'boss' ? BOSS_TRINKET_DROPS[mob.tplId] : null;
-  let bossPityInfo = null;
-  let bossTrinketRolled = false;
-
-  if (bossTrinketId) {
-    const prevMisses = Math.max(0, Math.floor(Number(char.bossPity[mob.tplId]) || 0));
-    const effChance = Math.min(1.0, 0.38 + prevMisses * 0.10);
-    if (rng() < effChance) {
-      bossTrinketRolled = true;
-      char.bossPity[mob.tplId] = 0;
-      bossPityInfo = { bossId: mob.tplId, dropped: true, hadMisses: prevMisses, pityTriggered: prevMisses >= 2 };
-      const trinket = createTrinketItem(bossTrinketId, { bind: 'BoP', plus: 5, rng });
-      trinket.origin = dropOrigin;
-      trinket.uid = 'srv_' + makeItemUid();
+  if (!bossLockedToday) {
+    // 1. Box of Kundun drop (Box +5 ONLY from Raid Final Bosses & Weekly Vault!)
+    const baseBoxChance = (mob.rank === 'boss' || mob.golden) ? 1.0 : Math.min(0.85, (mob.rank === 'elite' ? 0.28 : mob.pvp ? 0.22 : 0.05) + spot.boxBonus);
+    const boxChance = (mob.rank === 'boss' || mob.golden) ? baseBoxChance : baseBoxChance * (helperActive ? HELPER_RATES.boxChanceMult : 1);
+    if (rng() < boxChance) {
+      const isRaidFinalBoss = RAID_FINAL_BOSS_IDS.has(mob.tplId);
+      const boxTier = mob.golden
+        ? Math.min(4, mob.boxTier || 1)
+        : mob.rank === 'boss'
+          ? (isRaidFinalBoss ? 5 : mob.level >= 44 ? 4 : mob.level >= 28 ? 3 : 2)
+          : (mob.level >= 38 ? 3 : mob.level >= 18 ? 2 : 1);
+      const box = createKundunBox(boxTier);
+      box.uid = 'srv_' + makeItemUid();
       const uid = makeDropUid();
       const [dx, dz] = scatterPos();
-      const drop = {
-        uid, id: uid, kind: 'item', item: trinket,
-        label: getItemDisplayName(trinket), color: RARITIES[trinket.rarity]?.color || '#ff8c1a',
-        x: dx, z: dz, age: 0, life: 60
-      };
+      const drop = { uid, id: uid, kind: 'box', item: box, label: box.name, color: '#facc15', x: dx, z: dz, age: 0, life: 60 };
       session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
       drops.push(drop);
-    } else {
-      char.bossPity[mob.tplId] = prevMisses + 1;
-      bossPityInfo = {
-        bossId: mob.tplId,
-        dropped: false,
-        misses: prevMisses + 1,
-        nextChancePct: Math.min(100, Math.round((0.38 + (prevMisses + 1) * 0.10) * 100))
-      };
     }
-  }
 
-  // Punto 5: Fichas de Set compartidas por Grupo de Clases (Vanguardia / Arcana / Pacto) + reparto de ranuras por jefe + BLP
-  const bossTokenSpec = mob.rank === 'boss' ? BOSS_TOKEN_SLOTS[mob.tplId] : null;
-  let tokenDropInfo = null;
-  if (bossTokenSpec) {
-    const prevTokMiss = Math.max(0, Math.floor(Number(char.bossTokenPity[mob.tplId]) || 0));
-    const tokChance = Math.min(1.0, 0.42 + prevTokMiss * 0.12);
-    if (rng() < tokChance) {
-      char.bossTokenPity[mob.tplId] = 0;
-      const ownGrp = getTokenGroupForClass(char.classId);
-      const allGrpKeys = Object.keys(SET_TOKEN_GROUPS);
-      const chosenGrp = rng() < 0.65 ? ownGrp.id : allGrpKeys[Math.floor(rng() * allGrpKeys.length)];
-      const token = createSetTokenItem({
-        groupId: chosenGrp,
-        slot: bossTokenSpec.slot,
-        level: Math.max(mob.level || 40, legacyScaledLv),
-        origin: dropOrigin === 'mythic' ? 'raid' : bossTokenSpec.origin,
-        bossName: mob.name
-      });
-      token.uid = 'srv_tok_' + makeItemUid();
-      const uid = makeDropUid();
-      const [dx, dz] = scatterPos();
-      const drop = {
-        uid, id: uid, kind: 'box', item: token,
-        label: token.name, color: SET_TOKEN_GROUPS[chosenGrp]?.color || '#facc15',
-        x: dx, z: dz, age: 0, life: 60
-      };
-      session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
-      drops.push(drop);
-      tokenDropInfo = { dropped: true, name: token.name, group: chosenGrp, slot: bossTokenSpec.slot, pityTriggered: prevTokMiss >= 2 };
-    } else {
-      char.bossTokenPity[mob.tplId] = prevTokMiss + 1;
-      tokenDropInfo = { dropped: false, misses: prevTokMiss + 1, nextChancePct: Math.min(100, Math.round((0.42 + (prevTokMiss + 1) * 0.12) * 100)) };
-    }
-  }
+    // 2. Hybrid Smart Loot + Open-World BoE Drop + Boss Bad Luck Protection (char.bossPity)
+    const isSmartLoot = mob.rank === 'boss' || mob.rank === 'elite' || !!mob.golden;
+    const bossTrinketId = mob.rank === 'boss' ? BOSS_TRINKET_DROPS[mob.tplId] : null;
+    let bossTrinketRolled = false;
 
-  const gearChance = Math.min(0.95, ((mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.62 : 0.30) + spot.gearBonus);
-  if (!bossTrinketRolled && rng() < gearChance) {
-    let itm = null;
-    if (isSmartLoot && rng() < 0.14) {
-      itm = generateItem({ level: legacyScaledLv, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', origin: dropOrigin, rng });
-    } else if (!isSmartLoot && rng() < 0.11) {
-      const specialSlot = rng() < 0.62 ? 'trinket' : 'pet';
-      if (specialSlot === 'pet') {
-        const starterPets = ['guardian_angel', 'imp', 'uniria', 'panda'];
-        itm = createPetItem(starterPets[Math.floor(rng() * starterPets.length)], { bind: 'BoE' });
-        itm.origin = dropOrigin;
+    if (bossTrinketId) {
+      const prevMisses = Math.max(0, Math.floor(Number(char.bossPity[mob.tplId]) || 0));
+      const effChance = Math.min(1.0, 0.38 + prevMisses * 0.10);
+      if (rng() < effChance) {
+        bossTrinketRolled = true;
+        char.bossPity[mob.tplId] = 0;
+        bossPityInfo = { bossId: mob.tplId, dropped: true, hadMisses: prevMisses, pityTriggered: prevMisses >= 2 };
+        const trinket = createTrinketItem(bossTrinketId, { bind: 'BoP', plus: 5, rng });
+        trinket.origin = dropOrigin;
+        trinket.uid = 'srv_' + makeItemUid();
+        const uid = makeDropUid();
+        const [dx, dz] = scatterPos();
+        const drop = {
+          uid, id: uid, kind: 'item', item: trinket,
+          label: getItemDisplayName(trinket), color: RARITIES[trinket.rarity]?.color || '#ff8c1a',
+          x: dx, z: dz, age: 0, life: 60
+        };
+        session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+        drops.push(drop);
       } else {
-        itm = generateItem({ level: legacyScaledLv, classId: char.classId, slot: 'trinket', bind: 'BoE', origin: dropOrigin, rng });
+        char.bossPity[mob.tplId] = prevMisses + 1;
+        bossPityInfo = {
+          bossId: mob.tplId,
+          dropped: false,
+          misses: prevMisses + 1,
+          nextChancePct: Math.min(100, Math.round((0.38 + (prevMisses + 1) * 0.10) * 100))
+        };
       }
-    } else {
-      const forcedRar = mob.rank === 'boss'
-        ? (rng() < 0.38 ? 'legendary' : 'epic')
-        : mob.golden
-          ? (rng() < 0.35 ? 'epic' : 'rare')
-          : mob.rank === 'elite'
-            ? (rng() < 0.32 ? 'epic' : 'rare')
-            : undefined;
-      const dropClassId = isSmartLoot ? char.classId : rollOpenWorldDropClass(char.classId, rng);
-      const dropBind = !isSmartLoot && dropClassId !== char.classId ? 'BoE' : null;
-      itm = generateItem({
-        level: legacyScaledLv,
-        classId: dropClassId,
-        rarity: forcedRar,
-        bind: dropBind,
-        plus: mob.rank === 'boss' ? 7 : mob.golden ? 6 : mob.rank === 'elite' ? 4 : 0,
-        origin: dropOrigin,
-        rng
-      });
     }
-    itm.uid = 'srv_' + makeItemUid();
-    const uid = makeDropUid();
-    const [dx, dz] = scatterPos();
-    const drop = {
-      uid, id: uid, kind: 'item', item: itm,
-      label: getItemDisplayName(itm), color: RARITIES[itm.rarity]?.color || '#e2e8f0',
-      x: dx, z: dz, age: 0, life: 60
-    };
-    session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
-    drops.push(drop);
-  }
 
-  // 3. MU Jewel drop (+10% when Crywolf Blessing is active, +spot bonus in Graveyard)
-  const jewelChance = ((mob.rank === 'boss' || mob.golden) ? 1.0 : mob.rank === 'elite' ? 0.65 : 0.28)
-    + (char.masterTalents?.m_zen || 0) * 0.04
-    + spot.jewelBonus
-    + (crywolfBlessing ? 0.10 : 0);
-  if (rng() < jewelChance) {
-    const pool = (mob.rank === 'boss' || mob.golden) ? ['bless', 'soul', 'chaos', 'harmony'] : ['bless', 'soul', 'chaos', 'life'];
-    const jKey = pool[Math.floor(rng() * pool.length)];
-    const j = JEWEL_INFO[jKey];
-    const uid = makeDropUid();
-    const [dx, dz] = scatterPos();
-    const drop = { uid, id: uid, kind: 'jewel', jewel: jKey, qty: 1, label: j.name, color: j.color, x: dx, z: dz, age: 0, life: 60 };
-    session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
-    drops.push(drop);
-  }
+    // Punto 5: Fichas de Set compartidas por Grupo de Clases (Vanguardia / Arcana / Pacto) + reparto de ranuras por jefe + BLP
+    const bossTokenSpec = mob.rank === 'boss' ? BOSS_TOKEN_SLOTS[mob.tplId] : null;
+    if (bossTokenSpec) {
+      const prevTokMiss = Math.max(0, Math.floor(Number(char.bossTokenPity[mob.tplId]) || 0));
+      const tokChance = Math.min(1.0, 0.42 + prevTokMiss * 0.12);
+      if (rng() < tokChance) {
+        char.bossTokenPity[mob.tplId] = 0;
+        const ownGrp = getTokenGroupForClass(char.classId);
+        const allGrpKeys = Object.keys(SET_TOKEN_GROUPS);
+        const chosenGrp = rng() < 0.65 ? ownGrp.id : allGrpKeys[Math.floor(rng() * allGrpKeys.length)];
+        const token = createSetTokenItem({
+          groupId: chosenGrp,
+          slot: bossTokenSpec.slot,
+          level: Math.max(mob.level || 40, legacyScaledLv),
+          origin: dropOrigin === 'mythic' ? 'raid' : bossTokenSpec.origin,
+          bossName: mob.name
+        });
+        token.uid = 'srv_tok_' + makeItemUid();
+        const uid = makeDropUid();
+        const [dx, dz] = scatterPos();
+        const drop = {
+          uid, id: uid, kind: 'box', item: token,
+          label: token.name, color: SET_TOKEN_GROUPS[chosenGrp]?.color || '#facc15',
+          x: dx, z: dz, age: 0, life: 60
+        };
+        session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+        drops.push(drop);
+        tokenDropInfo = { dropped: true, name: token.name, group: chosenGrp, slot: bossTokenSpec.slot, pityTriggered: prevTokMiss >= 2 };
+      } else {
+        char.bossTokenPity[mob.tplId] = prevTokMiss + 1;
+        tokenDropInfo = { dropped: false, misses: prevTokMiss + 1, nextChancePct: Math.min(100, Math.round((0.42 + (prevTokMiss + 1) * 0.12) * 100)) };
+      }
+    }
 
-  // 4. MU Season 6 Seed Sphere Drop (Bosses, Elites & Golden Invaders)
-  const sphereChance = mob.rank === 'boss' ? 0.55 : mob.golden ? 0.35 : mob.rank === 'elite' ? 0.16 : 0;
-  if (sphereChance > 0 && rng() < sphereChance) {
-    const el = SEED_SPHERE_KEYS[Math.floor(rng() * SEED_SPHERE_KEYS.length)];
-    const sp = SEED_SPHERES[el];
-    const uid = makeDropUid();
-    const [dx, dz] = scatterPos();
-    const drop = { uid, id: uid, kind: 'seed_sphere', sphere: el, qty: 1, label: sp.name, color: sp.color, x: dx, z: dz, age: 0, life: 60 };
-    session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
-    drops.push(drop);
+    const gearChance = Math.min(0.95, ((mob.rank === 'boss' || mob.golden) ? 0.85 : mob.rank === 'elite' ? 0.56 : 0.26) + spot.gearBonus);
+    if (!bossTrinketRolled && rng() < gearChance) {
+      let itm = null;
+      if (isSmartLoot && rng() < 0.14) {
+        itm = generateItem({ level: legacyScaledLv, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', origin: dropOrigin, rng });
+      } else if (!isSmartLoot && rng() < 0.11) {
+        const specialSlot = rng() < 0.62 ? 'trinket' : 'pet';
+        if (specialSlot === 'pet') {
+          const starterPets = ['guardian_angel', 'imp', 'uniria', 'panda'];
+          itm = createPetItem(starterPets[Math.floor(rng() * starterPets.length)], { bind: 'BoE' });
+          itm.origin = dropOrigin;
+        } else {
+          itm = generateItem({ level: legacyScaledLv, classId: char.classId, slot: 'trinket', bind: 'BoE', origin: dropOrigin, rng });
+        }
+      } else {
+        const forcedRar = mob.rank === 'boss'
+          ? (rng() < 0.26 ? 'legendary' : 'epic')
+          : mob.golden
+            ? (rng() < 0.30 ? 'epic' : 'rare')
+            : mob.rank === 'elite'
+              ? (rng() < 0.26 ? 'epic' : 'rare')
+              : undefined;
+        const dropClassId = isSmartLoot ? char.classId : rollOpenWorldDropClass(char.classId, rng);
+        const dropBind = !isSmartLoot && dropClassId !== char.classId ? 'BoE' : null;
+        itm = generateItem({
+          level: legacyScaledLv,
+          classId: dropClassId,
+          rarity: forcedRar,
+          bind: dropBind,
+          plus: mob.rank === 'boss' ? 7 : mob.golden ? 6 : mob.rank === 'elite' ? 4 : 0,
+          origin: dropOrigin,
+          rng
+        });
+      }
+      itm.uid = 'srv_' + makeItemUid();
+      const uid = makeDropUid();
+      const [dx, dz] = scatterPos();
+      const drop = {
+        uid, id: uid, kind: 'item', item: itm,
+        label: getItemDisplayName(itm), color: RARITIES[itm.rarity]?.color || '#e2e8f0',
+        x: dx, z: dz, age: 0, life: 60
+      };
+      session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+      drops.push(drop);
+    }
+
+    // 3. MU Jewel drop (weighted: Jewel of Chaos ~5x rarer so +14/+15 is a real endgame achievement!)
+    const jewelChance = ((mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.52 : 0.20)
+      + (char.masterTalents?.m_zen || 0) * 0.03
+      + spot.jewelBonus
+      + (crywolfBlessing ? 0.10 : 0);
+    if (rng() < jewelChance) {
+      const rj = rng();
+      const jKey = (mob.rank === 'boss' || mob.golden)
+        ? (rj < 0.34 ? 'bless' : rj < 0.68 ? 'soul' : rj < 0.88 ? 'harmony' : 'chaos')
+        : (rj < 0.36 ? 'bless' : rj < 0.72 ? 'soul' : rj < 0.95 ? 'life' : 'chaos');
+      const j = JEWEL_INFO[jKey];
+      const uid = makeDropUid();
+      const [dx, dz] = scatterPos();
+      const drop = { uid, id: uid, kind: 'jewel', jewel: jKey, qty: 1, label: j.name, color: j.color, x: dx, z: dz, age: 0, life: 60 };
+      session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+      drops.push(drop);
+    }
+
+    // 4. MU Season 6 Seed Sphere Drop (Bosses, Elites & Golden Invaders)
+    const sphereChance = mob.rank === 'boss' ? 0.50 : mob.golden ? 0.30 : mob.rank === 'elite' ? 0.14 : 0;
+    if (sphereChance > 0 && rng() < sphereChance) {
+      const el = SEED_SPHERE_KEYS[Math.floor(rng() * SEED_SPHERE_KEYS.length)];
+      const sp = SEED_SPHERES[el];
+      const uid = makeDropUid();
+      const [dx, dz] = scatterPos();
+      const drop = { uid, id: uid, kind: 'seed_sphere', sphere: el, qty: 1, label: sp.name, color: sp.color, x: dx, z: dz, age: 0, life: 60 };
+      session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+      drops.push(drop);
+    }
   }
 
   const unlockedAch = checkAchievementsServer(char);
@@ -1058,6 +1145,7 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     sealGrant,
     bossPityInfo,
     tokenDropInfo,
+    bossLockoutInfo,
     legacyUpdate,
     restedBonus,
     dailyCompleted,
@@ -1944,6 +2032,87 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         sound: 'click',
         buff: entry.kind === 'buff' ? entry.buff : null,
         buffColor: entry.color || '#fb923c'
+      });
+    }
+
+    case 'honor_buy': {
+      const entry = HONOR_SHOP_CATALOG.find(x => x.id === msg.honorId);
+      if (!entry) return fail('Artículo de Honor no disponible.', 'shop');
+      if ((char.honor || 0) < entry.cost) return fail(`Necesitas ${entry.cost.toLocaleString()} Honor PvP (tienes ${(char.honor || 0).toLocaleString()}).`, 'shop');
+      if (entry.kind === 'item' && char.inventory.length >= MAX_INVENTORY_SLOTS) return fail('Tu mochila está llena (32/32).', 'shop');
+
+      char.honor -= entry.cost;
+      let extraMsg = '';
+      if (entry.kind === 'sdPots') {
+        char.sdPots = (char.sdPots || 0) + (entry.qty || 10);
+      } else if (entry.kind === 'jewel' && entry.jewel) {
+        char.jewels[entry.jewel] = (char.jewels[entry.jewel] || 0) + (entry.qty || 1);
+      } else if (entry.kind === 'seal' && entry.sealTier && SEAL_TIERS[entry.sealTier]) {
+        const sg = grantSealWithCap(char, entry.sealTier, entry.qty || 1);
+        extraMsg = sg.capped ? ` (+${sg.granted} por tope semanal acumulado)` : ` (+${sg.granted} Sellos)`;
+      } else if (entry.kind === 'item') {
+        const itm = generateItem({
+          level: entry.level || 55,
+          classId: char.classId,
+          slot: entry.slot || 'ring',
+          rarity: entry.rarity || 'epic',
+          plus: entry.plus || 8,
+          bind: 'BoP',
+          origin: entry.origin || 'dungeon',
+          rng
+        });
+        itm.uid = 'srv_hon_' + makeItemUid();
+        addItemToCharBag(char, itm, 'Tienda de Honor PvP');
+        if ((itm.plus || 0) > (char.records.maxPlus || 0)) char.records.maxPlus = itm.plus;
+        extraMsg = ` -> [${getItemDisplayName(itm)}]`;
+      } else if (entry.kind === 'cosmetic') {
+        if (entry.title) grantTitleToChar(char, entry.title);
+        if (entry.wardrobe && session.accountKey && db?.getAccountWardrobe && db?.saveAccountWardrobe) {
+          const prevW = db.getAccountWardrobe(session.accountKey);
+          db.saveAccountWardrobe(session.accountKey, mergeWardrobe(prevW, entry.wardrobe));
+        }
+      }
+      return ok(`⚔ ¡Canjeaste ${entry.name} (-${entry.cost.toLocaleString()} Honor)!${extraMsg}`, {
+        topic: 'shop',
+        sound: entry.kind === 'item' || entry.kind === 'cosmetic' ? 'levelup' : 'click',
+        buff: entry.kind === 'buff' ? entry.buff : null,
+        buffColor: entry.color || '#f97316'
+      });
+    }
+
+    case 'prestige_reset': {
+      if ((char.level || 1) < MAX_HERO_LEVEL) {
+        return fail(`Debes alcanzar el Nivel ${MAX_HERO_LEVEL} para realizar un Reset de Prestigio.`, 'character');
+      }
+      const curResets = Math.max(0, Math.floor(Number(char.prestige?.resets) || 0));
+      if (curResets >= MAX_PRESTIGE_RESETS) {
+        return fail(`Ya alcanzaste el máximo de ${MAX_PRESTIGE_RESETS} Resets de Prestigio.`, 'character');
+      }
+      const costZen = calcPrestigeResetZenCost(curResets);
+      if ((char.zen || 0) < costZen) {
+        return fail(`Necesitas ${costZen.toLocaleString()} Zen para ejecutar el Reset #${curResets + 1}.`, 'character');
+      }
+
+      char.zen -= costZen;
+      const nextResets = curResets + 1;
+      char.prestige.resets = nextResets;
+      char.prestige.bonusStatPoints = nextResets * RESET_BONUS_STAT_POINTS;
+      char.prestige.totalLifetimeLevels = (char.prestige.totalLifetimeLevels || 0) + char.level;
+      char.level = 1;
+      char.xp = 0;
+      char.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
+      char.statPoints = 15 + char.prestige.bonusStatPoints;
+
+      const title = getPrestigeResetTitle(nextResets);
+      if (title) {
+        grantTitleToChar(char, title);
+        if (!char.heroTitle) char.heroTitle = title;
+      }
+
+      return ok(`🔥 ¡RESET DE PRESTIGIO #${nextResets} COMPLETADO! Volviste a Nv.1 conservando tu equipo, Maestría y colecciones, con +${char.prestige.bonusStatPoints} pts permanentes y el título «${title}».`, {
+        topic: 'character',
+        sound: 'levelup',
+        banner: { title: `🔥 ¡RESET DE PRESTIGIO #${nextResets}!`, sub: `+${char.prestige.bonusStatPoints} Puntos Permanentes • Título «${title}»`, color: '#f97316' }
       });
     }
 

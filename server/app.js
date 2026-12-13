@@ -428,6 +428,13 @@ export function createGameServer({
           });
         }
       }
+      if (res?.bossLockoutInfo?.locked) {
+        sendToPlayer(player.id, {
+          t: 'chat',
+          channel: 'system',
+          text: `🔒 [Bloqueo Diario] Ya reclamaste el botín personal de ${res.bossLockoutInfo.bossName} hoy (recibiste XP, Zen y progreso; el botín reinicia a las 00:00 UTC).`
+        });
+      }
       if (res?.legacyUpdate) {
         const lu = res.legacyUpdate;
         sendToPlayer(player.id, {

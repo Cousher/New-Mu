@@ -17,7 +17,7 @@ import {
   createDefaultWardrobe, extractWardrobeFromItems, mergeWardrobe,
   canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
   getItemDisplayName, getEquipmentVisuals, getEquipmentVisualSummary, RARITIES, SLOTS, JEWEL_INFO,
-  CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings,
+  CHAOS_RECIPES, SHOP_CATALOG, HONOR_SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings,
   LOUIS_CUSTOM_SKINS, LOUIS_CLIENT_WINGS
 } from '../data/items.js';
 import { hexToRgb, terrainHeight, lerpAngle } from '../engine/math.js';
@@ -25,8 +25,20 @@ import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
 import { sound } from '../engine/audio.js';
 import {
+  MAX_HERO_LEVEL,
   MAX_MYTHIC_LEVEL,
   LEGACY_KILLS_PER_RUN,
+  isTalentPointLevel,
+  getActiveSeasonInfo,
+  MAX_PRESTIGE_RESETS,
+  RESET_BONUS_STAT_POINTS,
+  calcPrestigeResetZenCost,
+  getPrestigeResetTitle,
+  createDefaultPrestige,
+  createDefaultBossDailyLocks,
+  scaleMobCombatStats,
+  xpForLevel,
+  masterXpForLevel,
   getWeeklyCycleKey,
   createDefaultLegacyReturn,
   createDefaultAbyss,
@@ -138,6 +150,10 @@ export class GameState {
     this.sealCap = defSeals.sealCap;
     this.bossPity = {};
     this.bossTokenPity = {};
+    this.bossDailyLocks = createDefaultBossDailyLocks();
+    this.prestige = createDefaultPrestige();
+    this.seasonKey = getActiveSeasonInfo().seasonKey;
+    this.seasonHistory = {};
     this.legacyReturn = createDefaultLegacyReturn();
     this.abyss = createDefaultAbyss();
     this.abyssRun = null;
@@ -291,11 +307,11 @@ export class GameState {
   get factionData() { return FACTION_DATA[this.factionId]; }
 
   xpForNextLevel(lv = this.level) {
-    return Math.round(280 + lv * 145 + lv * lv * 16);
+    return xpForLevel(lv);
   }
 
   masterXpForNext(mlv = this.masterLevel) {
-    return Math.round(2200 + mlv * 480);
+    return masterXpForLevel(mlv);
   }
 
   serializeCharacter() {
@@ -319,6 +335,10 @@ export class GameState {
       sealCap: this.sealCap || createDefaultSeals().sealCap,
       bossPity: this.bossPity || {},
       bossTokenPity: this.bossTokenPity || {},
+      bossDailyLocks: this.bossDailyLocks || createDefaultBossDailyLocks(),
+      prestige: this.prestige || createDefaultPrestige(),
+      seasonKey: this.seasonKey || getActiveSeasonInfo().seasonKey,
+      seasonHistory: this.seasonHistory || {},
       legacyReturn: this.legacyReturn || createDefaultLegacyReturn(),
       abyss: this.abyss || createDefaultAbyss(),
       seedSpheres: this.seedSpheres || { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 },
@@ -495,6 +515,14 @@ export class GameState {
     }
     if (d.bossPity && typeof d.bossPity === 'object') this.bossPity = { ...d.bossPity };
     if (d.bossTokenPity && typeof d.bossTokenPity === 'object') this.bossTokenPity = { ...d.bossTokenPity };
+    if (d.bossDailyLocks && typeof d.bossDailyLocks === 'object') {
+      this.bossDailyLocks = { ...createDefaultBossDailyLocks(), ...d.bossDailyLocks, killed: { ...(d.bossDailyLocks.killed || {}) } };
+    }
+    if (d.prestige && typeof d.prestige === 'object') {
+      this.prestige = { ...createDefaultPrestige(), ...d.prestige };
+    }
+    if (typeof d.seasonKey === 'string' && d.seasonKey) this.seasonKey = d.seasonKey;
+    if (d.seasonHistory && typeof d.seasonHistory === 'object') this.seasonHistory = { ...d.seasonHistory };
     if (d.legacyReturn && typeof d.legacyReturn === 'object') {
       this.legacyReturn = { ...createDefaultLegacyReturn(), ...d.legacyReturn };
     }
@@ -658,6 +686,10 @@ export class GameState {
         : createDefaultSeals().sealCap,
       bossPity: d.bossPity && typeof d.bossPity === 'object' ? { ...d.bossPity } : {},
       bossTokenPity: d.bossTokenPity && typeof d.bossTokenPity === 'object' ? { ...d.bossTokenPity } : {},
+      bossDailyLocks: d.bossDailyLocks && typeof d.bossDailyLocks === 'object' ? { ...createDefaultBossDailyLocks(), ...d.bossDailyLocks, killed: { ...(d.bossDailyLocks.killed || {}) } } : createDefaultBossDailyLocks(),
+      prestige: d.prestige && typeof d.prestige === 'object' ? { ...createDefaultPrestige(), ...d.prestige } : createDefaultPrestige(),
+      seasonKey: typeof d.seasonKey === 'string' && d.seasonKey ? d.seasonKey : getActiveSeasonInfo().seasonKey,
+      seasonHistory: d.seasonHistory && typeof d.seasonHistory === 'object' ? { ...d.seasonHistory } : {},
       legacyReturn: d.legacyReturn && typeof d.legacyReturn === 'object' ? { ...createDefaultLegacyReturn(), ...d.legacyReturn } : createDefaultLegacyReturn(),
       abyss: d.abyss && typeof d.abyss === 'object' ? { ...createDefaultAbyss(), ...d.abyss } : createDefaultAbyss(),
       seedSpheres: { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0, ...(d.seedSpheres && typeof d.seedSpheres === 'object' ? d.seedSpheres : {}) },
@@ -774,7 +806,7 @@ export class GameState {
     this.sdPots = 6;
     this.statPoints = 15;
     this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
-    this.talentPoints = 2; // Start with 2 points so players can try talents right away!
+    this.talentPoints = 1; // 1 starter + 1 every even level (2..60) = 31 exact points (27 tree + 4 Apex)
     this.masterPoints = 0;
     this.talents = {};
     this.masterTalents = {};
@@ -782,12 +814,16 @@ export class GameState {
     this.apexPoints = 0;
     this.apexSpentTalent = 0;
     this.apexSpentMaster = 0;
-    this.jewels = { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 };
+    this.jewels = { bless: 3, soul: 2, chaos: 1, life: 1, harmony: 1 };
     const initSeals = createDefaultSeals();
     this.seals = initSeals.seals;
     this.sealCap = initSeals.sealCap;
     this.bossPity = {};
     this.bossTokenPity = {};
+    this.bossDailyLocks = createDefaultBossDailyLocks();
+    this.prestige = createDefaultPrestige();
+    this.seasonKey = getActiveSeasonInfo().seasonKey;
+    this.seasonHistory = {};
     this.legacyReturn = createDefaultLegacyReturn();
     this.abyss = createDefaultAbyss();
     this.abyssRun = null;
@@ -1300,12 +1336,13 @@ export class GameState {
     const x = safe.x;
     const z = safe.z;
 
-    // Scale PvP rivals dynamically to player level!
+    // Scale PvP rivals dynamically to player level + apply shared combat danger scaling!
     const effLv = tpl.pvp ? Math.max(2, this.level) : tpl.level;
     const pvpScale = tpl.pvp ? (0.45 + effLv * 0.085) : 1.0;
+    const scaled = scaleMobCombatStats(tpl);
 
-    const maxHp = Math.round(tpl.hp * pvpScale);
-    const dmg = Math.round(tpl.dmg * pvpScale);
+    const maxHp = Math.round(scaled.hp * pvpScale);
+    const dmg = Math.round(scaled.dmg * pvpScale);
 
     const mob = {
       uid: 'mob_' + (++this.uidCounter),
@@ -2353,14 +2390,22 @@ export class GameState {
       while (this.level < 60 && this.xp >= this.xpForNextLevel(this.level)) {
         this.xp -= this.xpForNextLevel(this.level);
         this.level++;
-        this.talentPoints++;
+        let gotTal = false;
+        if (isTalentPointLevel(this.level)) {
+          const spentTal = Object.values(this.talents || {}).reduce((a, b) => a + Math.max(0, Number(b) || 0), 0);
+          const totalTal = spentTal + (this.talentPoints || 0) + (this.apexSpentTalent || 0);
+          if (totalTal < 31) {
+            this.talentPoints++;
+            gotTal = true;
+          }
+        }
         this.statPoints = (this.statPoints || 0) + 5;
         leveledUp = true;
         this.recalcStats(true);
         sound.playLevelUp();
         this.spawnVfx('pillar', this.player.x, this.player.y, this.player.z, '#facc15', { radius: 3.4, life: 1.2 });
-        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, '+5 Puntos MU [C] • +1 Talento [N] • Sin Resets', '#facc15');
-        this.addChat('system', `¡Has alcanzado el Nivel ${this.level}! Ganaste +5 Puntos de Atributo MU y +1 Punto de Talento.`);
+        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, gotTal ? '+5 Puntos MU [C] • +1 Talento [N]' : '+5 Puntos de Atributo MU [C]', '#facc15');
+        this.addChat('system', `¡Has alcanzado el Nivel ${this.level}! Ganaste +5 Puntos de Atributo MU${gotTal ? ' y +1 Punto de Talento' : ''}.`);
       }
     } else if (this.masterLevel < 40) {
       this.masterXp += amount;
@@ -3689,6 +3734,81 @@ export class GameState {
       return { ok: true, msg: `🎪 ¡[${entry.name}] añadido a tu Guardarropa [B → Guardarropa]!` };
     }
     return { ok: false, msg: 'Tipo de cosmético desconocido.' };
+  }
+
+  buyHonorItem(honorId) {
+    const entry = HONOR_SHOP_CATALOG.find(e => e.id === honorId);
+    if (!entry) return { ok: false, msg: 'Artículo de Honor inválido.' };
+    if ((this.honor || 0) < entry.cost) {
+      return { ok: false, msg: `Necesitas ${entry.cost.toLocaleString()} Honor PvP (tienes ${(this.honor || 0).toLocaleString()}).` };
+    }
+    if (entry.kind === 'item' && this.inventory.length >= 32) {
+      return { ok: false, msg: 'Tu mochila está llena (32/32).' };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('honor_buy', { honorId });
+      return { ok: true, msg: `Canjeando ${entry.name}...` };
+    }
+    this.honor -= entry.cost;
+    if (entry.kind === 'sdPots') this.sdPots = (this.sdPots || 0) + (entry.qty || 10);
+    else if (entry.kind === 'jewel' && entry.jewel) this.jewels[entry.jewel] = (this.jewels[entry.jewel] || 0) + (entry.qty || 1);
+    else if (entry.kind === 'seal' && entry.sealTier && SEAL_TIERS[entry.sealTier]) {
+      this.seals[entry.sealTier] = (this.seals[entry.sealTier] || 0) + (entry.qty || 1);
+    } else if (entry.kind === 'buff' && entry.buff) {
+      this.player.buffs[entry.buff.id] = { ...entry.buff, remain: entry.buff.dur };
+      this.recalcStats(false);
+    } else if (entry.kind === 'item') {
+      const itm = generateItem({ level: entry.level || 55, classId: this.classId, slot: entry.slot || 'ring', rarity: entry.rarity || 'epic', plus: entry.plus || 8, bind: 'BoP', origin: entry.origin || 'dungeon' });
+      this.addItemToInventory(itm, 'Tienda de Honor PvP');
+    } else if (entry.kind === 'cosmetic') {
+      if (entry.title && !(this.unlockedTitles || []).includes(entry.title)) {
+        this.unlockedTitles = [...(this.unlockedTitles || []), entry.title];
+        if (!this.heroTitle) this.heroTitle = entry.title;
+      }
+      if (entry.wardrobe) this.localWardrobe = mergeWardrobe(this.localWardrobe || createDefaultWardrobe(), entry.wardrobe);
+    }
+    sound.playLevelUp();
+    this.save(true);
+    return { ok: true, msg: `⚔ ¡Canjeaste ${entry.name} (-${entry.cost.toLocaleString()} Honor)!` };
+  }
+
+  performPrestigeReset() {
+    if ((this.level || 1) < MAX_HERO_LEVEL) {
+      return { ok: false, msg: `Necesitas alcanzar el Nivel ${MAX_HERO_LEVEL} para ejecutar un Reset de Prestigio.` };
+    }
+    const curResets = Math.max(0, Math.floor(Number(this.prestige?.resets) || 0));
+    if (curResets >= MAX_PRESTIGE_RESETS) {
+      return { ok: false, msg: `Ya alcanzaste el máximo de ${MAX_PRESTIGE_RESETS} Resets de Prestigio.` };
+    }
+    const costZen = calcPrestigeResetZenCost(curResets);
+    if ((this.zen || 0) < costZen) {
+      return { ok: false, msg: `Necesitas ${costZen.toLocaleString()} Zen para el Reset #${curResets + 1}.` };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('prestige_reset', {});
+      return { ok: true, msg: `Ejecutando Reset de Prestigio #${curResets + 1}...` };
+    }
+    this.zen -= costZen;
+    const nextResets = curResets + 1;
+    this.prestige = {
+      resets: nextResets,
+      bonusStatPoints: nextResets * RESET_BONUS_STAT_POINTS,
+      totalLifetimeLevels: (this.prestige?.totalLifetimeLevels || 0) + this.level
+    };
+    this.level = 1;
+    this.xp = 0;
+    this.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
+    this.statPoints = 15 + this.prestige.bonusStatPoints;
+    const title = getPrestigeResetTitle(nextResets);
+    if (title) {
+      if (!(this.unlockedTitles || []).includes(title)) this.unlockedTitles = [...(this.unlockedTitles || []), title];
+      if (!this.heroTitle) this.heroTitle = title;
+    }
+    this.recalcStats(true);
+    sound.playLevelUp();
+    this.pushBanner(`🔥 ¡RESET DE PRESTIGIO #${nextResets}!`, `+${this.prestige.bonusStatPoints} Puntos Permanentes • Título «${title}»`, '#f97316');
+    this.save(true);
+    return { ok: true, msg: `🔥 ¡Reset de Prestigio #${nextResets} completado! (+${this.prestige.bonusStatPoints} pts permanentes).` };
   }
 
   useMythicTeleport(zoneId) {

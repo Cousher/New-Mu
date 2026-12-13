@@ -9,7 +9,7 @@ import {
 } from '../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
 import {
-  RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS,
+  RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, HONOR_SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS,
   SEED_SPHERES, SEED_SPHERE_KEYS, MATERIALS_INFO, PROFESSION_RECIPES, getWardrobeAppearanceLabel,
   ANCIENT_SET_BY_CLASS, canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
   canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel,
@@ -17,6 +17,13 @@ import {
 } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import {
+  MAX_HERO_LEVEL,
+  getActiveSeasonInfo,
+  MAX_PRESTIGE_RESETS,
+  RESET_BONUS_STAT_POINTS,
+  calcPrestigeResetZenCost,
+  getPrestigeResetTitle,
+  getDailyCycleKey,
   calcUpgradeSuccessRate,
   calcChaosUpgradeCost,
   calcBoxFusionCost,
@@ -1013,6 +1020,32 @@ export class PanelManager {
             </select>
           </div>
 
+          ${(() => {
+            const curRes = Math.max(0, Math.floor(Number(s.prestige?.resets) || 0));
+            const bonusPts = curRes * RESET_BONUS_STAT_POINTS;
+            const nextCost = calcPrestigeResetZenCost(curRes);
+            const nextTitle = getPrestigeResetTitle(curRes + 1);
+            const canReset = s.level >= MAX_HERO_LEVEL && curRes < MAX_PRESTIGE_RESETS && s.zen >= nextCost;
+            return `
+              <div class="seasonal-banner-box" style="margin-top:10px;border-color:#f9731688;flex-direction:column;align-items:stretch;gap:6px">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <b style="color:#f97316">🔥 Prestigio MU (Resets: ${curRes}/${MAX_PRESTIGE_RESETS})</b>
+                  <span class="cp-chip" style="color:#fde047">+${bonusPts} pts permanentes</span>
+                </div>
+                <div class="muted" style="font-size:11.5px">
+                  ${curRes >= MAX_PRESTIGE_RESETS
+                    ? '¡Alcanzaste el rango máximo de Prestigio MU (Señor Eterno de MU)!'
+                    : `Opcional al Nv.${MAX_HERO_LEVEL}: reinicia a Nv.1 conservando <b>todo tu equipo, Maestría, Bóveda y colecciones</b> para ganar <b>+${RESET_BONUS_STAT_POINTS} pts permanentes</b> y el título <b>«${nextTitle}»</b> (Costo: ${nextCost.toLocaleString()} Zen).`}
+                </div>
+                ${curRes < MAX_PRESTIGE_RESETS ? `
+                  <button class="${canReset ? 'btn-gold' : 'btn-sub'}" id="btnPrestigeReset" ${canReset ? '' : 'disabled'}>
+                    🔥 Ejecutar Reset #${curRes + 1} (${nextCost.toLocaleString()} Zen)
+                  </button>
+                ` : ''}
+              </div>
+            `;
+          })()}
+
           <div class="char-actions">
             <button class="btn-sub" id="btnOpenAch">Ver Logros</button>
             <button class="btn-gold" id="btnSwitchChar">Cambiar personaje</button>
@@ -1038,6 +1071,10 @@ export class PanelManager {
     });
     this.bodyEl.querySelector('#selHeroTitle')?.addEventListener('change', e => {
       this.feedbackMsg = s.equipTitle(e.target.value).msg;
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnPrestigeReset')?.addEventListener('click', () => {
+      this.feedbackMsg = s.performPrestigeReset().msg;
       this.render();
     });
     this.bodyEl.querySelector('#btnOpenAch')?.addEventListener('click', () => {
@@ -2828,7 +2865,23 @@ export class PanelManager {
     const selCompRole = COMPANION_ROLES[abProg.companionRole] ? abProg.companionRole : 'healer';
     const abActive = s.abyssRun?.active ? s.abyssRun : null;
 
+    const seasonInfo = getActiveSeasonInfo();
+    const todayKey = getDailyCycleKey();
+    const dailyLockedIds = s.bossDailyLocks?.dayKey === todayKey ? Object.keys(s.bossDailyLocks.killed || {}) : [];
+
     this.bodyEl.innerHTML = `
+      <div class="seasonal-banner-box" style="border-color:${seasonInfo.color}88;margin-bottom:8px">
+        <div>
+          <b style="color:${seasonInfo.color}">🏆 ${seasonInfo.name} (Semana ${seasonInfo.weekInSeason}/${seasonInfo.totalWeeks} · ${seasonInfo.daysRemaining}d restantes)</b>
+          <div class="muted">Cada 12 semanas se reinicia la Puntuación Mítica+ y los Sellos con cosméticos nuevos (tu equipo, títulos, Resets y Guardarropa se conservan). • Botín personal de jefes: <b>1 vez/día</b> (00:00 UTC) · Box +5 exclusiva de Jefes de Banda y Bóveda.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:5px">
+            <span class="cp-chip" style="color:${seasonInfo.color}">Temporada: <b>${seasonInfo.seasonKey}</b></span>
+            <span class="cp-chip">🔒 Jefes reclamados hoy: <b>${dailyLockedIds.length}</b></span>
+            <span class="cp-chip">🔥 Resets Prestigio: <b>${s.prestige?.resets || 0}/${MAX_PRESTIGE_RESETS}</b></span>
+          </div>
+        </div>
+      </div>
+
       ${seasonal ? `
         <div class="seasonal-banner-box" style="border-color:${seasonal.color}88">
           <div>
@@ -3615,12 +3668,14 @@ export class PanelManager {
   renderShop() {
     const s = this.state;
     const coins = Math.max(0, Number(s.traderCoins) || 0);
+    const honor = Math.max(0, Number(s.honor) || 0);
     const wardrobe = s.getUnlockedWardrobe ? s.getUnlockedWardrobe() : { sets: [], weapons: [], offhands: [], wings: [] };
     const extraTitles = Array.isArray(s.unlockedTitles) ? s.unlockedTitles : [];
 
     this.bodyEl.innerHTML = `
       <div class="jewel-strip">
         <div class="zen-pill gold-medallion">${svgIcon('coins', 15, '#facc15')} Tu Zen: <b>${s.zen.toLocaleString()} Zen</b></div>
+        <div class="jewel-pill" style="border-color:#f87171;color:#fca5a5">⚔ Honor PvP: <b>${honor.toLocaleString()}</b></div>
         <div class="coupon-pill">🎪 Cupones del Viajero: <b>${coins}</b></div>
         <div class="jewel-pill" style="border-color:#f87171">HP [Q]: <b>${s.hpPots}</b></div>
         <div class="jewel-pill" style="border-color:#60a5fa">MP [E]: <b>${s.mpPots}</b></div>
@@ -3629,6 +3684,7 @@ export class PanelManager {
 
       <div class="tab-strip">
         <button class="tab-btn ${this.shopTab === 'zen' ? 'active' : ''}" data-sht="zen">🧪 Suministros y Mercader Moss (Zen)</button>
+        <button class="tab-btn ${this.shopTab === 'honor' ? 'active' : ''}" data-sht="honor">⚔ Tienda de Honor PvP (${honor.toLocaleString()})</button>
         <button class="tab-btn ${this.shopTab === 'trading_post' ? 'active' : ''}" data-sht="trading_post">🎪 Puesto Comercial Cosmético (${coins} Cupones)</button>
       </div>
 
@@ -3680,6 +3736,35 @@ export class PanelManager {
             }).join('')}
           </div>
         </div>
+      ` : this.shopTab === 'honor' ? `
+        <div class="seasonal-banner-box" style="margin-bottom:12px;border-color:#f8717188">
+          <div>
+            <b style="color:#f87171">⚔ Tienda de Honor del Valle de Loren (JcJ)</b>
+            <div class="muted">Canjea el <b>Honor PvP</b> ganado en duelos, Valle de Loren, Chaos Castle y eventos JcJ por Sellos seguros, Joyas de Harmony, equipo de Gladiador BoP y cosméticos exclusivos.</div>
+          </div>
+          <span class="cp-chip" style="color:#fca5a5">Tu Honor: <b>${honor.toLocaleString()}</b></span>
+        </div>
+        <div class="shop-grid">
+          ${HONOR_SHOP_CATALOG.map(hItem => {
+            const canBuy = honor >= hItem.cost;
+            const icoName = hItem.kind === 'sdPots' ? 'pot_sd_5' : hItem.kind === 'buff' ? 'flask_war' : hItem.kind === 'jewel' ? 'harmony' : hItem.kind === 'item' ? (hItem.slot === 'weapon' ? 'sword' : 'ring') : hItem.kind === 'cosmetic' ? 'wings' : 'scroll';
+            return `
+              <div class="shop-card" style="border-color:${hItem.color}55">
+                <div class="sc-head">
+                  <div class="sc-ico" style="border-color:${hItem.color}">${itemArt(icoName, 44)}</div>
+                  <div>
+                    <div style="font-weight:700;color:${hItem.color}">${hItem.name}</div>
+                    <div class="muted">${hItem.desc}</div>
+                  </div>
+                </div>
+                <div class="sc-foot">
+                  <span class="ah-price" style="color:#fca5a5">${hItem.cost.toLocaleString()} ⚔ Honor</span>
+                  <button class="${canBuy ? 'btn-gold' : 'btn-sub'}" data-buyhonor="${hItem.id}" ${canBuy ? '' : 'disabled'}>Canjear</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
       ` : `
         <div class="seasonal-banner-box" style="margin-bottom:12px">
           <div>
@@ -3723,6 +3808,10 @@ export class PanelManager {
     }));
     this.bodyEl.querySelectorAll('[data-buyshop]').forEach(b => b.addEventListener('click', () => {
       this.feedbackMsg = s.buyShopItem(b.dataset.buyshop).msg;
+      this.render();
+    }));
+    this.bodyEl.querySelectorAll('[data-buyhonor]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.buyHonorItem(b.dataset.buyhonor).msg;
       this.render();
     }));
     this.bodyEl.querySelectorAll('[data-moss]').forEach(b => b.addEventListener('click', () => {

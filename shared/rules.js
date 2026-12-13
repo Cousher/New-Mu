@@ -1,5 +1,5 @@
 // Pure Shared Game Rules Module (Zero DOM / Zero Three.js — Used by Authoritative Server, Client & Automated Tests)
-import { CLASS_DATA, FACTION_DATA, HEROIC_PATHS, APEX_TALENTS } from '../src/data/classes.js';
+import { CLASS_DATA, FACTION_DATA, HEROIC_PATHS, APEX_TALENTS, MASTER_TREE } from '../src/data/classes.js';
 import {
   SLOTS,
   ACHIEVEMENTS,
@@ -25,6 +25,106 @@ export const MAX_INVENTORY_SLOTS = 32;
 export const MAX_GREMORY_SLOTS = 24;
 export const MAX_ACCOUNT_SLOTS = 7;
 export const MAX_STASH_SLOTS = 40;
+
+// Talent point pacing: 1 starter point + 1 point on every even level (2..60) = 31 total points
+// (27 ranks across the 3 class trees + 4 Apex ranks -> 0 wasted points!)
+export function isTalentPointLevel(level) {
+  const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.floor(Number(level) || 1)));
+  return lv >= 2 && lv % 2 === 0;
+}
+
+// 12-Week Competitive Seasons (resets Mythic+ scores & Seals cleanly while preserving gear/titles/wardrobe)
+export const SEASON_LENGTH_WEEKS = 12;
+const SEASON_EPOCH_MS = Date.UTC(2026, 0, 5, 0, 0, 0); // Monday 2026-01-05 UTC
+export const SEASON_THEMES = [
+  { name: 'Temporada de las Cenizas de Lorencia', color: '#f97316', title: 'Vencedor de Cenizas', wardrobe: { wings: ['wing_eternal'] } },
+  { name: 'Temporada del Trono de Kalima',        color: '#a855f7', title: 'Soberano de Kalima',  wardrobe: { wings: ['wing_storm'] } },
+  { name: 'Temporada de la Corona de Raklion',    color: '#38bdf8', title: 'Centinela Glacial',   wardrobe: { wings: ['wing_illusion'] } },
+  { name: 'Temporada del Eco del Abismo',         color: '#facc15', title: 'Heraldo del Abismo',  wardrobe: { wings: ['wing_spacetime'] } }
+];
+
+export function getActiveSeasonInfo(nowMs = Date.now()) {
+  const seasonMs = SEASON_LENGTH_WEEKS * 7 * 86400000;
+  const elapsed = Math.max(0, nowMs - SEASON_EPOCH_MS);
+  const idx = Math.floor(elapsed / seasonMs);
+  const seasonNumber = idx + 1;
+  const startMs = SEASON_EPOCH_MS + idx * seasonMs;
+  const endMs = startMs + seasonMs;
+  const weekInSeason = Math.min(SEASON_LENGTH_WEEKS, Math.floor((nowMs - startMs) / (7 * 86400000)) + 1);
+  const daysRemaining = Math.max(1, Math.ceil((endMs - nowMs) / 86400000));
+  const theme = SEASON_THEMES[idx % SEASON_THEMES.length];
+  return {
+    seasonNumber,
+    seasonKey: 'S' + seasonNumber,
+    name: `T${seasonNumber} · ${theme.name}`,
+    color: theme.color,
+    title: theme.title,
+    wardrobe: theme.wardrobe,
+    weekInSeason,
+    totalWeeks: SEASON_LENGTH_WEEKS,
+    daysRemaining,
+    startMs,
+    endMs
+  };
+}
+
+// Optional MU-Style Prestige Resets (Lv.60 -> Lv.1 keeping gear/master/collections, +35 permanent stats/reset)
+export const MAX_PRESTIGE_RESETS = 10;
+export const RESET_BONUS_STAT_POINTS = 35;
+
+export function calcPrestigeResetZenCost(currentResets = 0) {
+  const r = Math.max(0, Math.min(MAX_PRESTIGE_RESETS, Math.floor(Number(currentResets) || 0)));
+  return 25000 + r * 20000;
+}
+
+export function getPrestigeResetTitle(resets = 0) {
+  const r = Math.max(0, Math.floor(Number(resets) || 0));
+  if (r >= 10) return 'Señor Eterno de MU';
+  if (r >= 5) return 'Inmortal de Lorencia';
+  if (r >= 1) return `Renacido ${r}`;
+  return '';
+}
+
+export function createDefaultPrestige() {
+  return { resets: 0, bonusStatPoints: 0, totalLifetimeLevels: 0 };
+}
+
+// Boss Faucet Control: Daily personal boss loot cycle (UTC), World Bosses (30-45m respawn), Raid Final Bosses (only source of Box +5 outside Vault)
+export function getDailyCycleKey(nowMs = Date.now()) {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+export function createDefaultBossDailyLocks(nowMs = Date.now()) {
+  return { dayKey: getDailyCycleKey(nowMs), killed: {} };
+}
+
+export const RAID_FINAL_BOSS_IDS = new Set([
+  'kundun_boss', 'selupan_boss', 'maya_nightmare', 'medusa_boss',
+  'erohim_boss', 'king_golem_boss', 'ig_gaion', 'anubisath_boss', 'balog_custom'
+]);
+
+export const WORLD_BOSS_IDS = new Set([
+  'winter_grinch', 'cursed_santa', 'phoenix_boss', 'zaikan_boss',
+  'hell_maine_boss', 'hydra_boss', 'balrog_boss', 'erohim_boss', 'medusa_boss', 'king_golem_boss'
+]);
+
+/**
+ * Shared combat danger scaler (used by both WorldSim and offline state.js):
+ * Targets 4-6s TTK and 4-8% Hero EHP per hit on on-level normal mobs, and genuine boss lethality.
+ */
+export function scaleMobCombatStats(tpl) {
+  const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(Number(tpl?.level) || 1)));
+  const rank = tpl?.rank || 'normal';
+  const t = Math.min(1, (lv - 1) / 59);
+  const hpBaseMult = 2.4 + 3.0 * Math.pow(t, 0.35);
+  const dmgBaseMult = 3.5 + 13.0 * Math.pow(t, 0.55);
+  const rankHp = rank === 'boss' ? 1.45 : rank === 'elite' ? 1.15 : 1.0;
+  const rankDmg = rank === 'boss' ? 1.25 : rank === 'elite' ? 1.12 : 1.0;
+  return {
+    hp: Math.max(80, Math.round((Number(tpl?.hp) || 120) * hpBaseMult * rankHp)),
+    dmg: Math.max(12, Math.round((Number(tpl?.dmg) || 10) * dmgBaseMult * rankDmg))
+  };
+}
 
 export function getWeekNumber(nowMs = Date.now()) {
   // 1970-01-01 was Thursday; +3 days aligns weekly rollover cleanly to Monday 00:00 UTC
@@ -235,12 +335,16 @@ export function createDefaultStash() {
 
 export function xpForLevel(level) {
   const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.floor(Number(level) || 1)));
-  return Math.round(280 + lv * 145 + lv * lv * 16);
+  // Smooth MMO web curve: snappy early levels -> ~15-20h to Lv.60
+  const base = 260 + lv * 155 + lv * lv * 19;
+  const paceMult = Math.pow(1.044, Math.max(0, lv - 1));
+  return Math.round(base * paceMult);
 }
 
 export function masterXpForLevel(masterLv) {
   const ml = Math.max(0, Math.min(MAX_MASTER_LEVEL, Math.floor(Number(masterLv) || 0)));
-  return Math.round(2200 + ml * 480);
+  // ~18-24h for Master 0->40 (~30-35 min per Master level at endgame)
+  return Math.round((65000 + ml * 8500) * Math.pow(1.015, ml));
 }
 
 /**
@@ -261,16 +365,18 @@ export function calcUpgradeSuccessRate(currentPlus, hasLuck = false, mode = 'cha
 }
 
 /**
- * Single source of truth for Chaos Machine +9 -> +15 upgrade costs.
+ * Single source of truth for Chaos Machine +9 -> +15 upgrade costs (steep Zen sink & scarce Chaos for +13..+15).
  */
 export function calcChaosUpgradeCost(currentPlus) {
   const p = Math.max(9, Math.min(MAX_PLUS_LEVEL - 1, Math.floor(Number(currentPlus) || 9)));
-  const step = p - 8;
+  const step = p - 8; // 1 (+10) .. 6 (+15)
+  const zenTable = [2500, 6000, 14000, 30000, 60000, 110000];
+  const chaosTable = [1, 1, 1, 2, 2, 3];
   return {
-    chaos: 1,
+    chaos: chaosTable[step - 1] || 1,
     bless: step,
     soul: step,
-    zen: 400 * step
+    zen: zenTable[step - 1] || (2500 * step)
   };
 }
 
@@ -282,7 +388,7 @@ export function calcBoxFusionCost(tier) {
   return {
     boxes: 3,
     chaos: 1,
-    zen: t * 400
+    zen: t * 2000
   };
 }
 
@@ -436,7 +542,7 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     sdPots: 6,
     statPoints: 15,
     muStats: { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 },
-    talentPoints: 2,
+    talentPoints: 1,
     masterPoints: 0,
     talents: {},
     masterTalents: {},
@@ -444,11 +550,15 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     apexPoints: 0,
     apexSpentTalent: 0,
     apexSpentMaster: 0,
-    jewels: { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 },
+    jewels: { bless: 3, soul: 2, chaos: 1, life: 1, harmony: 1 },
     seals: defSeals.seals,
     sealCap: defSeals.sealCap,
     bossPity: {},
     bossTokenPity: {},
+    bossDailyLocks: createDefaultBossDailyLocks(),
+    prestige: createDefaultPrestige(),
+    seasonKey: getActiveSeasonInfo().seasonKey,
+    seasonHistory: {},
     legacyReturn: createDefaultLegacyReturn(),
     abyss: createDefaultAbyss(),
     seedSpheres: { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 },
@@ -566,11 +676,71 @@ export function computeHeroStats(char) {
 
   const muSet = getArmorSetBonuses(validEq);
 
-  // Sendas Heroicas (Nv. 20+) y Talento Ápice 1+2+1 (0..4 puntos)
+  // Sendas Heroicas (Nv. 20+), Árboles de Talentos de Clase, Árbol Master y Talento Ápice 1+2+1
   let apPct = 0;
   let spPct = 0;
   let armorPct = 0;
+  let mpPct = 0;
+  let sdPct = 0;
+  let haste = 0;
+  let leech = 0;
+  let cdr = 0;
+  let healBonus = 0;
+  let executeBonus = 0;
+  let ccBonus = 0;
+  let bossDmg = 0;
+  let lowHpDmg = 0;
+  let doubleRate = 0;
   let apexDmgPct = 0;
+
+  const applyTalStat = (stat, v, pts) => {
+    switch (stat) {
+      case 'armorPct': armorPct += v; break;
+      case 'hpPct': hpPct += v; break;
+      case 'mpPct': mpPct += v; break;
+      case 'apPct': apPct += v; break;
+      case 'spPct': spPct += v; break;
+      case 'dmgRed': dmgRed += v; break;
+      case 'skillDmg': skillDmg += v; break;
+      case 'critFlat': crit += v; break;
+      case 'hasteFlat': haste += v; break;
+      case 'excRate': excRate += v; break;
+      case 'leech': leech += v; break;
+      case 'cdr': cdr += v; break;
+      case 'moveSpd': moveSpd += v; break;
+      case 'healPct': healBonus += v; spPct += pts * 0.08; break;
+      case 'execute': executeBonus += v; break;
+      case 'ccBonus': ccBonus += v; break;
+      case 'bossDmg': bossDmg += v; break;
+      case 'lowHpDmg': lowHpDmg += v; break;
+      case 'capstone_tank': armorPct += 0.10; break;
+    }
+  };
+
+  // Authoritative Class Talent Trees (char.talents)
+  const rawTalents = char?.talents && typeof char.talents === 'object' ? char.talents : {};
+  for (const tree of cls.trees || []) {
+    for (const node of tree.nodes || []) {
+      const pts = Math.max(0, Math.min(node.max || 3, Math.floor(Number(rawTalents[node.id]) || 0)));
+      if (!pts) continue;
+      applyTalStat(node.stat, (node.val || 0) * pts, pts);
+      if (node.stat2) applyTalStat(node.stat2, (node.val2 || 0) * pts, pts);
+    }
+  }
+
+  // Authoritative Master Tree (char.masterTalents)
+  const rawMaster = char?.masterTalents && typeof char.masterTalents === 'object' ? char.masterTalents : {};
+  for (const m of MASTER_TREE) {
+    const pts = Math.max(0, Math.min(m.max || 10, Math.floor(Number(rawMaster[m.id]) || 0)));
+    if (!pts) continue;
+    if (m.stat === 'masterDmg') { apPct += m.val * pts; spPct += m.val * pts; }
+    else if (m.stat === 'masterDef') { armorPct += m.val * pts; hpPct += 0.04 * pts; sdPct += 0.05 * pts; }
+    else if (m.stat === 'excRate') excRate += m.val * pts;
+    else if (m.stat === 'doubleRate') doubleRate += m.val * pts;
+    else if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; }
+    else if (m.stat === 'masterLoot') { zenBonus += m.val * pts; }
+  }
+
   if (lv >= 20 && char?.heroicPath) {
     const hPath = (HEROIC_PATHS[classId] || []).find(p => p.id === char.heroicPath);
     if (hPath?.bonuses) {
@@ -579,8 +749,11 @@ export function computeHeroStats(char) {
       armorPct += hPath.bonuses.armorPct || 0;
       hpPct += hPath.bonuses.hpPct || 0;
       crit += hPath.bonuses.critFlat || 0;
+      haste += hPath.bonuses.hasteFlat || 0;
       excRate += hPath.bonuses.excRate || 0;
       skillDmg += hPath.bonuses.skillDmg || 0;
+      healBonus += hPath.bonuses.healPct || 0;
+      leech += hPath.bonuses.leech || 0;
       dmgRed += hPath.bonuses.dmgRed || 0;
       moveSpd += hPath.bonuses.moveSpd || 0;
     }
@@ -605,7 +778,8 @@ export function computeHeroStats(char) {
   sp = Math.round(sp * (1 + spPct) * totalDmgScale);
   armor = Math.round(armor * (1 + armorPct + (muSet.armorPct || 0)));
   maxHp = Math.round(maxHp * (1 + hpPct + (muSet.hpPct || 0)));
-  maxSd = Math.round((maxSd + armor * 1.4) * (1 + (muSet.sdPct || 0)));
+  maxMp = Math.round(maxMp * (1 + mpPct));
+  maxSd = Math.round((maxSd + armor * 1.4) * (1 + sdPct + (muSet.sdPct || 0)));
   crit += muSet.critFlat || 0;
   excRate += muSet.excRate || 0;
 
@@ -613,6 +787,8 @@ export function computeHeroStats(char) {
   const effCrit = applyDiminishingReturns(crit, 45, 70, 85);
   const effExcRate = applyDiminishingReturns(excRate, 40, 65, 78);
   const effDmgRed = applyDiminishingReturns(dmgRed, 0.35, 0.55, 0.68);
+  const effHaste = applyDiminishingReturns(haste, 25, 45, 65);
+  const effDouble = applyDiminishingReturns(doubleRate, 18, 30, 42);
   const mechanics = getActiveHeroMechanics(char);
   const curWeek = getWeeklyCycleKey();
   const lr = char?.legacyReturn;
@@ -632,6 +808,15 @@ export function computeHeroStats(char) {
     armor: Math.max(10, armor),
     crit: Math.round(effCrit * 10) / 10,
     excRate: Math.round(effExcRate),
+    doubleRate: Math.round(effDouble * 10) / 10,
+    haste: Math.round(effHaste * 10) / 10,
+    leech: Math.min(0.25, Math.round(leech * 1000) / 1000),
+    cdr: Math.min(0.35, Math.round(cdr * 1000) / 1000),
+    healBonus: Math.min(0.80, Math.round(healBonus * 100) / 100),
+    executeBonus: Math.min(0.60, Math.round(executeBonus * 100) / 100),
+    ccBonus: Math.min(0.50, Math.round(ccBonus * 100) / 100),
+    bossDmg: Math.min(0.45, Math.round(bossDmg * 100) / 100),
+    lowHpDmg: Math.min(0.50, Math.round(lowHpDmg * 100) / 100),
     skillDmg: Math.min(2.8, skillDmg),
     dmgRed: Math.round(effDmgRed * 1000) / 1000,
     moveSpd: Math.min(1.9, Math.round(moveSpd * 100) / 100),
@@ -654,6 +839,9 @@ export function computeServerHit({
   targetSundered = false,
   targetArmor = 0,
   isPvp = false,
+  targetIsBoss = false,
+  targetHpRatio = 1,
+  attackerHpRatio = 1,
   rng = Math.random
 }) {
   const cls = CLASS_DATA[attackerStats.classId] || CLASS_DATA.dk;
@@ -665,7 +853,8 @@ export function computeServerHit({
   }
 
   if (isCombo) {
-    const raw = Math.max(25, Math.round(power * 2.15 * attackerStats.skillDmg * (0.94 + rng() * 0.14)));
+    let raw = Math.max(25, Math.round(power * 2.15 * attackerStats.skillDmg * (0.94 + rng() * 0.14)));
+    if (targetIsBoss && attackerStats.bossDmg > 0) raw = Math.round(raw * (1 + attackerStats.bossDmg));
     const dmg = isPvp ? Math.max(10, Math.round(raw * 0.42)) : raw;
     return { dmg, tag: ' ¡COMBO!', big: true, color: '#38bdf8', skill: null };
   }
@@ -677,6 +866,9 @@ export function computeServerHit({
 
   let dmg = power * skill.dmgMult * attackerStats.skillDmg * (0.90 + rng() * 0.22);
   if (targetSundered) dmg *= 1.22;
+  if (targetIsBoss && attackerStats.bossDmg > 0) dmg *= (1 + attackerStats.bossDmg);
+  if (targetHpRatio <= 0.30 && attackerStats.executeBonus > 0) dmg *= (1 + attackerStats.executeBonus);
+  if (attackerHpRatio <= 0.40 && attackerStats.lowHpDmg > 0) dmg *= (1 + attackerStats.lowHpDmg);
 
   const bonusCrit = skill.bonusCrit || 0;
   let tag = '';
@@ -695,6 +887,14 @@ export function computeServerHit({
     tag = ' ¡CRÍT!';
     big = true;
     color = '#facc15';
+  }
+
+  // Master Tree Double Damage proc (MU Season 6)
+  if (attackerStats.doubleRate > 0 && rng() * 100 < attackerStats.doubleRate) {
+    dmg *= 1.85;
+    tag = tag ? `${tag} ×2` : ' ¡DOBLE!';
+    big = true;
+    color = '#38bdf8';
   }
 
   if (isPvp) {

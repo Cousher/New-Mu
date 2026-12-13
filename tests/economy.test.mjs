@@ -245,9 +245,9 @@ test('Kingdom Vault unlocks daily rewards from active play & allows claiming exa
   assert.equal(claimDup.ok, false);
 });
 
-test('Unified Box Fusion cost (3x Box + 1x Chaos + tier*400 Zen) & Crywolf +10% Chaos Machine bonus', () => {
+test('Unified Box Fusion cost (3x Box + 1x Chaos + tier*2000 Zen) & Crywolf +10% Chaos Machine bonus', () => {
   const session = makeSession('dk');
-  session.authChar.zen = 5000;
+  session.authChar.zen = 20000;
   session.authChar.jewels = { bless: 10, soul: 10, chaos: 5, life: 2, harmony: 2 };
   session.authChar.inventory = [
     { uid: 'b1', isBox: true, slot: 'box', boxTier: 2, name: 'Box of Kundun +2', rarity: 'rare', value: 100 },
@@ -255,10 +255,10 @@ test('Unified Box Fusion cost (3x Box + 1x Chaos + tier*400 Zen) & Crywolf +10% 
     { uid: 'b3', isBox: true, slot: 'box', boxTier: 2, name: 'Box of Kundun +2', rarity: 'rare', value: 100 }
   ];
 
-  // Tier 2 fusion = 1 Chaos + 800 Zen -> yields Box +3
+  // Tier 2 fusion = 1 Chaos + 4000 Zen -> yields Box +3
   const fuseRes = executeEconomyAction(session, { action: 'fuse_boxes', tier: 2 }, null);
   assert.equal(fuseRes.ok, true);
-  assert.equal(session.authChar.zen, 4200, 'Tier 2 Box fusion must cost exactly 2*400 = 800 Zen');
+  assert.equal(session.authChar.zen, 16000, 'Tier 2 Box fusion must cost exactly 2*2000 = 4000 Zen');
   assert.equal(session.authChar.jewels.chaos, 4);
   assert.ok(session.authChar.inventory.some(i => i.isBox && i.boxTier === 3));
 

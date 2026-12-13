@@ -1538,27 +1538,32 @@ export function rollKundunBoxReward(box, classId = 'dk', playerLevel = 1) {
       rarity = Math.random() < 0.35 ? 'epic' : 'rare';
       plus = 5 + Math.floor(Math.random() * 3); // +5..+7
     } else if (t === 4) {
-      rarity = Math.random() < 0.20 ? 'legendary' : 'epic';
-      plus = 6 + Math.floor(Math.random() * 4); // +6..+9
+      rarity = Math.random() < 0.12 ? 'legendary' : 'epic';
+      plus = 5 + Math.floor(Math.random() * 4); // +5..+8
     } else {
-      rarity = Math.random() < 0.55 ? 'legendary' : 'epic';
-      plus = 7 + Math.floor(Math.random() * 5); // +7..+11
+      rarity = Math.random() < 0.30 ? 'legendary' : 'epic';
+      plus = 7 + Math.floor(Math.random() * 4); // +7..+10
     }
     item = generateItem({ level: dropLv, classId, slot: randSlot, rarity, plus, bind: 'BoE' });
   }
 
   const zen = Math.round((250 + t * 260) * (0.85 + Math.random() * 0.35));
-  const jewelChance = t >= 4 ? 1.0 : t === 3 ? 0.78 : t === 2 ? 0.62 : 0.45;
+  const jewelChance = t >= 4 ? 0.90 : t === 3 ? 0.68 : t === 2 ? 0.52 : 0.38;
   let jewel = null;
   let jewelQty = 0;
   if (Math.random() < jewelChance) {
-    const pool = t === 5
-      ? ['bless', 'soul', 'chaos', 'harmony', 'life', 'creation', 'guardian']
-      : t === 4
-        ? ['bless', 'soul', 'chaos', 'life', 'creation', 'guardian']
-        : ['bless', 'soul', 'chaos', 'life'];
-    jewel = pool[Math.floor(Math.random() * pool.length)];
-    jewelQty = t === 5 ? 2 : 1;
+    // Weighted so Jewel of Chaos stays genuinely scarce (~6% vs ~25% before)
+    const rj = Math.random();
+    if (t === 5) {
+      jewel = rj < 0.28 ? 'bless' : rj < 0.56 ? 'soul' : rj < 0.72 ? 'harmony' : rj < 0.82 ? 'life' : rj < 0.89 ? 'creation' : rj < 0.94 ? 'guardian' : 'chaos';
+      jewelQty = jewel === 'chaos' ? 1 : (Math.random() < 0.45 ? 2 : 1);
+    } else if (t === 4) {
+      jewel = rj < 0.32 ? 'bless' : rj < 0.64 ? 'soul' : rj < 0.80 ? 'life' : rj < 0.88 ? 'creation' : rj < 0.94 ? 'guardian' : 'chaos';
+      jewelQty = 1;
+    } else {
+      jewel = rj < 0.36 ? 'bless' : rj < 0.72 ? 'soul' : rj < 0.95 ? 'life' : 'chaos';
+      jewelQty = 1;
+    }
   }
 
   return { item, zen, jewel, jewelQty };
@@ -1759,7 +1764,19 @@ export const SHOP_CATALOG = [
   { id: 'pot_sd_5',  name: 'Pack x5 Pociones de Escudo SD [R]', icon: 'shield', color: '#facc15', cost: 260, desc: 'Restaura 60% de tu Barra SD (Escudo de Combate y PvP).', kind: 'sdPots', qty: 5 },
   { id: 'flask_war', name: 'Frasco de Furia de Lorencia', icon: 'fire', color: '#fb923c', cost: 450,  desc: 'Elixir de Banda (300s): +16% Daño Total y +15% Vida Máxima.', kind: 'buff', buff: { id: 'flask_war', name: 'Frasco de Furia', dur: 300, dmgMult: 1.16, hpMult: 1.15 } },
   { id: 'flask_def', name: 'Frasco de Titán de Kalima', icon: 'barrier', color: '#38bdf8', cost: 450, desc: 'Elixir Defensivo (300s): +25% Armadura y -12% Daño Recibido.', kind: 'buff', buff: { id: 'flask_def', name: 'Frasco de Titán', dur: 300, armorMult: 1.25, dmgTakenMult: 0.88 } },
-  { id: 'box_k1',    name: 'Box of Kundun +1 (Mercader)',    icon: 'box',     color: '#fde047', cost: 1100, desc: 'Cofre sellado abrible en tu Mochila [B].', kind: 'box', tier: 1 }
+  { id: 'box_k1',    name: 'Box of Kundun +1 (Mercader)',    icon: 'box',     color: '#fde047', cost: 1800, desc: 'Cofre sellado abrible en tu Mochila [B].', kind: 'box', tier: 1 }
+];
+
+// Tienda de Honor PvP (canjeable con Honor ganado en Valle de Loren, Chaos Castle, duelos y contratos JcJ)
+export const HONOR_SHOP_CATALOG = [
+  { id: 'hon_pot_sd',      name: 'Pack x10 Pociones SD de Guerra',       icon: 'shield',  color: '#facc15', cost: 120,  kind: 'sdPots',   qty: 10, desc: '10 Pociones de Escudo SD para combates JcJ y jefes.' },
+  { id: 'hon_elixir_pvp',  name: 'Elixir de Gladiador de Loren (5m)',    icon: 'fire',    color: '#f97316', cost: 180,  kind: 'buff',     buff: { id: 'pvp_gladiator', name: 'Furia de Gladiador', dur: 300, dmgMult: 1.18, armorMult: 1.15 }, desc: '+18% Daño Total y +15% Armadura durante 5 minutos.' },
+  { id: 'hon_harmony',     name: 'Jewel of Harmony (PvP)',               icon: 'gem',     color: '#34d399', cost: 260,  kind: 'jewel',    jewel: 'harmony', qty: 1, desc: 'Joya amarilla para proteger forjas +10..+15 o imbuir atributos Harmony.' },
+  { id: 'hon_seal_dun',    name: '2x Sello del Guardián (Mazmorra)',     icon: 'sparkle', color: '#38bdf8', cost: 320,  kind: 'seal',     sealTier: 'dungeon', qty: 2, desc: 'Sube piezas de Mazmorra hasta +9 con 0% riesgo.' },
+  { id: 'hon_seal_mythic', name: '1x Sello de la Piedra (Mítica+)',      icon: 'sparkle', color: '#c084fc', cost: 450,  kind: 'seal',     sealTier: 'mythic', qty: 1, desc: 'Sube piezas Míticas hasta +11 con 0% riesgo.' },
+  { id: 'hon_ring_pvp',    name: 'Anillo de Gladiador (Épico +8)',       icon: 'ring',    color: '#a855f7', cost: 650,  kind: 'item',     slot: 'ring', rarity: 'epic', plus: 8, level: 50, origin: 'dungeon', desc: 'Anillo BoP de JcJ adaptado a tu clase con opciones Excelentes.' },
+  { id: 'hon_weapon_pvp',  name: 'Arma de Campeón de Loren (Leg. +9)',   icon: 'sword',   color: '#ff8c1a', cost: 1400, kind: 'item',     slot: 'weapon', rarity: 'legendary', plus: 9, level: 58, origin: 'mythic', desc: 'Arma Legendaria BoP forjada para tu clase (Sello seguro hasta +11).' },
+  { id: 'hon_wings_glad',  name: 'Prestigio: Título "Gladiador" + Alas', icon: 'wings',   color: '#fde047', cost: 1800, kind: 'cosmetic', title: 'Gladiador de Loren', wardrobe: { wings: ['wing_storm'] }, desc: 'Desbloquea el título «Gladiador de Loren» y Wing of Storm en el Guardarropa.' }
 ];
 
 export const REP_REWARDS = [
@@ -1805,7 +1822,7 @@ export const ACHIEVEMENTS = [
 ];
 
 export function generateAuctionListings(playerLevel, classId) {
-  const sellers = ['ArthasDK', 'SylvanasElf', 'KundunSlayer', 'LorenciaBank', 'GoblinTrade', 'ThrallRF', 'JainaDW', 'ElbelandSUM', 'LordEmperor'];
+  const sellers = ['AldricDK', 'LiraElf', 'KundunSlayer', 'LorenciaBank', 'GoblinTrade', 'BalgorRF', 'KaelDW', 'ElbelandSUM', 'LordEmperor'];
   const items = [];
   const slots = ['weapon', 'offhand', 'helm', 'armor', 'pants', 'gloves', 'boots', 'ring'];
   const rarities = ['uncommon', 'uncommon', 'rare', 'rare', 'rare', 'epic', 'epic', 'legendary'];
