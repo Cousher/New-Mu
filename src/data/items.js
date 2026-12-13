@@ -121,9 +121,9 @@ const WEAPON_CATALOG = {
     { name: 'Violent Wind Stick',  modelKey: 'wpn_mystery_stick',   kind: 'wand', allowed: ['sum'] },
     { name: 'Red Wing Stick',      modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
     { name: 'Ancient Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
-    { name: 'Demonic Stick',       modelKey: 'wpn_kundun_staff',    kind: 'wand', allowed: ['sum'] },
+    { name: 'Demonic Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
     { name: 'Storm Blitz Stick',   modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'], item380: true },
-    { name: 'Eternal Wing Stick',  modelKey: 'wpn_archangel_staff', kind: 'wand', allowed: ['sum'], isSocket: true }
+    { name: 'Eternal Wing Stick',  modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'], isSocket: true }
   ],
   rf: [
     { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
@@ -143,7 +143,7 @@ const OFFHAND_CATALOG = {
     { name: 'Skull Shield',      modelKey: 'shd_skull',     allowed: ['dk', 'dw', 'mg', 'dl'] },
     { name: 'Plate Shield',      modelKey: 'shd_plate',     allowed: ['dk', 'mg', 'dl'] },
     { name: 'Dragon Shield',     modelKey: 'shd_dragon',    allowed: ['dk', 'mg'] },
-    { name: 'Crimson Glory',     modelKey: 'shd_grandsoul', allowed: ['dk', 'dl'], isSocket: true }
+    { name: 'Crimson Glory',     modelKey: 'shd_dragon',    allowed: ['dk', 'dl'], isSocket: true }
   ],
   dw: [
     { name: 'Skull Shield',      modelKey: 'shd_skull',     allowed: ['dw', 'dk', 'mg', 'dl'] },
@@ -155,19 +155,19 @@ const OFFHAND_CATALOG = {
     { name: 'Elven Shield',      modelKey: 'shd_elemental', allowed: ['fe'] },
     { name: 'Elemental Shield',  modelKey: 'shd_elemental', allowed: ['fe'] },
     { name: 'Carcaj Celestial',  modelKey: 'shd_elemental', allowed: ['fe'] },
-    { name: 'Frost Barrier',     modelKey: 'shd_grandsoul', allowed: ['fe'], isSocket: true }
+    { name: 'Frost Barrier',     modelKey: 'shd_elemental', allowed: ['fe'], isSocket: true }
   ],
   mg: [
     { name: 'Bronze Shield',     modelKey: 'shd_kite',      allowed: ['mg', 'dk', 'dl'] },
     { name: 'Plate Shield',      modelKey: 'shd_plate',     allowed: ['mg', 'dk', 'dl'] },
     { name: 'Dragon Shield',     modelKey: 'shd_dragon',    allowed: ['mg', 'dk'] },
-    { name: 'Salamander Shield', modelKey: 'shd_grandsoul', allowed: ['mg'], isSocket: true }
+    { name: 'Salamander Shield', modelKey: 'shd_dragon',    allowed: ['mg'], isSocket: true }
   ],
   dl: [
     { name: 'Spiked Shield',     modelKey: 'shd_kite',      allowed: ['dl', 'dk', 'mg'] },
     { name: 'Tower Shield',      modelKey: 'shd_plate',     allowed: ['dl', 'dk', 'mg'] },
-    { name: 'Serpent Shield',    modelKey: 'shd_dragon',    allowed: ['dl', 'dk', 'mg'] },
-    { name: 'Cross Shield',      modelKey: 'shd_grandsoul', allowed: ['dl'], isSocket: true }
+    { name: 'Serpent Shield',    modelKey: 'shd_horn',      allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Cross Shield',      modelKey: 'shd_plate',     allowed: ['dl'], isSocket: true }
   ],
   sum: [
     { name: 'Book of Sahamutt',  modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
@@ -270,34 +270,34 @@ const EXC_OPTIONS = [
 // Authentic 7-Class MU Season 6 Wings & Capes (Item.txt Sec 12 & 13:30)
 const WINGS_BY_CLASS_TIER = {
   1: {
-    dk:  { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] },
-    dw:  { wingKey: 'wing_heaven', name: 'Wings of Heaven (Lv.1)',   color: '#60a5fa', allowed: ['dw', 'mg'] },
-    fe:  { wingKey: 'wing_fairy',  name: 'Wings of Elf (Lv.1)',      color: '#6ee7b7', allowed: ['fe'] },
-    mg:  { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',    color: '#c084fc', allowed: ['dk', 'mg'] },
-    dl:  { wingKey: 'wing_satan',  name: 'Cape of Lord (Lv.1)',      color: '#f59e0b', allowed: ['dl'] },
-    sum: { wingKey: 'wing_heaven', name: 'Wing of Curse (Lv.1)',     color: '#e879f9', allowed: ['sum'] },
-    rf:  { wingKey: 'wing_satan',  name: 'Cloak of Warrior (Lv.1)',  color: '#fb923c', allowed: ['rf'] },
-    def: { wingKey: 'wing_satan',  name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] }
+    dk:  { wingKey: 'wing_satan',   name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] },
+    dw:  { wingKey: 'wing_heaven',  name: 'Wings of Heaven (Lv.1)',   color: '#60a5fa', allowed: ['dw', 'mg'] },
+    fe:  { wingKey: 'wing_fairy',   name: 'Wings of Elf (Lv.1)',      color: '#6ee7b7', allowed: ['fe'] },
+    mg:  { wingKey: 'wing_satan',   name: 'Wings of Satan (Lv.1)',    color: '#c084fc', allowed: ['dk', 'mg'] },
+    dl:  { wingKey: 'cape_lord',    name: 'Cape of Lord (Lv.1)',      color: '#f59e0b', allowed: ['dl'] },
+    sum: { wingKey: 'wing_curse',   name: 'Wing of Curse (Lv.1)',     color: '#e879f9', allowed: ['sum'] },
+    rf:  { wingKey: 'cape_warrior', name: 'Cloak of Warrior (Lv.1)',  color: '#fb923c', allowed: ['rf'] },
+    def: { wingKey: 'wing_satan',   name: 'Wings of Satan (Lv.1)',    color: '#ff6b3b', allowed: ['dk', 'mg'] }
   },
   2: {
-    dk:  { wingKey: 'wing_dragon', name: 'Wings of Dragon (Lv.2)',   color: '#ff8a3d', allowed: ['dk'] },
-    dw:  { wingKey: 'wing_soul',   name: 'Wings of Soul (Lv.2)',     color: '#63b3ff', allowed: ['dw'] },
-    fe:  { wingKey: 'wing_spirit', name: 'Wings of Spirits (Lv.2)',  color: '#5eead4', allowed: ['fe'] },
-    mg:  { wingKey: 'wing_dragon', name: 'Wings of Darkness (Lv.2)', color: '#a855f7', allowed: ['mg'] },
-    dl:  { wingKey: 'wing_dragon', name: 'Cape of Lord Épica (Lv.2)',color: '#fbbf24', allowed: ['dl'] },
-    sum: { wingKey: 'wing_soul',   name: 'Wing of Despair (Lv.2)',   color: '#d946ef', allowed: ['sum'] },
-    rf:  { wingKey: 'wing_dragon', name: 'Cloak of Warrior (Lv.2)',  color: '#f97316', allowed: ['rf'] },
-    def: { wingKey: 'wing_dragon', name: 'Wings of Dragon (Lv.2)',   color: '#ff8a3d', allowed: ['dk'] }
+    dk:  { wingKey: 'wing_dragon',   name: 'Wings of Dragon (Lv.2)',    color: '#ff8a3d', allowed: ['dk'] },
+    dw:  { wingKey: 'wing_soul',     name: 'Wings of Soul (Lv.2)',      color: '#63b3ff', allowed: ['dw'] },
+    fe:  { wingKey: 'wing_spirit',   name: 'Wings of Spirits (Lv.2)',   color: '#5eead4', allowed: ['fe'] },
+    mg:  { wingKey: 'wing_darkness', name: 'Wings of Darkness (Lv.2)',  color: '#a855f7', allowed: ['mg'] },
+    dl:  { wingKey: 'cape_lord',     name: 'Cape of Lord Épica (Lv.2)', color: '#fbbf24', allowed: ['dl'] },
+    sum: { wingKey: 'wing_despair',  name: 'Wing of Despair (Lv.2)',    color: '#d946ef', allowed: ['sum'] },
+    rf:  { wingKey: 'cape_warrior',  name: 'Cloak of Warrior (Lv.2)',   color: '#f97316', allowed: ['rf'] },
+    def: { wingKey: 'wing_dragon',   name: 'Wings of Dragon (Lv.2)',    color: '#ff8a3d', allowed: ['dk'] }
   },
   3: {
-    dk:  { wingKey: 'wing_storm',    name: 'Wing of Storm (Lv.3)',     color: '#ffae2b', allowed: ['dk'] },
-    dw:  { wingKey: 'wing_eternal',  name: 'Wing of Eternal (Lv.3)',   color: '#7dd3fc', allowed: ['dw'] },
-    fe:  { wingKey: 'wing_illusion', name: 'Wing of Illusion (Lv.3)',  color: '#a7f3d0', allowed: ['fe'] },
-    mg:  { wingKey: 'wing_storm',    name: 'Wing of Ruin (Lv.3)',      color: '#c084fc', allowed: ['mg'] },
-    dl:  { wingKey: 'wing_storm',    name: 'Cape of Emperor (Lv.3)',   color: '#fde047', allowed: ['dl'] },
-    sum: { wingKey: 'wing_eternal',  name: 'Wing of Dimension (Lv.3)', color: '#f0abfc', allowed: ['sum'] },
-    rf:  { wingKey: 'wing_storm',    name: 'Lord of the Cape (Lv.3)',  color: '#fb7185', allowed: ['rf'] },
-    def: { wingKey: 'wing_storm',    name: 'Wing of Storm (Lv.3)',     color: '#ffae2b', allowed: ['dk'] }
+    dk:  { wingKey: 'wing_storm',     name: 'Wing of Storm (Lv.3)',      color: '#ffae2b', allowed: ['dk'] },
+    dw:  { wingKey: 'wing_eternal',   name: 'Wing of Eternal (Lv.3)',    color: '#7dd3fc', allowed: ['dw'] },
+    fe:  { wingKey: 'wing_illusion',  name: 'Wing of Illusion (Lv.3)',   color: '#a7f3d0', allowed: ['fe'] },
+    mg:  { wingKey: 'wing_ruin',      name: 'Wing of Ruin (Lv.3)',       color: '#a855f7', allowed: ['mg'] },
+    dl:  { wingKey: 'cape_emperor',   name: 'Cape of Emperor (Lv.3)',    color: '#fde047', allowed: ['dl'] },
+    sum: { wingKey: 'wing_dimension', name: 'Wing of Dimension (Lv.3)',  color: '#f472b6', allowed: ['sum'] },
+    rf:  { wingKey: 'cape_death',     name: 'Lord of the Cape (Lv.3)',   color: '#fb7185', allowed: ['rf'] },
+    def: { wingKey: 'wing_storm',     name: 'Wing of Storm (Lv.3)',      color: '#ffae2b', allowed: ['dk'] }
   }
 };
 
@@ -480,17 +480,27 @@ export function resolveItemVisual(item, classId = 'dk') {
   }
 
   if (slot === 'wings') {
-    if (item.wingKey) return { wingKey: item.wingKey, wingsTier: item.wingsTier || 1 };
     const tier = Math.max(1, Math.min(3, item.wingsTier || 1));
-    if (lowName.includes('storm') || lowName.includes('ruin') || lowName.includes('emperor') || lowName.includes('lord of the cape')) return { wingKey: 'wing_storm', wingsTier: 3 };
-    if (lowName.includes('eternal') || lowName.includes('dimension')) return { wingKey: 'wing_eternal', wingsTier: 3 };
+    // Always resolve iconic class-named wings/capes to their true 3D model (auto-migrates legacy saves!)
+    if (lowName.includes('emperor')) return { wingKey: 'cape_emperor', wingsTier: 3 };
+    if (lowName.includes('lord of the cape') || lowName.includes('cloak of death')) return { wingKey: 'cape_death', wingsTier: 3 };
+    if (lowName.includes('cape of lord')) return { wingKey: 'cape_lord', wingsTier: tier };
+    if (lowName.includes('cloak of warrior')) return { wingKey: 'cape_warrior', wingsTier: tier };
+    if (lowName.includes('dimension')) return { wingKey: 'wing_dimension', wingsTier: 3 };
+    if (lowName.includes('despair')) return { wingKey: 'wing_despair', wingsTier: 2 };
+    if (lowName.includes('curse')) return { wingKey: 'wing_curse', wingsTier: 1 };
+    if (lowName.includes('ruin')) return { wingKey: 'wing_ruin', wingsTier: 3 };
+    if (lowName.includes('darkness')) return { wingKey: 'wing_darkness', wingsTier: 2 };
+    if (item.wingKey) return { wingKey: item.wingKey, wingsTier: tier };
+    if (lowName.includes('storm')) return { wingKey: 'wing_storm', wingsTier: 3 };
+    if (lowName.includes('eternal')) return { wingKey: 'wing_eternal', wingsTier: 3 };
     if (lowName.includes('illusion')) return { wingKey: 'wing_illusion', wingsTier: 3 };
-    if (lowName.includes('dragon') || lowName.includes('darkness')) return { wingKey: 'wing_dragon', wingsTier: 2 };
-    if (lowName.includes('soul') || lowName.includes('despair')) return { wingKey: 'wing_soul', wingsTier: 2 };
+    if (lowName.includes('dragon')) return { wingKey: 'wing_dragon', wingsTier: 2 };
+    if (lowName.includes('soul')) return { wingKey: 'wing_soul', wingsTier: 2 };
     if (lowName.includes('spirit')) return { wingKey: 'wing_spirit', wingsTier: 2 };
     if (lowName.includes('fairy') || lowName.includes('elf')) return { wingKey: 'wing_fairy', wingsTier: 1 };
-    if (lowName.includes('heaven') || lowName.includes('curse')) return { wingKey: 'wing_heaven', wingsTier: 1 };
-    if (lowName.includes('satan') || lowName.includes('cape') || lowName.includes('cloak')) return { wingKey: 'wing_satan', wingsTier: 1 };
+    if (lowName.includes('heaven')) return { wingKey: 'wing_heaven', wingsTier: 1 };
+    if (lowName.includes('satan')) return { wingKey: 'wing_satan', wingsTier: 1 };
     const byT = WINGS_BY_CLASS_TIER[tier] || WINGS_BY_CLASS_TIER[1];
     const picked = byT[classId] || byT.def;
     return { wingKey: picked.wingKey, wingsTier: tier };
@@ -946,15 +956,24 @@ export const SET_LABELS = {
 };
 
 export const WING_LABELS = {
-  wing_satan: 'Wings of Satan / Cape',
-  wing_heaven: 'Wings of Heaven / Curse',
+  wing_satan: 'Wings of Satan',
+  wing_heaven: 'Wings of Heaven',
   wing_fairy: 'Wings of Elf',
-  wing_dragon: 'Wings of Dragon / Darkness',
-  wing_soul: 'Wings of Soul / Despair',
+  wing_dragon: 'Wings of Dragon',
+  wing_soul: 'Wings of Soul',
   wing_spirit: 'Wings of Spirits',
-  wing_storm: 'Wing of Storm / Ruin / Emperor',
-  wing_eternal: 'Wing of Eternal / Dimension',
-  wing_illusion: 'Wing of Illusion'
+  wing_storm: 'Wing of Storm',
+  wing_eternal: 'Wing of Eternal',
+  wing_illusion: 'Wing of Illusion',
+  cape_lord: 'Cape of Lord',
+  cape_emperor: 'Cape of Emperor',
+  cape_warrior: 'Cloak of Warrior',
+  cape_death: 'Lord of the Cape (Cloak of Death)',
+  wing_curse: 'Wing of Curse',
+  wing_despair: 'Wing of Despair',
+  wing_dimension: 'Wing of Dimension',
+  wing_darkness: 'Wings of Darkness',
+  wing_ruin: 'Wing of Ruin'
 };
 
 export function createDefaultWardrobe() {

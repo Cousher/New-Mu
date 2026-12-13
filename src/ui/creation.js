@@ -73,15 +73,15 @@ export function setUpCreation(onChange) {
         <button data-preview="${i}" title="${skill.name} · ${skill.desc}" aria-label="${skill.name}" aria-haspopup="dialog">
           ${skillArt(c.id, i)}
         </button>`).join('')}</div>`;
-    onChange?.(id, choice.factionId);
+    onChange?.(id, choice.factionId, null);
   }
 
-  function previewHero(classId, factionId = choice.factionId) {
+  function previewHero(classId, factionId = choice.factionId, customVis = null) {
     const id = CLASS_DATA[classId] ? classId : 'dk';
     screen.dataset.hero = id;
     art.hidden = id === 'dk';
     if (!art.hidden) art.src = `./assets/ui/${id}.webp`;
-    onChange?.(id, FACTION_DATA[factionId] ? factionId : 'alliance');
+    onChange?.(id, FACTION_DATA[factionId] ? factionId : 'alliance', customVis);
   }
 
   function cycle(step, focus = false) {

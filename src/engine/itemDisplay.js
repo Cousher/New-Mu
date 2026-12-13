@@ -2,6 +2,7 @@ import { THREE } from '../../vendor/three-engine.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { resolveItemVisual, RARITIES } from '../data/items.js';
 import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile } from './muDetailMaps.js';
+import { isCustomBackpiece, createClassBackpiece } from './classBackpieces.js';
 
 const slots = { helm: 'Slot_Helm', armor: 'Slot_Armor', pants: 'Slot_Pants', boots: 'Slot_Boots', gloves: 'Slot_Gloves' };
 
@@ -95,7 +96,11 @@ export function createItemDisplay(models, spec, size = 1) {
   const inner = new THREE.Group(), group = new THREE.Group();
   const materials = [];
   let enchant = null;
-  if (kind === 'item' || kind === 'set' || kind === 'prop') {
+  let customBackpiece = null;
+  if (kind === 'item' && isCustomBackpiece(key)) {
+    customBackpiece = createClassBackpiece(key, { plus: spec.plus || 0, rarity: spec.rarity || 'common', forDisplay: true });
+    if (customBackpiece) inner.add(customBackpiece.group);
+  } else if (kind === 'item' || kind === 'set' || kind === 'prop') {
     const asset = kind === 'set' ? models.ensureSet(key) : kind === 'item' ? models.ensureItem(key) : models.cache.get(key)?.asset;
     if (!asset) return null;
     asset.scene.updateMatrixWorld(true);
@@ -132,7 +137,13 @@ export function createItemDisplay(models, spec, size = 1) {
   group.add(inner);
   return {
     group,
-    update(time) { if (enchant) enchant.uMuTime.value = time; },
-    dispose() { for (const m of materials) m.dispose(); }
+    update(time) {
+      if (enchant) enchant.uMuTime.value = time;
+      if (customBackpiece) customBackpiece.update(time, false);
+    },
+    dispose() {
+      customBackpiece?.dispose?.();
+      for (const m of materials) m.dispose();
+    }
   };
 }

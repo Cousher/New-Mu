@@ -367,15 +367,15 @@ void main() {
 }
 `;
 
-// Iconic MU Season 6 +13 Showcase Presets for the Live 3D Start Screen!
+// Iconic MU Season 6 +13 Showcase Presets for the Live 3D Start Screen (100% class-authentic sets, weapons, shields & wings/capes!)
 const SHOWCASE_PRESETS = {
-  dk:  { baseSet: 'base_dk',  set: 'set_dragon',       weaponKey: 'wpn_archangel_sword',   weaponKind: 'onehand', offhandKey: 'shd_dragon',        wingKey: 'wing_dragon',   wingColor: '#f59e0b' },
-  dw:  { baseSet: 'base_dw',  set: 'set_grand_soul',   weaponKey: 'wpn_kundun_staff',      weaponKind: 'wand',    offhandKey: 'shd_grandsoul',     wingKey: 'wing_soul',     wingColor: '#38bdf8' },
-  fe:  { baseSet: 'base_fe',  set: 'set_guardian',     weaponKey: 'wpn_archangel_bow',     weaponKind: 'bow',     offhandKey: null,                wingKey: 'wing_spirit',   wingColor: '#4ade80' },
-  mg:  { baseSet: 'base_mg',  set: 'set_storm_crow',   weaponKey: 'wpn_rune_blade',        weaponKind: 'twohand', offhandKey: null,                wingKey: 'wing_storm',    wingColor: '#60a5fa' },
-  dl:  { baseSet: 'base_dl',  set: 'set_dark_master',  weaponKey: 'wpn_archangel_scepter', weaponKind: 'wand',    offhandKey: 'shd_dragon',        wingKey: 'wing_eternal',  wingColor: '#facc15' },
-  sum: { baseSet: 'base_sum', set: 'set_red_wing',     weaponKey: 'wpn_redwing_stick',     weaponKind: 'wand',    offhandKey: 'shd_sahamutt_book', wingKey: 'wing_illusion', wingColor: '#e879f9' },
-  rf:  { baseSet: 'base_rf',  set: 'set_phoenix_soul', weaponKey: 'wpn_phoenix_claw',      weaponKind: 'fist',    offhandKey: 'wpn_phoenix_claw',  wingKey: 'wing_satan',    wingColor: '#fb7185' }
+  dk:  { baseSet: 'base_dk',  set: 'set_dragon',       weaponKey: 'wpn_archangel_sword',   weaponKind: 'sword',   offhandKey: 'shd_dragon',        wingKey: 'wing_storm',     wingColor: '#ffae2b' },
+  dw:  { baseSet: 'base_dw',  set: 'set_grand_soul',   weaponKey: 'wpn_kundun_staff',      weaponKind: 'wand',    offhandKey: 'shd_grandsoul',     wingKey: 'wing_eternal',   wingColor: '#7dd3fc' },
+  fe:  { baseSet: 'base_fe',  set: 'set_guardian',     weaponKey: 'wpn_archangel_bow',     weaponKind: 'bow',     offhandKey: null,                wingKey: 'wing_illusion',  wingColor: '#4ade80' },
+  mg:  { baseSet: 'base_mg',  set: 'set_storm_crow',   weaponKey: 'wpn_rune_blade',        weaponKind: 'twohand', offhandKey: null,                wingKey: 'wing_ruin',      wingColor: '#a855f7' },
+  dl:  { baseSet: 'base_dl',  set: 'set_dark_master',  weaponKey: 'wpn_archangel_scepter', weaponKind: 'sword',   offhandKey: 'shd_plate',         wingKey: 'cape_emperor',   wingColor: '#fde047' },
+  sum: { baseSet: 'base_sum', set: 'set_red_wing',     weaponKey: 'wpn_redwing_stick',     weaponKind: 'wand',    offhandKey: 'shd_sahamutt_book', wingKey: 'wing_dimension', wingColor: '#f472b6' },
+  rf:  { baseSet: 'base_rf',  set: 'set_phoenix_soul', weaponKey: 'wpn_phoenix_claw',      weaponKind: 'fist',    offhandKey: 'wpn_phoenix_claw',  wingKey: 'cape_death',     wingColor: '#fb7185' }
 };
 
 function createSoftParticleTexture() {
@@ -986,15 +986,26 @@ export class GameRenderer {
     return grp;
   }
 
-  setShowcaseHero(classId, factionId = 'alliance') {
+  setShowcaseHero(classId, factionId = 'alliance', customVis = null) {
     const cid = SHOWCASE_PRESETS[classId] ? classId : 'dk';
-    if (this.showcaseClassId !== cid || this.showcaseFactionId !== factionId) {
+    const nextVis = customVis && typeof customVis === 'object' ? customVis : null;
+    const nextVisKey = nextVis ? JSON.stringify([nextVis.helmSet, nextVis.armorSet, nextVis.pantsSet, nextVis.glovesSet, nextVis.bootsSet, nextVis.weaponKey, nextVis.offhandKey, nextVis.wingKey, nextVis.armorPlus, nextVis.weaponPlus, nextVis.wingPlus]) : '';
+    if (this.showcaseClassId !== cid || this.showcaseFactionId !== factionId || this.showcaseCustomVisKey !== nextVisKey) {
       this.showcaseClassId = cid;
       this.showcaseFactionId = factionId;
+      this.showcaseCustomVis = nextVis;
+      this.showcaseCustomVisKey = nextVisKey;
       this.showcaseRigKey = '';
     }
     const preset = SHOWCASE_PRESETS[cid];
-    if (preset) {
+    if (nextVis) {
+      for (const sId of new Set([nextVis.baseSet, nextVis.helmSet, nextVis.armorSet, nextVis.pantsSet, nextVis.glovesSet, nextVis.bootsSet].filter(Boolean))) {
+        this.models.ensureSet(sId);
+      }
+      if (nextVis.weaponKey) this.models.ensureItem(nextVis.weaponKey);
+      if (nextVis.offhandKey) this.models.ensureItem(nextVis.offhandKey);
+      if (nextVis.wingKey) this.models.ensureItem(nextVis.wingKey);
+    } else if (preset) {
       this.models.ensureSet(preset.baseSet);
       this.models.ensureSet(preset.set);
       if (preset.weaponKey) this.models.ensureItem(preset.weaponKey);
@@ -3255,40 +3266,46 @@ export class GameRenderer {
       const cid = this.showcaseClassId || 'dk';
       const preset = SHOWCASE_PRESETS[cid] || SHOWCASE_PRESETS.dk;
       const cls = CLASS_DATA[cid] || CLASS_DATA.dk;
-      this.models.ensureSet(preset.baseSet);
-      this.models.ensureSet(preset.set);
-      if (preset.weaponKey) this.models.ensureItem(preset.weaponKey);
-      if (preset.offhandKey) this.models.ensureItem(preset.offhandKey);
-      if (preset.wingKey) this.models.ensureItem(preset.wingKey);
+      const customVis = this.showcaseCustomVis;
+      const sVis = customVis ? {
+        ...customVis,
+        classId: cid,
+        baseSet: customVis.baseSet || preset.baseSet
+      } : {
+        classId: cid,
+        baseSet: preset.baseSet,
+        helmSet: preset.set, armorSet: preset.set, pantsSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
+        helmPlus: 13, armorPlus: 13, pantsPlus: 13, glovesPlus: 13, bootsPlus: 13,
+        helmRarity: 'epic', armorRarity: 'epic', pantsRarity: 'epic', glovesRarity: 'epic', bootsRarity: 'epic',
+        weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13, weaponRarity: 'legendary',
+        offhandKey: preset.offhandKey, offhandPlus: 13, offhandRarity: 'epic',
+        wingKey: preset.wingKey, wingsTier: 3, wingPlus: 13, wingRarity: 'legendary', wingColor: preset.wingColor
+      };
+
+      const neededSets = [...new Set([sVis.baseSet, sVis.helmSet, sVis.armorSet, sVis.pantsSet, sVis.glovesSet, sVis.bootsSet].filter(Boolean))];
+      for (const sId of neededSets) this.models.ensureSet(sId);
+      if (sVis.weaponKey) this.models.ensureItem(sVis.weaponKey);
+      if (sVis.offhandKey) this.models.ensureItem(sVis.offhandKey);
+      if (sVis.wingKey) this.models.ensureItem(sVis.wingKey);
 
       const allReady = this.models.has('player_skeleton')
-        && this.models.hasSet(preset.baseSet)
-        && this.models.hasSet(preset.set)
-        && (!preset.weaponKey || this.models.hasItem(preset.weaponKey))
-        && (!preset.offhandKey || this.models.hasItem(preset.offhandKey))
-        && (!preset.wingKey || this.models.hasItem(preset.wingKey));
-      const sKey = `${cid}|${this.showcaseFactionId}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+        && neededSets.every(sId => this.models.hasSet(sId))
+        && (!sVis.weaponKey || this.models.hasItem(sVis.weaponKey))
+        && (!sVis.offhandKey || this.models.hasItem(sVis.offhandKey))
+        && (!sVis.wingKey || this.models.hasItem(sVis.wingKey));
+      const sKey = `${cid}|${this.showcaseFactionId}|${this.showcaseCustomVisKey || 'preset'}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canBuild = !this.showcaseRig || !this.showcaseRig.isModularHero || allReady;
+      const showcaseHasFlyingWings = !!(sVis.wingKey && !sVis.wingKey.startsWith('cape_'));
       if (canBuild && (!this.showcaseRig || this.showcaseRigKey !== sKey)) {
-        const sVis = {
-          classId: cid,
-          baseSet: preset.baseSet,
-          helmSet: preset.set, armorSet: preset.set, pantsSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
-          helmPlus: 13, armorPlus: 13, pantsPlus: 13, glovesPlus: 13, bootsPlus: 13,
-          helmRarity: 'epic', armorRarity: 'epic', pantsRarity: 'epic', glovesRarity: 'epic', bootsRarity: 'epic',
-          weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13, weaponRarity: 'legendary',
-          offhandKey: preset.offhandKey, offhandPlus: 13, offhandRarity: 'epic',
-          wingKey: preset.wingKey, wingsTier: 3, wingColor: preset.wingColor
-        };
         const sOpts = {
           scale: 1.18,
           bodyRgb: this.showcaseFactionId === 'legion' ? [0.42, 0.14, 0.20] : [0.18, 0.28, 0.48],
           accentRgb: hexToRgb(cls.color),
           isPlayer: true,
           weaponType: cls.weaponType,
-          wings: true,
-          wingsTier: 3,
-          wingColor: hexToRgb(preset.wingColor)
+          wings: showcaseHasFlyingWings,
+          wingsTier: sVis.wingsTier || 0,
+          wingColor: hexToRgb(sVis.wingColor || preset.wingColor)
         };
         const modRig = this.models.instantiateModularHero(sVis, 1.18, sOpts);
         if (modRig) {
@@ -3314,8 +3331,8 @@ export class GameRenderer {
             isMoving: false,
             sprinting: false,
             inSafeZone: false,
-            hasWings: true,
-            weaponKind: preset.weaponKind,
+            hasWings: showcaseHasFlyingWings,
+            weaponKind: sVis.weaponKind || 'unarmed',
             swingAnim: 0,
             attackStyle: 'slash',
             attackSeq: 0,

@@ -322,7 +322,7 @@ export class PanelManager {
             </div>
           </div>
         `;
-        choice.previewHero?.(sel.classId, sel.factionId);
+        choice.previewHero?.(sel.classId, sel.factionId, sel.vis || null);
         if (btnRosterPlay) {
           btnRosterPlay.disabled = false;
           btnRosterPlay.textContent = `Entrar con ${sel.playerName}`;

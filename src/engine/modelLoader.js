@@ -9,6 +9,7 @@ import { THREE, GLTFLoader, SkeletonUtils } from '../../vendor/three-engine.js';
 import { refineMuMesh } from './modelGeometry.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { applyHeroFace } from './heroFaces.js';
+import { isCustomBackpiece, isCapeBackpiece, createClassBackpiece } from './classBackpieces.js';
 import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
 import {
   applyMuDetailToMaterial,
@@ -261,11 +262,12 @@ export class ModelLibrary {
 
   // On-demand lazy loader for authentic MU Weapons, Shields & Wings (items/<itemKey>.glb)
   hasItem(itemKey) {
-    return !!(itemKey && this.itemCache.has(itemKey));
+    return !!(itemKey && (isCustomBackpiece(itemKey) || this.itemCache.has(itemKey)));
   }
 
   ensureItem(itemKey) {
     if (!itemKey) return null;
+    if (isCustomBackpiece(itemKey)) return { isCustomBackpiece: true, key: itemKey };
     if (this.itemCache.has(itemKey)) return this.itemCache.get(itemKey);
     const rawUrl = `assets/models/mu/items/${itemKey}.glb`;
     const resolved = this.resolveUrl(rawUrl);
@@ -595,10 +597,22 @@ export class ModelLibrary {
       });
     }
 
-    // Mount Authentic Animated MU Wings directly onto Bone05 (Bone 47) + OpenMU Wing Flares/Thunder/Feathers!
+    // Mount Authentic Animated MU Wings or Class Capes directly onto Bone05 (Bone 47) + OpenMU FX!
     let proceduralWingSides = null;
+    let customBackpiece = null;
+    const isCapeEquipped = isCapeBackpiece(visuals.wingKey);
+    const hasFlyingWings = !!(visuals.wingKey && !isCapeEquipped);
     if (visuals.wingKey) {
-      if (wingAsset) {
+      if (wingAsset?.isCustomBackpiece) {
+        customBackpiece = createClassBackpiece(visuals.wingKey, {
+          plus: visuals.wingPlus ?? (visuals.wingsTier === 3 ? 9 : 0),
+          rarity: visuals.wingRarity || 'common'
+        });
+        if (customBackpiece && wingBone) {
+          wingBone.add(customBackpiece.group);
+          wingFx = createWingFx(customBackpiece.group, wrapper, visuals.wingKey);
+        }
+      } else if (wingAsset) {
         mountBoneItem(wingBone, wingAsset, { itemKey: visuals.wingKey, isWing: true,
           plus: visuals.wingPlus ?? (visuals.wingsTier === 3 ? 9 : 0), rarity: visuals.wingRarity, animSpeed: 1.05 });
       } else {
@@ -706,8 +720,8 @@ export class ModelLibrary {
       return (seq % 2 === 1) ? 'AttackSword2' : 'AttackSword1';
     };
 
-    // Start immediately in the exact authentic stance (IdleFly if wearing wings!)
-    const startClip = pickIdleClip(!!visuals.wingKey, visuals.weaponKind || 'unarmed');
+    // Start immediately in the exact authentic stance (IdleFly for wings; grounded heroic stance for capes!)
+    const startClip = pickIdleClip(hasFlyingWings, visuals.weaponKind || 'unarmed');
     switchAction(startClip, 1.0, 0.01, true);
 
     return {
@@ -726,7 +740,7 @@ export class ModelLibrary {
           isMoving    = !!animOrWalk.isMoving;
           sprinting   = !!animOrWalk.sprinting;
           inSafeZone  = !!animOrWalk.inSafeZone;
-          hasWings    = animOrWalk.hasWings !== undefined ? !!animOrWalk.hasWings : !!visuals.wingKey;
+          hasWings    = !isCapeEquipped && (animOrWalk.hasWings !== undefined ? !!animOrWalk.hasWings : hasFlyingWings);
           wk          = animOrWalk.weaponKind || visuals.weaponKind || 'unarmed';
           swingAnim   = animOrWalk.swingAnim || 0;
           attackStyle = animOrWalk.attackStyle || 'slash';
@@ -739,7 +753,7 @@ export class ModelLibrary {
           isMoving    = Math.abs(walkPhase - lastWalkPhase) > 0.0008;
           sprinting   = false;
           inSafeZone  = false;
-          hasWings    = !!visuals.wingKey;
+          hasWings    = hasFlyingWings;
           wk          = visuals.weaponKind || 'unarmed';
           swingAnim   = swingAnimArg || 0;
           attackStyle = attackStyleArg || 'slash';
@@ -792,6 +806,7 @@ export class ModelLibrary {
 
         mixer.update(dt);
         for (const smx of subMixers) smx.update(dt);
+        if (customBackpiece) customBackpiece.update(timeSec, isMoving);
         if (proceduralWingSides) {
           const flap = Math.sin(timeSec * 4.6 + walkPhase * 0.5) * 0.24;
           for (const w of proceduralWingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
@@ -820,6 +835,7 @@ export class ModelLibrary {
       },
       dispose() {
         wingFx?.dispose?.();
+        customBackpiece?.dispose?.();
         for (const wfx of weaponFxList) wfx.dispose?.();
         armorAuraFx?.dispose?.();
         for (const m of clonedMats) m?.dispose?.();

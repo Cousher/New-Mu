@@ -10,7 +10,8 @@ import {
   extractWardrobeFromItems,
   mergeWardrobe,
   generateAuctionListings,
-  getItemDisplayName
+  getItemDisplayName,
+  getEquipmentVisuals
 } from '../src/data/items.js';
 import {
   MAX_ACCOUNT_SLOTS,
@@ -137,6 +138,7 @@ function summarizeCharacter(c) {
     zoneId: c.zoneId || 'lorencia',
     iLvl: computeCharItemLevel(c),
     wingsTier: Number(c.equipment?.wings?.wingsTier) || 0,
+    vis: getEquipmentVisuals(c.equipment, c.classId || 'dk', c.transmog),
     zen: Math.max(0, Math.floor(Number(c.zen) || 0)),
     updatedAt: Number(c.savedAt) || Date.now()
   };

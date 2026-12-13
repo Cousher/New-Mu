@@ -26,8 +26,8 @@ state.started = false;
 const panels = new PanelManager(state, () => {
   hud.rebuildSkillBar();
   onResize();
-}, (clsId, facId) => {
-  renderer?.setShowcaseHero(clsId, facId);
+}, (clsId, facId, customVis = null) => {
+  renderer?.setShowcaseHero(clsId, facId, customVis);
 });
 
 let itemViewer = null;

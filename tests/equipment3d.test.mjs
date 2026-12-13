@@ -103,3 +103,56 @@ test('Real armor slots, wings and accessories resolve without altering the inven
     model.dispose();
   }
 });
+
+test('All 7 classes use authentic MU Season 6 wings/capes and migrate legacy saves cleanly', async () => {
+  const { CUSTOM_BACKPIECE_KEYS, isCapeBackpiece, createClassBackpiece } = await import('../src/engine/classBackpieces.js');
+  const expected = {
+    dk:  ['wing_satan', 'wing_dragon', 'wing_storm'],
+    dw:  ['wing_heaven', 'wing_soul', 'wing_eternal'],
+    fe:  ['wing_fairy', 'wing_spirit', 'wing_illusion'],
+    mg:  ['wing_satan', 'wing_darkness', 'wing_ruin'],
+    dl:  ['cape_lord', 'cape_lord', 'cape_emperor'],
+    sum: ['wing_curse', 'wing_despair', 'wing_dimension'],
+    rf:  ['cape_warrior', 'cape_warrior', 'cape_death']
+  };
+  for (const [cid, tiers] of Object.entries(expected)) {
+    for (let t = 1; t <= 3; t++) {
+      const w = createWingsItem(t, cid);
+      assert.equal(w.wingKey, tiers[t - 1], `${cid} tier ${t} wingKey`);
+      const vis = getEquipmentVisuals({ wings: w }, cid);
+      assert.equal(vis.wingKey, tiers[t - 1], `${cid} tier ${t} resolved wingKey`);
+    }
+  }
+
+  // Dark Lord & Rage Fighter wear Capes (never Elf/Wizard/DK wings); Summoner never wears Elf/Wizard wings.
+  assert.equal(isCapeBackpiece('cape_lord'), true);
+  assert.equal(isCapeBackpiece('cape_emperor'), true);
+  assert.equal(isCapeBackpiece('cape_warrior'), true);
+  assert.equal(isCapeBackpiece('cape_death'), true);
+  assert.equal(isCapeBackpiece('wing_dimension'), false);
+
+  // Auto-migration for legacy saved characters whose Cape of Emperor / Wing of Dimension still held old wingKey
+  const legacyDl = { slot: 'wings', name: 'Cape of Emperor (Lv.3)', wingKey: 'wing_storm', wingsTier: 3 };
+  assert.equal(getEquipmentVisuals({ wings: legacyDl }, 'dl').wingKey, 'cape_emperor');
+  const legacySum = { slot: 'wings', name: 'Wing of Dimension (Lv.3)', wingKey: 'wing_eternal', wingsTier: 3 };
+  assert.equal(getEquipmentVisuals({ wings: legacySum }, 'sum').wingKey, 'wing_dimension');
+  const legacyRf = { slot: 'wings', name: 'Lord of the Cape (Lv.3)', wingKey: 'wing_storm', wingsTier: 3 };
+  assert.equal(getEquipmentVisuals({ wings: legacyRf }, 'rf').wingKey, 'cape_death');
+  const legacyMg = { slot: 'wings', name: 'Wing of Ruin (Lv.3)', wingKey: 'wing_storm', wingsTier: 3 };
+  assert.equal(getEquipmentVisuals({ wings: legacyMg }, 'mg').wingKey, 'wing_ruin');
+
+  // Every custom 3D backpiece builds, animates, normalizes in createItemDisplay, and disposes cleanly
+  for (const key of CUSTOM_BACKPIECE_KEYS) {
+    const bp = createClassBackpiece(key, { plus: 13 });
+    assert.ok(bp && bp.group && bp.group.userData.fxBones.length >= 4, `${key} has FX anchors`);
+    bp.update(1.25, true);
+    bp.dispose();
+
+    const disp = createItemDisplay({}, { kind: 'item', key, plus: 13, rarity: 'legendary' }, 1.0);
+    assert.ok(disp, `${key} displays in 3D viewer`);
+    const sz = new THREE.Box3().setFromObject(disp.group, true).getSize(new THREE.Vector3());
+    assert.ok(Math.abs(Math.max(...sz) - 1.0) < 0.01, `${key} normalized size`);
+    disp.update(0.8);
+    disp.dispose();
+  }
+});

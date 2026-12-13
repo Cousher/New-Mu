@@ -144,6 +144,116 @@ const WING_PROFILES = {
     featherColor: 0xfef9c3,
     particleKind: 'star_feather',
     count: 12
+  },
+  cape_lord: {
+    coreBones: [0, 1],
+    coreColor: 0xfbbf24,
+    coreScale: 16,
+    jointBones: [4, 5],
+    jointColor: 0x60a5fa,
+    jointScale: 12,
+    emberColor: 0xfacc15,
+    featherColor: 0x93c5fd,
+    particleKind: 'star_feather',
+    count: 10
+  },
+  cape_emperor: {
+    coreBones: [0, 1],
+    coreColor: 0xfde047,
+    coreScale: 22,
+    jointBones: [2, 3, 4, 5],
+    jointColor: 0xf59e0b,
+    jointScale: 15,
+    emberColor: 0xfde047,
+    featherColor: 0xfca5a5,
+    particleKind: 'star_feather',
+    count: 16
+  },
+  cape_warrior: {
+    coreBones: [0, 1],
+    coreColor: 0xfb923c,
+    coreScale: 15,
+    jointBones: [4, 5],
+    jointColor: 0xf97316,
+    jointScale: 12,
+    emberColor: 0xf97316,
+    featherColor: 0xfdba74,
+    particleKind: 'ember_feather',
+    count: 10
+  },
+  cape_death: {
+    coreBones: [0, 1],
+    coreColor: 0xf97316,
+    coreScale: 22,
+    jointBones: [2, 3, 4, 5],
+    jointColor: 0xfef08a,
+    jointScale: 15,
+    emberColor: 0xef4444,
+    featherColor: 0xfb923c,
+    particleKind: 'ember_feather',
+    count: 16
+  },
+  wing_curse: {
+    coreBones: [0, 3],
+    coreColor: 0xd946ef,
+    coreScale: 22,
+    jointBones: [1, 4],
+    jointColor: 0xf0abfc,
+    jointScale: 15,
+    emberColor: 0xd946ef,
+    featherColor: 0xf5d0fe,
+    particleKind: 'star_feather',
+    count: 12
+  },
+  wing_despair: {
+    coreBones: [0, 1, 3, 4],
+    coreColor: 0xe879f9,
+    coreScale: 28,
+    jointBones: [2, 5],
+    jointColor: 0xf472b6,
+    jointScale: 18,
+    emberColor: 0xe879f9,
+    featherColor: 0xf9a8d4,
+    particleKind: 'star_feather',
+    count: 16
+  },
+  wing_dimension: {
+    coreBones: [0, 1, 3, 4],
+    coreColor: 0xf472b6,
+    coreScale: 34,
+    jointBones: [2, 5],
+    jointColor: 0xc084fc,
+    jointScale: 22,
+    emberColor: 0xf43f5e,
+    featherColor: 0xf0abfc,
+    particleKind: 'star_feather',
+    count: 20
+  },
+  wing_darkness: {
+    coreBones: [0, 1, 3, 4],
+    coreColor: 0x8b5cf6,
+    coreScale: 28,
+    jointBones: [2, 5],
+    jointColor: 0x60a5fa,
+    jointScale: 18,
+    emberColor: 0xa855f7,
+    featherColor: 0x818cf8,
+    particleKind: 'star_feather',
+    count: 16
+  },
+  wing_ruin: {
+    coreBones: [0, 1, 3, 4],
+    coreColor: 0xa855f7,
+    coreScale: 34,
+    jointBones: [2, 5],
+    jointColor: 0x38bdf8,
+    jointScale: 22,
+    thunderBones: [1, 4],
+    thunderColor: 0xc084fc,
+    emberColor: 0x818cf8,
+    featherColor: 0xc4b5fd,
+    particleKind: 'star_feather',
+    count: 20
   }
 };
 
@@ -152,7 +262,7 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
   if (!prof || !wingScene || !heroWrapper) return null;
   const fx = getMuFxTextures();
 
-  // Collect skinned skeleton bones inside the mounted wing GLB
+  // Collect skinned skeleton bones inside the mounted wing GLB (or custom backpiece FX anchors)
   let bones = [];
   const lightningMats = [];
   const additivePulseMats = [];
@@ -176,6 +286,9 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
       }
     }
   });
+  if (bones.length === 0 && Array.isArray(wingScene.userData?.fxBones)) {
+    bones = wingScene.userData.fxBones;
+  }
 
   const pickBone = idx => bones.length > 0 ? bones[Math.min(bones.length - 1, Math.max(0, idx))] : null;
   const boneSprites = [];
