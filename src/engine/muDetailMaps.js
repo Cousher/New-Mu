@@ -521,7 +521,11 @@ export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
     mat.userData.muSurface = surface;
     mat.userData.gearProfile = gearSurface(assetUrl, surface);
     mat.normalMap.anisotropy = mat.metalnessMap.anisotropy = maxAnisotropy;
-    mat.envMapIntensity = 0.88;
+    if (mat.emissiveMap) {
+      mat.emissiveMap.anisotropy = maxAnisotropy;
+      mat.userData.cenizaEvolution = true;
+    }
+    mat.envMapIntensity = mat.userData.cenizaEvolution ? 1.05 : 0.88;
     mat.needsUpdate = true;
     return mat;
   }
@@ -590,6 +594,7 @@ export const MU_FX_ARCHANGEL   = 4;  // Shiny01 RENDER_METAL + scrolling Chrome0
 export const MU_FX_BONE_BLADE  = 8;  // Chrome07 molten amber sweep (Bone Blade / Explosion Blade / Daybreak!)
 export const MU_FX_ARCANE      = 16; // Chrome01 + Chrome02 sapphire/violet pulse (Staff of Kundun / Rune Blade / Viper!)
 export const MU_FX_GOLDEN_MOB  = 32; // OpenMU BodyShine (Golden Dragon / Golden Goblin liquid-gold additive sheen!)
+export const MU_FX_CENIZA      = 64; // Next-Gen 5-Stage Dark Fantasy Evolution (+0..+6 Basalto -> +7..+9 Metal -> +10..+11 Fisura -> +12..+13 Aura -> +14..+15 Ceniza Viva!)
 
 // Classic MU PartObjectColor chrome palette per item/set signature
 export function resolveMuChromeProfile(itemKey = '', setId = '', plus = 0, rarity = 'common') {
@@ -601,7 +606,11 @@ export function resolveMuChromeProfile(itemKey = '', setId = '', plus = 0, rarit
   let chromeHex = 0xff9828;  // Classic MU PartObjectColor[0] golden-amber
   let chrome2Hex = 0xffb844; // Classic MU +11..+15 golden-white
 
-  if (k.includes('archangel')) {
+  if (k.includes('ceniza')) {
+    flags = MU_FX_CENIZA;
+    chromeHex = 0xff6b1a;
+    chrome2Hex = 0xffc84a;
+  } else if (k.includes('archangel')) {
     flags |= MU_FX_ARCHANGEL;
     chromeHex = 0xffd27a;
     chrome2Hex = 0xfff0c2;
@@ -641,7 +650,7 @@ export function createMuEnchantUniforms(opts = {}) {
     uMuTime:       { value: 0 },
     uMuLevel:      { value: opts.level ?? 0 },          // Legacy normalized 0..1 intensity
     uMuPlus:       { value: opts.plus ?? 0 },           // Exact MU +0..+15 level
-    uMuFlags:      { value: opts.flags ?? 0 },          // Bitmask (Excellent, Ancient, Archangel, BoneBlade, Arcane, GoldenMob)
+    uMuFlags:      { value: opts.flags ?? 0 },          // Bitmask (Excellent, Ancient, Archangel, BoneBlade, Arcane, GoldenMob, Ceniza)
     uMuColor:      { value: opts.chromeColor ? opts.chromeColor.clone() : new THREE.Color(0xff9828) },
     uMuChrome2Col: { value: opts.chrome2Color ? opts.chrome2Color.clone() : new THREE.Color(0xffcf54) },
     uMuChrome01:   { value: fx.chrome01 },
@@ -664,6 +673,7 @@ export function getVisualStyleDUniform() {
 /**
  * Injects the authentic OpenMU Chrome01 / Chrome02 / Chrome07 / Shiny01 world-normal shader
  * directly into a Three.js MeshStandardMaterial. Enhances metal & trim WITHOUT washing out diffuse detail!
+ * For next-gen Ceniza Viva authored PBR+Emissive assets, drives the 5-stage +0..+15 visual evolution!
  */
 export function injectOpenMuShader(material, uniforms) {
   if (!material || material.isMeshBasicMaterial) return uniforms;
@@ -678,6 +688,7 @@ export function injectOpenMuShader(material, uniforms) {
   if (!uni.uMuChrome07)   uni.uMuChrome07   = { value: fx.chrome07 };
   if (!uni.uMuShiny01)    uni.uMuShiny01    = { value: fx.shiny01 };
 
+  const hasCenizaEvo = !!(material.userData?.cenizaEvolution || material.emissiveMap);
   material.userData.muUniforms = uni;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
@@ -729,7 +740,14 @@ export function injectOpenMuShader(material, uniforms) {
       )
       .replace(
         '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
+        `${hasCenizaEvo ? `
+        #ifdef USE_EMISSIVEMAP
+          vec3 cenizaAuthoredMagma = texture2D(emissiveMap, vEmissiveMapUv).rgb;
+        #else
+          vec3 cenizaAuthoredMagma = vec3(0.0);
+        #endif
+        totalEmissiveRadiance = vec3(0.0);
+        ` : '#include <emissivemap_fragment>'}
         // Use the actual skinned, normal-mapped surface in view space.
         vec3 muViewN = normalize(normal);
         vec3 muN = normalize(muViewN * mat3(viewMatrix));
@@ -746,6 +764,54 @@ export function injectOpenMuShader(material, uniforms) {
         vec3 reflected = reflect(-muV, muViewN);
         float facing = max(dot(reflected, normalize(vec3(-0.42, 0.68, 0.64))), 0.0);
         float glint = pow(facing, mix(100.0, 20.0, roughnessFactor));
+        int muFlags = int(uMuFlags + 0.5);
+        float effPlus = uMuPlus > 0.5 ? uMuPlus : (uMuLevel > 0.01 ? (6.5 + uMuLevel * 22.0) : 0.0);
+
+        ${hasCenizaEvo ? `
+        // =====================================================================
+        // NEXT-GEN 5-STAGE +0..+15 EQUIPMENT VISUAL EVOLUTION (Ceniza Viva PBR)
+        //   +0..+6 : Materiales naturales y desgaste (Basalto — zero artificial glow)
+        //   +7..+9 : Reflejos metálicos y grabados iluminados
+        //   +10..+11: Energía interna y grietas incandescentes (Fisura)
+        //   +12..+13: Partículas mágicas y ornamentación avanzada
+        //   +14..+15: Apariencia legendaria y efectos dinámicos (Ceniza Viva!)
+        // =====================================================================
+        float magmaMask = max(cenizaAuthoredMagma.r, max(cenizaAuthoredMagma.g, cenizaAuthoredMagma.b));
+        // Forged metallic edge pinpoint (natural aged steel at +0..+6 -> crisp specular gleam at +7..+15!)
+        float metalGlintScale = effPlus >= 7.0 ? mix(0.75, 1.10, smoothstep(7.0, 15.0, effPlus)) : 0.36;
+        totalEmissiveRadiance += mix(vec3(0.88, 0.92, 1.0), uMuChrome2Col, smoothstep(6.0, 14.0, effPlus) * 0.48) * glint * polished * metalGlintScale;
+        // Grounded dark-fantasy rim (subtle cold steel at +0..+6 -> smoldering ember rim at +12..+15!)
+        vec3 rimCol = mix(vec3(0.22, 0.26, 0.34), vec3(1.0, 0.38, 0.08), smoothstep(10.0, 15.0, effPlus));
+        float rimStr = effPlus >= 12.0 ? mix(0.22, 0.40, smoothstep(12.0, 15.0, effPlus)) : 0.07;
+        totalEmissiveRadiance += rimCol * muFres * rimStr * (0.30 + 0.70 * polished);
+
+        if (effPlus >= 7.0 && effPlus < 10.0) {
+          // STAGE 2 (+7..+9): Illuminated antique bronze & steel engravings + faint deep smolder!
+          float st2 = clamp((effPlus - 7.0) / 2.0, 0.0, 1.0);
+          float warmGold = smoothstep(0.04, 0.24, diffuseColor.r - diffuseColor.b) * polished;
+          float phase7 = 6.2831853 * (dot(vMuBaseUv, vec2(0.75, 0.42)) - uMuTime * 0.22);
+          float sweep7 = pow(max(0.0, cos(phase7)), 24.0);
+          totalEmissiveRadiance += uMuChrome2Col * (0.18 + 0.18 * st2) * (warmGold * 0.75 + sweep7 * polished * 0.50);
+          totalEmissiveRadiance += cenizaAuthoredMagma * mix(0.16, 0.38, st2);
+        } else if (effPlus >= 10.0) {
+          // STAGE 3 (+10..+11 Fisura) -> STAGE 4 (+12..+13 Aura) -> STAGE 5 (+14..+15 Ceniza Viva!)
+          float breath = 0.86 + 0.14 * sin(uMuTime * 2.8 + dot(vMuBaseUv, vec2(10.0, 7.0)));
+          float flowWave = pow(0.5 + 0.5 * sin(uMuTime * 3.6 - vMuBaseUv.y * 16.0 + vMuBaseUv.x * 11.0), 2.2);
+          float magmaGain = effPlus < 12.0
+            ? mix(0.82, 1.05, clamp(effPlus - 10.0, 0.0, 1.0)) * breath
+            : effPlus < 14.0
+              ? mix(1.16, 1.38, clamp(effPlus - 12.0, 0.0, 1.0)) * (0.86 + 0.22 * flowWave)
+              : mix(1.48, 1.76, clamp(effPlus - 14.0, 0.0, 1.0)) * (0.86 + 0.28 * flowWave);
+          // Rich saturated volcanic magma (blazing crimson-orange -> hot amber core, never bleached pale cream under ACES!)
+          vec3 lavaTint = mix(cenizaAuthoredMagma, vec3(1.0, 0.28, 0.03) * magmaMask, 0.28);
+          totalEmissiveRadiance += lavaTint * magmaGain;
+          // Subtle burnished antique-bronze & dark-iron bevel gleam at +10..+15
+          float warmGold = smoothstep(0.05, 0.26, diffuseColor.r - diffuseColor.b) * polished;
+          float sweepPhase = 6.2831853 * (dot(vMuBaseUv, vec2(0.68, 0.36)) - uMuTime * 0.30);
+          float sweepHi = pow(max(0.0, cos(sweepPhase)), 24.0);
+          totalEmissiveRadiance += uMuChrome2Col * (warmGold * 0.16 + sweepHi * polished * 0.22) * smoothstep(9.0, 15.0, effPlus);
+        }
+        ` : `
         totalEmissiveRadiance += mix(vec3(1.0), uMuChrome2Col, 0.32) * glint * polished * mix(0.82, 0.96, uMuStyleD);
         if (uMuStyleD > 0.5) {
           // Broad subtle leather sheen (distinct from razor steel reflection and true-matte cloth)
@@ -757,7 +823,6 @@ export function injectOpenMuShader(material, uniforms) {
         float sweep = pow(max(0.0, cos(phase)), 26.0);
         totalEmissiveRadiance += uMuChrome2Col * sweep * trimWeight * smoothstep(6.0, 15.0, uMuPlus) * 0.58;
 
-        int muFlags = int(uMuFlags + 0.5);
         float tms = uMuTime * 1000.0;
         float wave = mod(tms, 10000.0) * 0.0001;
         vec2 uvChrome1 = fract(vec2(nm.z * 0.5 + wave, nm.y * 0.5 + wave * 2.0));
@@ -796,21 +861,17 @@ export function injectOpenMuShader(material, uniforms) {
         }
 
         // 6. Authentic OpenMU +7..+15 Gear Enhancement Passes (Plan §6.IV.4 graduated progression!)
-        float effPlus = uMuPlus > 0.5 ? uMuPlus : (uMuLevel > 0.01 ? (6.5 + uMuLevel * 22.0) : 0.0);
         if (effPlus >= 7.0) {
           float gain = mix(0.20, 0.38, smoothstep(7.0, 15.0, effPlus));
-          // +7..+15: RENDER_CHROME | RENDER_BRIGHT (Chrome01 x PartObjectColor)
           vec3 c1 = texture2D(uMuChrome01, uvChrome1).rgb;
           totalEmissiveRadiance += c1 * uMuColor * gain * trimWeight;
 
           if (effPlus >= 9.0) {
-            // +9..+15: RENDER_METAL | RENDER_BRIGHT (Shiny01 static metallic reinforcement)
             vec3 sh1 = texture2D(uMuShiny01, uvMetal).rgb;
             totalEmissiveRadiance += sh1 * uMuColor * (gain * 0.78) * trimWeight;
           }
 
           if (effPlus >= 11.0) {
-            // +11..+12: RENDER_CHROME2, +13..+15: RENDER_CHROME4 rotating light vector!
             vec2 uv2;
             if (effPlus < 13.0) {
               float w2 = mod(tms, 5000.0) * 0.00024 - 0.4;
@@ -827,7 +888,6 @@ export function injectOpenMuShader(material, uniforms) {
           }
 
           if (effPlus >= 15.0) {
-            // +15: brief, sharp harmonic pulse strictly on engraved metal trim (never buries base material!)
             float engravePulse = pow(max(0.0, sin(uMuTime * 2.6 + dot(vMuBaseUv, vec2(2.2, 1.4)))), 12.0);
             totalEmissiveRadiance += mix(vec3(1.0, 0.94, 0.76), uMuChrome2Col, 0.5) * engravePulse * trimWeight * (0.4 + 0.6 * polished) * 0.72;
           }
@@ -843,10 +903,11 @@ export function injectOpenMuShader(material, uniforms) {
           float dA = dot(nm, vec3(0.0, -0.1, -0.8));
           vec3 cAnc = texture2D(uMuChrome02, fract(vec2(dA, 1.0 - dA))).rgb;
           totalEmissiveRadiance += cAnc * vec3(0.18, 0.65, 1.0) * ancA * 0.32 * trimWeight;
-        }`
+        }
+        `}`
       );
   };
-  material.customProgramCacheKey = () => 'openmu_s6_pbr_chrome_v6';
+  material.customProgramCacheKey = () => hasCenizaEvo ? 'openmu_ceniza_evo5_v1' : 'openmu_s6_pbr_chrome_v6';
   applySurfaceFinish(material);
   return uni;
 }

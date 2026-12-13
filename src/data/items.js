@@ -87,7 +87,8 @@ export const WEAPON_CATALOG = {
     { name: 'Sword Breaker',        modelKey: 'wpn_sword_breaker',     kind: 'sword',   allowed: ['dk'], isSocket: true },
     { name: 'Flameberge',           modelKey: 'wpn_flameberge',        kind: 'sword',   allowed: ['dk'], isSocket: true },
     { name: 'Divine Sword of Archangel', modelKey: 'wpn_archangel_sword', kind: 'sword', allowed: ['dk', 'mg'] },
-    { name: 'Archangelus Suprema',       modelKey: 'wpn_archangelus',     kind: 'twohand', allowed: ['dk', 'mg'], isSocket: true }
+    { name: 'Archangelus Suprema',       modelKey: 'wpn_archangelus',     kind: 'twohand', allowed: ['dk', 'mg'], isSocket: true },
+    { name: 'Espada de Ceniza Viva',     modelKey: 'wpn_ceniza_viva',     kind: 'sword', allowed: ['dk', 'mg'], isSocket: true }
   ],
   dw: [
     { name: 'Skull Staff',           modelKey: 'wpn_skull_staff',        kind: 'wand', allowed: ['dw', 'mg'] },
@@ -174,7 +175,8 @@ export const OFFHAND_CATALOG = {
     { name: 'Skull Shield',         modelKey: 'shd_skull',         allowed: ['dk', 'dw', 'mg', 'dl'] },
     { name: 'Plate Shield',         modelKey: 'shd_plate',         allowed: ['dk', 'mg', 'dl'] },
     { name: 'Dragon Shield',        modelKey: 'shd_dragon',        allowed: ['dk', 'mg'] },
-    { name: 'Crimson Glory',        modelKey: 'shd_crimson_glory', allowed: ['dk', 'dl'], isSocket: true }
+    { name: 'Crimson Glory',        modelKey: 'shd_crimson_glory', allowed: ['dk', 'dl'], isSocket: true },
+    { name: 'Escudo de Ceniza Viva', modelKey: 'shd_ceniza_viva',  allowed: ['dk', 'mg'], isSocket: true }
   ],
   dw: [
     { name: 'Skull Shield',      modelKey: 'shd_skull',           allowed: ['dw', 'dk', 'mg', 'dl'] },
@@ -229,7 +231,8 @@ export const CLASS_ARMOR_TIERS = {
     { minLv: 50, prefix: 'Great Dragon',  setId: 'set_great_dragon',  allowed: ['dk'],                   ancient: ['Hyon'] },
     { minLv: 54, prefix: 'Dragon Knight', setId: 'set_dragon_knight', allowed: ['dk'],                   ancient: null, item380: true },
     { minLv: 56, prefix: 'Brave',         setId: 'set_brave',         allowed: ['dk'],                   ancient: null, isSocket: true },
-    { minLv: 58, prefix: 'Titan',         setId: 'set_titan',         allowed: ['dk'],                   ancient: null, isSocket: true }
+    { minLv: 58, prefix: 'Titan',         setId: 'set_titan',         allowed: ['dk'],                   ancient: null, isSocket: true },
+    { minLv: 59, prefix: 'Ceniza Viva',   setId: 'set_ceniza_viva',   allowed: ['dk', 'mg'],             ancient: null, isSocket: true }
   ],
   dw: [
     { minLv: 1,  prefix: 'Pad',        setId: 'set_pad',        allowed: ['dw', 'mg'], ancient: ['Apollo'] },
@@ -467,6 +470,7 @@ export const TRINKET_CATALOG = [
 
 // Name-to-visual lookup tables so saved & multi-tier MU items display accurate 3D armor GLBs!
 const ARMOR_NAME_TO_SET = [
+  ['ceniza viva',   'set_ceniza_viva'],
   ['dragon knight', 'set_dragon_knight'],
   ['dark phoenix',  'set_dark_phoenix'],
   ['great dragon',  'set_great_dragon'],
@@ -679,6 +683,7 @@ export function resolveItemVisual(item, classId = 'dk') {
   if (slot === 'wings') {
     const tier = Math.max(1, Math.min(3, item.wingsTier || 1));
     // Always resolve iconic class-named wings/capes to their true 3D model (auto-migrates legacy saves!)
+    if (lowName.includes('ceniza')) return { wingKey: 'wing_ceniza_viva', wingsTier: 3 };
     if (lowName.includes('emperor')) return { wingKey: 'cape_emperor', wingsTier: 3 };
     if (lowName.includes('lord of the cape') || lowName.includes('cloak of death')) return { wingKey: 'cape_death', wingsTier: 3 };
     if (lowName.includes('cape of lord')) return { wingKey: 'cape_lord', wingsTier: tier };
@@ -1238,6 +1243,7 @@ export const SET_LABELS = {
   set_plate: 'Plate', set_dragon: 'Dragon', set_black_dragon: 'Black Dragon',
   set_dark_phoenix: 'Dark Phoenix', set_ashcrow: 'Ashcrow', set_great_dragon: 'Great Dragon',
   set_dragon_knight: 'Dragon Knight', set_brave: 'Brave', set_titan: 'Titan',
+  set_ceniza_viva: 'Dragon III — Ceniza Viva',
   set_pad: 'Pad', set_bone: 'Bone', set_sphinx: 'Sphinx', set_legendary: 'Legendary',
   set_grand_soul: 'Grand Soul', set_eclipse: 'Eclipse', set_dark_soul: 'Dark Soul',
   set_venom_mist: 'Venom Mist', set_hades: 'Hades',
@@ -1287,6 +1293,7 @@ export const WING_LABELS = {
   wing_storm: 'Wing of Storm',
   wing_eternal: 'Wing of Eternal',
   wing_illusion: 'Wing of Illusion',
+  wing_ceniza_viva: 'Alas de Ceniza Viva (Dragon III)',
   cape_lord: 'Cape of Lord',
   cape_emperor: 'Cape of Emperor',
   cape_warrior: 'Cloak of Warrior',
@@ -1759,6 +1766,23 @@ export const CHAOS_RECIPES = [
     make: (classId) => generateItem({ level: 60, classId, slot: 'weapon', rarity: 'legendary', plus: 9, bind: 'BoP' })
   },
   {
+    id: 'ceniza_viva_wings',
+    name: 'Forjar Alas de Ceniza Viva (Dragon III +10)',
+    desc: 'Alas dracónicas orgánicas con huesos carbonizados y membranas incandescentes (+28% Vel., -24% Daño). Evolución visual +0..+15.',
+    cost: { chaos: 4, soul: 3, bless: 3, harmony: 2, zen: 10000 },
+    chance: 75,
+    make: () => {
+      const w = createWingsItem(3, 'dk');
+      w.name = 'Alas de Ceniza Viva';
+      w.wingKey = 'wing_ceniza_viva';
+      w.wingColor = '#ff6b1a';
+      w.plus = 10;
+      w.allowedClasses = ['dk', 'mg'];
+      w.flavor = 'Alas dracónicas del Set Dragon III — Ceniza Viva. Huesos oscuros y membranas de lava vivas que evolucionan de +0 a +15.';
+      return w;
+    }
+  },
+  {
     id: 'fruit_stats',
     name: 'Forjar Fruta del Caos (+5 Puntos de Atributo MU)',
     desc: 'Fruta mística de Noria: otorga +5 Puntos de Atributo permanentes para STR/AGI/VIT/ENE/CMD.',
@@ -1941,6 +1965,10 @@ export const TRADING_POST_CATALOG = [
   { id: 'tp_winter_title',     name: 'Título: Caminante del Invierno',     cost: 35, kind: 'title',    title: 'Caminante del Invierno', color: '#38bdf8', desc: 'Título festivo de Devias visible bajo tu nombre (0 stats).' },
   { id: 'tp_prey_title',       name: 'Título: Cazador de Presas',          cost: 40, kind: 'title',    title: 'Cazador de Presas',      color: '#e879f9', desc: 'Distintivo de los Contratos de Presa del Reino (0 stats).' },
   { id: 'tp_eclipse_title',    name: 'Título: Viajero del Eclipse',        cost: 40, kind: 'title',    title: 'Viajero del Eclipse',    color: '#c084fc', desc: 'Título estacional de la Feria de Elbeland (0 stats).' },
+  { id: 'tp_set_ceniza_viva',  name: 'Indumentaria: Set Dragon III — Ceniza Viva', cost: 75, kind: 'wardrobe', bucket: 'sets', appearanceKey: 'set_ceniza_viva', color: '#ff6b1a', desc: 'Desbloquea la armadura insignia Set Dragon III — Ceniza Viva en el Guardarropa (evolución +0..+15, 0 stats).' },
+  { id: 'tp_wing_ceniza_viva', name: 'Alas Cosméticas: Alas de Ceniza Viva', cost: 90, kind: 'wardrobe', bucket: 'wings', appearanceKey: 'wing_ceniza_viva', color: '#ff8828', desc: 'Alas dracónicas orgánicas con membranas de magma vivas para el Guardarropa (0 stats).' },
+  { id: 'tp_wpn_ceniza_viva',  name: 'Arma Cosmética: Espada de Ceniza Viva', cost: 80, kind: 'wardrobe', bucket: 'weapons', appearanceKey: 'wpn_ceniza_viva', color: '#ff7b24', desc: 'Espada dentada con grieta incandescente para el Guardarropa (0 stats).' },
+  { id: 'tp_shd_ceniza_viva',  name: 'Escudo Cosmético: Escudo de Ceniza Viva', cost: 75, kind: 'wardrobe', bucket: 'offhands', appearanceKey: 'shd_ceniza_viva', color: '#ff6b1a', desc: 'Escudo con cabeza de dragón rugiente en relieve 3D para el Guardarropa (0 stats).' },
   { id: 'tp_set_great_dragon', name: 'Indumentaria: Set Great Dragon',     cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_great_dragon',    color: '#ef4444', desc: 'Desbloquea la apariencia Great Dragon en el Guardarropa de Cuenta.' },
   { id: 'tp_set_grand_soul',   name: 'Indumentaria: Set Grand Soul',       cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_grand_soul',      color: '#60a5fa', desc: 'Desbloquea la apariencia Grand Soul en el Guardarropa de Cuenta.' },
   { id: 'tp_set_red_spirit',   name: 'Indumentaria: Set Red Spirit',       cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_red_spirit',      color: '#f472b6', desc: 'Desbloquea la apariencia Red Spirit en el Guardarropa de Cuenta.' },

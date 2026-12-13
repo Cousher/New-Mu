@@ -130,14 +130,15 @@ export function createItemDisplay(models, spec, size = 1) {
     if (!asset) return null;
     asset.scene.updateMatrixWorld(true);
     const root = kind === 'set' ? asset.scene.getObjectByName(spec.slot) : asset.scene;
-    const profile = resolveMuChromeProfile(key, '', spec.plus, spec.rarity);
+    const profile = resolveMuChromeProfile(key, '', spec.plus || 0, spec.rarity);
     if (profile.plus >= 7 || profile.flags) enchant = createMuEnchantUniforms(profile);
     root?.traverse(o => {
       if (!o.isMesh || !o.visible) return;
       if (spec.slot === 'Slot_Helm' && ['skin', 'hair'].includes(o.material.userData?.muSurface)) return;
       const clone = m => {
         const c = m.clone();
-        if (enchant && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
+        if ((enchant || c.userData.cenizaEvolution) && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
+          if (!enchant) enchant = createMuEnchantUniforms(profile);
           injectOpenMuShader(c, enchant);
           applySurfaceFinish(c);
         } else applySurfaceFinish(c);
@@ -155,6 +156,7 @@ export function createItemDisplay(models, spec, size = 1) {
     if (key === 'wpn_archangel_bow') inner.rotation.y = 0.15;
     if (key === 'wpn_sacred_glove') inner.rotation.y = -0.7;
     if (key === 'shd_sahamutt_book') inner.rotation.set(0.25, 0.14, 0.25);
+    if (key === 'wing_ceniza_viva') inner.rotation.y = Math.PI;
   }
   if (!inner.children.length) accessory(spec, inner, materials);
   const box = new THREE.Box3().setFromObject(inner, true);
@@ -165,6 +167,9 @@ export function createItemDisplay(models, spec, size = 1) {
   group.add(inner);
   return {
     group,
+    setPlus(nextPlus) {
+      if (enchant) enchant.uMuPlus.value = Math.max(0, Math.min(15, Number(nextPlus) || 0));
+    },
     update(time) {
       if (enchant) enchant.uMuTime.value = time;
       if (customBackpiece) customBackpiece.update(time, false);

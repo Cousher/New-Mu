@@ -44,6 +44,19 @@ const WING_PROFILES = {
     count: 20,
     scrollLightning: true
   },
+  wing_ceniza_viva: {
+    // Set Dragon III — Alas de Ceniza Viva: subtle wrist ember glow + rising volcanic embers (no angel feathers!)
+    coreBones: [3, 9],
+    coreColor: 0xff5a12,
+    coreScale: 24,
+    jointBones: [2, 4, 5, 8, 10, 11],
+    jointColor: 0xffaa2b,
+    jointScale: 14,
+    emberColor: 0xff6b1a,
+    featherColor: 0xffb83d,
+    particleKind: 'ember_only',
+    count: 26
+  },
   wing_dragon: {
     // Wings of Dragon Lv.2: molten amber/crimson wingtip glow + rising fiery embers & glowing plumes
     coreBones: [6, 18, 44, 58],
@@ -257,9 +270,12 @@ const WING_PROFILES = {
   }
 };
 
-export function createWingFx(wingScene, heroWrapper, wingKey) {
+export function createWingFx(wingScene, heroWrapper, wingKey, plus = 9) {
   const prof = WING_PROFILES[wingKey];
   if (!prof || !wingScene || !heroWrapper) return null;
+  // For Ceniza Viva wings, +0..+9 stays grounded dark leather without artificial glow flares;
+  // +10..+11 ignites subtle bone ember glow; +12..+15 unleashes rising volcanic embers!
+  if (wingKey === 'wing_ceniza_viva' && plus < 10) return null;
   const fx = getMuFxTextures();
 
   // Collect skinned skeleton bones inside the mounted wing GLB (or custom backpiece FX anchors)
@@ -293,9 +309,11 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
   const pickBone = idx => bones.length > 0 ? bones[Math.min(bones.length - 1, Math.max(0, idx))] : null;
   const boneSprites = [];
   const emitBones = [];
+  const isEmberOnly = prof.particleKind === 'ember_only';
+  const emberIntensity = wingKey === 'wing_ceniza_viva' ? (plus >= 14 ? 1.0 : plus >= 12 ? 0.72 : 0.42) : 1.0;
 
   // Auto-detect outer left & right wingtip bones so every wing tier glows right at its true animated tips!
-  if (bones.length >= 4) {
+  if (bones.length >= 4 && !isEmberOnly) {
     wingScene.updateMatrixWorld(true);
     let minXBone = null, maxXBone = null, minX = Infinity, maxX = -Infinity;
     for (const b of bones) {
@@ -317,10 +335,11 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
   for (const bIdx of (prof.coreBones || [])) {
     const b = pickBone(bIdx);
     if (!b) continue;
-    const sp = makeAdditiveSprite(fx.flare, prof.coreColor, 0.72);
-    sp.scale.set(prof.coreScale, prof.coreScale, 1);
+    const sp = makeAdditiveSprite(fx.flare, prof.coreColor, (isEmberOnly ? 0.45 : 0.72) * emberIntensity);
+    const sc = prof.coreScale * emberIntensity;
+    sp.scale.set(sc, sc, 1);
     b.add(sp);
-    boneSprites.push({ sprite: sp, baseScale: prof.coreScale, phase: bIdx * 0.73, kind: 'core' });
+    boneSprites.push({ sprite: sp, baseScale: sc, phase: bIdx * 0.73, kind: 'core' });
     emitBones.push(b);
   }
 
@@ -329,10 +348,11 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
     const b = pickBone(bIdx);
     if (!b) continue;
     const isStar = prof.particleKind === 'star_feather';
-    const sp = makeAdditiveSprite(isStar ? fx.shiny02 : fx.flare, prof.jointColor, 0.68);
-    sp.scale.set(prof.jointScale, prof.jointScale, 1);
+    const sp = makeAdditiveSprite(isStar ? fx.shiny02 : fx.flare, prof.jointColor, (isEmberOnly ? 0.36 : 0.68) * emberIntensity);
+    const sc = prof.jointScale * emberIntensity;
+    sp.scale.set(sc, sc, 1);
     b.add(sp);
-    boneSprites.push({ sprite: sp, baseScale: prof.jointScale, phase: bIdx * 1.19, kind: isStar ? 'star' : 'joint' });
+    boneSprites.push({ sprite: sp, baseScale: sc, phase: bIdx * 1.19, kind: isStar ? 'star' : 'joint' });
     if (emitBones.length < 10) emitBones.push(b);
   }
 
@@ -353,10 +373,11 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
   heroWrapper.add(pGroup);
 
   const particles = [];
-  for (let i = 0; i < prof.count; i++) {
-    const isFeather = i % 3 === 0;
-    const tex = isFeather ? fx.feather : (prof.particleKind === 'ember_feather' ? fx.spark01 : fx.shiny02);
-    const col = isFeather ? prof.featherColor : prof.emberColor;
+  const pCount = isEmberOnly ? Math.max(8, Math.round(prof.count * emberIntensity)) : prof.count;
+  for (let i = 0; i < pCount; i++) {
+    const isFeather = !isEmberOnly && (i % 3 === 0);
+    const tex = isFeather ? fx.feather : ((prof.particleKind === 'ember_feather' || isEmberOnly) ? fx.spark01 : fx.shiny02);
+    const col = isFeather ? prof.featherColor : (isEmberOnly && i % 3 === 0 ? prof.featherColor : prof.emberColor);
     const sp = makeAdditiveSprite(tex, col, 0.0);
     sp.frustumCulled = false;
     pGroup.add(sp);
@@ -368,7 +389,7 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
       vx: 0, vy: 0, vz: 0,
       swayPhase: Math.random() * Math.PI * 2,
       rotSpeed: (Math.random() - 0.5) * 4.0,
-      baseSize: isFeather ? (0.16 + Math.random() * 0.12) : (0.12 + Math.random() * 0.10)
+      baseSize: isFeather ? (0.16 + Math.random() * 0.12) : isEmberOnly ? (0.065 + Math.random() * 0.065) : (0.12 + Math.random() * 0.10)
     });
   }
 
@@ -381,8 +402,8 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
       srcBone.getWorldPosition(_vA);
       heroWrapper.worldToLocal(_vA);
       pt.sprite.position.set(
-        _vA.x + (Math.random() - 0.5) * 0.26,
-        _vA.y + (Math.random() - 0.5) * 0.22,
+        _vA.x + (Math.random() - 0.5) * (isEmberOnly ? 0.55 : 0.26),
+        _vA.y + (Math.random() - 0.5) * (isEmberOnly ? 0.45 : 0.22),
         _vA.z + (Math.random() - 0.5) * 0.22
       );
     } else {
@@ -398,11 +419,11 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
       pt.vx = (Math.random() - 0.5) * 0.24;
       pt.vy = -(0.22 + Math.random() * 0.24);
       pt.vz = -0.18 + (Math.random() - 0.5) * 0.22;
-    } else if (prof.particleKind === 'ember_feather') {
-      // Fiery Dragon/Storm embers drift upward & outward
-      pt.vx = (Math.random() - 0.5) * 0.42;
-      pt.vy = 0.28 + Math.random() * 0.48;
-      pt.vz = -0.22 + (Math.random() - 0.5) * 0.30;
+    } else if (prof.particleKind === 'ember_feather' || isEmberOnly) {
+      // Fiery Dragon/Storm/Ceniza Viva embers drift upward & outward
+      pt.vx = (Math.random() - 0.5) * 0.46;
+      pt.vy = 0.36 + Math.random() * 0.58;
+      pt.vz = -0.16 + (Math.random() - 0.5) * 0.30;
     } else {
       // Ethereal Soul/Spirit/Illusion starlight motes float softly
       pt.vx = (Math.random() - 0.5) * 0.32;
@@ -462,12 +483,12 @@ export function createWingFx(wingScene, heroWrapper, wingKey) {
         }
         const u = pt.age / pt.life;
         const fade = u < 0.15 ? (u / 0.15) : (u > 0.55 ? Math.max(0, 1 - (u - 0.55) / 0.45) : 1.0);
-        const sway = pt.isFeather ? Math.cos(pt.swayPhase + pt.age * 2.6) * 0.24 : 0;
+        const sway = pt.isFeather ? Math.cos(pt.swayPhase + pt.age * 2.6) * 0.24 : (isEmberOnly ? Math.sin(pt.swayPhase + pt.age * 3.2) * 0.12 : 0);
         pt.sprite.position.x += (pt.vx + sway) * dt;
         pt.sprite.position.y += pt.vy * dt;
         pt.sprite.position.z += pt.vz * dt;
         pt.sprite.material.rotation += pt.rotSpeed * dt;
-        pt.sprite.material.opacity = fade * (pt.isFeather ? 0.78 : 0.82);
+        pt.sprite.material.opacity = fade * (pt.isFeather ? 0.78 : 0.85) * emberIntensity;
         const sc = pt.baseSize * (pt.isFeather ? (0.85 + 0.2 * Math.sin(pt.age * 4)) : (0.65 + 0.55 * fade));
         pt.sprite.scale.set(sc * (pt.isFeather ? 0.65 : 1), sc, 1);
       }
@@ -535,7 +556,23 @@ export function createWeaponFx(itemScene, heroWrapper, itemKey = '', plus = 0, i
     sprites.push({ sprite: sp, baseScale, kind, phase: t * 6.28 + offsetX });
   };
 
-  if (k.includes('archangel')) {
+  if (k.includes('ceniza')) {
+    // Set Dragon III — Ceniza Viva sword & shield: grounded medieval steel at +0..+9, living volcanic embers at +10..+15!
+    if (plus >= 10) {
+      const fScale = plus >= 14 ? 1.0 : plus >= 12 ? 0.78 : 0.55;
+      if (k.includes('shd_')) {
+        const sp = makeAdditiveSprite(fx.flare, 0xff5a12, 0.65 * fScale);
+        sp.position.set(center.x + 12, center.y - 8, center.z + 6);
+        sp.scale.set(28 * fScale, 28 * fScale, 1);
+        muRoot.add(sp);
+        sprites.push({ sprite: sp, baseScale: 28 * fScale, kind: 'flicker', phase: 0.5 });
+      } else {
+        addPoint(0.14, fx.flare, 0xff6b1a, 24 * fScale, 'flicker');
+        if (plus >= 12) addPoint(0.55, fx.flame01, 0xff7b22, 22 * fScale, 'flicker');
+        if (plus >= 14) addPoint(0.86, fx.spark01, 0xffc84a, 24 * fScale, 'flicker');
+      }
+    }
+  } else if (k.includes('archangel')) {
     // OpenMU archangelGlint: warm crimson-gold Flare + twinkling diamond Shiny02 along blade!
     for (const t of [0.22, 0.48, 0.72, 0.94]) {
       addPoint(t, fx.flare, 0xff6b28, 34, 'arch_flare', 4);
@@ -605,7 +642,7 @@ export function createWeaponFx(itemScene, heroWrapper, itemKey = '', plus = 0, i
     geo.setIndex(idx);
     trailMat = new THREE.MeshBasicMaterial({
       map: fx.swordEff,
-      color: k.includes('archangel') ? 0xffd27a : k.includes('rune') ? 0xa78bfa : 0xff944d,
+      color: k.includes('ceniza') ? 0xff5a12 : k.includes('archangel') ? 0xffd27a : k.includes('rune') ? 0xa78bfa : 0xff944d,
       vertexColors: true,
       transparent: true,
       opacity: 0.9,
@@ -639,7 +676,7 @@ export function createWeaponFx(itemScene, heroWrapper, itemKey = '', plus = 0, i
         } else if (s.kind === 'flicker') {
           const fl = 0.72 + 0.28 * Math.sin(timeSec * 14.0 + s.phase);
           s.sprite.scale.set(s.baseScale * fl, s.baseScale * fl, 1);
-          s.sprite.material.opacity = 0.65 + 0.3 * fl;
+          s.sprite.material.opacity = 0.55 + 0.3 * fl;
         } else if (s.kind === 'spin_cw') {
           s.sprite.material.rotation = timeSec * 2.4 + s.phase;
         } else if (s.kind === 'spin_ccw') {
@@ -689,30 +726,35 @@ export function createWeaponFx(itemScene, heroWrapper, itemKey = '', plus = 0, i
 }
 
 // =========================================================================
-// 3. AUTHENTIC OPENMU +11..+15 GEAR SPARKLE & ENERGY CRACKLE AURA!
+// 3. AUTHENTIC OPENMU +11..+15 GEAR SPARKLE & +12..+15 CENIZA VIVA EMBER AURA!
 // =========================================================================
-export function createArmorAuraFx(heroWrapper, maxPlus = 0, accentHex = '#ffd24d') {
-  if (!heroWrapper || maxPlus < 11) return null;
+export function createArmorAuraFx(heroWrapper, maxPlus = 0, accentHex = '#ffd24d', isCeniza = false) {
+  // Ceniza Viva 5-Stage Evolution: particles begin at +12..+13 and peak dynamically at +14..+15!
+  const minPlus = isCeniza ? 12 : 11;
+  if (!heroWrapper || maxPlus < minPlus) return null;
   const fx = getMuFxTextures();
   const group = new THREE.Group();
   group.name = 'MU_GearAura';
   heroWrapper.add(group);
 
-  const count = maxPlus >= 13 ? 14 : 8;
-  const col = maxPlus >= 13 ? 0xffd54f : new THREE.Color(accentHex);
+  const count = isCeniza ? (maxPlus >= 14 ? 24 : 14) : (maxPlus >= 13 ? 14 : 8);
   const motes = [];
   for (let i = 0; i < count; i++) {
-    const sp = makeAdditiveSprite(i % 2 === 0 ? fx.shiny02 : fx.spark01, col, 0.8);
+    const col = isCeniza
+      ? (i % 3 === 0 ? 0xffc84a : i % 3 === 1 ? 0xff6b1a : 0xff3b0a)
+      : (maxPlus >= 13 ? 0xffd54f : new THREE.Color(accentHex));
+    const tex = isCeniza ? (i % 4 === 0 ? fx.flare : fx.spark01) : (i % 2 === 0 ? fx.shiny02 : fx.spark01);
+    const sp = makeAdditiveSprite(tex, col, 0.85);
     sp.frustumCulled = false;
     group.add(sp);
     motes.push({
       sprite: sp,
       angle: (i / count) * Math.PI * 2,
-      radius: 0.42 + (i % 3) * 0.16,
-      height: Math.random() * 1.9,
-      speedY: 0.45 + Math.random() * 0.45,
-      orbitSpd: (i % 2 === 0 ? 1 : -1) * (1.2 + Math.random() * 0.8),
-      size: 0.11 + Math.random() * 0.09
+      radius: isCeniza ? (0.34 + (i % 5) * 0.14) : (0.42 + (i % 3) * 0.16),
+      height: Math.random() * 2.1,
+      speedY: isCeniza ? (0.55 + Math.random() * 0.65) : (0.45 + Math.random() * 0.45),
+      orbitSpd: (i % 2 === 0 ? 1 : -1) * (isCeniza ? (0.55 + Math.random() * 0.65) : (1.2 + Math.random() * 0.8)),
+      size: isCeniza ? (0.055 + Math.random() * 0.065) : (0.11 + Math.random() * 0.09)
     });
   }
 
@@ -720,13 +762,14 @@ export function createArmorAuraFx(heroWrapper, maxPlus = 0, accentHex = '#ffd24d
     update(dt, timeSec) {
       for (const m of motes) {
         m.height += m.speedY * dt;
-        if (m.height > 2.15) m.height = 0.15;
+        if (m.height > (isCeniza ? 2.35 : 2.15)) m.height = 0.08;
         m.angle += m.orbitSpd * dt;
-        const u = (m.height - 0.15) / 2.0;
+        const u = (m.height - 0.08) / (isCeniza ? 2.27 : 2.07);
         const fade = Math.sin(Math.min(1, Math.max(0, u)) * Math.PI);
-        m.sprite.position.set(Math.cos(m.angle) * m.radius, m.height, Math.sin(m.angle) * m.radius);
-        m.sprite.material.rotation = timeSec * 3.0 + m.angle;
-        m.sprite.material.opacity = fade * (maxPlus >= 13 ? 0.85 : 0.62);
+        const drift = isCeniza ? Math.sin(timeSec * 2.2 + m.angle * 2) * 0.08 : 0;
+        m.sprite.position.set(Math.cos(m.angle) * (m.radius + drift), m.height, Math.sin(m.angle) * (m.radius + drift));
+        m.sprite.material.rotation = timeSec * 2.4 + m.angle;
+        m.sprite.material.opacity = fade * (maxPlus >= 14 ? 0.92 : maxPlus >= 13 ? 0.82 : 0.65);
         const sc = m.size * (0.65 + 0.55 * fade);
         m.sprite.scale.set(sc, sc, 1);
       }

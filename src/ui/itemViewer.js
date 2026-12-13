@@ -4,8 +4,12 @@ import { itemDisplaySpec, createItemDisplay } from '../engine/itemDisplay.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
-function heroPreview(models, state, portrait) {
+function heroPreview(models, state, portrait, previewPlus = null) {
   const vis = getEquipmentVisuals(state.equipment, state.classId, state.transmog);
+  if (previewPlus !== null && !portrait) {
+    vis.helmPlus = vis.armorPlus = vis.pantsPlus = vis.glovesPlus = vis.bootsPlus = previewPlus;
+    vis.weaponPlus = vis.offhandPlus = vis.wingPlus = previewPlus;
+  }
   if (portrait) {
     // Head and shoulders only. No changes to the equipped items or wardrobe.
     vis.helmSet = vis.baseSet;
@@ -70,6 +74,13 @@ export function openItemViewer(renderer, state, item, initialMode = 'item') {
       <span role="status"></span>
     </div>
     <footer><button data-spin>Giro</button><label>Zoom <input type="range" min="65" max="210" step="5" value="100"></label>
+      <span class="viewer-evo" aria-label="Evolución visual" style="display:inline-flex;gap:4px;align-items:center">
+        <button data-evo="0" title="+0 a +6: Materiales naturales y desgaste">+0</button>
+        <button data-evo="8" title="+7 a +9: Reflejos metálicos y grabados">+8</button>
+        <button data-evo="11" title="+10 a +11: Energía interna y grietas incandescentes">+11</button>
+        <button data-evo="13" title="+12 a +13: Partículas mágicas y ornamentación">+13</button>
+        <button data-evo="15" title="+14 a +15: Apariencia legendaria y efectos dinámicos">+15</button>
+      </span>
       <button data-reset>Restablecer</button></footer>`;
   document.body.appendChild(dialog);
   const find = selector => dialog.querySelector(selector);
@@ -88,7 +99,7 @@ export function openItemViewer(renderer, state, item, initialMode = 'item') {
   const spec = item ? itemDisplaySpec({ kind: 'item', item }, state.classId) : null;
   const viewport = new THREE.Vector4(), scissor = new THREE.Vector4();
   const origin = new THREE.Vector3();
-  let mode, model, modelVisSig = '', yaw, pitch, dragging, lastFrame = 0, started, spinning;
+  let mode, model, modelVisSig = '', yaw, pitch, dragging, lastFrame = 0, started, spinning, previewPlus = null;
   const setSpin = value => { spinning = value; spin.setAttribute('aria-pressed', String(value)); };
   function reset() {
     yaw = 0;
@@ -107,10 +118,24 @@ export function openItemViewer(renderer, state, item, initialMode = 'item') {
     started = performance.now();
     status.textContent = 'Cargando modelo…';
     canvas.style.visibility = 'hidden';
-    find('h2').textContent = mode === 'item' && item ? item.name + (item.plus ? ' +' + item.plus : '') : state.playerName || 'Mi personaje';
+    const shownPlus = previewPlus !== null ? previewPlus : (item?.plus || 0);
+    find('h2').textContent = mode === 'item' && item ? item.name + (shownPlus ? ' +' + shownPlus : '') : state.playerName || 'Mi personaje';
     for (const b of dialog.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   }
   for (const b of dialog.querySelectorAll('[data-mode]')) b.onclick = () => select(b.dataset.mode);
+  for (const b of dialog.querySelectorAll('[data-evo]')) {
+    b.onclick = () => {
+      previewPlus = Number(b.dataset.evo);
+      for (const eb of dialog.querySelectorAll('[data-evo]')) eb.setAttribute('aria-pressed', String(eb === b));
+      if (mode === 'item' && model?.setPlus) {
+        model.setPlus(previewPlus);
+        if (item) find('h2').textContent = item.name + (previewPlus ? ' +' + previewPlus : '');
+      } else {
+        if (spec) spec.plus = previewPlus;
+        select(mode);
+      }
+    };
+  }
   find('[data-close]').onclick = () => dialog.close();
   find('[data-reset]').onclick = reset;
   spin.onclick = () => setSpin(!spinning);
@@ -157,7 +182,7 @@ export function openItemViewer(renderer, state, item, initialMode = 'item') {
       }
       if (!model) {
         if (now - started > 12000) { status.textContent = 'Modelo no disponible'; return; }
-        model = mode === 'item' && spec ? createItemDisplay(renderer.models, spec) : heroPreview(renderer.models, state, mode === 'portrait');
+        model = mode === 'item' && spec ? createItemDisplay(renderer.models, spec) : heroPreview(renderer.models, state, mode === 'portrait', previewPlus);
         if (!model) return;
         modelVisSig = mode === 'item' ? '' : getHeroVisSig(state);
         scene.add(model.group);

@@ -620,8 +620,13 @@ export class ModelLibrary {
           // Never put metallic +7..+15 chrome wash on organic skin/hair surfaces!
           if (slotName === 'Slot_Helm' && c.userData.muSurface === 'skin') {
             applyHeroFace(c, classId, this.basePath);
-          } else if (slotEnch && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
-            injectOpenMuShader(c, slotEnch);
+          } else if ((slotEnch || c.userData.cenizaEvolution) && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
+            const uni = slotEnch || (() => {
+              const u = createMuEnchantUniforms({ plus, flags: 64 });
+              enchantUniforms.push(u);
+              return u;
+            })();
+            injectOpenMuShader(c, uni);
             applySurfaceFinish(c);
           } else applySurfaceFinish(c);
           clonedMats.push(c);
@@ -671,8 +676,14 @@ export class ModelLibrary {
             const cloneOne = m => {
               const c = m.clone();
               c.userData = { ...(c.userData || {}), rigOwnedMat: true };
-              if (itemEnch && !c.isMeshBasicMaterial) injectOpenMuShader(c, itemEnch);
-              else applySurfaceFinish(c);
+              if ((itemEnch || c.userData.cenizaEvolution) && !c.isMeshBasicMaterial) {
+                const uni = itemEnch || (() => {
+                  const u = createMuEnchantUniforms({ plus, flags: 64 });
+                  enchantUniforms.push(u);
+                  return u;
+                })();
+                injectOpenMuShader(c, uni);
+              } else applySurfaceFinish(c);
               clonedMats.push(c);
               return c;
             };
@@ -689,7 +700,7 @@ export class ModelLibrary {
         subMixers.push(smx);
       }
       if (isWing && itemKey) {
-        wingFx = createWingFx(cloned, wrapper, itemKey);
+        wingFx = createWingFx(cloned, wrapper, itemKey, plus);
       } else if (!isWing && itemKey) {
         const wfx = createWeaponFx(cloned, wrapper, itemKey, plus, isOffhand);
         if (wfx) weaponFxList.push(wfx);
@@ -730,11 +741,14 @@ export class ModelLibrary {
         });
         if (customBackpiece && wingBone) {
           wingBone.add(customBackpiece.group);
-          wingFx = createWingFx(customBackpiece.group, wrapper, visuals.wingKey);
+          wingFx = createWingFx(customBackpiece.group, wrapper, visuals.wingKey, visuals.wingPlus ?? 9);
         }
       } else if (wingAsset) {
+        const defaultWingPlus = visuals.wingKey === 'wing_ceniza_viva'
+          ? (visuals.wingPlus ?? visuals.armorPlus ?? 14)
+          : (visuals.wingPlus ?? (visuals.wingsTier === 3 ? 9 : 0));
         mountBoneItem(wingBone, wingAsset, { itemKey: visuals.wingKey, isWing: true,
-          plus: visuals.wingPlus ?? (visuals.wingsTier === 3 ? 9 : 0), rarity: visuals.wingRarity, animSpeed: 1.05 });
+          plus: defaultWingPlus, rarity: visuals.wingRarity, animSpeed: visuals.wingKey === 'wing_ceniza_viva' ? 0.95 : 1.05 });
       } else {
         // Brief procedural wings fallback only for the few ms while wing_*.glb downloads
         const wCol = opts.wingColor || opts.accentRgb || [1.0, 0.78, 0.25];
@@ -745,7 +759,7 @@ export class ModelLibrary {
       }
     }
 
-    // OpenMU +11..+15 Orbiting Starlight Sparkle Aura around highly enchanted heroes!
+    // OpenMU +11..+15 Orbiting Starlight Sparkle Aura (and +12..+15 Ceniza Viva Volcanic Embers!)
     const maxPlus = Math.max(
       visuals.helmPlus || 0,
       visuals.armorPlus || 0,
@@ -753,7 +767,9 @@ export class ModelLibrary {
       visuals.bootsPlus || 0,
       visuals.weaponPlus || 0
     );
-    const armorAuraFx = createArmorAuraFx(wrapper, maxPlus, visuals.wingColor || '#ffd24d');
+    const isCenizaSet = [visuals.helmSet, visuals.armorSet, visuals.pantsSet, visuals.glovesSet, visuals.bootsSet, visuals.weaponKey, visuals.wingKey]
+      .some(k => typeof k === 'string' && k.includes('ceniza'));
+    const armorAuraFx = createArmorAuraFx(wrapper, maxPlus, visuals.wingColor || '#ffd24d', isCenizaSet);
 
     // =========================================================================
     // FULL 44-ACTION PLAYER.BMD ANIMATION STATE MACHINE
@@ -1037,6 +1053,9 @@ export class ModelLibrary {
           if (m.emissive && !m.isMeshBasicMaterial) {
             if (hitFlash > 0.01) {
               m.emissive.setRGB(hitFlash * 0.95, hitFlash * 0.20, hitFlash * 0.12);
+              m.emissiveIntensity = 1.0;
+            } else if (m.userData?.cenizaEvolution) {
+              m.emissive.setRGB(1, 1, 1);
               m.emissiveIntensity = 1.0;
             } else {
               m.emissive.setRGB(0, 0, 0);

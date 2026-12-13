@@ -368,9 +368,9 @@ void main() {
 }
 `;
 
-// Iconic MU Season 6 +13 Showcase Presets for the Live 3D Start Screen (100% class-authentic sets, weapons, shields & wings/capes!)
+// Iconic MU Season 6 Showcase Presets for the Live 3D Start Screen (DK features the flagship Set Dragon III — Ceniza Viva!)
 const SHOWCASE_PRESETS = {
-  dk:  { baseSet: 'base_dk',  set: 'set_dragon',       weaponKey: 'wpn_archangel_sword',   weaponKind: 'sword',   offhandKey: 'shd_dragon',        wingKey: 'wing_storm',     wingColor: '#ffae2b' },
+  dk:  { baseSet: 'base_dk',  set: 'set_ceniza_viva',  weaponKey: 'wpn_ceniza_viva',       weaponKind: 'sword',   offhandKey: 'shd_ceniza_viva',   wingKey: 'wing_ceniza_viva', wingColor: '#ff6b1a', plus: 14 },
   dw:  { baseSet: 'base_dw',  set: 'set_grand_soul',   weaponKey: 'wpn_kundun_staff',      weaponKind: 'wand',    offhandKey: 'shd_grandsoul',     wingKey: 'wing_eternal',   wingColor: '#7dd3fc' },
   fe:  { baseSet: 'base_fe',  set: 'set_guardian',     weaponKey: 'wpn_archangel_bow',     weaponKind: 'bow',     offhandKey: null,                wingKey: 'wing_illusion',  wingColor: '#4ade80' },
   mg:  { baseSet: 'base_mg',  set: 'set_storm_crow',   weaponKey: 'wpn_rune_blade',        weaponKind: 'twohand', offhandKey: null,                wingKey: 'wing_ruin',      wingColor: '#a855f7' },
@@ -3626,6 +3626,7 @@ export class GameRenderer {
       const preset = SHOWCASE_PRESETS[cid] || SHOWCASE_PRESETS.dk;
       const cls = CLASS_DATA[cid] || CLASS_DATA.dk;
       const customVis = this.showcaseCustomVis;
+      const pPlus = preset.plus ?? 13;
       const sVis = customVis ? {
         ...customVis,
         classId: cid,
@@ -3634,11 +3635,11 @@ export class GameRenderer {
         classId: cid,
         baseSet: preset.baseSet,
         helmSet: preset.set, armorSet: preset.set, pantsSet: preset.set, glovesSet: preset.set, bootsSet: preset.set,
-        helmPlus: 13, armorPlus: 13, pantsPlus: 13, glovesPlus: 13, bootsPlus: 13,
+        helmPlus: pPlus, armorPlus: pPlus, pantsPlus: pPlus, glovesPlus: pPlus, bootsPlus: pPlus,
         helmRarity: 'epic', armorRarity: 'epic', pantsRarity: 'epic', glovesRarity: 'epic', bootsRarity: 'epic',
-        weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: 13, weaponRarity: 'legendary',
-        offhandKey: preset.offhandKey, offhandPlus: 13, offhandRarity: 'epic',
-        wingKey: preset.wingKey, wingsTier: 3, wingPlus: 13, wingRarity: 'legendary', wingColor: preset.wingColor
+        weaponKey: preset.weaponKey, weaponKind: preset.weaponKind, weaponPlus: pPlus, weaponRarity: 'legendary',
+        offhandKey: preset.offhandKey, offhandPlus: pPlus, offhandRarity: 'epic',
+        wingKey: preset.wingKey, wingsTier: 3, wingPlus: pPlus, wingRarity: 'legendary', wingColor: preset.wingColor
       };
 
       const neededSets = [...new Set([sVis.baseSet, sVis.helmSet, sVis.armorSet, sVis.pantsSet, sVis.glovesSet, sVis.bootsSet].filter(Boolean))];
