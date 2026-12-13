@@ -11,6 +11,12 @@
     "drop_chaos":  { "url": "assets/models/mu/drop_chaos.glb",           "zone": "core", "height": 0.68, "isMu": true },
     "drop_zen":    { "url": "assets/models/mu/drop_zen.glb",             "zone": "core", "height": 0.55, "isMu": true },
     "drop_box":    { "url": "assets/models/mu/drop_box.glb",             "zone": "core", "height": 0.78, "isMu": true },
+    "drop_bless_d":{ "url": "assets/models/mu/d/drop_bless_d.glb",       "zone": "option_d", "height": 0.65, "isMu": true },
+    "drop_soul_d": { "url": "assets/models/mu/d/drop_soul_d.glb",        "zone": "option_d", "height": 0.65, "isMu": true },
+    "drop_life_d": { "url": "assets/models/mu/d/drop_life_d.glb",        "zone": "option_d", "height": 0.65, "isMu": true },
+    "drop_chaos_d":{ "url": "assets/models/mu/d/drop_chaos_d.glb",       "zone": "option_d", "height": 0.68, "isMu": true },
+    "drop_zen_d":  { "url": "assets/models/mu/d/drop_zen_d.glb",         "zone": "option_d", "height": 0.55, "isMu": true },
+    "drop_box_d":  { "url": "assets/models/mu/d/drop_box_d.glb",         "zone": "option_d", "height": 0.78, "isMu": true },
 
     "npc_commander":    { "url": "assets/models/mu/npc_commander.glb",     "zone": "lorencia", "height": 2.25, "yawOffset": 0, "isMu": true },
     "npc_goblin":       { "url": "assets/models/mu/npc_chaos_goblin.glb",  "zone": "lorencia", "height": 2.05, "yawOffset": 0, "isMu": true },

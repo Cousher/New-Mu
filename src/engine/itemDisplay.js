@@ -1,7 +1,7 @@
 import { THREE } from '../../vendor/three-engine.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { resolveItemVisual, RARITIES } from '../data/items.js';
-import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile } from './muDetailMaps.js';
+import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile, getVisualStyleDUniform } from './muDetailMaps.js';
 import { isCustomBackpiece, createClassBackpiece } from './classBackpieces.js';
 
 const slots = { helm: 'Slot_Helm', armor: 'Slot_Armor', pants: 'Slot_Pants', boots: 'Slot_Boots', gloves: 'Slot_Gloves' };
@@ -101,7 +101,9 @@ export function createItemDisplay(models, spec, size = 1) {
     customBackpiece = createClassBackpiece(key, { plus: spec.plus || 0, rarity: spec.rarity || 'common', forDisplay: true });
     if (customBackpiece) inner.add(customBackpiece.group);
   } else if (kind === 'item' || kind === 'set' || kind === 'prop') {
-    const asset = kind === 'set' ? models.ensureSet(key) : kind === 'item' ? models.ensureItem(key) : models.cache.get(key)?.asset;
+    const useD = kind === 'prop' && getVisualStyleDUniform().value > 0.5 && models.cache.has(`${key}_d`);
+    const resolvedKey = useD ? `${key}_d` : key;
+    const asset = kind === 'set' ? models.ensureSet(key) : kind === 'item' ? models.ensureItem(key) : models.cache.get(resolvedKey)?.asset;
     if (!asset) return null;
     asset.scene.updateMatrixWorld(true);
     const root = kind === 'set' ? asset.scene.getObjectByName(spec.slot) : asset.scene;
@@ -112,16 +114,19 @@ export function createItemDisplay(models, spec, size = 1) {
       if (spec.slot === 'Slot_Helm' && ['skin', 'hair'].includes(o.material.userData?.muSurface)) return;
       const clone = m => {
         const c = m.clone();
-        if (enchant && !c.isMeshBasicMaterial) injectOpenMuShader(c, enchant);
-        else applySurfaceFinish(c);
+        if (enchant && !c.isMeshBasicMaterial) {
+          injectOpenMuShader(c, enchant);
+          applySurfaceFinish(c);
+        } else applySurfaceFinish(c);
         materials.push(c);
         return c;
       };
       const mesh = new THREE.Mesh(o.geometry, Array.isArray(o.material) ? o.material.map(clone) : clone(o.material));
+      mesh.name = o.name || '';
       mesh.applyMatrix4(o.matrixWorld);
       inner.add(mesh);
     });
-    if (key === 'drop_zen') inner.rotation.x = 0.96;
+    if (key === 'drop_zen' && !useD) inner.rotation.x = 0.96;
     if (key.startsWith('wpn_')) inner.rotation.set(0, 1.31, 0.52, 'ZYX');
     if (key.startsWith('shd_')) inner.rotation.y = -1.35;
     if (key === 'wpn_archangel_bow') inner.rotation.y = 0.15;

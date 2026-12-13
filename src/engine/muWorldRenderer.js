@@ -4,6 +4,7 @@
 // - GPU vertex-shader wind sway on trees/foliage & real MU TerrainLight/Walkability Minimap generator
 import { THREE, GLTFLoader } from '../../vendor/three-engine.js';
 import { fadeAdditiveFog, getMuFxTextures } from './muDetailMaps.js';
+import { classifyWorldSurface, refineWorldMesh, applyWorldStyleDMaterial } from './worldGeometry.js';
 import {
   MU_BASE_TILE_SCALE,
   MU_TILE_SCALE,
@@ -387,7 +388,7 @@ export class MuWorldRenderer {
             const isAdditive = matName.includes('__MU_ADD__');
 
             // Bake any node transform directly into geometry once
-            const geo = obj.geometry;
+            let geo = obj.geometry;
             if (!obj.matrixWorld.equals(new THREE.Matrix4())) {
               geo.applyMatrix4(obj.matrixWorld);
             }
@@ -411,6 +412,8 @@ export class MuWorldRenderer {
                 toneMapped: false
               });
             } else {
+              const worldSurface = classifyWorldSurface(matName, relUrl);
+              geo = refineWorldMesh(geo, worldSurface);
               mat = srcMat;
               mat.side = THREE.DoubleSide;
               if ('envMapIntensity' in mat) mat.envMapIntensity = 0.28;
@@ -424,6 +427,7 @@ export class MuWorldRenderer {
                 mat.transparent = false;
                 mat.alphaTest = 0.38;
               }
+              applyWorldStyleDMaterial(mat, worldSurface, this.maxAnisotropy);
             }
 
             prims.push({ geometry: geo, material: mat, isAdditive });
@@ -447,9 +451,17 @@ export class MuWorldRenderer {
   injectWindSway(mat) {
     if (mat.userData.__muWind) return mat;
     const cloned = mat.clone();
+    cloned.userData = { ...(mat.userData || {}) };
+    delete cloned.userData.__muWorldPbrD;
+    if (cloned.userData.muWorldSurface) {
+      applyWorldStyleDMaterial(cloned, cloned.userData.muWorldSurface, this.maxAnisotropy);
+    }
     cloned.userData.__muWind = true;
     const wu = this.windUniforms;
-    cloned.onBeforeCompile = shader => {
+    const prior = cloned.onBeforeCompile;
+    const prevKey = typeof cloned.customProgramCacheKey === 'function' ? cloned.customProgramCacheKey() : '';
+    cloned.onBeforeCompile = (shader, renderer) => {
+      if (prior) prior.call(cloned, shader, renderer);
       shader.uniforms.uWindTime = wu.uWindTime;
       shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
@@ -465,6 +477,7 @@ export class MuWorldRenderer {
          #endif`
       );
     };
+    cloned.customProgramCacheKey = () => `${prevKey}_muWind_v1`;
     return cloned;
   }
 

@@ -3,18 +3,24 @@ import { THREE } from '../../vendor/three-engine.js';
 // The MU importer emits triangle soup. Keep the UV islands and four bone weights
 // independent, but evaluate curvature at coincident positions, even across UV seams.
 export function refineMuMesh(geo, surface, isHead = false) {
+  if (!geo || geo.userData?.__muRefined) return geo;
   const a = geo.attributes;
-  if (geo.index || !a.position || !a.uv || !a.normal || geo.groups.length ||
-      Object.keys(geo.morphAttributes).length || a.position.count % 3 !== 0 ||
+  if (!a || !a.position || !a.uv || !a.normal || geo.groups?.length ||
+      Object.keys(geo.morphAttributes || {}).length ||
       Object.keys(a).some(k => !['position', 'normal', 'uv', 'skinIndex', 'skinWeight'].includes(k))) return geo;
+  const idxAttr = geo.index;
+  const rawVerts = idxAttr ? idxAttr.count : a.position.count;
+  if (rawVerts < 3 || rawVerts % 3 !== 0 || rawVerts > 24000) return geo;
   const face = isHead && surface === 'skin';
-  const metal = surface === 'armor' || surface === 'weapon';
+  const metal = surface === 'armor' || surface === 'weapon' || surface === 'gold';
+  const organic = surface === 'scales' || surface === 'bone' || surface === 'chitin' || surface === 'fur' || surface === 'skin';
   const vertices = [], welded = new Map(), triangles = [], edges = new Map();
   const bounds = new THREE.Box3().setFromBufferAttribute(a.position);
   const span = bounds.getSize(new THREE.Vector3()).length() || 1;
   const inverse = 1e5 / span;
   const read = (attr, i) => new THREE.Vector3().fromBufferAttribute(attr, i);
-  for (let i = 0; i < a.position.count; i++) {
+  for (let k = 0; k < rawVerts; k++) {
+    const i = idxAttr ? idxAttr.getX(k) : k;
     const pos = read(a.position, i);
     const key = [pos.x, pos.y, pos.z].map(x => Math.round(x * inverse)).join(',');
     let joint = welded.get(key);
@@ -48,13 +54,15 @@ export function refineMuMesh(geo, surface, isHead = false) {
     triangles.push({ tri, n, area2 });
   }
   for (const p of welded.values()) p.sum.normalize();
+  const smoothDot = face ? 0.18 : organic ? 0.32 : metal ? 0.78 : 0.52;
+  const smoothMix = face ? 0.72 : organic ? 0.58 : metal ? 0.57 : 0.36;
   for (const { tri, n } of triangles) {
     for (const v of tri) {
       const avg = new THREE.Vector3();
       for (const other of v.joint.normals) {
-        if (other.dot(n) > (face ? 0.18 : metal ? 0.78 : 0.52)) avg.add(other);
+        if (other.dot(n) > smoothDot) avg.add(other);
       }
-      if (avg.lengthSq() > 0) v.n.lerp(avg.normalize(), face ? 0.72 : metal ? 0.57 : 0.36).normalize();
+      if (avg.lengthSq() > 0) v.n.lerp(avg.normalize(), smoothMix).normalize();
     }
   }
 
@@ -145,5 +153,6 @@ export function refineMuMesh(geo, surface, isHead = false) {
   }
   result.computeBoundingBox();
   result.computeBoundingSphere();
+  result.userData = { ...(result.userData || {}), __muRefined: true };
   return result;
 }

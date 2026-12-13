@@ -11,6 +11,9 @@
     "db:backup": "node scripts/backup-db.mjs",
     "audit:assets": "node scripts/validate-assets.mjs",
     "audit:items": "node scripts/audit-item-coverage.mjs",
+    "audit:glbs": "node scripts/audit-glb-catalog.mjs",
+    "build:atlas-d": "node scripts/generate-world-pbr-atlas.mjs",
+    "build:glbs-d": "node scripts/build-glbs-d.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "engines": {

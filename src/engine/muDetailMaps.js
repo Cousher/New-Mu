@@ -186,14 +186,47 @@ function goldMask(r, g, b, l, s) {
 export function classifyMuSurface(matName = '', assetUrl = '') {
   const n = String(matName || '').toLowerCase();
   const u = String(assetUrl || '').toLowerCase();
-  if (/\/drop_(bless|soul|life|chaos)\.glb/.test(u)) return 'gem';
-  if (u.includes('/drop_zen.')) return 'gold';
-  if (u.includes('/drop_box.')) return 'armor';
-  if (/hair/.test(n)) return 'hair';
+
+  // Physical drops (Línea IV)
+  if (/\/drop_(bless|soul|life|chaos)(_d)?\.glb/.test(u)) return 'gem';
+  if (/\/drop_zen(_d)?\.glb/.test(u)) return 'gold';
+  if (/\/drop_box(_d)?\.glb/.test(u)) return 'armor';
+
+  // Hair & human/hero skin (Línea III — never metallic!)
+  if (/hair|heair/.test(n)) return 'hair';
   if (/^(levelclass107|tknighta|sfbody|skinclass[12]06head_n)\./.test(n)) return 'skin';
   if (/skinclass[12]06_/.test(n)) return 'armor';
   if (/skin|face|head_base|man0|woman0|class0|barbarian|level_man|level_woman|level_elf/.test(n)) return 'skin';
-  if (/\/(items\/wing_|item_wing_)/.test(u) || /wing|ndw|newww/.test(n)) return 'wing';
+
+  // Wings & capes (Línea IV)
+  if (/\/(items\/wing_|item_wing_)/.test(u) || /wing|ndw|newww|lpwing/.test(n)) return 'wing';
+
+  // Dedicated NPC material separation (Línea III — 20 NPCs including Hanzo, Lumen, Liam, Chaos Goblin, Lugard, Marlon, Raul, Archangel)
+  if (/\/npc_/.test(u)) {
+    if (/jewel|medicine|gem|crystal|glasses/.test(n)) return 'gem';
+    if (/sword|sward|wand|staff|bow|mace|hammer/.test(n)) return 'weapon';
+    if (/gold|treasure_chest/.test(n)) return 'gold';
+    if (/head_|duprian_head|dopleganger_head|snow_girl|sebina|npc\.jpg/.test(n)) return 'skin';
+    if (/tile_0[23]|upper_|lower_|gloves_|boots_|muujbody|guard_|machine|suho|stone|ng01|kannpc/.test(n)) return 'armor';
+    if (/scarf|cloth|coat|science|magic_shop|snows|cristeen_body|julia_body|tailor_body|lplower|hpp/.test(n)) return 'cloth';
+    if (/smith|ob3|ob\.jpg|chair|pillar|carriage|pipe|ricks|mirazu/.test(n)) return 'leather';
+    return 'cloth';
+  }
+
+  // Dedicated Creature & Boss material separation (Línea V — 33 Mobs + 9 Bosses)
+  if (/\/(mob_|boss_)/.test(u)) {
+    if (/sword|polearm|spear|wand|staff|axe|mace/.test(n)) return 'weapon';
+    if (/eye|jewel|gem|magic_bb/.test(n)) return 'gem';
+    if (/helmat|helm|armor|baron|suhobody|guard|shield|knight/.test(n)) return 'armor';
+    if (/cloth|clothes/.test(n)) return 'cloth';
+    if (/skelet|lich|curse_rich|shadow_b|ktutl|death_angel|bone|skull/.test(u) || /curse_rich|ktutl|bone|skull/.test(n)) return 'bone';
+    if (/dragon|drakan|hydra|gorgon|bahamut|lizard|vepar|phoenix|alquamos/.test(u) || /^p_d\.|^bbbb|^bbb0|^fs0|^starp/.test(n)) return 'scales';
+    if (/yeti|wolf|hound|bull_fighter|rabbit|butterfly|goblin|golem|valkyrie/.test(u) || /fur|bulldug|rabbit|totemgolem|leaf/.test(n)) return 'fur';
+    if (/kundun|balrog|selupan|maya_hand|tantallos|mutant|blood_soldier|devil|beam_knight|dark_knight|death_knight|phantom_knight|ice_queen|assassin|agon/.test(u)) return 'chitin';
+    return 'chitin';
+  }
+
+  // Hero Armor Sets & Weapons (Línea IV)
   if (/\/set_(pad|silk|vine|wind|sphinx)\./.test(u)) return 'cloth';
   if (u.includes('/shd_sahamutt_book') || u.includes('/set_leather.')) return 'leather';
   if (u.includes('/sets/')) return 'armor';
@@ -207,7 +240,10 @@ export function classifyMuSurface(matName = '', assetUrl = '') {
 export function detailDimensions(width, height, surface) {
   const longest = Math.max(width, height);
   const cap = surface === 'prop' ? 128 : 256;
-  const target = surface === 'weapon' ? 192 : surface === 'prop' ? 64 : 128;
+  const target = surface === 'weapon' ? 192
+               : surface === 'prop' ? 96
+               : (surface === 'scales' || surface === 'chitin' || surface === 'bone' || surface === 'fur') ? 160
+               : 128;
   const scale = Math.min(cap / longest, Math.max(1, Math.min(8, target / longest)));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
@@ -399,6 +435,22 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
       } else if (surface === 'skin') {
         metal = 0.0;
         rough = 0.76 - 0.10 * smoothstep(0.4, 0.8, l);
+      } else if (surface === 'scales') {
+        // Reptilian/dragon scales: slight satin ridge sheen, matte crevices, zero plastic wash
+        metal = Math.max(gold * 0.45, steel * 0.18) * cavity;
+        rough = 0.68 - 0.24 * smoothstep(0.35, 0.82, l) - 0.12 * metal;
+      } else if (surface === 'bone') {
+        // Weathered skeleton/lich bone: dry ivory highlights, chalky pores, zero metallic sheen
+        metal = gold * cavity * 0.35;
+        rough = 0.78 - 0.16 * smoothstep(0.45, 0.88, l);
+      } else if (surface === 'chitin') {
+        // Demon/boss dark armored carapace: satin-hard plates with dark matte joints
+        metal = Math.max(steel * 0.42, gold * 0.68, smoothstep(0.42, 0.85, l) * 0.25) * cavity;
+        rough = 0.64 - 0.30 * metal - 0.14 * smoothstep(0.42, 0.88, l);
+      } else if (surface === 'fur') {
+        // Beast fur / wool / heavy hide: soft matte diffuse, never chrome
+        metal = 0.0;
+        rough = 0.90 - 0.12 * smoothstep(0.45, 0.85, l);
       } else {
         metal = Math.max(steel * 0.45, gold * 0.65) * cavity;
         rough = 0.90 - 0.30 * metal - 0.10 * smoothstep(0.5, 0.9, l);
@@ -447,7 +499,15 @@ export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
 
   mat.map = derived.enhancedMap;
   mat.normalMap = derived.normalMap;
-  const nScale = surface === 'weapon' ? 1.45 : surface === 'armor' ? 1.25 : surface === 'wing' ? 1.05 : surface === 'skin' ? 0.55 : 0.95;
+  const nScale = surface === 'weapon' ? 1.45
+               : surface === 'armor'  ? 1.25
+               : surface === 'scales' ? 1.30
+               : surface === 'chitin' ? 1.25
+               : surface === 'bone'   ? 1.15
+               : surface === 'wing'   ? 1.05
+               : surface === 'fur'    ? 0.90
+               : surface === 'skin'   ? 0.55
+               : 0.95;
   mat.normalScale = new THREE.Vector2(nScale, nScale);
   mat.roughnessMap = derived.mrMap; // Three.js reads G channel
   mat.metalnessMap = derived.mrMap; // Three.js reads B channel
@@ -468,10 +528,14 @@ export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
   if ('envMapIntensity' in mat) {
     mat.envMapIntensity = surface === 'weapon' ? 0.86
                         : surface === 'armor'  ? 0.60
+                        : surface === 'chitin' ? 0.52
+                        : surface === 'scales' ? 0.44
                         : surface === 'wing'   ? 0.35
+                        : surface === 'bone'   ? 0.28
                         : surface === 'gold'   ? 1.05
                         : surface === 'gem'    ? 1.40
                         : surface === 'skin'   ? 0.19
+                        : surface === 'fur'    ? 0.18
                         : 0.24;
   }
   mat.userData.muSurface = surface;
@@ -554,6 +618,10 @@ const GLOBAL_STYLE_D_UNIFORM = { value: 0.0 };
 
 export function setVisualStyleD(enabled) {
   GLOBAL_STYLE_D_UNIFORM.value = enabled ? 1.0 : 0.0;
+}
+
+export function getVisualStyleDUniform() {
+  return GLOBAL_STYLE_D_UNIFORM;
 }
 
 /**

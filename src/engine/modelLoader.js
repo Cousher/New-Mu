@@ -184,11 +184,16 @@ export class ModelLibrary {
                   return applyMuDetailToMaterial(m, rawUrl, this.maxAnisotropy);
                 };
                 obj.material = Array.isArray(obj.material) ? obj.material.map(fixMat) : fixMat(obj.material);
-                // Only refine game-owned assets, once per GLB. All heroes, previews
-                // and drops then share the same GPU buffers.
-                if (/\/mu\/(sets\/|items\/|item_)/.test(rawUrl) && obj.material.userData?.muSurface) {
-                  const head = obj.name.startsWith('Slot_Helm') || obj.parent?.name === 'Slot_Helm';
-                  obj.geometry = refineMuMesh(obj.geometry, obj.material.userData.muSurface, head);
+                // Refine all game-owned GLBs once per cached asset (Líneas III, IV & V: sets, items, drops, 20 NPCs, 33 mobs, 9 bosses).
+                // Explicitly exclude player_skeleton.glb so its 60 bones & 44 clips stay byte-for-byte untouched!
+                const isPlayerSkel = /player_skeleton\.glb/i.test(rawUrl);
+                if (!isPlayerSkel && /\/mu\/(sets\/|items\/|item_|drop_|npc_|mob_|boss_|dk_|dw_|fe_|mg_|prop_)/.test(rawUrl)) {
+                  const matsArr = Array.isArray(obj.material) ? obj.material : [obj.material];
+                  const surf = matsArr[0]?.userData?.muSurface;
+                  if (surf) {
+                    const head = obj.name.startsWith('Slot_Helm') || obj.parent?.name === 'Slot_Helm';
+                    obj.geometry = refineMuMesh(obj.geometry, surf, head);
+                  }
                 }
               }
             }
@@ -504,6 +509,7 @@ export class ModelLibrary {
             applyHeroFace(c, classId, this.basePath);
           } else if (slotEnch && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
             injectOpenMuShader(c, slotEnch);
+            applySurfaceFinish(c);
           } else applySurfaceFinish(c);
           clonedMats.push(c);
           return c;
@@ -889,6 +895,7 @@ export class ModelLibrary {
             if (muUniforms && !c.isMeshBasicMaterial) {
               injectOpenMuShader(c, muUniforms);
             }
+            applySurfaceFinish(c);
             clonedMats.push(c);
             return c;
           };

@@ -966,6 +966,15 @@ export class GameRenderer {
       try { localStorage.setItem('mu_visual_style_v1', this.visualStyle); } catch {}
     }
     setVisualStyleD(isD);
+    if (isD) this.models?.ensureZone?.('option_d');
+    if (this.dropVisuals?.size) {
+      for (const dv of this.dropVisuals.values()) {
+        dv.prop?.dispose?.();
+        disposeZoneObjectTree(dv.grp);
+        this.vfxGroup?.remove(dv.grp);
+      }
+      this.dropVisuals.clear();
+    }
     if (this.muWorld) this.muWorld.setVisualStyle(this.visualStyle, this.quality);
     if (this.gradePass?.uniforms?.uStyleD) {
       this.gradePass.uniforms.uStyleD.value = isD ? 1.0 : 0.0;
