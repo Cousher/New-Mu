@@ -2,7 +2,7 @@ import { THREE } from '../../vendor/three-engine.js';
 
 // The MU importer emits triangle soup. Keep the UV islands and four bone weights
 // independent, but evaluate curvature at coincident positions, even across UV seams.
-export function refineMuMesh(geo, surface, isHead = false) {
+export function refineMuMesh(geo, surface, isHead = false, gear = false) {
   if (!geo || geo.userData?.__muRefined) return geo;
   const a = geo.attributes;
   if (!a || !a.position || !a.uv || !a.normal || geo.groups?.length ||
@@ -66,16 +66,18 @@ export function refineMuMesh(geo, surface, isHead = false) {
     }
   }
 
-  const positions = [], normals = [], uv = [], bones = [], weights = [], indices = [];
+  const rims = [], positions = [], normals = [], uv = [], bones = [], weights = [], indices = [];
   const unique = new Map();
   function emit(v) {
     const attrs = [...v.pos, ...v.n, ...v.uv];
     if (v.bones) attrs.push(...v.bones, ...v.weights);
+    if (gear && metal) attrs.push(v.rim || 0);
     const key = attrs.join(',');
     let index = unique.get(key);
     if (index === undefined) {
       index = unique.size;
       unique.set(key, index);
+      if (gear && metal) rims.push(v.rim || 0);
       positions.push(...v.pos);
       normals.push(...v.n);
       uv.push(...v.uv);
@@ -138,12 +140,13 @@ export function refineMuMesh(geo, surface, isHead = false) {
     const p = tri[side], q = tri[(side + 1) % 3], r = tri[(side + 2) % 3];
     const fraction = Math.min(0.16, span * 0.0019 * length / area2);
     const inset = v => ({ ...v, pos: v.pos.clone().lerp(r.pos, fraction), uv: v.uv.clone().lerp(r.uv, fraction) });
-    const lip = v => ({ ...v, n: n.clone().lerp(across, 0.44).normalize() });
+    const lip = v => ({ ...v, rim: 255, n: n.clone().lerp(across, 0.44).normalize() });
     const pi = inset(p), qi = inset(q);
     triangle(lip(p), lip(q), qi); triangle(lip(p), qi, pi); triangle(pi, qi, r);
   }
   const result = new THREE.BufferGeometry();
   result.setIndex(indices);
+  if (rims.length) result.setAttribute('gearRim', new THREE.Uint8BufferAttribute(rims, 1, true));
   result.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   result.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   result.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));

@@ -1,3 +1,4 @@
+import { installGearFinish } from './gearFinish.js';
 import { THREE } from '../../vendor/three-engine.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { resolveItemVisual, RARITIES } from '../data/items.js';
@@ -35,8 +36,10 @@ function accessory(spec, inner, materials) {
   const color = new THREE.Color(spec.color || '#43baff');
   const gold = new THREE.MeshStandardMaterial({ color: 0xf7bb55, roughness: 0.26, metalness: 0.83, envMapIntensity: 1.3 });
   const gem = new THREE.MeshStandardMaterial({
-    color, emissive: color, emissiveIntensity: 0.19, metalness: 0.32, roughness: 0.16, flatShading: true
+    color: color.clone().multiplyScalar(0.64), emissive: color, emissiveIntensity: 0.08, metalness: 0.48, roughness: 0.16, flatShading: true
   });
+  installGearFinish(gold, 'gold', getVisualStyleDUniform());
+  installGearFinish(gem, 'gem', getVisualStyleDUniform());
   materials.push(gold, gem);
   const add = (geo, mat, x, y, z) => {
     const m = new THREE.Mesh(geo, mat);
@@ -44,8 +47,14 @@ function accessory(spec, inner, materials) {
     inner.add(m);
     return m;
   };
-  const ring = shape('band', () => new THREE.TorusGeometry(0.32, 0.054, 8, 36));
-  const stone = shape('stone', () => new THREE.IcosahedronGeometry(0.29, 0));
+  const ring = shape('band', () => new THREE.LatheGeometry([
+    [0.27,-0.05], [0.28,-0.068], [0.35,-0.068], [0.37,-0.048],
+    [0.36,-0.032], [0.374,-0.016], [0.374,0.016], [0.36,0.032],
+    [0.37,0.048], [0.35,0.068], [0.28,0.068], [0.27,0.05], [0.27,-0.05]
+  ].map(([r,h]) => new THREE.Vector2(r,h)), 64).rotateX(Math.PI/2));
+  const stone = shape('stone', () => new THREE.LatheGeometry([
+    [0,-0.28], [0.29,-0.025], [0.29,0.01], [0.205,0.15], [0.135,0.19], [0,0.19]
+  ].map(([r,h]) => new THREE.Vector2(r,h)), 10).rotateX(Math.PI/2));
   if (spec.slot === 'Slot_Gloves') {
     // Gauntlet tokens for the two RF sets whose hands are part of their body mesh.
     const cuff = shape('wrist', () => new THREE.CylinderGeometry(0.13, 0.18, 0.32, 8));
@@ -67,13 +76,27 @@ function accessory(spec, inner, materials) {
     }
   } else if (spec.kind === 'ring') {
     add(ring, gold, 0, 0, 0);
-    add(stone, gem, 0, 0.35, 0).scale.set(0.62, 0.5, 0.67);
+    const cut = add(stone, gem, 0, 0.375, 0);
+    cut.rotation.x = -Math.PI / 2;
+    cut.scale.set(0.62, 0.76, 0.57);
     const mount = add(ring, gold, 0, 0.32, 0);
-    mount.scale.set(0.48, 0.65, 0.48);
+    mount.scale.set(0.48, 0.61, 0.65);
     mount.rotation.x = Math.PI / 2;
+    // Two rows of flush-set stones, rendered together.
+    const accents = new THREE.InstancedMesh(stone, gem, 8);
+    const seat = new THREE.Object3D();
+    for (let j = 0; j < 8; j++) {
+      const angle = (j < 4 ? -1 : 1) * (0.64 + (j % 4) * 0.21);
+      seat.position.set(Math.sin(angle) * 0.374, Math.cos(angle) * 0.374, 0);
+      seat.rotation.set(-Math.PI / 2, 0, -angle, 'ZXY');
+      seat.scale.set(0.096, 0.105, 0.088);
+      seat.updateMatrix();
+      accents.setMatrixAt(j, seat.matrix);
+    }
+    inner.add(accents);
     inner.rotation.x = 0.53;
   } else if (spec.kind === 'jewel') {
-    add(shape('crystal', () => new THREE.OctahedronGeometry(0.34)), gem, 0, 0, 0).scale.y = 1.38;
+    add(stone, gem, 0, 0, 0).scale.set(1, 1.5, 1);
     add(ring, gold, 0, 0, 0).rotation.x = 1.28;
   } else {
     const pet = spec.kind === 'pet';
@@ -114,7 +137,7 @@ export function createItemDisplay(models, spec, size = 1) {
       if (spec.slot === 'Slot_Helm' && ['skin', 'hair'].includes(o.material.userData?.muSurface)) return;
       const clone = m => {
         const c = m.clone();
-        if (enchant && !c.isMeshBasicMaterial) {
+        if (enchant && !c.isMeshBasicMaterial && !['skin', 'hair'].includes(c.userData.muSurface)) {
           injectOpenMuShader(c, enchant);
           applySurfaceFinish(c);
         } else applySurfaceFinish(c);
@@ -148,6 +171,7 @@ export function createItemDisplay(models, spec, size = 1) {
     },
     dispose() {
       customBackpiece?.dispose?.();
+      for (const obj of inner.children) if (obj.isInstancedMesh) obj.dispose();
       for (const m of materials) m.dispose();
     }
   };

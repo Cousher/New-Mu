@@ -3,6 +3,7 @@
 // - Runtime high-frequency diffuse sharpening + forged metal / leather micro-grain for low-res 2003 MU textures
 // - Normalized Sobel Normal Map + Roughness/Metalness/Selective-Emissive derivation (kills flat plastic paper look!)
 // - Authentic MU Chrome01 / Chrome02 / Chrome07 / Shiny01 world-normal scrolling +7..+15 / Excellent / Ancient / Archangel shaders!
+import { gearSurface } from './gearFinish.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { THREE } from '../../vendor/three-engine.js';
 
@@ -195,7 +196,8 @@ export function classifyMuSurface(matName = '', assetUrl = '') {
   // Hair & human/hero skin (Línea III — never metallic!)
   if (/hair|heair/.test(n)) return 'hair';
   if (/^(levelclass107|tknighta|sfbody|skinclass[12]06head_n)\./.test(n)) return 'skin';
-  if (/skinclass[12]06_/.test(n)) return 'armor';
+  if (/^skinclass[1-6]06_(glovecloth|lowertail)\./.test(n)) return 'cloth';
+  if (/^skinclass[1-6]06_(upper|lower|headhelmet|glove|boot)\./.test(n)) return 'armor';
   if (/skin|face|head_base|man0|woman0|class0|barbarian|level_man|level_woman|level_elf/.test(n)) return 'skin';
 
   // Wings & capes (Línea IV)
@@ -377,6 +379,7 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
   const normalStr = surface === 'weapon' ? 2.35 : surface === 'armor' ? 1.95 : surface === 'wing' ? 1.55 : surface === 'skin' ? 0.65 : 1.35;
   const SOBEL_NORM = 1 / 8;
 
+  const packRelief = ['armor', 'weapon', 'gold', 'cloth', 'leather', 'wing'].includes(surface);
   const atH = (x, y) => heightBuf[address(x, y)];
 
   for (let y = 0; y < h; y++) {
@@ -468,7 +471,17 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
       mrBytes[idx]     = Math.round(Math.max(0, Math.min(1, cavity)) * 255);
       mrBytes[idx + 1] = Math.round(Math.max(0.14, Math.min(0.96, rough)) * 255);
       mrBytes[idx + 2] = Math.round(Math.max(0.0, Math.min(0.94, metal)) * 255);
-      mrBytes[idx + 3] = 255;
+      // Signed two-scale relief in the spare ORM channel. Avoid embossing
+      // transparent borders. Alpha of the original colour map stays intact.
+      let relief = 0;
+      if (packRelief && src[idx + 3] > 127) {
+        const center = luma[i];
+        const delta = j => src[4 * j + 3] > 127 ? center - luma[j] : 0;
+        const near = delta(address(x-1,y)) + delta(address(x+1,y)) + delta(address(x,y-1)) + delta(address(x,y+1));
+        const far = delta(address(x-2,y-2)) + delta(address(x+2,y-2)) + delta(address(x-2,y+2)) + delta(address(x+2,y+2));
+        relief = 0.40 * near + 0.22 * far;
+      }
+      mrBytes[idx + 3] = packRelief ? Math.round(128 + 127 * Math.max(-1, Math.min(1, relief))) : 255;
     }
   }
 
@@ -548,6 +561,12 @@ export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
                         : 0.24;
   }
   mat.userData.muSurface = surface;
+  const profile = gearSurface(assetUrl, surface);
+  if (profile) {
+    mat.userData.gearProfile = profile;
+    // Several later sets paint exposed arms and legs into the armor sheet.
+    mat.userData.gearMixed = /^skinclass[3-6]06_(upper|lower|glove|boot)\./i.test(mat.name);
+  }
   mat.needsUpdate = true;
   return mat;
 }

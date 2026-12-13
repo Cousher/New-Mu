@@ -1,6 +1,9 @@
 import { THREE } from '../../vendor/three-engine.js';
 import { getVisualStyleDUniform } from './muDetailMaps.js';
 
+import { installGearFinish } from './gearFinish.js';
+const installed = new WeakMap();
+
 // Tile, repetition and strength of the shared height atlases. Sample with explicit
 // derivatives so UV seams and mirrored islands cannot select a spurious mip.
 const finishes = {
@@ -43,8 +46,8 @@ function sharedTexture(atlasIdx = 0) {
 // cached GLB itself, since Three material clones do not inherit shader hooks.
 export function applySurfaceFinish(mat, surface = mat.userData?.muSurface) {
   const profile = finishes[surface];
-  if (!profile || !mat.isMeshStandardMaterial || !mat.map || mat.userData.__muSurfaceFinish) return;
-  mat.userData.__muSurfaceFinish = true;
+  if (!profile || !mat.isMeshStandardMaterial || !mat.map || installed.get(mat) === mat.onBeforeCompile) return;
+
   const prior = mat.onBeforeCompile;
   const sourceKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
   const hairline = surface === 'head';
@@ -85,5 +88,7 @@ export function applySurfaceFinish(mat, surface = mat.userData?.muSurface) {
         }`);
   };
   mat.customProgramCacheKey = () => sourceKey + (hairline ? '_fiber_head_v1' : isCreature ? '_fiber_org_v1' : '_fiber_v1');
+  installGearFinish(mat, mat.userData.gearProfile, uniforms.uFinishStyleD);
+  installed.set(mat, mat.onBeforeCompile);
   mat.needsUpdate = true;
 }

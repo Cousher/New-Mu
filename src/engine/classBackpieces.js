@@ -2,6 +2,8 @@
 // 100% MIT procedural Three.js geometry, painted dark-fantasy PBR textures & live cloth/flap animation.
 // Built directly in MU Bone05 cm space (+X right, +Y back, +Z up) so they mount identically to MU wing_*.glb.
 
+import { installGearFinish } from './gearFinish.js';
+import { getVisualStyleDUniform } from './muDetailMaps.js';
 import { THREE } from '../../vendor/three-engine.js';
 
 export const CUSTOM_BACKPIECE_KEYS = new Set([
@@ -577,6 +579,9 @@ function createCapeBackpiece(key, cfg, { plus = 0, forDisplay = false } = {}) {
     metalness: 0.55
   });
 
+  installGearFinish(clothMat, 'cloth', getVisualStyleDUniform());
+  installGearFinish(metalMat, 'gold', getVisualStyleDUniform());
+  installGearFinish(pauldronMat, 'armor', getVisualStyleDUniform());
   const animatedCloths = [];
   const geometries = [];
 
@@ -777,6 +782,9 @@ function createWingBackpiece(key, cfg, { plus = 0, forDisplay = false } = {}) {
   });
 
   const geometries = [];
+  installGearFinish(wingMat, 'wing', getVisualStyleDUniform());
+  installGearFinish(boneMat, 'leather', getVisualStyleDUniform());
+  installGearFinish(metalMat, 'gold', getVisualStyleDUniform());
   const unitPlumeGeo = buildPlumeGeo(100, 44, { arch: 12, sweepY: 16 });
   geometries.push(unitPlumeGeo);
 

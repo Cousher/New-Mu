@@ -202,7 +202,11 @@ export class ModelLibrary {
                   const surf = matsArr[0]?.userData?.muSurface;
                   if (surf) {
                     const head = obj.name.startsWith('Slot_Helm') || obj.parent?.name === 'Slot_Helm';
-                    obj.geometry = refineMuMesh(obj.geometry, surf, head);
+                    const gear = matsArr.some(m => m.userData?.gearProfile);
+                    obj.geometry = refineMuMesh(obj.geometry, surf, head, gear);
+                    if (obj.geometry.attributes.gearRim) {
+                      for (const m of matsArr) m.userData.gearRim = true;
+                    }
                   }
                 }
               }
@@ -356,6 +360,9 @@ export class ModelLibrary {
       asset.scene.traverse(obj => {
         if (obj.isMesh && obj.visible) {
           const m = new THREE.Mesh(obj.geometry, obj.material);
+          for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+            if (mat.userData.gearProfile) applySurfaceFinish(mat);
+          }
           m.applyMatrix4(obj.matrixWorld);
           m.castShadow = opts.castShadow !== false;
           m.receiveShadow = opts.receiveShadow !== false;
@@ -392,6 +399,7 @@ export class ModelLibrary {
             if (opts.envMapIntensity !== undefined && 'envMapIntensity' in c) c.envMapIntensity = opts.envMapIntensity;
             if (opts.roughness !== undefined && 'roughness' in c) c.roughness = opts.roughness;
             if (opts.metalness !== undefined && 'metalness' in c) c.metalness = opts.metalness;
+            if (c.userData.gearProfile) applySurfaceFinish(c);
             materials.push(c);
             return c;
           };
