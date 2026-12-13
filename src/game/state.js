@@ -13,7 +13,7 @@ import {
   rollPvp380Option, SEED_SPHERES, calcSocketBonus, MATERIALS_INFO, PROFESSION_RECIPES,
   createDefaultWardrobe, extractWardrobeFromItems, mergeWardrobe,
   canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
-  getItemDisplayName, getEquipmentVisuals, RARITIES, SLOTS, JEWEL_INFO,
+  getItemDisplayName, getEquipmentVisuals, getEquipmentVisualSummary, RARITIES, SLOTS, JEWEL_INFO,
   CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings
 } from '../data/items.js';
 import { hexToRgb, terrainHeight, lerpAngle } from '../engine/math.js';
@@ -257,14 +257,7 @@ export class GameState {
   }
 
   getVisualSummary() {
-    const v = getEquipmentVisuals(this.equipment, this.classId, this.transmog);
-    return {
-      h: v.helmSet, a: v.armorSet, p: v.pantsSet, g: v.glovesSet, b: v.bootsSet,
-      hp: v.helmPlus, ap: v.armorPlus, pp: v.pantsPlus, gp: v.glovesPlus, bp: v.bootsPlus,
-      w: v.weaponKey, wk: v.weaponKind, wp: v.weaponPlus,
-      o: v.offhandKey, op: v.offhandPlus,
-      wg: v.wingKey, wt: v.wingsTier, wc: v.wingColor
-    };
+    return getEquipmentVisualSummary(this.equipment, this.classId, this.transmog);
   }
 
   get classData() { return CLASS_DATA[this.classId]; }

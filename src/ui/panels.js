@@ -10,7 +10,8 @@ import {
   RARITIES, SLOTS, JEWEL_INFO, CHAOS_RECIPES, SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS,
   SEED_SPHERES, SEED_SPHERE_KEYS, MATERIALS_INFO, PROFESSION_RECIPES, getWardrobeAppearanceLabel,
   ANCIENT_SET_BY_CLASS, canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
-  canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel
+  canClassEquipItem, formatAllowedClasses, getItemEffectiveStats, getItemDisplayName, getSlotLabel,
+  getEquipmentVisuals, getActiveTransmogList
 } from '../data/items.js';
 import { getPvpRank } from '../game/state.js';
 import {
@@ -183,6 +184,13 @@ export class PanelManager {
       startBtn.textContent = canContinue ? 'Nuevo invitado' : 'Entrar a Lorencia';
     };
     refreshStartButtons();
+    // If a local saved character exists (without an active account session), preview their real equipped gear instead of the +13 showcase preset!
+    const initialSaved = !net?.getSavedSession() ? this.state.peekSave() : null;
+    if (initialSaved?.equipment) {
+      const savedCid = CLASS_DATA[initialSaved.classId] ? initialSaved.classId : 'dk';
+      const savedVis = getEquipmentVisuals(initialSaved.equipment, savedCid, initialSaved.transmog);
+      choice.previewHero?.(savedCid, initialSaved.factionId || 'alliance', savedVis);
+    }
 
     const showAuthErr = msg => {
       const targetId = account.open
@@ -229,7 +237,10 @@ export class PanelManager {
       rosterRail?.classList.toggle('hidden', !isRoster);
       rosterSheet?.classList.toggle('hidden', !isRoster);
       btnBackToRoster?.classList.toggle('hidden', isRoster || !creatingForAccount || !(rosterState?.characters?.length > 0));
-      if (!isRoster) {
+      if (isRoster) {
+        // Show the character's REAL equipped 3D model automatically on Character Select!
+        choice.set3D?.(true);
+      } else {
         refreshStartButtons();
         choice.selectClass?.(choice.classId);
       }
@@ -1085,6 +1096,9 @@ export class PanelManager {
       `;
     }).join('');
 
+    const activeTransmogs = getActiveTransmogList(s.transmog);
+    const activeTmBySlot = new Map(activeTransmogs.map(t => [t.slot, t]));
+
     const paperdollOrder = ['wings', 'helm', 'pet', 'weapon', 'armor', 'offhand', 'gloves', 'pants', 'boots', 'ring', '_crest', 'trinket'];
     const paperdollHtml = paperdollOrder.map(slotKey => {
       if (slotKey === '_crest') {
@@ -1110,9 +1124,11 @@ export class PanelManager {
       const isSel = isEquipped && selSlot === sl.id;
       const ico = this.getItemIcon(itm, sl.id);
       const tagClass = itm.harmonyOpt ? 'harm' : itm.ancientSet ? 'anc' : (itm.excOptions?.length ? 'exc' : '');
+      const tmSlot = activeTmBySlot.get(sl.id);
+      const tmTitle = tmSlot ? ` • ✨ Transmog activo (${tmSlot.label})` : '';
       return `
-        <button class="pd-slot equipped ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${escapeHtml(itm.uid)}" style="border-color:${rar.color};box-shadow:inset 0 0 12px ${rar.color}22" title="${escapeHtml(getItemDisplayName(itm))} (doble clic para desequipar)">
-          <span class="pd-top-lbl">${sl.name}</span>
+        <button class="pd-slot equipped ${isSel ? 'selected' : ''}" data-loc="eq" data-slot="${sl.id}" data-uid="${escapeHtml(itm.uid)}" style="border-color:${rar.color};box-shadow:inset 0 0 12px ${rar.color}22" title="${escapeHtml(getItemDisplayName(itm) + tmTitle)} (doble clic para desequipar)">
+          <span class="pd-top-lbl">${sl.name}${tmSlot ? ' ✨' : ''}</span>
           ${tagClass ? `<span class="pd-dot ${tagClass}"></span>` : ''}
           ${itm.plus > 0 ? `<span class="bc-plus">+${itm.plus}</span>` : ''}
           ${itemArt(ico, 35)}
@@ -1175,7 +1191,7 @@ export class PanelManager {
           Baúl Compartido <span class="inv-mode-badge">${stashCount}/${MAX_STASH_SLOTS}</span>
         </button>
         <button class="inv-mode-tab ${this.invTab === 'wardrobe' ? 'active' : ''}" data-inv-mode="wardrobe" role="tab" aria-selected="${this.invTab === 'wardrobe'}">
-          ✨ Guardarropa (Transmog)
+          ✨ Guardarropa (Transmog)${activeTransmogs.length ? ` <span class="inv-mode-badge">${activeTransmogs.length}</span>` : ''}
         </button>
         <button class="inv-mode-tab ${this.invTab === 'gremory' ? 'active' : ''} ${gremoryCount > 0 ? 'has-alert' : ''}" data-inv-mode="gremory" role="tab" aria-selected="${this.invTab === 'gremory'}">
           📬 Buzón Gremory <span class="inv-mode-badge">${gremoryCount}/${MAX_GREMORY_SLOTS}</span>
@@ -1197,6 +1213,12 @@ export class PanelManager {
     }
 
     const canStashSelected = !!(s.onlineMode && s.accountKey && sel && !isEquipped && (selIsBox || (sel.bind !== 'BoP' && !sel.bound)));
+    const transmogBannerHtml = activeTransmogs.length ? `
+      <div class="feedback-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:#c084fc88;background:rgba(88,28,135,0.22)">
+        <span>✨ <b>Transfiguración 3D activa</b> (${escapeHtml(activeTransmogs.map(t => t.label).join(' · '))}) — el aspecto 3D difiere del equipo real.</span>
+        <button class="mini-act-btn" id="actClearTransmogQuick" title="Mostrar el aspecto real de tus ítems equipados (Gratis)">Restaurar aspecto real (Gratis)</button>
+      </div>
+    ` : '';
 
     this.bodyEl.innerHTML = `
       ${heroHeaderHtml}
@@ -1208,11 +1230,15 @@ export class PanelManager {
       </div>
 
       ${revealHtml}
+      ${transmogBannerHtml}
       ${this.feedbackMsg ? `<div class="feedback-bar">${escapeHtml(this.feedbackMsg)}</div>` : ''}
 
       <div class="inv-layout">
         <div class="inv-left">
-          <div class="sec-label">Equipo del héroe (11 ranuras)</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px">
+            <div class="sec-label" style="margin:0">Equipo del héroe (11 ranuras)</div>
+            ${this.onInspectItem ? `<button class="mini-act-btn" id="inspectHero3D" title="Ver tu personaje 3D con el equipo actual">${svgIcon('cube', 13, '#f2d6a1')} Ver mi PJ en 3D</button>` : ''}
+          </div>
           <div class="mu-paperdoll">${paperdollHtml}</div>
 
           <div class="bag-head-row">
@@ -1301,7 +1327,15 @@ export class PanelManager {
       </div>
     `;
 
-    this.bodyEl.querySelector('#inspectGear')?.addEventListener('click', () => this.onInspectItem(sel));
+    this.bodyEl.querySelector('#inspectGear')?.addEventListener('click', () => this.onInspectItem(sel, 'item'));
+    this.bodyEl.querySelector('#inspectHero3D')?.addEventListener('click', () => this.onInspectItem(sel || null, 'hero'));
+    this.bodyEl.querySelector('#actClearTransmogQuick')?.addEventListener('click', () => {
+      const clearPatch = { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null };
+      this.transmogDraft = null;
+      this.feedbackMsg = s.applyTransmog(clearPatch).msg;
+      sound.playClick();
+      this.render();
+    });
     this.bodyEl.querySelectorAll('[data-inv-mode]').forEach(b => {
       b.addEventListener('click', () => {
         this.invTab = b.dataset.invMode;
@@ -1593,7 +1627,7 @@ export class PanelManager {
                 </div>
                 <select class="wow-input" data-tm-slot="${sm.id}" ${disabledHelm ? 'disabled' : ''}>
                   <option value="">(Apariencia original del equipo)</option>
-                  ${opts.map(k => `<option value="${k}" ${val === k ? 'selected' : ''}>${getWardrobeAppearanceLabel(sm.id, k)}</option>`).join('')}
+                  ${opts.map(k => `<option value="${k}" ${val === k ? 'selected' : ''}>${getWardrobeAppearanceLabel(sm.bucket === 'sets' ? 'set' : sm.id, k)}</option>`).join('')}
                 </select>
               </div>
             `;

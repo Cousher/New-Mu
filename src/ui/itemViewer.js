@@ -14,9 +14,11 @@ function heroPreview(models, state, portrait) {
     vis.weaponKind = 'unarmed';
   }
   if (!models.has('player_skeleton')) return null;
-  const sets = [vis.baseSet, vis.helmSet, vis.armorSet, vis.pantsSet, vis.bootsSet, vis.glovesSet];
+  const sets = [...new Set([vis.baseSet, vis.helmSet, vis.armorSet, vis.pantsSet, vis.bootsSet, vis.glovesSet].filter(Boolean))];
   const items = [vis.weaponKey, vis.offhandKey, vis.wingKey].filter(Boolean);
-  if ([...sets.map(k => models.ensureSet(k)), ...items.map(k => models.ensureItem(k))].some(a => !a)) return null;
+  for (const k of sets) models.ensureSet(k);
+  for (const k of items) models.ensureItem(k);
+  if (sets.some(k => !models.isSetSettled(k)) || items.some(k => !models.isItemSettled(k))) return null;
   const rig = models.instantiateModularHero(vis);
   if (!rig) return null;
   rig.update(0.02, { timeSec: 0 });
@@ -40,9 +42,19 @@ function heroPreview(models, state, portrait) {
   };
 }
 
+function getHeroVisSig(state) {
+  const v = getEquipmentVisuals(state.equipment, state.classId, state.transmog);
+  return JSON.stringify([
+    v.classId, v.helmSet, v.armorSet, v.pantsSet, v.glovesSet, v.bootsSet,
+    v.helmPlus, v.armorPlus, v.pantsPlus, v.glovesPlus, v.bootsPlus,
+    v.helmRarity, v.armorRarity, v.pantsRarity, v.glovesRarity, v.bootsRarity,
+    v.weaponKey, v.weaponPlus, v.offhandKey, v.offhandPlus, v.wingKey, v.wingPlus, v.wingColor
+  ]);
+}
+
 // One on-demand pass on the game's existing WebGL context. The world is redrawn
 // immediately afterwards. No additional renderer, animation loop or asset cache.
-export function openItemViewer(renderer, state, item) {
+export function openItemViewer(renderer, state, item, initialMode = 'item') {
   const dialog = document.createElement('dialog');
   dialog.className = 'mu-viewer';
   dialog.setAttribute('aria-labelledby', 'mu-viewer-title');
@@ -50,7 +62,7 @@ export function openItemViewer(renderer, state, item) {
     <header><div><small>Armería</small><h2 id="mu-viewer-title"></h2></div>
       <button data-close aria-label="Cerrar vista 3D" autofocus>×</button></header>
     <nav aria-label="Modelo">
-      <button data-mode="item">Objeto</button><button data-mode="hero">Mi personaje</button><button data-mode="portrait">Rostro</button>
+      <button data-mode="item" ${item ? '' : 'hidden'}>Objeto</button><button data-mode="hero">Mi personaje</button><button data-mode="portrait">Rostro</button>
     </nav>
     <div class="viewer-stage">
       <canvas tabindex="0" aria-label="Girás el modelo arrastrando o con las flechas. Usá la rueda para acercar."></canvas>
@@ -72,10 +84,10 @@ export function openItemViewer(renderer, state, item) {
   rim.position.set(3, 2.5, -4);
   scene.add(sun, rim, new THREE.HemisphereLight(0xc4d9ff, 0x9f7356, 1.05));
   const camera = new THREE.PerspectiveCamera(24, 1, 0.01, 60);
-  const spec = itemDisplaySpec({ kind: 'item', item }, state.classId);
+  const spec = item ? itemDisplaySpec({ kind: 'item', item }, state.classId) : null;
   const viewport = new THREE.Vector4(), scissor = new THREE.Vector4();
   const origin = new THREE.Vector3();
-  let mode, model, yaw, pitch, dragging, lastFrame = 0, started, spinning;
+  let mode, model, modelVisSig = '', yaw, pitch, dragging, lastFrame = 0, started, spinning;
   const setSpin = value => { spinning = value; spin.setAttribute('aria-pressed', String(value)); };
   function reset() {
     yaw = 0;
@@ -89,11 +101,12 @@ export function openItemViewer(renderer, state, item) {
   function select(next) {
     clear();
     mode = next;
+    modelVisSig = '';
     reset();
     started = performance.now();
     status.textContent = 'Cargando modelo…';
     canvas.style.visibility = 'hidden';
-    find('h2').textContent = mode === 'item' ? item.name + (item.plus ? ' +' + item.plus : '') : state.playerName || 'Mi personaje';
+    find('h2').textContent = mode === 'item' && item ? item.name + (item.plus ? ' +' + item.plus : '') : state.playerName || 'Mi personaje';
     for (const b of dialog.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   }
   for (const b of dialog.querySelectorAll('[data-mode]')) b.onclick = () => select(b.dataset.mode);
@@ -125,7 +138,7 @@ export function openItemViewer(renderer, state, item) {
   };
   dialog.onclose = () => { clear(); dialog.remove(); };
   renderer.recordViewerMetrics?.({ opened: true });
-  select('item');
+  select(item && initialMode === 'item' ? 'item' : (initialMode === 'portrait' ? 'portrait' : 'hero'));
   dialog.showModal();
 
   return {
@@ -134,10 +147,18 @@ export function openItemViewer(renderer, state, item) {
       if (!dialog.open || now - lastFrame < 1000 / 24 || renderer._contextLost) return;
       const dt = Math.min(0.06, (now - lastFrame) * 0.001);
       lastFrame = now;
+      if (mode !== 'item') {
+        const curSig = getHeroVisSig(state);
+        if (model && modelVisSig && curSig !== modelVisSig) {
+          clear();
+          started = now;
+        }
+      }
       if (!model) {
         if (now - started > 12000) { status.textContent = 'Modelo no disponible'; return; }
-        model = mode === 'item' ? createItemDisplay(renderer.models, spec) : heroPreview(renderer.models, state, mode === 'portrait');
+        model = mode === 'item' && spec ? createItemDisplay(renderer.models, spec) : heroPreview(renderer.models, state, mode === 'portrait');
         if (!model) return;
+        modelVisSig = mode === 'item' ? '' : getHeroVisSig(state);
         scene.add(model.group);
         status.textContent = '';
         canvas.style.visibility = 'visible';

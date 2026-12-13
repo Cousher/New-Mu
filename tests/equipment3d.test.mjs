@@ -198,3 +198,89 @@ test('DL/RF capes enable flight like DK wings, and flying mobs hover natively wi
   assert.ok(!modelLoaderSrc.includes("if (opts.wings && !isBoss"), 'modelLoader must not glue DK wings onto mobs');
 });
 
+test('3D visuals strictly match equipped inventory items (empty slots, transmog, stale setId, Ancient names & server vis)', async () => {
+  const {
+    resolveItemVisual,
+    normalizeSetGlbId,
+    normalizeItemGlbKey,
+    getActiveTransmogList,
+    getEquipmentVisualSummary
+  } = await import('../src/data/items.js');
+  const { syncSessionFromChar } = await import('../server/economy.js');
+  const fs = await import('node:fs');
+
+  // 1. Empty pants slot (pants: null) MUST render base_dk, never copy armorSet (e.g. set_great_dragon)
+  const visNoPants = getEquipmentVisuals({
+    helm: { slot: 'helm', name: 'Yelmo Leather', setId: 'set_leather', plus: 0 },
+    armor: { slot: 'armor', name: 'Pechera Great Dragon', setId: 'set_great_dragon', plus: 13, rarity: 'epic' },
+    pants: null,
+    gloves: null,
+    boots: null
+  }, 'dk');
+  assert.equal(visNoPants.helmSet, 'set_leather');
+  assert.equal(visNoPants.armorSet, 'set_great_dragon');
+  assert.equal(visNoPants.pantsSet, 'base_dk', 'Empty pants slot must show base body legs, not armorSet');
+  assert.equal(visNoPants.pantsPlus, 0);
+  assert.equal(visNoPants.glovesSet, 'base_dk');
+  assert.equal(visNoPants.bootsSet, 'base_dk');
+
+  // 2. Transmog MUST NOT paint ghost armor (like Great Dragon) over unequipped/empty slots
+  const visEmptyWithTm = getEquipmentVisuals({
+    helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null
+  }, 'dk', {
+    helm: 'set_great_dragon', armor: 'set_great_dragon', pants: 'set_great_dragon',
+    gloves: 'set_great_dragon', boots: 'set_great_dragon', weapon: 'wpn_archangel_sword', wings: 'wing_storm'
+  });
+  assert.equal(visEmptyWithTm.helmSet, 'base_dk');
+  assert.equal(visEmptyWithTm.armorSet, 'base_dk');
+  assert.equal(visEmptyWithTm.pantsSet, 'base_dk');
+  assert.equal(visEmptyWithTm.glovesSet, 'base_dk');
+  assert.equal(visEmptyWithTm.bootsSet, 'base_dk');
+  assert.equal(visEmptyWithTm.weaponKey, null);
+  assert.equal(visEmptyWithTm.wingKey, null);
+
+  // 3. Stale/mismatched setId (e.g. Leather item corrupted with set_great_dragon) resolves by item name!
+  const corruptedLeather = { slot: 'armor', name: 'Pechera Leather', setId: 'set_great_dragon', reqLv: 50, iLvl: 80 };
+  assert.equal(resolveItemVisual(corruptedLeather, 'dk').setId, 'set_leather');
+  const corruptedScale = { slot: 'helm', name: 'Yelmo Scale', setId: 'set_great_dragon' };
+  assert.equal(resolveItemVisual(corruptedScale, 'dk').setId, 'set_scale');
+  // Valid tier alias matching name stays preserved for wardrobe compatibility, and normalizes to a real GLB on disk
+  const dk380 = { slot: 'armor', name: 'Dragon Knight Armor', setId: 'set_dragon_knight' };
+  assert.equal(resolveItemVisual(dk380, 'dk').setId, 'set_dragon_knight');
+  assert.equal(normalizeSetGlbId('set_dragon_knight'), 'set_great_dragon');
+  assert.ok(fs.existsSync(new URL(`../assets/models/mu/sets/${normalizeSetGlbId('set_dragon_knight')}.glb`, import.meta.url)));
+  assert.ok(fs.existsSync(new URL(`../assets/models/mu/items/${normalizeItemGlbKey('sword_archangel')}.glb`, import.meta.url)));
+
+  // 4. Ancient set names without parenthesized base name resolve accurately instead of defaulting to Great Dragon
+  assert.equal(resolveItemVisual({ slot: 'armor', name: "Hyon's Pechera", reqLv: 55, iLvl: 95 }, 'dk').setId, 'set_dragon');
+  assert.equal(resolveItemVisual({ slot: 'boots', name: "Warrior's Botas", reqLv: 55, iLvl: 95 }, 'dk').setId, 'set_leather');
+  assert.equal(resolveItemVisual({ slot: 'helm', name: "Anubis's Yelmo", reqLv: 55, iLvl: 95 }, 'dw').setId, 'set_legendary');
+  assert.equal(resolveItemVisual({ slot: 'armor', name: "Gaion's Pechera", reqLv: 55, iLvl: 95 }, 'mg').setId, 'set_storm_crow');
+
+  // 5. getActiveTransmogList reports active overrides clearly for Mochila banner
+  const tmList = getActiveTransmogList({ hideHelm: true, armor: 'set_great_dragon', wings: 'wing_storm' });
+  assert.equal(tmList.length, 3);
+  assert.ok(tmList.some(e => e.label.includes('Yelmo oculto')));
+  assert.ok(tmList.some(e => e.label.includes('Great Dragon')));
+
+  // 6. Server syncSessionFromChar keeps session.vis synchronized with live equipment
+  const session = { classId: 'dk', vis: null };
+  const char = {
+    classId: 'dk', level: 12, masterLevel: 0,
+    equipment: {
+      helm: { slot: 'helm', name: 'Yelmo Bronze', setId: 'set_bronze', plus: 4 },
+      armor: { slot: 'armor', name: 'Pechera Scale', setId: 'set_scale', plus: 6 },
+      pants: null, gloves: null, boots: null,
+      weapon: { slot: 'weapon', name: 'Gladius', modelKey: 'wpn_gladius', weaponKind: 'sword', plus: 3 }
+    },
+    transmog: { hideHelm: false, helm: null, armor: null, pants: null, gloves: null, boots: null, weapon: null, offhand: null, wings: null }
+  };
+  syncSessionFromChar(session, char);
+  assert.deepEqual(session.vis, getEquipmentVisualSummary(char.equipment, 'dk', char.transmog));
+  assert.equal(session.vis.h, 'set_bronze');
+  assert.equal(session.vis.a, 'set_scale');
+  assert.equal(session.vis.p, 'base_dk');
+  assert.equal(session.vis.w, 'wpn_gladius');
+});
+
+

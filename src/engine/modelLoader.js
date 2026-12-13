@@ -19,6 +19,7 @@ import {
   MU_FX_GOLDEN_MOB
 } from './muDetailMaps.js';
 import { createWingFx, createWeaponFx, createArmorAuraFx } from './muEffects.js';
+import { normalizeSetGlbId, normalizeItemGlbKey } from '../data/items.js';
 
 let _contactShadowGeo = null;
 let _contactShadowMat = null;
@@ -75,6 +76,8 @@ export class ModelLibrary {
     this.itemCache = new Map();    // itemKey -> asset
     this.setInFlight = new Set();  // setId
     this.itemInFlight = new Set(); // itemKey
+    this.failedSets = new Set();   // setId that 404'd / failed so rigs settle cleanly instead of freezing
+    this.failedItems = new Set();  // itemKey that 404'd / failed
     this.keyInFlight = new Set();  // manifestKey
     this.pendingKeys = new Set();  // manifestKey requested before manifest loaded
     this.loadedZones = new Set();
@@ -240,26 +243,37 @@ export class ModelLibrary {
 
   // On-demand lazy loader for modular MU Armor Sets (sets/<setId>.glb)
   hasSet(setId) {
-    return !!(setId && this.setCache.has(setId));
+    const id = normalizeSetGlbId(setId);
+    return !!(id && this.setCache.has(id));
+  }
+
+  isSetSettled(setId) {
+    const id = normalizeSetGlbId(setId);
+    return !id || this.setCache.has(id) || this.failedSets.has(id);
   }
 
   ensureSet(setId) {
-    if (!setId) return null;
-    if (this.setCache.has(setId)) return this.setCache.get(setId);
-    const rawUrl = `assets/models/mu/sets/${setId}.glb`;
+    const id = normalizeSetGlbId(setId);
+    if (!id || this.failedSets.has(id)) return null;
+    if (this.setCache.has(id)) return this.setCache.get(id);
+    const rawUrl = `assets/models/mu/sets/${id}.glb`;
     const resolved = this.resolveUrl(rawUrl);
     if (this.urlCache.has(resolved)) {
       const asset = this.urlCache.get(resolved);
-      this.setCache.set(setId, asset);
+      this.setCache.set(id, asset);
       return asset;
     }
-    if (!this.setInFlight.has(setId)) {
-      this.setInFlight.add(setId);
+    if (!this.setInFlight.has(id)) {
+      this.setInFlight.add(id);
       this.loadAssetUrl(rawUrl).then(asset => {
-        this.setInFlight.delete(setId);
-        if (!asset) return;
-        this.setCache.set(setId, asset);
-        this.onModelReady?.(`set:${setId}`);
+        this.setInFlight.delete(id);
+        if (!asset) {
+          this.failedSets.add(id);
+          this.onModelReady?.(`set_fail:${id}`);
+          return;
+        }
+        this.setCache.set(id, asset);
+        this.onModelReady?.(`set:${id}`);
       });
     }
     return null;
@@ -267,27 +281,38 @@ export class ModelLibrary {
 
   // On-demand lazy loader for authentic MU Weapons, Shields & Wings (items/<itemKey>.glb)
   hasItem(itemKey) {
-    return !!(itemKey && (isCustomBackpiece(itemKey) || this.itemCache.has(itemKey)));
+    const key = normalizeItemGlbKey(itemKey);
+    return !!(key && (isCustomBackpiece(key) || this.itemCache.has(key)));
+  }
+
+  isItemSettled(itemKey) {
+    const key = normalizeItemGlbKey(itemKey);
+    return !key || isCustomBackpiece(key) || this.itemCache.has(key) || this.failedItems.has(key);
   }
 
   ensureItem(itemKey) {
-    if (!itemKey) return null;
-    if (isCustomBackpiece(itemKey)) return { isCustomBackpiece: true, key: itemKey };
-    if (this.itemCache.has(itemKey)) return this.itemCache.get(itemKey);
-    const rawUrl = `assets/models/mu/items/${itemKey}.glb`;
+    const key = normalizeItemGlbKey(itemKey);
+    if (!key || this.failedItems.has(key)) return null;
+    if (isCustomBackpiece(key)) return { isCustomBackpiece: true, key };
+    if (this.itemCache.has(key)) return this.itemCache.get(key);
+    const rawUrl = `assets/models/mu/items/${key}.glb`;
     const resolved = this.resolveUrl(rawUrl);
     if (this.urlCache.has(resolved)) {
       const asset = this.urlCache.get(resolved);
-      this.itemCache.set(itemKey, asset);
+      this.itemCache.set(key, asset);
       return asset;
     }
-    if (!this.itemInFlight.has(itemKey)) {
-      this.itemInFlight.add(itemKey);
+    if (!this.itemInFlight.has(key)) {
+      this.itemInFlight.add(key);
       this.loadAssetUrl(rawUrl).then(asset => {
-        this.itemInFlight.delete(itemKey);
-        if (!asset) return;
-        this.itemCache.set(itemKey, asset);
-        this.onModelReady?.(`item:${itemKey}`);
+        this.itemInFlight.delete(key);
+        if (!asset) {
+          this.failedItems.add(key);
+          this.onModelReady?.(`item_fail:${key}`);
+          return;
+        }
+        this.itemCache.set(key, asset);
+        this.onModelReady?.(`item:${key}`);
       });
     }
     return null;
@@ -416,14 +441,15 @@ export class ModelLibrary {
     const baseAsset   = this.ensureSet(baseSetId);
     const helmAsset   = this.ensureSet(visuals.helmSet || baseSetId);
     const armorAsset  = this.ensureSet(visuals.armorSet || baseSetId);
-    const pantsAsset  = this.ensureSet(visuals.pantsSet || visuals.armorSet || baseSetId);
+    const pantsAsset  = this.ensureSet(visuals.pantsSet || baseSetId);
     const glovesAsset = this.ensureSet(visuals.glovesSet || baseSetId);
     const bootsAsset  = this.ensureSet(visuals.bootsSet || baseSetId);
     const weaponAsset = visuals.weaponKey ? this.ensureItem(visuals.weaponKey) : null;
     const offAsset    = visuals.offhandKey ? this.ensureItem(visuals.offhandKey) : null;
     const wingAsset   = visuals.wingKey ? this.ensureItem(visuals.wingKey) : null;
 
-    // Wait until at least one body/armor asset has loaded so we never render an invisible skeleton!
+    // Wait for base body asset first so unequipped slots never fall back to another armor set!
+    if (!baseAsset && !this.isSetSettled(baseSetId)) return null;
     if (!baseAsset && !armorAsset && !helmAsset) return null;
 
     const wrapper = new THREE.Group();
@@ -484,22 +510,27 @@ export class ModelLibrary {
     };
 
     // Rebind all 5 modular MU armor slots onto the single live 60-bone Player.bmd Skeleton!
-    const fallbackAsset = baseAsset || armorAsset || helmAsset;
+    // Missing/unequipped slots fall back STRICTLY to baseAsset (never to armorAsset/helmAsset!).
+    const fallbackAsset = baseAsset;
     const slotConfigs = [
       ['Slot_Helm',   helmAsset,   visuals.helmSet   || baseSetId, visuals.helmPlus   || 0, visuals.helmRarity   || 'common'],
       ['Slot_Armor',  armorAsset,  visuals.armorSet  || baseSetId, visuals.armorPlus  || 0, visuals.armorRarity  || 'common'],
-      ['Slot_Pants',  pantsAsset,  visuals.pantsSet  || visuals.armorSet || baseSetId, visuals.pantsPlus ?? visuals.armorPlus ?? 0, visuals.pantsRarity || visuals.armorRarity || 'common'],
+      ['Slot_Pants',  pantsAsset,  visuals.pantsSet  || baseSetId, visuals.pantsPlus  || 0, visuals.pantsRarity  || 'common'],
       ['Slot_Gloves', glovesAsset, visuals.glovesSet || baseSetId, visuals.glovesPlus || 0, visuals.glovesRarity || 'common'],
       ['Slot_Boots',  bootsAsset,  visuals.bootsSet  || baseSetId, visuals.bootsPlus  || 0, visuals.bootsRarity  || 'common']
     ];
 
     for (const [slotName, primaryAsset, setId, plus, rarity] of slotConfigs) {
       let srcMeshes = collectSlotSkinnedMeshes(primaryAsset, slotName);
+      let usedBaseFallback = setId === baseSetId;
       // Authentic MU fallback: MG Storm Crow has no Helm -> shows Class04 spiky hair; RF Sacred Fire has no Gloves -> shows base arms!
-      if (!srcMeshes.length) srcMeshes = collectSlotSkinnedMeshes(fallbackAsset, slotName);
+      if (!srcMeshes.length) {
+        srcMeshes = collectSlotSkinnedMeshes(fallbackAsset, slotName);
+        usedBaseFallback = true;
+      }
       if (!srcMeshes.length) continue;
 
-      const slotEnch = makeSlotShader('', setId, plus, rarity);
+      const slotEnch = usedBaseFallback ? null : makeSlotShader('', setId, plus, rarity);
       for (const src of srcMeshes) {
         const cloneMat = m => {
           const c = m.clone();

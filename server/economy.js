@@ -30,6 +30,7 @@ import {
   calcSocketBonus,
   generateItem,
   getItemDisplayName,
+  getEquipmentVisualSummary,
   makeItemUid,
   rollHarmonyOption,
   rollPvp380Option,
@@ -320,6 +321,7 @@ export function syncSessionFromChar(session, char) {
   session.heroTitle = String(char.heroTitle || '').slice(0, 28);
   session.wingsTier = char.equipment?.wings?.wingsTier || 0;
   session.wingColor = char.equipment?.wings?.wingColor || null;
+  session.vis = getEquipmentVisualSummary(char.equipment, char.classId || session.classId || 'dk', char.transmog);
   const derived = computeHeroStats(char);
   session.maxHp = derived.maxHp;
   session.maxMp = derived.maxMp;

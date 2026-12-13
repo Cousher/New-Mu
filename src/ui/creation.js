@@ -123,12 +123,18 @@ export function setUpCreation(onChange) {
   document.getElementById('nextHero').innerHTML = lineIcon('right');
   document.getElementById('prevHero').onclick = () => cycle(-1);
   document.getElementById('nextHero').onclick = () => cycle(1);
-  preview.innerHTML = lineIcon('cube', 18) + 'Modelo 3D';
-  preview.onclick = () => {
-    choice.is3D = !choice.is3D;
+  function set3D(enabled) {
+    const next = !!enabled && !screen.classList.contains('gallery-only');
+    if (choice.is3D === next) return;
+    choice.is3D = next;
     preview.setAttribute('aria-pressed', choice.is3D);
     preview.innerHTML = choice.is3D ? lineIcon('image', 18) + 'Ilustración' : lineIcon('cube', 18) + 'Modelo 3D';
     screen.classList.toggle('preview-3d', choice.is3D);
+    window.dispatchEvent(new Event('resize'));
+  }
+  preview.innerHTML = lineIcon('cube', 18) + 'Modelo 3D';
+  preview.onclick = () => {
+    set3D(!choice.is3D);
     sound.playClick();
   };
   const roll = document.getElementById('rollName');
@@ -149,6 +155,7 @@ export function setUpCreation(onChange) {
   });
   choice.selectClass = selectClass;
   choice.previewHero = previewHero;
+  choice.set3D = set3D;
   choice.onCycle = null;
   selectClass(choice.classId);
   return choice;

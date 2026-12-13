@@ -394,6 +394,7 @@ const ARMOR_NAME_TO_SET = [
   ['red spirit',    'set_red_spirit'],
   ['guardian',      'set_guardian'],
   ['spirit',        'set_spirit'],
+  ['violent wind',  'set_mystery'],
   ['wind',          'set_wind'],
   ['silk',          'set_silk'],
   ['vine',          'set_vine'],
@@ -414,7 +415,6 @@ const ARMOR_NAME_TO_SET = [
   ['lilium',        'set_red_wing'],
   ['queen',         'set_red_wing'],
   ['red wing',      'set_red_wing'],
-  ['violent wind',  'set_mystery'],
   ['mystery',       'set_mystery'],
   ['phoenix soul',  'set_phoenix_soul'],
   ['piercing',      'set_phoenix_soul'],
@@ -424,8 +424,108 @@ const ARMOR_NAME_TO_SET = [
   ['brass',         'set_brass'],
   ['scale',         'set_scale'],
   ['bronze',        'set_bronze'],
-  ['leather',       'set_leather']
+  ['leather',       'set_leather'],
+  // Ancient MU S6 set prefixes (fallback when item name omits parenthesized base set)
+  ['warrior',       'set_leather'],
+  ['hyperion',      'set_bronze'],
+  ['eplete',        'set_scale'],
+  ['berserker',     'set_scale'],
+  ['garuda',        'set_brass'],
+  ['kantata',       'set_plate'],
+  ['rave',          'set_plate'],
+  ['hyon',          'set_dragon'],
+  ['vicious',       'set_dragon'],
+  ['apollo',        'set_pad'],
+  ['evis',          'set_bone'],
+  ['sylion',        'set_bone'],
+  ['heras',         'set_sphinx'],
+  ['minet',         'set_sphinx'],
+  ['anubis',        'set_legendary'],
+  ['isis',          'set_legendary'],
+  ['drake',         'set_vine'],
+  ['ceto',          'set_vine'],
+  ['gaia',          'set_silk'],
+  ['peize',         'set_silk'],
+  ['odin',          'set_wind'],
+  ['elvian',        'set_wind'],
+  ['argo',          'set_spirit'],
+  ['karis',         'set_spirit'],
+  ['gywen',         'set_guardian'],
+  ['aruan',         'set_guardian'],
+  ['gaion',         'set_storm_crow'],
+  ['muren',         'set_storm_crow'],
+  ['agnis',         'set_dark_steel'],
+  ['broy',          'set_dark_steel'],
+  ['chrono',        'set_red_wing'],
+  ['semeden',       'set_red_wing'],
+  ['ophion',        'set_mystery'],
+  ['vega',          'set_sacred_fire'],
+  ['chamer',        'set_sacred_fire']
 ];
+
+const SET_GLB_ALIASES = {
+  set_dragon_knight: 'set_great_dragon',
+  set_dark_phoenix:  'set_great_dragon',
+  set_titan:         'set_great_dragon',
+  set_brave:         'set_great_dragon',
+  set_ashcrow:       'set_great_dragon',
+  set_dark_soul:     'set_grand_soul',
+  set_venom_mist:    'set_grand_soul',
+  set_eclipse:       'set_grand_soul',
+  set_hades:         'set_grand_soul',
+  set_divine:        'set_red_spirit',
+  set_sylphid_ray:   'set_red_spirit',
+  set_seraphim:      'set_red_spirit',
+  set_iris:          'set_red_spirit',
+  set_thunder_hawk:  'set_storm_crow',
+  set_hurricane:     'set_black_dragon',
+  set_volcano:       'set_black_dragon',
+  set_phantom:       'set_black_dragon',
+  set_light_plate:   'set_plate',
+  set_adamantine:    'set_dark_steel',
+  set_sunlight:      'set_dark_master',
+  set_glorious:      'set_dark_master',
+  set_royal:         'set_dark_master',
+  set_violent_wind:  'set_mystery',
+  set_demonic:       'set_red_wing',
+  set_lilium:        'set_red_wing',
+  set_storm_blitz:   'set_red_wing',
+  set_queen:         'set_red_wing',
+  set_storm_hard:    'set_sacred_fire',
+  set_piercing:      'set_phoenix_soul'
+};
+
+const ITEM_GLB_ALIASES = {
+  sword_archangel:    'wpn_archangel_sword',
+  sword_bone_blade:   'wpn_bone_blade',
+  sword_knight_blade: 'wpn_knight_blade',
+  sword_flameberge:   'wpn_archangel_sword',
+  sword_destruction:  'wpn_destruction_sword',
+  sword_lightning:    'wpn_lightning_sword',
+  sword_crystal:      'wpn_crystal_sword',
+  sword_short:        'wpn_short_sword',
+  staff_kundun:       'wpn_kundun_staff',
+  staff_archangel:    'wpn_archangel_staff',
+  bow_archangel:      'wpn_archangel_bow',
+  scepter_archangel:  'wpn_archangel_scepter',
+  shield_dragon:      'shd_dragon',
+  shield_plate:       'shd_plate',
+  shield_buckler:     'shd_buckler'
+};
+
+/** Maps legacy / tier-alias set IDs (e.g. set_dragon_knight) to an existing GLB filename stem. */
+export function normalizeSetGlbId(setId) {
+  if (!setId || typeof setId !== 'string') return null;
+  const k = setId.trim();
+  return SET_GLB_ALIASES[k] || k;
+}
+
+/** Maps legacy weapon/shield model aliases (e.g. sword_archangel) to an existing GLB filename stem. */
+export function normalizeItemGlbKey(itemKey) {
+  if (!itemKey || typeof itemKey !== 'string') return null;
+  const k = itemKey.trim();
+  return ITEM_GLB_ALIASES[k] || k;
+}
 
 const WEAPON_NAME_MAP = new Map();
 for (const list of Object.values(WEAPON_CATALOG)) {
@@ -442,10 +542,21 @@ export function resolveItemVisual(item, classId = 'dk') {
   const lowName = String(item.name || '').toLowerCase();
 
   if (slot === 'helm' || slot === 'armor' || slot === 'pants' || slot === 'gloves' || slot === 'boots') {
-    if (item.setId) return { setId: item.setId };
-    for (const [needle, setId] of ARMOR_NAME_TO_SET) {
-      if (lowName.includes(needle)) return { setId };
+    let nameSet = null;
+    if (lowName) {
+      for (const [needle, setId] of ARMOR_NAME_TO_SET) {
+        if (lowName.includes(needle)) { nameSet = setId; break; }
+      }
+      if (!nameSet && classId === 'sum' && /\bancient\b/.test(lowName)) nameSet = 'set_red_wing';
     }
+    if (item.setId) {
+      // Preserve explicit setId (including aliases like set_dragon_knight) unless the item's own name clearly contradicts it!
+      if (!nameSet || normalizeSetGlbId(item.setId) === nameSet) {
+        return { setId: item.setId };
+      }
+      return { setId: nameSet };
+    }
+    if (nameSet) return { setId: nameSet };
     const tiers = CLASS_ARMOR_TIERS[classId] || CLASS_ARMOR_TIERS.dk;
     const estLv = Math.max(1, item.reqLv || Math.round((item.iLvl || 1) / 1.5));
     let best = tiers[0];
@@ -454,12 +565,19 @@ export function resolveItemVisual(item, classId = 'dk') {
   }
 
   if (slot === 'weapon') {
-    if (item.modelKey) return { modelKey: item.modelKey, weaponKind: item.weaponKind || 'sword' };
-    const exact = WEAPON_NAME_MAP.get(lowName);
-    if (exact) return { modelKey: exact.modelKey, weaponKind: exact.kind };
-    for (const [k, v] of WEAPON_NAME_MAP.entries()) {
-      if (lowName.includes(k)) return { modelKey: v.modelKey, weaponKind: v.kind };
+    let nameHit = lowName ? WEAPON_NAME_MAP.get(lowName) || null : null;
+    if (!nameHit && lowName) {
+      for (const [k, v] of WEAPON_NAME_MAP.entries()) {
+        if (lowName.includes(k)) { nameHit = v; break; }
+      }
     }
+    if (item.modelKey) {
+      if (!nameHit || normalizeItemGlbKey(item.modelKey) === nameHit.modelKey) {
+        return { modelKey: item.modelKey, weaponKind: item.weaponKind || nameHit?.kind || 'sword' };
+      }
+      return { modelKey: nameHit.modelKey, weaponKind: nameHit.kind };
+    }
+    if (nameHit) return { modelKey: nameHit.modelKey, weaponKind: nameHit.kind };
     const list = WEAPON_CATALOG[classId] || WEAPON_CATALOG.dk;
     const estLv = Math.max(1, item.reqLv || Math.round((item.iLvl || 1) / 1.5));
     const idx = Math.min(list.length - 1, Math.floor((estLv / 62) * list.length));
@@ -467,12 +585,19 @@ export function resolveItemVisual(item, classId = 'dk') {
   }
 
   if (slot === 'offhand') {
-    if (item.modelKey) return { modelKey: item.modelKey };
-    const exact = OFFHAND_NAME_MAP.get(lowName);
-    if (exact) return { modelKey: exact.modelKey };
-    for (const [k, v] of OFFHAND_NAME_MAP.entries()) {
-      if (lowName.includes(k)) return { modelKey: v.modelKey };
+    let nameHit = lowName ? OFFHAND_NAME_MAP.get(lowName) || null : null;
+    if (!nameHit && lowName) {
+      for (const [k, v] of OFFHAND_NAME_MAP.entries()) {
+        if (lowName.includes(k)) { nameHit = v; break; }
+      }
     }
+    if (item.modelKey) {
+      if (!nameHit || normalizeItemGlbKey(item.modelKey) === nameHit.modelKey) {
+        return { modelKey: item.modelKey };
+      }
+      return { modelKey: nameHit.modelKey };
+    }
+    if (nameHit) return { modelKey: nameHit.modelKey };
     const list = OFFHAND_CATALOG[classId] || OFFHAND_CATALOG.dk;
     const estLv = Math.max(1, item.reqLv || Math.round((item.iLvl || 1) / 1.5));
     const idx = Math.min(list.length - 1, Math.floor((estLv / 62) * list.length));
@@ -509,6 +634,29 @@ export function resolveItemVisual(item, classId = 'dk') {
   return null;
 }
 
+export function getActiveTransmogList(transmog = null) {
+  const tm = transmog && typeof transmog === 'object' ? transmog : {};
+  const list = [];
+  if (tm.hideHelm) list.push({ slot: 'helm', key: null, label: 'Yelmo oculto' });
+  const slots = [
+    ['helm', 'Yelmo', 'set'],
+    ['armor', 'Pechera', 'set'],
+    ['pants', 'Pantalones', 'set'],
+    ['gloves', 'Guantes', 'set'],
+    ['boots', 'Botas', 'set'],
+    ['weapon', 'Arma', 'weapon'],
+    ['offhand', 'Mano Izq.', 'offhand'],
+    ['wings', 'Alas/Capa', 'wings']
+  ];
+  for (const [slot, slotLabel, kind] of slots) {
+    if (slot === 'helm' && tm.hideHelm) continue;
+    if (tm[slot]) {
+      list.push({ slot, key: tm[slot], label: `${slotLabel}: ${getWardrobeAppearanceLabel(kind, tm[slot])}` });
+    }
+  }
+  return list;
+}
+
 export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) {
   const eq = equipment || {};
   const tm = transmog && typeof transmog === 'object' ? transmog : {};
@@ -522,11 +670,16 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
   const offVis    = resolveItemVisual(eq.offhand, classId);
   const wingVis   = resolveItemVisual(eq.wings, classId);
 
-  const helmSet   = tm.hideHelm ? baseSet : (tm.helm || helmVis?.setId || baseSet);
-  const armorSet  = tm.armor || armorVis?.setId || baseSet;
-  const pantsSet  = tm.pants || pantsVis?.setId || armorSet || baseSet;
-  const glovesSet = tm.gloves || glovesVis?.setId || baseSet;
-  const bootsSet  = tm.boots || bootsVis?.setId || baseSet;
+  // Transmog only applies to slots that actually have an item equipped (never renders ghost armor over empty slots!).
+  // For pants: only inherit armorSet on true pre-Phase-1 legacy saves that lacked the `pants` property altogether.
+  const hasPantsKey = Object.prototype.hasOwnProperty.call(eq, 'pants');
+  const helmSet   = tm.hideHelm ? baseSet : (eq.helm ? (tm.helm || helmVis?.setId || baseSet) : baseSet);
+  const armorSet  = eq.armor  ? (tm.armor  || armorVis?.setId  || baseSet) : baseSet;
+  const pantsSet  = eq.pants
+    ? (tm.pants || pantsVis?.setId || baseSet)
+    : (!hasPantsKey && eq.armor ? armorSet : baseSet);
+  const glovesSet = eq.gloves ? (tm.gloves || glovesVis?.setId || baseSet) : baseSet;
+  const bootsSet  = eq.boots  ? (tm.boots  || bootsVis?.setId  || baseSet) : baseSet;
   const weaponKey = eq.weapon ? (tm.weapon || wpnVis?.modelKey || null) : null;
   const offhandKey = eq.offhand ? (tm.offhand || offVis?.modelKey || null) : null;
   const wingKey   = eq.wings ? (tm.wings || wingVis?.wingKey || null) : null;
@@ -539,18 +692,18 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
     pantsSet,
     glovesSet,
     bootsSet,
-    helmPlus:    tm.hideHelm ? 0 : (eq.helm?.plus || 0),
+    helmPlus:    tm.hideHelm || !eq.helm ? 0 : (eq.helm.plus || 0),
     armorPlus:   eq.armor?.plus   || 0,
-    pantsPlus:   eq.pants ? (eq.pants.plus || 0) : (eq.armor?.plus || 0),
+    pantsPlus:   eq.pants ? (eq.pants.plus || 0) : (!hasPantsKey ? (eq.armor?.plus || 0) : 0),
     glovesPlus:  eq.gloves?.plus  || 0,
     bootsPlus:   eq.boots?.plus   || 0,
-    helmRarity:   tm.hideHelm ? 'common' : (eq.helm?.rarity || 'common'),
+    helmRarity:   tm.hideHelm || !eq.helm ? 'common' : (eq.helm.rarity || 'common'),
     armorRarity:  eq.armor?.rarity  || 'common',
-    pantsRarity:  eq.pants?.rarity  || eq.armor?.rarity || 'common',
+    pantsRarity:  eq.pants ? (eq.pants.rarity || 'common') : (!hasPantsKey ? (eq.armor?.rarity || 'common') : 'common'),
     glovesRarity: eq.gloves?.rarity || 'common',
     bootsRarity:  eq.boots?.rarity  || 'common',
     weaponKey,
-    weaponKind:  wpnVis?.weaponKind || 'unarmed',
+    weaponKind:  eq.weapon ? (wpnVis?.weaponKind || 'sword') : 'unarmed',
     weaponPlus:  eq.weapon?.plus  || 0,
     weaponRarity: eq.weapon?.rarity || 'common',
     weaponColor: eq.weapon ? (RARITIES[eq.weapon.rarity]?.color || '#f8fafc') : '#f8fafc',
@@ -558,10 +711,21 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
     offhandPlus: eq.offhand?.plus || 0,
     offhandRarity: eq.offhand?.rarity || 'common',
     wingKey,
-    wingsTier:   wingVis?.wingsTier || 0,
+    wingsTier:   eq.wings ? (wingVis?.wingsTier || 0) : 0,
     wingPlus:    eq.wings?.plus || 0,
     wingRarity:  eq.wings?.rarity || 'common',
     wingColor:   eq.wings?.wingColor || null
+  };
+}
+
+export function getEquipmentVisualSummary(equipment, classId = 'dk', transmog = null) {
+  const v = getEquipmentVisuals(equipment, classId, transmog);
+  return {
+    h: v.helmSet, a: v.armorSet, p: v.pantsSet, g: v.glovesSet, b: v.bootsSet,
+    hp: v.helmPlus, ap: v.armorPlus, pp: v.pantsPlus, gp: v.glovesPlus, bp: v.bootsPlus,
+    w: v.weaponKey, wk: v.weaponKind, wp: v.weaponPlus,
+    o: v.offhandKey, op: v.offhandPlus,
+    wg: v.wingKey, wt: v.wingsTier, wc: v.wingColor
   };
 }
 

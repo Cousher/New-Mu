@@ -31,8 +31,8 @@ const panels = new PanelManager(state, () => {
 });
 
 let itemViewer = null;
-if (renderer) panels.onInspectItem = item => {
-  if (!itemViewer?.dialog.open) itemViewer = openItemViewer(renderer, state, item);
+if (renderer) panels.onInspectItem = (item, initialMode = 'item') => {
+  if (!itemViewer?.dialog.open) itemViewer = openItemViewer(renderer, state, item, initialMode);
 };
 
 const hud = new HudManager(state, renderer, {

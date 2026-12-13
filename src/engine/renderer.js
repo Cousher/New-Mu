@@ -1247,7 +1247,14 @@ export class GameRenderer {
   setShowcaseHero(classId, factionId = 'alliance', customVis = null) {
     const cid = SHOWCASE_PRESETS[classId] ? classId : 'dk';
     const nextVis = customVis && typeof customVis === 'object' ? customVis : null;
-    const nextVisKey = nextVis ? JSON.stringify([nextVis.helmSet, nextVis.armorSet, nextVis.pantsSet, nextVis.glovesSet, nextVis.bootsSet, nextVis.weaponKey, nextVis.offhandKey, nextVis.wingKey, nextVis.armorPlus, nextVis.weaponPlus, nextVis.wingPlus]) : '';
+    const nextVisKey = nextVis ? JSON.stringify([
+      nextVis.helmSet, nextVis.armorSet, nextVis.pantsSet, nextVis.glovesSet, nextVis.bootsSet,
+      nextVis.helmPlus, nextVis.armorPlus, nextVis.pantsPlus, nextVis.glovesPlus, nextVis.bootsPlus,
+      nextVis.helmRarity, nextVis.armorRarity, nextVis.pantsRarity, nextVis.glovesRarity, nextVis.bootsRarity,
+      nextVis.weaponKey, nextVis.weaponKind, nextVis.weaponPlus, nextVis.weaponRarity,
+      nextVis.offhandKey, nextVis.offhandPlus, nextVis.offhandRarity,
+      nextVis.wingKey, nextVis.wingPlus, nextVis.wingRarity, nextVis.wingColor
+    ]) : '';
     if (this.showcaseClassId !== cid || this.showcaseFactionId !== factionId || this.showcaseCustomVisKey !== nextVisKey) {
       this.showcaseClassId = cid;
       this.showcaseFactionId = factionId;
@@ -3373,8 +3380,16 @@ export class GameRenderer {
       const rVis = rv ? {
         classId: rClsId,
         baseSet: rBase,
-        helmSet: rv.h || rBase, armorSet: rv.a || rBase, pantsSet: rv.p || rv.a || rBase, glovesSet: rv.g || rBase, bootsSet: rv.b || rBase,
-        helmPlus: rv.hp || 0, armorPlus: rv.ap || 0, pantsPlus: rv.pp ?? rv.ap ?? 0, glovesPlus: rv.gp || 0, bootsPlus: rv.bp || 0,
+        helmSet: rv.h || rBase,
+        armorSet: rv.a || rBase,
+        pantsSet: Object.prototype.hasOwnProperty.call(rv, 'p') ? (rv.p || rBase) : (rv.a || rBase),
+        glovesSet: rv.g || rBase,
+        bootsSet: rv.b || rBase,
+        helmPlus: rv.hp || 0,
+        armorPlus: rv.ap || 0,
+        pantsPlus: Object.prototype.hasOwnProperty.call(rv, 'pp') ? (rv.pp || 0) : (rv.ap || 0),
+        glovesPlus: rv.gp || 0,
+        bootsPlus: rv.bp || 0,
         weaponKey: rv.w || null, weaponKind: rv.wk || 'unarmed', weaponPlus: rv.wp || 0,
         offhandKey: rv.o || null, offhandPlus: rv.op || 0,
         wingKey: rv.wg || fallbackWingKey,
@@ -3391,15 +3406,21 @@ export class GameRenderer {
         wingsTier: rTier,
         wingColor: rp.wingColor || null
       };
+      const rSets = [...new Set([rVis.baseSet, rVis.helmSet, rVis.armorSet, rVis.pantsSet, rVis.glovesSet, rVis.bootsSet].filter(Boolean))];
+      for (const sId of rSets) this.models.ensureSet(sId);
+      if (rVis.weaponKey) this.models.ensureItem(rVis.weaponKey);
+      if (rVis.offhandKey) this.models.ensureItem(rVis.offhandKey);
       if (rVis.wingKey) this.models.ensureItem(rVis.wingKey);
+      const rReady = this.models.has('player_skeleton')
+        && rSets.every(sId => this.models.isSetSettled(sId))
+        && (!rVis.weaponKey || this.models.isItemSettled(rVis.weaponKey))
+        && (!rVis.offhandKey || this.models.isItemSettled(rVis.offhandKey))
+        && (!rVis.wingKey || this.models.isItemSettled(rVis.wingKey));
       const hasWings = !!rVis.wingKey;
-      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}:${rVis.weaponPlus}|${rVis.offhandKey || ''}:${rVis.offhandPlus}|${rVis.wingKey || ''}:${rVis.wingsTier}|e${this._visualAssetEpoch}`;
+      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}:${rVis.weaponPlus}|${rVis.offhandKey || ''}:${rVis.offhandPlus}|${rVis.wingKey || ''}:${rVis.wingsTier}:${rVis.wingColor || ''}|r${rReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       let rig = this.remoteRigs.get(rp.id);
-      if (!rig || rig.sig !== sig) {
-        if (rig) {
-          disposeEntityRig(rig);
-          this.entityGroup.remove(rig.group);
-        }
+      const canBuildRemote = !rig || !rig.isModularHero || rReady;
+      if (canBuildRemote && (!rig || rig.sig !== sig)) {
         const rOpts = {
           scale: 1.0,
           bodyRgb,
@@ -3410,14 +3431,23 @@ export class GameRenderer {
           wingsTier: rVis.wingsTier || 0,
           wingColor: rVis.wingColor ? hexToRgb(rVis.wingColor) : accentRgb
         };
-        rig = this.models.instantiateModularHero(rVis, 1.0, rOpts);
-        if (!rig) {
+        const nextRig = this.models.instantiateModularHero(rVis, 1.0, rOpts);
+        if (nextRig) {
+          if (rig) {
+            disposeEntityRig(rig);
+            this.entityGroup.remove(rig.group);
+          }
+          rig = nextRig;
+          rig.sig = sig;
+          this.entityGroup.add(rig.group);
+          this.remoteRigs.set(rp.id, rig);
+        } else if (!rig) {
           rig = createCharacterRig(rOpts, this.textures);
           rig.group.scale.setScalar(1.0);
+          rig.sig = sig;
+          this.entityGroup.add(rig.group);
+          this.remoteRigs.set(rp.id, rig);
         }
-        rig.sig = sig;
-        this.entityGroup.add(rig.group);
-        this.remoteRigs.set(rp.id, rig);
       }
       rig.group.position.set(rp.x, rp.y, rp.z);
       rig.group.rotation.y = rp.yaw;
@@ -3597,10 +3627,10 @@ export class GameRenderer {
       if (sVis.wingKey) this.models.ensureItem(sVis.wingKey);
 
       const allReady = this.models.has('player_skeleton')
-        && neededSets.every(sId => this.models.hasSet(sId))
-        && (!sVis.weaponKey || this.models.hasItem(sVis.weaponKey))
-        && (!sVis.offhandKey || this.models.hasItem(sVis.offhandKey))
-        && (!sVis.wingKey || this.models.hasItem(sVis.wingKey));
+        && neededSets.every(sId => this.models.isSetSettled(sId))
+        && (!sVis.weaponKey || this.models.isItemSettled(sVis.weaponKey))
+        && (!sVis.offhandKey || this.models.isItemSettled(sVis.offhandKey))
+        && (!sVis.wingKey || this.models.isItemSettled(sVis.wingKey));
       const sKey = `${cid}|${this.showcaseFactionId}|${this.showcaseCustomVisKey || 'preset'}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canBuild = !this.showcaseRig || !this.showcaseRig.isModularHero || allReady;
       const showcaseHasFlyingWings = !!sVis.wingKey;
@@ -3679,16 +3709,16 @@ export class GameRenderer {
 
     if (p.thirdPerson && state.started && localVis) {
       const allPiecesReady = this.models.has('player_skeleton')
-        && this.models.hasSet(localVis.baseSet)
-        && this.models.hasSet(localVis.helmSet)
-        && this.models.hasSet(localVis.armorSet)
-        && this.models.hasSet(localVis.pantsSet)
-        && this.models.hasSet(localVis.glovesSet)
-        && this.models.hasSet(localVis.bootsSet)
-        && (!localVis.weaponKey || this.models.hasItem(localVis.weaponKey))
-        && (!localVis.offhandKey || this.models.hasItem(localVis.offhandKey))
-        && (!localVis.wingKey || this.models.hasItem(localVis.wingKey));
-      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}:${localVis.glovesRarity}|${localVis.bootsSet}:${localVis.bootsPlus}:${localVis.bootsRarity}|${localVis.weaponKey || ''}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}:${localVis.offhandRarity}|${localVis.wingKey || ''}:${localVis.wingPlus}:${localVis.wingRarity}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+        && this.models.isSetSettled(localVis.baseSet)
+        && this.models.isSetSettled(localVis.helmSet)
+        && this.models.isSetSettled(localVis.armorSet)
+        && this.models.isSetSettled(localVis.pantsSet)
+        && this.models.isSetSettled(localVis.glovesSet)
+        && this.models.isSetSettled(localVis.bootsSet)
+        && (!localVis.weaponKey || this.models.isItemSettled(localVis.weaponKey))
+        && (!localVis.offhandKey || this.models.isItemSettled(localVis.offhandKey))
+        && (!localVis.wingKey || this.models.isItemSettled(localVis.wingKey));
+      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}:${localVis.glovesRarity}|${localVis.bootsSet}:${localVis.bootsPlus}:${localVis.bootsRarity}|${localVis.weaponKey || ''}:${localVis.weaponKind}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}:${localVis.offhandRarity}|${localVis.wingKey || ''}:${localVis.wingPlus}:${localVis.wingRarity}:${localVis.wingColor || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
       if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {
