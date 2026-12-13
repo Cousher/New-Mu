@@ -598,6 +598,12 @@ export class ModelLibrary {
 
     for (const [slotName, primaryAsset, setId, plus, rarity] of slotConfigs) {
       let srcMeshes = slotName === 'Slot_FullBody' ? fullBodyMeshes : collectSlotSkinnedMeshes(primaryAsset, slotName);
+      // These three elven GLBs contain only a circlet, without a face.
+      // Keep the base head on the rig. The item viewer still shows the circlet alone.
+      if (classId === 'fe' && slotName === 'Slot_Helm' && srcMeshes.length &&
+          ['set_vine', 'set_silk', 'set_wind'].includes(setId) && primaryAsset !== baseAsset) {
+        srcMeshes = [...collectSlotSkinnedMeshes(baseAsset, slotName), ...srcMeshes];
+      }
       let usedBaseFallback = setId === baseSetId;
       // Authentic MU fallback: MG Storm Crow has no Helm -> shows Class04 spiky hair; RF Sacred Fire has no Gloves -> shows base arms!
       if (!srcMeshes.length && slotName !== 'Slot_FullBody') {

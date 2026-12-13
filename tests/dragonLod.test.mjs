@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { THREE } from '../vendor/three-engine.js';
 import { dragonController, dragonTier, dragonLevels } from '../src/engine/dragonLod.js';
 import { applyMuDetailToMaterial } from '../src/engine/muDetailMaps.js';
@@ -78,4 +78,39 @@ test('The loader retains authored Dragon maps instead of deriving replacements',
   assert.equal(mat.normalMap,normal);
   assert.equal(mat.metalnessMap,orm);
   assert.equal(mat.userData.gearProfile,'armor');
+});
+
+test('All 58 sets have an authored PBR overlay per existing slot and three valid detail levels',()=>{
+  const files = readdirSync('assets/models/mu/sets').filter(f=>/^set_.*\.glb$/.test(f));
+  assert.ok(files.length>=58);
+  let slots=0;
+  for(const file of files) {
+    const buf=readFileSync('assets/models/mu/sets/'+file);
+    const glb=JSON.parse(buf.subarray(20,20+buf.readUInt32LE(12)));
+    assert.equal(glb.skins[0].joints.length,60,file);
+    for(const mesh of glb.meshes) {
+      const overlays=mesh.primitives.filter(p=>p.extras?.dragonStrips);
+      assert.equal(overlays.length,1,file+' '+mesh.name);
+      const overlay=overlays[0];
+      assert.equal(glb.materials[overlay.material].extras.dragonPBR,2);
+      for (const name of ['WEIGHTS_0','JOINTS_0','TANGENT','NORMAL','TEXCOORD_0']) {
+        assert.equal(glb.accessors[overlay.attributes[name]].count,glb.accessors[overlay.attributes.POSITION].count);
+      }
+      slots++;
+    }
+    const totals=[0,0,0];
+    for(const geo of primitives('sets/'+file.slice(0,-4))) {
+      const levels=dragonLevels(geo);
+      assert.ok(levels,file);
+      levels.forEach((variant,i)=>{
+        if (!variant) return;
+        const idx=variant.index;
+        assert.equal(idx.count%3,0,file);
+        assert.ok(idx.array.every(v=>v<variant.attributes.position.count),file);
+        totals[i]+=idx.count;
+      });
+    }
+    assert.ok(totals[0]>totals[1] && totals[1]>totals[2],file);
+  }
+  assert.ok(slots>=280);
 });
