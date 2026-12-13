@@ -63,7 +63,7 @@ export const JEWEL_INFO = {
 };
 
 // Authentic MU Season 6 Weapon Progression (aligned with Item.txt class flags!)
-const WEAPON_CATALOG = {
+export const WEAPON_CATALOG = {
   dk: [
     { name: 'Short Sword',          modelKey: 'wpn_short_sword',       kind: 'sword',   allowed: ['dk', 'mg', 'dl', 'rf'] },
     { name: 'Gladius',              modelKey: 'wpn_gladius',           kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
@@ -135,7 +135,7 @@ const WEAPON_CATALOG = {
   ]
 };
 
-const OFFHAND_CATALOG = {
+export const OFFHAND_CATALOG = {
   dk: [
     { name: 'Buckler',           modelKey: 'shd_buckler',   allowed: ['dk', 'dw', 'fe', 'mg', 'dl'] },
     { name: 'Horn Shield',       modelKey: 'shd_horn',      allowed: ['dk', 'mg', 'dl'] },
@@ -184,7 +184,7 @@ const OFFHAND_CATALOG = {
 };
 
 // Authentic MU Season 6 Armor Progression + 49-Set Ancient Mapping (Item.txt + SetItemType.txt)
-const CLASS_ARMOR_TIERS = {
+export const CLASS_ARMOR_TIERS = {
   dk: [
     { minLv: 1,  prefix: 'Leather',       setId: 'set_leather',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
     { minLv: 7,  prefix: 'Bronze',        setId: 'set_bronze',       allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },

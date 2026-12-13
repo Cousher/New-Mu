@@ -1262,9 +1262,18 @@ export class MuSkillVfxRenderer {
     };
   }
 
-  sync(vfxList, timeSec, dt = 0.016) {
+  sync(vfxList, timeSec, dt = 0.016, opts = null) {
+    const reducedFlash = !!opts?.reducedFlash;
+    const focus = opts?.focusPos || null;
+    const maxDist2 = opts?.quality === 'low' ? 38 * 38 : 68 * 68;
     const alive = new Set();
     for (const v of (vfxList || [])) {
+      // Plan §6.V: trim far decorative sparks first under low quality while keeping active combat clear
+      if (focus && !v.important) {
+        const dx = v.x - focus.x;
+        const dz = v.z - focus.z;
+        if (dx * dx + dz * dz > maxDist2) continue;
+      }
       alive.add(v);
       let inst = this.instances.get(v);
       if (!inst) {
@@ -1273,7 +1282,9 @@ export class MuSkillVfxRenderer {
         this.instances.set(v, inst);
       }
       const prog = Math.max(0, Math.min(1, 1 - v.life / Math.max(0.01, v.maxLife)));
-      const alpha = Math.max(0, 1 - prog);
+      const baseAlpha = Math.max(0, 1 - prog);
+      // Reduced-flashes accessibility / clarity mode moderates bright bursts while preserving silhouettes
+      const alpha = reducedFlash ? baseAlpha * 0.56 : baseAlpha;
       inst.group.position.set(v.x, v.y, v.z);
       inst.update(prog, alpha, timeSec, dt);
     }
@@ -1412,8 +1423,8 @@ export function buildMuMapAmbientFx(zone, zoneGroup, fx = getMuFxTextures()) {
 
   return {
     root,
-    update(dt, timeSec, focusX, focusZ, quality) {
-      for (const fn of updaters) fn(dt, timeSec, focusX, focusZ, quality);
+    update(dt, timeSec, focusX, focusZ, quality, budgetScale = 1.0) {
+      for (const fn of updaters) fn(dt, timeSec, focusX, focusZ, quality, budgetScale);
     },
     dispose() {
       const seenGeos = new Set();

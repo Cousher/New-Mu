@@ -550,6 +550,12 @@ export function createMuEnchantUniforms(opts = {}) {
   };
 }
 
+const GLOBAL_STYLE_D_UNIFORM = { value: 0.0 };
+
+export function setVisualStyleD(enabled) {
+  GLOBAL_STYLE_D_UNIFORM.value = enabled ? 1.0 : 0.0;
+}
+
 /**
  * Injects the authentic OpenMU Chrome01 / Chrome02 / Chrome07 / Shiny01 world-normal shader
  * directly into a Three.js MeshStandardMaterial. Enhances metal & trim WITHOUT washing out diffuse detail!
@@ -579,7 +585,8 @@ export function injectOpenMuShader(material, uniforms) {
       uMuChrome01:   uni.uMuChrome01,
       uMuChrome02:   uni.uMuChrome02,
       uMuChrome07:   uni.uMuChrome07,
-      uMuShiny01:    uni.uMuShiny01
+      uMuShiny01:    uni.uMuShiny01,
+      uMuStyleD:     GLOBAL_STYLE_D_UNIFORM
     });
 
     shader.vertexShader = shader.vertexShader
@@ -612,6 +619,7 @@ export function injectOpenMuShader(material, uniforms) {
         uniform sampler2D uMuChrome02;
         uniform sampler2D uMuChrome07;
         uniform sampler2D uMuShiny01;
+        uniform float uMuStyleD;
         varying vec2 vMuBaseUv;`
       )
       .replace(
@@ -625,16 +633,21 @@ export function injectOpenMuShader(material, uniforms) {
         vec3 muV = normalize(vViewPosition);
         float muFres = pow(1.0 - clamp(abs(dot(muViewN, muV)), 0.0, 1.0), 3.4);
         float texLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        // Weight metallic chrome by texel brightness so dark crevices & leather keep crisp relief!
+        // Weight metallic chrome by texel brightness so dark crevices, cloth & leather keep crisp relief!
         float polished = smoothstep(0.08, 0.75, metalnessFactor);
+        float leatherMask = (1.0 - polished) * (1.0 - smoothstep(0.62, 0.90, roughnessFactor));
         float trimWeight = mix(0.065, 0.87, smoothstep(0.035, 0.56, texLum)) * (0.54 + 0.46 * polished);
-        // Moving pinpoints follow the reflection vector, leaving leather and
-        // deep engravings legible even with high-level enchantments and bloom.
+        // Moving pinpoints follow the reflection vector: sharp steel glint + broad warm leather sheen, matte cloth!
         vec3 reflected = reflect(-muV, muViewN);
         float facing = max(dot(reflected, normalize(vec3(-0.42, 0.68, 0.64))), 0.0);
         float glint = pow(facing, mix(100.0, 20.0, roughnessFactor));
-        totalEmissiveRadiance += mix(vec3(1.0), uMuChrome2Col, 0.32) * glint * polished * 0.82;
-        // Narrow, continuous light sweep along the UV of upgraded pieces.
+        totalEmissiveRadiance += mix(vec3(1.0), uMuChrome2Col, 0.32) * glint * polished * mix(0.82, 0.96, uMuStyleD);
+        if (uMuStyleD > 0.5) {
+          // Broad subtle leather sheen (distinct from razor steel reflection and true-matte cloth)
+          float broadSheen = pow(facing, 7.5) * leatherMask * 0.14;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.06, 0.98, 0.88) * broadSheen;
+        }
+        // Narrow, continuous light sweep along the UV of upgraded pieces (+7..+15).
         float phase = 6.2831853 * (dot(vMuBaseUv, vec2(0.61, 0.34)) - uMuTime * 0.26);
         float sweep = pow(max(0.0, cos(phase)), 26.0);
         totalEmissiveRadiance += uMuChrome2Col * sweep * trimWeight * smoothstep(6.0, 15.0, uMuPlus) * 0.58;
@@ -645,8 +658,9 @@ export function injectOpenMuShader(material, uniforms) {
         vec2 uvChrome1 = fract(vec2(nm.z * 0.5 + wave, nm.y * 0.5 + wave * 2.0));
         vec2 uvMetal   = clamp(vec2(nm.z * 0.5 + 0.2, nm.y * 0.5 + 0.5), vec2(0.02), vec2(0.98));
 
-        // 1. Subtle hero silhouette rim (refined — never bleaches diffuse!)
-        totalEmissiveRadiance += vec3(0.22, 0.20, 0.26) * muFres * 0.14;
+        // 1. Subtle hero silhouette rim (Option D keeps +0 material clean & weighted rather than washed)
+        float baseRim = mix(0.14, 0.055 + 0.065 * polished, uMuStyleD);
+        totalEmissiveRadiance += vec3(0.22, 0.20, 0.26) * muFres * baseRim;
 
         // 2. OpenMU Divine Archangel Weapon Pass (Shiny01 RENDER_METAL + scrolling Chrome01)
         if ((muFlags & 4) != 0) {
@@ -676,16 +690,16 @@ export function injectOpenMuShader(material, uniforms) {
           totalEmissiveRadiance += gShine * vec3(1.0, 0.56, 0.06) * 0.62;
         }
 
-        // 6. Authentic OpenMU +7..+15 Gear Enhancement Passes (Chrome01 / Shiny01 / Chrome02 / Chrome4!)
+        // 6. Authentic OpenMU +7..+15 Gear Enhancement Passes (Plan §6.IV.4 graduated progression!)
         float effPlus = uMuPlus > 0.5 ? uMuPlus : (uMuLevel > 0.01 ? (6.5 + uMuLevel * 22.0) : 0.0);
         if (effPlus >= 7.0) {
-          float gain = mix(0.22, 0.40, smoothstep(7.0, 15.0, effPlus));
+          float gain = mix(0.20, 0.38, smoothstep(7.0, 15.0, effPlus));
           // +7..+15: RENDER_CHROME | RENDER_BRIGHT (Chrome01 x PartObjectColor)
           vec3 c1 = texture2D(uMuChrome01, uvChrome1).rgb;
           totalEmissiveRadiance += c1 * uMuColor * gain * trimWeight;
 
           if (effPlus >= 9.0) {
-            // +9..+15: RENDER_METAL | RENDER_BRIGHT (Shiny01 static metal)
+            // +9..+15: RENDER_METAL | RENDER_BRIGHT (Shiny01 static metallic reinforcement)
             vec3 sh1 = texture2D(uMuShiny01, uvMetal).rgb;
             totalEmissiveRadiance += sh1 * uMuColor * (gain * 0.78) * trimWeight;
           }
@@ -706,6 +720,12 @@ export function injectOpenMuShader(material, uniforms) {
             totalEmissiveRadiance += c2 * uMuChrome2Col * (effPlus >= 13.0 ? 0.34 : 0.24) * breath * trimWeight;
             totalEmissiveRadiance += uMuChrome2Col * muFres * (effPlus >= 13.0 ? 0.24 : 0.14) * breath * (0.35 + 0.65 * polished);
           }
+
+          if (effPlus >= 15.0) {
+            // +15: brief, sharp harmonic pulse strictly on engraved metal trim (never buries base material!)
+            float engravePulse = pow(max(0.0, sin(uMuTime * 2.6 + dot(vMuBaseUv, vec2(2.2, 1.4)))), 12.0);
+            totalEmissiveRadiance += mix(vec3(1.0, 0.94, 0.76), uMuChrome2Col, 0.5) * engravePulse * trimWeight * (0.4 + 0.6 * polished) * 0.72;
+          }
         }
 
         // 7. OpenMU Excellent (Cyan <-> Emerald texture pulse) & Ancient (Sapphire/Gold Chrome02)
@@ -721,7 +741,7 @@ export function injectOpenMuShader(material, uniforms) {
         }`
       );
   };
-  material.customProgramCacheKey = () => 'openmu_s6_pbr_chrome_v5';
+  material.customProgramCacheKey = () => 'openmu_s6_pbr_chrome_v6';
   applySurfaceFinish(material);
   return uni;
 }

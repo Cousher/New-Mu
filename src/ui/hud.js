@@ -151,6 +151,37 @@ export class HudManager {
       sound.playClick();
     };
     document.getElementById('btnGfxQuality')?.addEventListener('click', cycleQuality);
+    const toggleStyle = () => {
+      const st = this.renderer.toggleVisualStyle();
+      this.state.addChat('system', `Estilo gráfico cambiado a: ${st === 'd' ? 'OPCIÓN D (PBR Medieval)' : 'CLÁSICO'}.`);
+      this._lastPerfUi = 0;
+      sound.playClick();
+    };
+    document.getElementById('btnVisualStyle')?.addEventListener('click', toggleStyle);
+
+    // Interactive [F3] telemetry actions (Style classic/d, Bloom ON/OFF, Reduced Flash, Export JSON)
+    document.getElementById('perfOverlay')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-perf-act]');
+      if (!btn || !this.renderer) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const act = btn.dataset.perfAct;
+      if (act === 'style') toggleStyle();
+      else if (act === 'bloom') {
+        const on = this.renderer.toggleBloom();
+        this.state.addChat('system', `Bloom de posproceso: ${on ? 'ACTIVADO' : 'DESACTIVADO'}.`);
+        this._lastPerfUi = 0;
+        sound.playClick();
+      } else if (act === 'flash') {
+        const on = this.renderer.toggleReducedFlash();
+        this.state.addChat('system', `Modo destellos reducidos: ${on ? 'ACTIVADO' : 'NORMAL'}.`);
+        this._lastPerfUi = 0;
+        sound.playClick();
+      } else if (act === 'export') {
+        this.exportPerfJson();
+        sound.playClick();
+      }
+    });
 
     // Interactive [F] / Touch Prompt Button (NPCs, Lore Obelisks, Portals, Drops!)
     document.getElementById('interactPrompt')?.addEventListener('click', e => {
@@ -161,10 +192,31 @@ export class HudManager {
     });
   }
 
+  exportPerfJson() {
+    if (!this.renderer?.exportPerfReport) return null;
+    const report = this.renderer.exportPerfReport(this.state);
+    const json = JSON.stringify(report, null, 2);
+    try {
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `new-mu-perf-${report.zone || 'world'}-${report.visualStyle}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {}
+    try { navigator.clipboard?.writeText?.(json); } catch {}
+    this.state.addChat('system', `Telemetría [F3] exportada (${report.visualStyle.toUpperCase()} · p50 ${report.world.p50Ms}ms · p95 ${report.world.p95Ms}ms · ${report.world.calls} calls).`);
+    return report;
+  }
+
   togglePerfOverlay() {
     this.showPerf = !this.showPerf;
     const el = document.getElementById('perfOverlay');
     if (el) el.classList.toggle('hidden', !this.showPerf);
+    if (this.showPerf) this._lastPerfUi = 0;
     return this.showPerf;
   }
 
@@ -172,7 +224,7 @@ export class HudManager {
     const s = this.state;
     const lower = val.toLowerCase();
     if (lower === '/help') {
-      s.addChat('system', 'Comandos: /g <msg> (Gremio), /trade <nombre> (Comercio), /invite <nombre> (Grupo), /party, /helper, /portal, /stats, /respec, /perf [F3], /unstuck, /clear.');
+      s.addChat('system', 'Comandos: /g <msg> (Gremio), /trade <nombre> (Comercio), /invite <nombre> (Grupo), /party, /helper, /portal, /stats, /respec, /perf [F3], /style [classic|d], /bloom, /unstuck, /clear.');
       if (s.isAdmin) s.addChat('system', '[Admin] /kick <nombre>, /ban <cuenta> <motivo>, /unban <cuenta>, /announce <msg>, /invasion, /crywolf, /metrics.');
     } else if (lower === '/unstuck') {
       s.enterZone('lorencia');
@@ -182,6 +234,20 @@ export class HudManager {
     } else if (lower === '/perf') {
       const on = this.togglePerfOverlay();
       s.addChat('system', `Panel de rendimiento [F3]: ${on ? 'ACTIVADO' : 'OCULTO'}.`);
+    } else if (lower === '/perf export') {
+      this.exportPerfJson();
+    } else if (lower === '/style' || lower === '/estilo') {
+      const st = this.renderer?.toggleVisualStyle?.();
+      s.addChat('system', `Estilo visual: ${st === 'd' ? 'OPCIÓN D (PBR Medieval)' : 'CLÁSICO'}.`);
+    } else if (lower === '/style d' || lower === '/estilo d') {
+      this.renderer?.setVisualStyle?.('d');
+      s.addChat('system', 'Estilo visual: OPCIÓN D (PBR Medieval).');
+    } else if (lower === '/style classic' || lower === '/estilo clasico') {
+      this.renderer?.setVisualStyle?.('classic');
+      s.addChat('system', 'Estilo visual: CLÁSICO.');
+    } else if (lower === '/bloom') {
+      const on = this.renderer?.toggleBloom?.();
+      s.addChat('system', `Bloom de posproceso: ${on ? 'ACTIVADO' : 'DESACTIVADO'}.`);
     } else if (lower === '/invasion') {
       s.triggerGoldenInvasion(true);
     } else if (lower === '/crywolf') {
@@ -382,14 +448,30 @@ export class HudManager {
         ctx.fillText(marker === '?_grey' ? '?' : marker, sc.x, sc.y - 26 + bob);
       }
 
+      // Plan Gráfico D §3 Interfaz: high-contrast nameplate pill readable on Devias snow, Tarkan sky & dark raids
       ctx.font = '700 12px Georgia, serif';
-      ctx.fillStyle = '#000';
-      ctx.fillText(npc.name, sc.x + 1, sc.y + 1);
+      const nameW = ctx.measureText(npc.name).width;
+      ctx.font = '600 11px system-ui, sans-serif';
+      const titleTxt = `<${npc.title}>`;
+      const titleW = ctx.measureText(titleTxt).width;
+      const pillW = Math.max(nameW, titleW) + 14;
+      ctx.fillStyle = 'rgba(7, 10, 16, 0.64)';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(sc.x - pillW / 2, sc.y - 12, pillW, 30, 5);
+      else ctx.rect(sc.x - pillW / 2, sc.y - 12, pillW, 30);
+      ctx.fill();
+
+      ctx.font = '700 12px Georgia, serif';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(4, 6, 10, 0.94)';
+      ctx.strokeText(npc.name, sc.x, sc.y);
       ctx.fillStyle = npc.role === 'shop' ? '#fde047' : npc.role === 'lore' ? '#f6d784' : '#7dffb3';
       ctx.fillText(npc.name, sc.x, sc.y);
       ctx.font = '600 11px system-ui, sans-serif';
-      ctx.fillStyle = '#d6c7a1';
-      ctx.fillText(`<${npc.title}>`, sc.x, sc.y + 13);
+      ctx.lineWidth = 2.4;
+      ctx.strokeText(titleTxt, sc.x, sc.y + 13);
+      ctx.fillStyle = '#e7dcc4';
+      ctx.fillText(titleTxt, sc.x, sc.y + 13);
     }
 
     // Ancient 3D Lore Obelisks Floating Chronicle Labels
@@ -905,25 +987,40 @@ export class HudManager {
     const camBtn = document.getElementById('btnCamMode');
     if (camBtn) camBtn.textContent = 'Cámara · ' + camLabels[camIdx];
     const gfxBtn = document.getElementById('btnGfxQuality');
+    const styleBtn = document.getElementById('btnVisualStyle');
     if (this.renderer) {
       const qLabel = this.renderer.quality === 'ultra' ? 'ULTRA' : this.renderer.quality === 'medium' ? 'MEDIO' : 'BAJO';
       if (gfxBtn) gfxBtn.textContent = `Gráficos · ${qLabel}${this.renderer.fps ? " · " + this.renderer.fps + " FPS" : ""}`;
+      if (styleBtn) styleBtn.textContent = this.renderer.visualStyle === 'd' ? 'Estilo · Opción D' : 'Estilo · Clásico';
     }
 
-    // Live GPU Performance Telemetry [F3]
+    // Live GPU Performance Telemetry [F3] (Plan Gráfico D §6.I.2: p50/p95, programs, requested vs effective, Armería 3D & JSON export)
     if (this.showPerf && this.renderer?.getPerfMetrics) {
       const perfEl = document.getElementById('perfOverlay');
       const perfNow = performance.now();
       if (perfEl && (!this._lastPerfUi || (perfNow - this._lastPerfUi) > 280)) {
         this._lastPerfUi = perfNow;
         const m = this.renderer.getPerfMetrics();
+        const qStr = m.requestedQuality !== m.quality
+          ? `${m.requestedQuality.toUpperCase()}→${m.quality.toUpperCase()}`
+          : m.quality.toUpperCase();
+        const vm = m.viewerMetrics || {};
+        const vmRow = vm.openCount > 0
+          ? `<div class="po-row"><span>Armería 3D:</span><b>${vm.lastMs}ms (p95 ${vm.p95Ms}) · ${vm.calls}dc</b></div>`
+          : '';
         perfEl.innerHTML = `
-          <div class="po-title">TELEMETRÍA 3D [F3]</div>
-          <div class="po-row"><span>FPS / Frame:</span><b>${m.fps} FPS (${m.frameMs} ms)</b></div>
-          <div class="po-row"><span>Draw Calls:</span><b>${m.calls}</b></div>
-          <div class="po-row"><span>Triángulos:</span><b>${m.triangles.toLocaleString()}</b></div>
-          <div class="po-row"><span>Geos / Tex:</span><b>${m.geometries} / ${m.textures}</b></div>
-          <div class="po-row"><span>Calidad / Zona:</span><b>${m.quality.toUpperCase()} • ${m.zone}</b></div>
+          <div class="po-title">TELEMETRÍA 3D [F3] · ${m.visualStyle === 'd' ? 'OPCIÓN D' : 'CLÁSICO'}</div>
+          <div class="po-row"><span>FPS / Med / p95:</span><b>${m.fps} · ${m.p50Ms} / ${m.p95Ms} ms</b></div>
+          <div class="po-row"><span>Draw Calls / Tris:</span><b>${m.calls} · ${m.triangles.toLocaleString()}</b></div>
+          <div class="po-row"><span>Geo / Tex / Prog:</span><b>${m.geometries} / ${m.textures} / ${m.programs}</b></div>
+          <div class="po-row"><span>Calidad / Zona:</span><b>${qStr} • ${m.zone}${m.isIndoors ? ' (Int.)' : ''}</b></div>
+          ${vmRow}
+          <div class="po-actions">
+            <button type="button" class="po-btn ${m.visualStyle === 'd' ? 'active' : ''}" data-perf-act="style">${m.visualStyle === 'd' ? 'Opción D ✓' : 'Clásico → D'}</button>
+            <button type="button" class="po-btn ${m.bloomEnabled ? 'active' : ''}" data-perf-act="bloom">Bloom: ${m.bloomEnabled ? 'ON' : 'OFF'}</button>
+            <button type="button" class="po-btn ${m.reducedFlash ? 'active' : ''}" data-perf-act="flash">Destello: ${m.reducedFlash ? 'Bajo' : 'Normal'}</button>
+            <button type="button" class="po-btn" data-perf-act="export">Exportar JSON</button>
+          </div>
         `;
       }
     }

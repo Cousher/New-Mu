@@ -19,9 +19,10 @@ import { ModelLibrary } from './modelLoader.js';
 import { MuWorldRenderer } from './muWorldRenderer.js';
 import { isMuSafeZone } from './muMapData.js';
 import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
-import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile } from './muDetailMaps.js';
+import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile, setVisualStyleD } from './muDetailMaps.js';
 import { MuSkillVfxRenderer, buildMuMapAmbientFx, createWeaponFx } from './muEffects.js';
 import { disposeZoneObjectTree, disposeEntityRig, markSubtreeZoneOwned } from './zoneDisposal.js';
+import { computeFramePercentiles, createVariantResolver, buildPerfReport } from './perfMetrics.js';
 
 // =========================================================================
 // CUSTOM GLSL SHADERS (HDR Aurora/Mountain Sky, Filmic CAS Grading, VFX)
@@ -189,6 +190,8 @@ void main() {
   }
 
   gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -201,6 +204,7 @@ const CINEMATIC_GRADE_SHADER = {
     uVignette:  { value: 0.28 },
     uLowHp:     { value: 0.0 },
     uGoldFlash: { value: 0.0 },
+    uStyleD:    { value: 0.0 },
     uTime:      { value: 0.0 }
   },
   vertexShader: `
@@ -217,34 +221,46 @@ const CINEMATIC_GRADE_SHADER = {
     uniform float uVignette;
     uniform float uLowHp;
     uniform float uGoldFlash;
+    uniform float uStyleD;
     uniform float uTime;
     varying vec2 vUv;
 
     void main() {
       vec3 c  = texture2D(tDiffuse, vUv).rgb;
       // 1. Contrast Adaptive Micro-Sharpening (makes MU stone/armor/weapon textures tack-sharp without ringing)
-      if (uSharpness > 0.001) {
+      float sharpAmt = mix(uSharpness, uSharpness * 1.18, uStyleD);
+      if (sharpAmt > 0.001) {
         vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
         vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb;
         vec3 e = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb;
         vec3 w = texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb;
         vec3 avg = (n + s + e + w) * 0.25;
         vec3 detail = clamp(c - avg, vec3(-0.18), vec3(0.18));
-        c = max(vec3(0.0), c + detail * uSharpness);
+        c = max(vec3(0.0), c + detail * sharpAmt);
       }
 
-      // 2. Dark-Fantasy Split-Tone Grading (warm golden highlights, rich slate-indigo shadows, subtle vibrance)
+      // 2. Dark-Fantasy Split-Tone Grading (Option D leans into grounded medieval steel/stone contrast)
       float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      // Subtle filmic S-curve toe/shoulder in Option D for crisp stone/steel depth without crushing darks
+      if (uStyleD > 0.01 && lum > 0.001) {
+        float tLum = clamp(lum, 0.0, 1.0);
+        float sLum = tLum * tLum * (3.0 - 2.0 * tLum);
+        float targetLum = mix(lum, sLum * 0.96 + max(0.0, lum - 1.0), 0.16 * uStyleD);
+        c *= clamp(targetLum / lum, 0.84, 1.14);
+        lum = targetLum;
+      }
       float shadowW = 1.0 - smoothstep(0.0, 0.38, lum);
-      float highW   = smoothstep(0.45, 1.35, lum);
-      c *= mix(vec3(1.0), vec3(0.95, 0.98, 1.05), shadowW * 0.45);
-      c *= mix(vec3(1.0), vec3(1.04, 1.01, 0.95), highW * 0.35);
+      float highW   = smoothstep(0.42, 1.30, lum);
+      vec3 coolSh = mix(vec3(0.95, 0.98, 1.05), vec3(0.89, 0.95, 1.08), uStyleD);
+      vec3 warmHi = mix(vec3(1.04, 1.01, 0.95), vec3(1.08, 1.02, 0.91), uStyleD);
+      c *= mix(vec3(1.0), coolSh, shadowW * mix(0.45, 0.62, uStyleD));
+      c *= mix(vec3(1.0), warmHi, highW * mix(0.35, 0.48, uStyleD));
 
-      // Gentle saturation / vibrance lift on muted colors without clipping neon blooms
+      // Gentle saturation / vibrance lift (more disciplined in Option D so snow/sand/enamel never neon-clip)
       float mx = max(c.r, max(c.g, c.b));
       float mn = min(c.r, min(c.g, c.b));
       float sat = (mx - mn) / max(mx, 0.001);
-      float vib = (1.0 - sat) * 0.14;
+      float vib = (1.0 - sat) * mix(0.14, 0.08, uStyleD);
       c = mix(vec3(lum), c, 1.0 + vib);
 
       // 3. Cinematic Edge Vignette + Low-HP Heartbeat & Golden Proc/Combo Aura!
@@ -757,7 +773,7 @@ export class GameRenderer {
     this.swayYaw = 0;
     this.lastTimeSec = 0;
 
-    // Live FPS Telemetry (unclamped wall-clock!) + Auto-Performance Governor + Top-12 Dynamic Shadow Budget
+    // Live FPS Telemetry (unclamped wall-clock + p50/p95 percentiles) + Auto-Performance Governor + Top-12 Dynamic Shadow Budget
     this.fps = 60;
     this.avgFrameMs = 16.7;
     this._fpsFrames = 0;
@@ -769,18 +785,56 @@ export class GameRenderer {
     this._contextLost = false;
     this._wasStarted = false;
 
+    // Plan Gráfico D: reversible classic / d style, isolated effect toggles, p50/p95 telemetry & separate 3D viewer cost
+    this.visualStyle = 'classic';
+    this.requestedQuality = this.quality;
+    this.bloomEnabled = true;
+    this.reducedFlash = false;
+    this.ambientBudgetScale = 1.0;
+    this._indoorBlend = 0.0;
+    this._baseExposure = 1.02;
+    this._zoneLightBase = null;
+    this._styleDLights = [];
+    this._frameSamples = new Float32Array(240);
+    this._frameSampleCount = 0;
+    this._frameSampleIdx = 0;
+    this.viewerMetrics = { lastMs: 0, p95Ms: 0, calls: 0, triangles: 0, samples: [], openCount: 0 };
+    this._variantResolver = createVariantResolver({
+      isOptionD: () => this.visualStyle === 'd',
+      hasAsset: key => !!(this.models?.has(key) || this.models?.hasItem(key) || this.models?.hasSet(key))
+    });
+    this.missingVariants = this._variantResolver.missing;
+
     const isTouchOrNarrow = (typeof window !== 'undefined') && (
       window.innerWidth <= 900 ||
       window.matchMedia?.('(pointer: coarse)')?.matches
     );
     let savedQual = null;
-    try { savedQual = localStorage.getItem('mu_quality_v1'); } catch {}
+    let savedStyle = null;
+    let savedBloom = null;
+    let savedReducedFlash = null;
+    try {
+      savedQual = localStorage.getItem('mu_quality_v1');
+      savedStyle = localStorage.getItem('mu_visual_style_v1');
+      savedBloom = localStorage.getItem('mu_bloom_v1');
+      savedReducedFlash = localStorage.getItem('mu_reduced_flash_v1');
+    } catch {}
+    let urlStyle = null;
+    try { urlStyle = new URLSearchParams(window.location.search).get('style'); } catch {}
+
     const initQual = (savedQual === 'low' || savedQual === 'medium' || savedQual === 'ultra')
       ? savedQual
       : (isTouchOrNarrow ? 'medium' : 'ultra');
+    this.requestedQuality = initQual;
     if (initQual !== this.quality) {
-      this.setQuality(initQual, { persist: false });
+      this.setQuality(initQual, { persist: false, manual: false });
     }
+    const initStyle = (urlStyle === 'd' || urlStyle === 'classic')
+      ? urlStyle
+      : (savedStyle === 'd' ? 'd' : 'classic');
+    if (savedBloom === '0') this.setBloomEnabled(false, { persist: false });
+    if (savedReducedFlash === '1') this.setReducedFlash(true, { persist: false });
+    this.setVisualStyle(initStyle, { persist: false });
 
     this.setupDragDropGlb();
     this.setupContextLossRecovery();
@@ -830,8 +884,12 @@ export class GameRenderer {
     return this.models.loadFromFile(slotKey, file, height, 0);
   }
 
-  setQuality(mode, { persist = true } = {}) {
+  setQuality(mode, { persist = true, manual = true } = {}) {
     this.quality = (mode === 'low' || mode === 'medium') ? mode : 'ultra';
+    if (manual) {
+      this.requestedQuality = this.quality;
+      this.ambientBudgetScale = 1.0;
+    }
     if (persist) {
       try { localStorage.setItem('mu_quality_v1', this.quality); } catch {}
     }
@@ -854,8 +912,11 @@ export class GameRenderer {
     this.zoneGroup.traverse(obj => {
       if (obj.userData && obj.userData.isFoliage) obj.visible = this.quality !== 'low';
     });
-    // Force immediate decorative light halo budget re-rank on quality switch
-    if (this.muWorld) this.muWorld._lastHaloRankTime = -99;
+    if (this.muWorld) {
+      this.muWorld._lastHaloRankTime = -99;
+      this.muWorld.setVisualStyle(this.visualStyle, this.quality);
+    }
+    this.applyZoneLightingProfile();
     this.resize(this.width, this.height);
     const label = this.quality === 'ultra' ? 'ULTRA' : this.quality === 'medium' ? 'MEDIO' : 'BAJO';
     const btn = document.getElementById('btnGfxQuality');
@@ -868,26 +929,154 @@ export class GameRenderer {
   toggleQuality() {
     this._autoDowngraded = true; // User explicitly chose mode; don't override
     const next = this.quality === 'ultra' ? 'medium' : this.quality === 'medium' ? 'low' : 'ultra';
-    return this.setQuality(next);
+    return this.setQuality(next, { persist: true, manual: true });
+  }
+
+  // Plan Gráfico D §6.I.1: Reversible classic / d visual comparator independent of quality profile
+  setVisualStyle(style, { persist = true } = {}) {
+    this.visualStyle = style === 'd' ? 'd' : 'classic';
+    const isD = this.visualStyle === 'd';
+    if (persist) {
+      try { localStorage.setItem('mu_visual_style_v1', this.visualStyle); } catch {}
+    }
+    setVisualStyleD(isD);
+    if (this.muWorld) this.muWorld.setVisualStyle(this.visualStyle, this.quality);
+    if (this.gradePass?.uniforms?.uStyleD) {
+      this.gradePass.uniforms.uStyleD.value = isD ? 1.0 : 0.0;
+    }
+    this.applyZoneLightingProfile();
+    const styleBtn = document.getElementById('btnVisualStyle');
+    if (styleBtn) styleBtn.textContent = isD ? 'Estilo · Opción D' : 'Estilo · Clásico';
+    return this.visualStyle;
+  }
+
+  toggleVisualStyle() {
+    return this.setVisualStyle(this.visualStyle === 'd' ? 'classic' : 'd', { persist: true });
+  }
+
+  setBloomEnabled(enabled, { persist = true } = {}) {
+    this.bloomEnabled = !!enabled;
+    if (this.bloomPass) this.bloomPass.enabled = this.bloomEnabled;
+    if (persist) {
+      try { localStorage.setItem('mu_bloom_v1', this.bloomEnabled ? '1' : '0'); } catch {}
+    }
+    return this.bloomEnabled;
+  }
+
+  toggleBloom() {
+    return this.setBloomEnabled(!this.bloomEnabled, { persist: true });
+  }
+
+  setReducedFlash(enabled, { persist = true } = {}) {
+    this.reducedFlash = !!enabled;
+    if (persist) {
+      try { localStorage.setItem('mu_reduced_flash_v1', this.reducedFlash ? '1' : '0'); } catch {}
+    }
+    return this.reducedFlash;
+  }
+
+  toggleReducedFlash() {
+    return this.setReducedFlash(!this.reducedFlash, { persist: true });
+  }
+
+  resolveVariantAsset(zoneId, slot, key, fallbackKey = key) {
+    return this._variantResolver.resolve(zoneId, slot, key, fallbackKey);
+  }
+
+  // Plan Gráfico D §6.I.3 & §3: Grounded medieval lighting & localized forge/tavern warmth in Option D
+  applyZoneLightingProfile() {
+    const isD = this.visualStyle === 'd';
+    const base = this._zoneLightBase;
+    if (base) {
+      this.sunLight.intensity = isD ? base.sunIntensity * 1.12 : base.sunIntensity;
+      this.rimLight.intensity = isD ? base.rimIntensity * 1.14 : base.rimIntensity;
+      this.hemiLight.intensity = isD ? base.hemiIntensity * 0.88 : base.hemiIntensity;
+      this.scene.environmentIntensity = isD ? 0.34 : 0.28;
+      this._baseExposure = isD ? 0.99 : 1.02;
+    } else {
+      this.scene.environmentIntensity = isD ? 0.34 : 0.28;
+      this._baseExposure = isD ? 0.99 : 1.02;
+    }
+    if (this.bloomPass) {
+      this.bloomPass.strength = isD ? 0.20 : 0.26;
+      this.bloomPass.threshold = isD ? 1.28 : 1.18;
+      this.bloomPass.enabled = this.bloomEnabled;
+    }
+    const showLocalLights = isD && this.quality !== 'low';
+    for (const l of (this._styleDLights || [])) {
+      l.visible = true;
+      l.intensity = showLocalLights ? (l.userData.baseIntensity ?? 8.5) : 0;
+    }
+  }
+
+  // Plan Gráfico D §6.I.2 & §6.IV.5: Separate 3D Armería viewer cost tracking
+  recordViewerMetrics({ drawMs = 0, calls = 0, triangles = 0, opened = false } = {}) {
+    const vm = this.viewerMetrics;
+    if (opened) vm.openCount++;
+    if (drawMs > 0) {
+      vm.lastMs = +drawMs.toFixed(2);
+      vm.samples.push(drawMs);
+      if (vm.samples.length > 60) vm.samples.shift();
+      const stats = computeFramePercentiles(vm.samples, vm.samples.length);
+      vm.p95Ms = stats.p95Ms;
+    }
+    if (calls) vm.calls = calls;
+    if (triangles) vm.triangles = triangles;
   }
 
   getPerfMetrics() {
     const info = this.threeRenderer?.info || {};
+    const pct = computeFramePercentiles(this._frameSamples, this._frameSampleCount);
     return {
       fps: this.fps || 0,
       frameMs: +(this.avgFrameMs || 16.7).toFixed(1),
+      p50Ms: pct.p50Ms || +(this.avgFrameMs || 16.7).toFixed(1),
+      p95Ms: pct.p95Ms || +(this.avgFrameMs || 16.7).toFixed(1),
+      maxMs: pct.maxMs || +(this.avgFrameMs || 16.7).toFixed(1),
+      sampleCount: pct.sampleCount,
       calls: info.render?.calls ?? 0,
       triangles: info.render?.triangles ?? 0,
       geometries: info.memory?.geometries ?? 0,
       textures: info.memory?.textures ?? 0,
+      programs: info.programs?.length ?? 0,
+      requestedQuality: this.requestedQuality || this.quality,
       quality: this.quality,
-      zone: this.currentZoneId || ''
+      visualStyle: this.visualStyle,
+      bloomEnabled: this.bloomEnabled,
+      reducedFlash: this.reducedFlash,
+      ambientBudgetScale: +this.ambientBudgetScale.toFixed(2),
+      isIndoors: !!this.muWorld?.isHeroIndoors,
+      zone: this.currentZoneId || '',
+      viewerMetrics: {
+        lastMs: this.viewerMetrics.lastMs,
+        p95Ms: this.viewerMetrics.p95Ms,
+        calls: this.viewerMetrics.calls,
+        triangles: this.viewerMetrics.triangles,
+        openCount: this.viewerMetrics.openCount
+      },
+      missingVariants: [...this.missingVariants]
     };
   }
 
-  // Uses REAL unclamped wall-clock frame delta (rawDt) instead of simulation-clamped dt <= 0.05s!
+  exportPerfReport(state = null) {
+    return buildPerfReport(this.getPerfMetrics(), {
+      cameraMode: state?.player?.cameraMode ?? (state?.player?.thirdPerson ? 1 : 0),
+      viewport: {
+        width: this.width,
+        height: this.height,
+        dpr: +(this.threeRenderer?.getPixelRatio?.() || 1).toFixed(2)
+      }
+    });
+  }
+
+  // Uses REAL unclamped wall-clock frame delta (rawDt) for p50/p95 telemetry & gradual Performance Governor!
   updatePerformanceGovernor(rawDt, state) {
     if (!Number.isFinite(rawDt) || rawDt <= 0 || rawDt >= 1.5) return;
+    const ms = rawDt * 1000;
+    this._frameSamples[this._frameSampleIdx] = ms;
+    this._frameSampleIdx = (this._frameSampleIdx + 1) % this._frameSamples.length;
+    if (this._frameSampleCount < this._frameSamples.length) this._frameSampleCount++;
+
     this._fpsFrames++;
     this._fpsAccum += rawDt;
     if (this._fpsAccum >= 0.5) {
@@ -898,13 +1087,16 @@ export class GameRenderer {
       this._fpsFrames = 0;
       this._fpsAccum = 0;
 
-      // Auto-light mode if real user GPU stays under 24 FPS for 3.5s (skip headless webdriver benchmarks)
+      // Plan §6.VII: degrade background ambient budget first, then drop quality only if user hasn't manually pinned it
       if (!this._autoDowngraded && this.quality === 'ultra' && state.started && !navigator.webdriver) {
         if (this.fps < 24) {
           this._lowFpsSec += sampleDur;
+          if (this._lowFpsSec >= 1.5 && this.ambientBudgetScale > 0.65) {
+            this.ambientBudgetScale = 0.65;
+          }
           if (this._lowFpsSec >= 3.5) {
             this._autoDowngraded = true;
-            this.setQuality('medium', { persist: false });
+            this.setQuality('medium', { persist: false, manual: false });
             state.addChat('system', 'Modo rendimiento MEDIO activado automáticamente (< 24 FPS). Puedes cambiar entre ULTRA / MEDIO / BAJO en el botón Gráficos.');
           }
         } else {
@@ -1106,6 +1298,7 @@ export class GameRenderer {
     this.animatedShaderUniforms = [];
     this.animatedProps = [];
     this.flickerLights = [];
+    this._styleDLights = [];
     this.portalMaterials = [];
     this.portalGroups = [];
     this.loreStoneVisuals = [];
@@ -1132,7 +1325,8 @@ export class GameRenderer {
     this.skyUniforms.uAuroraMode.value = auroraMap[zone.skyStyle] ?? 0;
 
     this.sunLight.color.setRGB(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2], THREE.SRGBColorSpace);
-    this.sunLight.intensity = (zoneId === 'bloodcastle' || zoneId === 'dungeon' || zoneId === 'losttower') ? 1.58 : zoneId === 'kalima' ? 1.52 : 1.82;
+    const baseSunInt = (zoneId === 'bloodcastle' || zoneId === 'dungeon' || zoneId === 'losttower') ? 1.58 : zoneId === 'kalima' ? 1.52 : 1.82;
+    this.sunLight.intensity = baseSunInt;
     this.rimLight.position.set(-zone.sunDir[0] * 50, 26, -zone.sunDir[2] * 50);
     this.rimLight.color.setHex(
       (zoneId === 'bloodcastle' || zoneId === 'losttower' || zoneId === 'dungeon') ? 0xff7844
@@ -1142,7 +1336,8 @@ export class GameRenderer {
       : zoneId === 'tarkan' ? 0xfb923c
       : 0x8bb8ff
     );
-    this.rimLight.intensity = (zoneId === 'bloodcastle' || zoneId === 'losttower') ? 0.72 : 0.58;
+    const baseRimInt = (zoneId === 'bloodcastle' || zoneId === 'losttower') ? 0.72 : 0.58;
+    this.rimLight.intensity = baseRimInt;
     this.hemiLight.color.setRGB(
       Math.min(1, zone.skyHorizon[0] + 0.22),
       Math.min(1, zone.skyHorizon[1] + 0.22),
@@ -1150,7 +1345,31 @@ export class GameRenderer {
       THREE.SRGBColorSpace
     );
     this.hemiLight.groundColor.setRGB(zone.ambient[0], zone.ambient[1], zone.ambient[2], THREE.SRGBColorSpace);
-    this.hemiLight.intensity = zoneId === 'kalima' ? 0.78 : 0.86;
+    const baseHemiInt = zoneId === 'kalima' ? 0.78 : 0.86;
+    this.hemiLight.intensity = baseHemiInt;
+    this._zoneLightBase = { sunIntensity: baseSunInt, rimIntensity: baseRimInt, hemiIntensity: baseHemiInt };
+
+    // Plan Gráfico D §1 & §3: localized warm Forge (Hanzo) & Tavern interior portrait fill (Lumen)
+    for (const npc of (zone.npcs || [])) {
+      const ny = terrainHeight(zoneId, npc.x, npc.z);
+      if (npc.modelKey === 'npc_smith' || npc.id === 'npc_hanzo' || npc.id === 'npc_smith' || npc.role === 'forge') {
+        const forgeLight = new THREE.PointLight(0xff8c36, 9.5, 22, 1.55);
+        forgeLight.position.set(npc.x + 0.9, ny + 2.4, npc.z + 0.8);
+        forgeLight.userData.zoneOwned = true;
+        forgeLight.userData.baseIntensity = 9.5;
+        this.zoneGroup.add(forgeLight);
+        this._styleDLights.push(forgeLight);
+      } else if (npc.yOffset > 0.1 || npc.id === 'npc_shop' || npc.id === 'npc_lumen') {
+        // Warm tavern key fill so Lumen's face reads cleanly even against doorway backlight
+        const tavernLight = new THREE.PointLight(0xffd296, 8.2, 18, 1.5);
+        tavernLight.position.set(npc.x, ny + 2.6 + (npc.yOffset || 0), npc.z + 1.4);
+        tavernLight.userData.zoneOwned = true;
+        tavernLight.userData.baseIntensity = 8.2;
+        this.zoneGroup.add(tavernLight);
+        this._styleDLights.push(tavernLight);
+      }
+    }
+    this.applyZoneLightingProfile();
 
     // 1. Mount Authentic 1:1 MU Season 6 Terrain Splatmap + GPU-Instanced World Objects!
     const muGroup = new THREE.Group();
@@ -2971,6 +3190,14 @@ export class GameRenderer {
     this.muWorld.update(timeSec, this._heroPosVec, activeSpellPos, activeSpellCol, this.camera, this.quality, dt, camMode);
     for (const u of this.animatedShaderUniforms) u.uTime.value = timeSec;
 
+    // Plan Gráfico D §4 Parada D: smooth interior exposure adaptation (tavern/church/castle doorways)
+    const targetIndoors = (this.visualStyle === 'd' && state.started && this.muWorld.isHeroIndoors) ? 1.0 : 0.0;
+    this._indoorBlend += (targetIndoors - this._indoorBlend) * Math.min(1, Math.max(0.08, dt * 4.5));
+    this.threeRenderer.toneMappingExposure = this._baseExposure + this._indoorBlend * 0.14;
+    if (this._indoorBlend > 0.01) {
+      this.heroFillLight.intensity += this._indoorBlend * 2.1;
+    }
+
     // Snap directional shadow camera texels around focus point for razor-sharp, flicker-free shadows
     const sDir = this.skyUniforms.uSunDir.value;
     const focusX = state.started ? p.x : (zone.spawn?.x ?? 10);
@@ -2995,7 +3222,7 @@ export class GameRenderer {
 
     // Animate Authentic OpenMU Map Ambient Particles (Leaves, Petals, Snow, Bubbles, Caustic Shafts, Icarus Clouds, Embers!)
     if (this.mapAmbientFx) {
-      this.mapAmbientFx.update(dt, timeSec, focusX, focusZ, this.quality);
+      this.mapAmbientFx.update(dt, timeSec, focusX, focusZ, this.quality, this.ambientBudgetScale);
     }
 
     // 1B. Sync Ancient 3D Lore Obelisks (hide on start screen; bright gold when unread, calm sapphire once discovered!)
@@ -3755,7 +3982,11 @@ export class GameRenderer {
 
     // Authentic OpenMU Season 6 Skill Effects (Evil Spirit, Twisting Slash, Death Stab, Ice Storm, Meteorite, Multi-Shot, etc.)
     if (this.muSkillVfx) {
-      this.muSkillVfx.sync(state.vfx, timeSec, dt);
+      this.muSkillVfx.sync(state.vfx, timeSec, dt, {
+        reducedFlash: this.reducedFlash,
+        focusPos: state.player,
+        quality: this.quality
+      });
     }
   }
 }

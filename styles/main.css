@@ -1367,14 +1367,14 @@ html, body {
 
 .perf-overlay {
   position: fixed;
-  top: 232px;
+  top: 284px;
   left: 16px;
-  min-width: 215px;
+  min-width: 248px;
   padding: 8px 12px;
   font-size: 11px;
   font-family: var(--font-mono);
   z-index: 44;
-  pointer-events: none;
+  pointer-events: auto;
 }
 .perf-overlay .po-title {
   color: #f2d6a1;
@@ -1392,6 +1392,32 @@ html, body {
   line-height: 1.5;
 }
 .perf-overlay .po-row b { color: #93c5fd; }
+.perf-overlay .po-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(212, 175, 55, 0.22);
+}
+.perf-overlay .po-btn {
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 175, 55, 0.38);
+  background: rgba(12, 16, 26, 0.85);
+  color: #f3e6c8;
+  font: 700 10px var(--font-mono);
+  cursor: pointer;
+}
+.perf-overlay .po-btn:hover {
+  border-color: #f5c369;
+  background: rgba(34, 28, 16, 0.92);
+}
+.perf-overlay .po-btn.active {
+  border-color: #4ade80;
+  color: #bbf7d0;
+  background: rgba(20, 62, 36, 0.82);
+}
 
 .tutorial-card {
   position: fixed;

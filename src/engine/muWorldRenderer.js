@@ -77,7 +77,11 @@ uniform float uAmbientLift;
 uniform vec3 uHeroPos;
 uniform vec3 uSpellPos;
 uniform vec3 uSpellCol;
+uniform vec3 uForgePos;
+uniform vec3 uForgeCol;
 uniform float uZoneSpec;
+uniform float uStyleD;
+uniform float uDetailQuality;
 
 in vec2 vUv;
 in vec3 vNormalW;
@@ -163,6 +167,25 @@ void main() {
   float grain = (vnoise(vWorldPos.xz * 2.85) * 0.65 + vnoise(vWorldPos.xz * 8.2) * 0.35) - 0.5;
   col *= (1.0 + grain * 0.16 * distFade);
 
+  // Plan Gráfico D: world-space macro tonal variation + near cobblestone/soil detail layer (auto-trimmed in Low)
+  float nearDetail = (1.0 - smoothstep(4.5, 28.0, vFogDepth)) * uDetailQuality * uStyleD;
+  if (uStyleD > 0.5) {
+    float macroA = vnoise(vWorldPos.xz * 0.055);
+    float macroB = vnoise(vWorldPos.xz * 0.145 + vec2(17.3, 9.1));
+    float macro = (macroA * 0.62 + macroB * 0.38) - 0.5;
+    // Subtle Skyrim-like dry/damp earth shift breaking repeating tiles
+    vec3 macroTint = mix(vec3(0.93, 0.95, 0.99), vec3(1.06, 1.01, 0.93), clamp(macro + 0.5, 0.0, 1.0));
+    col *= mix(vec3(1.0), macroTint, 0.42);
+    if (nearDetail > 0.01) {
+      float fineA = vnoise(vWorldPos.xz * 14.5);
+      float fineB = vnoise(vWorldPos.xz * 29.0 + vec2(4.2, 8.7));
+      float micro = (fineA * 0.6 + fineB * 0.4) - 0.5;
+      col *= (1.0 + micro * 0.14 * nearDetail);
+      // Reinforce relief gradient at close camera distance so grazing light catches stone edges
+      grad *= (1.0 + 0.48 * nearDetail);
+    }
+  }
+
   #ifdef TARKAN_SAND
     // Static world-space ripples across tile boundaries. Filter out subpixel
     // ridges in steep views and leave the roads, rubble and rock untouched.
@@ -201,39 +224,54 @@ void main() {
     col += sunLin * (spec + caustic * 0.16);
   } else {
     // Perturb terrain normal with Sobel relief gradient (fades smoothly at distance to stay clean)
-    float bumpStr = 1.65 * (0.35 + 0.65 * distFade);
+    float bumpStr = mix(1.65, 2.25, uStyleD) * (0.35 + 0.65 * distFade);
     N = normalize(vec3(N.x + grad.x * bumpStr, N.y, N.z - grad.y * bumpStr));
   }
 
-  // Authentic MU TerrainLight (baked torches + tree shadows) + half-Lambert relief sun + warm/cool fill
+  // Authentic MU TerrainLight (baked torches + tree shadows) + half-Lambert relief sun + cool shadow bounce
   vec3 bakedLin = srgbToLinear(clamp(vLight, 0.0, 1.0));
   float ndl = max(dot(N, L), 0.0);
   float wrapNdl = clamp(dot(N, L) * 0.65 + 0.35, 0.0, 1.0);
-  vec3 shadowFill = mix(vec3(0.16, 0.19, 0.27), horLin * 0.45, 0.45);
-  vec3 sunTerm = sunLin * (ndl * 0.62 + wrapNdl * 0.22) + shadowFill * 0.38;
-  vec3 lightMod = mix(vec3(uAmbientLift), bakedLin * 1.36, 0.80) * (0.64 + sunTerm * 0.72);
+  vec3 coolBounce = mix(vec3(0.16, 0.19, 0.27), vec3(0.13, 0.18, 0.29), uStyleD);
+  vec3 shadowFill = mix(coolBounce, horLin * 0.45, 0.45);
+  vec3 sunTerm = sunLin * (ndl * mix(0.62, 0.78, uStyleD) + wrapNdl * mix(0.22, 0.16, uStyleD)) + shadowFill * mix(0.38, 0.42, uStyleD);
+  vec3 lightMod = mix(vec3(uAmbientLift), bakedLin * 1.36, 0.80) * (mix(0.64, 0.58, uStyleD) + sunTerm * mix(0.72, 0.80, uStyleD));
   vec3 lit = col * lightMod;
 
-  // Blinn-Phong PBR specular glint on cobblestones, ice, wet soil & relief ridges
+  // Blinn-Phong PBR specular glint on cobblestones, ice, damp shaded eaves & relief ridges
   if (!isWater) {
     vec3 H = normalize(L + V);
     float ridgeMask = clamp(luma(col) * 1.6 + length(grad) * 2.4, 0.0, 1.0);
-    float specPow = mix(22.0, 52.0, uZoneSpec);
+    // Subtle damp stone sheen under shaded eaves in Option D (Plan §1: dry road, damp eaves)
+    float shadeDamp = uStyleD * (1.0 - smoothstep(0.18, 0.56, luma(bakedLin))) * smoothstep(0.05, 0.28, length(grad) * 4.5);
+    float specPow = mix(mix(22.0, 52.0, uZoneSpec), 64.0, shadeDamp * 0.6);
     float specStr = mix(0.11, 0.34, uZoneSpec) * ridgeMask * distFade;
+    specStr += shadeDamp * 0.18 * distFade;
     #ifdef TARKAN_SAND
       specStr *= 1.0 - 0.86 * sand;
     #endif
     float spec = pow(max(dot(N, H), 0.0), specPow) * specStr;
-    lit += sunLin * spec * (0.45 + 0.55 * bakedLin);
+    vec3 specTint = mix(sunLin, horLin * 1.15, shadeDamp * 0.55);
+    lit += specTint * spec * (0.45 + 0.55 * bakedLin);
   }
 
-  // Real-time Dynamic Lantern Aura around Hero + Active Spell/Combo Ground Bounce Light!
+  // Real-time Dynamic Lantern Aura around Hero + Localized Forge Glow (Option D) + Active Spell Bounce Light!
   vec3 toHero = uHeroPos - vWorldPos;
   float heroD2 = dot(toHero, toHero);
   if (heroD2 < 160.0) {
     float att = 1.0 / (1.0 + heroD2 * 0.055);
     float hNdl = max(dot(N, normalize(toHero + vec3(0.0, 2.2, 0.0))), 0.15);
-    lit += col * vec3(1.0, 0.76, 0.46) * att * hNdl * 0.34;
+    lit += col * vec3(1.0, 0.76, 0.46) * att * hNdl * mix(0.34, 0.28, uStyleD);
+  }
+  if (uStyleD > 0.5 && dot(uForgeCol, uForgeCol) > 0.001) {
+    vec3 toFg = uForgePos - vWorldPos;
+    float fgD2 = dot(toFg, toFg);
+    if (fgD2 < 520.0) {
+      float att = 1.0 / (1.0 + fgD2 * 0.018);
+      float fNdl = max(dot(N, normalize(toFg + vec3(0.0, 2.5, 0.0))), 0.20);
+      float pulse = 0.88 + 0.12 * sin(uTime * 7.5 + vWorldPos.x * 0.2);
+      lit += col * uForgeCol * att * fNdl * pulse * 1.15;
+    }
   }
   if (dot(uSpellCol, uSpellCol) > 0.001) {
     vec3 toSp = uSpellPos - vWorldPos;
@@ -293,7 +331,22 @@ export class MuWorldRenderer {
     this.activeZoneId = null;
     this.activeSerial = 0;
     this.activeTerrainUni = null;
+    this.activeTerrainShadow = null;
     this.activeFlickerLights = [];
+    this.visualStyle = 'classic';
+    this.isHeroIndoors = false;
+  }
+
+  setVisualStyle(style, quality = 'ultra') {
+    this.visualStyle = style === 'd' ? 'd' : 'classic';
+    const isD = this.visualStyle === 'd';
+    if (this.activeTerrainUni) {
+      this.activeTerrainUni.uStyleD.value = isD ? 1.0 : 0.0;
+      this.activeTerrainUni.uDetailQuality.value = quality === 'low' ? 0.0 : quality === 'medium' ? 0.65 : 1.0;
+    }
+    if (this.activeTerrainShadow) {
+      this.activeTerrainShadow.visible = isD && quality !== 'low';
+    }
   }
 
   getMinimapCanvas(zoneId) {
@@ -653,22 +706,32 @@ export class MuWorldRenderer {
       scalesArr[i] = objectsJson.tileScales[i];
     }
 
+    // Localized Forge / Hearth warm bounce anchor for Option D (e.g. Hanzo the Blacksmith in Lorencia!)
+    const forgeNpc = (zone.npcs || []).find(n => n.modelKey === 'npc_smith' || n.id === 'npc_hanzo' || n.id === 'npc_smith' || n.role === 'forge');
+    const forgePos = forgeNpc ? new THREE.Vector3(forgeNpc.x, 1.2, forgeNpc.z) : new THREE.Vector3(0, -100, 0);
+    const forgeCol = forgeNpc ? new THREE.Vector3(1.0, 0.50, 0.16) : new THREE.Vector3(0, 0, 0);
+
+    const isD = this.visualStyle === 'd';
     const uniforms = {
-      uTileArray:   { value: tileArrayTex },
-      uTileScales:  { value: scalesArr },
-      uTileCount:   { value: numTiles },
-      uWaterLayer:  { value: objectsJson.waterLayer ?? 5 },
-      uTime:        { value: 0 },
-      uSunDir:      { value: new THREE.Vector3(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize() },
-      uSunColor:    { value: new THREE.Vector3(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]) },
-      uSkyHorizon:  { value: new THREE.Vector3(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]) },
-      uFogColor:    { value: fogColor.clone() },
-      uFogDensity:  { value: fogDensity },
-      uAmbientLift: { value: zone.id === 'kalima' ? 0.30 : zone.id === 'bloodcastle' ? 0.32 : 0.36 },
-      uHeroPos:     { value: new THREE.Vector3(0, 0, 0) },
-      uSpellPos:    { value: new THREE.Vector3(0, -100, 0) },
-      uSpellCol:    { value: new THREE.Vector3(0, 0, 0) },
-      uZoneSpec:    { value: zone.id === 'devias' || zone.id === 'kanturu' ? 0.85 : zone.id === 'kalima' ? 0.65 : 0.35 }
+      uTileArray:     { value: tileArrayTex },
+      uTileScales:    { value: scalesArr },
+      uTileCount:     { value: numTiles },
+      uWaterLayer:    { value: objectsJson.waterLayer ?? 5 },
+      uTime:          { value: 0 },
+      uSunDir:        { value: new THREE.Vector3(zone.sunDir[0], zone.sunDir[1], zone.sunDir[2]).normalize() },
+      uSunColor:      { value: new THREE.Vector3(zone.sunColor[0], zone.sunColor[1], zone.sunColor[2]) },
+      uSkyHorizon:    { value: new THREE.Vector3(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]) },
+      uFogColor:      { value: fogColor.clone() },
+      uFogDensity:    { value: fogDensity },
+      uAmbientLift:   { value: zone.id === 'kalima' ? 0.30 : zone.id === 'bloodcastle' ? 0.32 : 0.36 },
+      uHeroPos:       { value: new THREE.Vector3(0, 0, 0) },
+      uSpellPos:      { value: new THREE.Vector3(0, -100, 0) },
+      uSpellCol:      { value: new THREE.Vector3(0, 0, 0) },
+      uForgePos:      { value: forgePos },
+      uForgeCol:      { value: forgeCol },
+      uZoneSpec:      { value: zone.id === 'devias' || zone.id === 'kanturu' ? 0.85 : zone.id === 'kalima' ? 0.65 : 0.35 },
+      uStyleD:        { value: isD ? 1.0 : 0.0 },
+      uDetailQuality: { value: 1.0 }
     };
     this.activeTerrainUni = uniforms;
 
@@ -684,6 +747,40 @@ export class MuWorldRenderer {
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.userData.ownedTextures = [tileArrayTex];
+
+    // Plan Gráfico D §6.I.4: real-time directional solar shadows on sunlit terrain ONLY
+    // (weighted by baked TerrainLight aLight so pre-baked shadow zones are NEVER double-darkened!)
+    const shadowMat = new THREE.ShadowMaterial({
+      color: 0x091120,
+      opacity: 0.38,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2
+    });
+    shadowMat.onBeforeCompile = shader => {
+      shader.uniforms.uHeroPos = uniforms.uHeroPos;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec3 aLight;\nvarying vec3 vBakedLight;\nuniform vec3 uHeroPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBakedLight = aLight;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvec2 shDelta = abs(position.xz - uHeroPos.xz);\nif (max(shDelta.x, shDelta.y) > 54.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBakedLight;')
+        .replace(
+          'gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );',
+          'float bakedLum = dot(clamp(vBakedLight, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\nfloat sunArea = smoothstep(0.14, 0.58, bakedLum);\ngl_FragColor = vec4( color, opacity * sunArea * ( 1.0 - getShadowMask() ) );'
+        );
+    };
+    shadowMat.customProgramCacheKey = () => 'mu_terrain_shadow_d_v2';
+    const shadowMesh = new THREE.Mesh(geo, shadowMat);
+    shadowMesh.name = 'MU_TerrainShadowReceiver_D';
+    shadowMesh.receiveShadow = true;
+    shadowMesh.frustumCulled = false;
+    shadowMesh.renderOrder = 1;
+    shadowMesh.visible = isD;
+    mesh.add(shadowMesh);
+    this.activeTerrainShadow = shadowMesh;
+
     return mesh;
   }
 
@@ -992,6 +1089,8 @@ export class MuWorldRenderer {
     const serial = ++this.activeSerial;
     this.activeZoneId = zone.id;
     this.activeTerrainUni = null;
+    this.activeTerrainShadow = null;
+    this.isHeroIndoors = false;
     this.activeFlickerLights = [];
     this.activeLightSprites = [];
     this.activeFlameSprites = [];
@@ -1390,8 +1489,11 @@ export class MuWorldRenderer {
 
   update(timeSec, heroPos = null, spellPos = null, spellCol = null, camera = null, quality = 'medium', dt = 0.016, camMode = 0) {
     this.windUniforms.uWindTime.value = timeSec;
+    const isD = this.visualStyle === 'd';
     if (this.activeTerrainUni) {
       this.activeTerrainUni.uTime.value = timeSec;
+      this.activeTerrainUni.uStyleD.value = isD ? 1.0 : 0.0;
+      this.activeTerrainUni.uDetailQuality.value = quality === 'low' ? 0.0 : quality === 'medium' ? 0.65 : 1.0;
       if (heroPos) this.activeTerrainUni.uHeroPos.value.copy(heroPos);
       if (spellPos && spellCol) {
         this.activeTerrainUni.uSpellPos.value.copy(spellPos);
@@ -1400,15 +1502,20 @@ export class MuWorldRenderer {
         this.activeTerrainUni.uSpellCol.value.set(0, 0, 0);
       }
     }
+    if (this.activeTerrainShadow) {
+      this.activeTerrainShadow.visible = isD && quality !== 'low';
+    }
     for (const fl of this.activeFlickerLights) {
       fl.light.intensity = fl.base + Math.sin(timeSec * 8.5 + fl.phase) * 1.45 + Math.sin(timeSec * 15.0 + fl.phase) * 0.65;
     }
 
     // Smooth Room-Level Interior Roof Cutaway (hides the entire room's roof in 3rd-Person & MU Isometric; keeps roof visible in 1st-Person!)
+    let anyIndoors = false;
     if (this.activeInteriorRoofs && this.activeInteriorRoofs.length) {
       const fadeStep = Math.min(1, Math.max(0.08, dt * 6.5));
       for (const room of this.activeInteriorRoofs) {
         const inside = !!heroPos && heroPos.x >= room.minX && heroPos.x <= room.maxX && heroPos.z >= room.minZ && heroPos.z <= room.maxZ;
+        if (inside) anyIndoors = true;
         const targetAlpha = (inside && camMode !== 0) ? 0.0 : 1.0;
         if (Math.abs(room.alpha - targetAlpha) > 0.002) {
           room.alpha += (targetAlpha - room.alpha) * fadeStep;
@@ -1441,6 +1548,7 @@ export class MuWorldRenderer {
         }
       }
     }
+    this.isHeroIndoors = anyIndoors;
 
     // Camera-prioritized decorative light halo budget (Low: 16 sprites, Medium: 32 sprites, Ultra: 72 sprites)
     const lights = this.activeLightSprites;

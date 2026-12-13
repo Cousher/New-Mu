@@ -45,19 +45,23 @@ varying float vOpacity;
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float r2 = dot(p, p);
+  if (r2 >= 0.96) discard;
   vec4 sprite = texture2D(uSprite, vUv);
   #if defined(SAND) || defined(SMOKE)
-    // MAP_SMOKE1.jpg has no alpha. Decode its faint grayscale detail as
-    // coverage in linear space. Always fade the edges, even at the last mip.
-    float ink = smoothstep(0.0001, 0.014, dot(sprite.rgb, vec3(0.2126, 0.7152, 0.0722)));
-    float coverage = ink * (1.0 - smoothstep(0.04, 0.96, r2));
-    vec3 color = uTint * (0.86 + 0.22 * ink);
+    // MAP_SMOKE1.jpg has no alpha channel: extract smooth soft wisp luminance and apply
+    // a quadratic radial envelope so plumes vanish cleanly before the quad border (zero squares/halos).
+    float lum = dot(sprite.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float ink = smoothstep(0.018, 0.24, lum);
+    float radial = 1.0 - smoothstep(0.02, 0.90, r2);
+    float coverage = ink * radial * radial;
+    vec3 color = uTint * (0.98 + 0.16 * ink);
   #else
-    float coverage = sprite.a * (1.0 - smoothstep(0.62, 0.99, r2));
+    float radial = 1.0 - smoothstep(0.54, 0.95, r2);
+    float coverage = sprite.a * radial;
     vec3 color = uTint * sprite.rgb;
   #endif
   float alpha = vOpacity * coverage;
-  if (alpha < 0.001) discard;
+  if (alpha < 0.002) discard;
   gl_FragColor = vec4(color, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -110,10 +114,11 @@ export function addAmbientLayer(root, zoneId, {
   mesh.userData.zoneOwned = true;
   root.add(mesh);
 
-  return (dt, time, focusX, focusZ, quality) => {
-    geo.instanceCount = Math.round(count * (quality === 'low' ? 0.45 : quality === 'medium' ? 0.75 : 1));
+  return (dt, time, focusX, focusZ, quality, budgetScale = 1.0) => {
+    const qScale = quality === 'low' ? 0.45 : quality === 'medium' ? 0.75 : 1.0;
+    geo.instanceCount = Math.max(0, Math.round(count * qScale * Math.max(0.25, Math.min(1, budgetScale))));
     material.uniforms.uTime.value = time;
-    const gust = gusts ? 0.65 + 0.35 * Math.sin(time * 0.36) : 1;
+    const gust = gusts ? 0.65 + 0.35 * Math.sin(time * 0.36) + 0.14 * Math.cos(time * 0.82) : 1;
     for (let i = 0; i < geo.instanceCount; i++) {
       const j = i * 4;
       const speed = seeds[i * 2] * gust;
@@ -127,9 +132,10 @@ export function addAmbientLayer(root, zoneId, {
       centers[j] = focusX + x;
       centers[j + 2] = focusZ + z;
       centers[j + 1] = terrainHeight(zoneId, centers[j], centers[j + 2]) + minY + h;
-      // Fade through each recycling boundary, including after long teleports.
+      // Smooth fade at perimeter and vertical bounds (including near ground so sand hugs terrain cleanly)
       const edge = half - Math.max(Math.abs(x), Math.abs(z));
-      centers[j + 3] = Math.min(1, edge / (half * 0.2), Math.min(h, boxY - h) / (boxY * 0.12));
+      const vFade = Math.min(h / (boxY * 0.18), (boxY - h) / (boxY * 0.22));
+      centers[j + 3] = Math.max(0, Math.min(1, edge / (half * 0.24), vFade));
     }
     center.needsUpdate = true;
   };

@@ -124,6 +124,7 @@ export function openItemViewer(renderer, state, item) {
     pitch = clamp(pitch + (e.key === 'ArrowUp' ? 0.1 : e.key === 'ArrowDown' ? -0.1 : 0), -1.32, 1.32);
   };
   dialog.onclose = () => { clear(); dialog.remove(); };
+  renderer.recordViewerMetrics?.({ opened: true });
   select('item');
   dialog.showModal();
 
@@ -155,6 +156,9 @@ export function openItemViewer(renderer, state, item) {
       const wasScissored = rr.getScissorTest();
       rr.getViewport(viewport);
       rr.getScissor(scissor);
+      const t0 = performance.now();
+      const callsBefore = rr.info.render.calls;
+      const trisBefore = rr.info.render.triangles;
       try {
         rr.setViewport(0, 0, size / ratio, size / ratio);
         rr.setScissor(0, 0, size / ratio, size / ratio);
@@ -162,6 +166,11 @@ export function openItemViewer(renderer, state, item) {
         rr.clear();
         rr.render(scene, camera);
         ctx.drawImage(rr.domElement, 0, rr.domElement.height - size, size, size, 0, 0, size, size);
+        renderer.recordViewerMetrics?.({
+          drawMs: performance.now() - t0,
+          calls: Math.max(0, rr.info.render.calls - callsBefore),
+          triangles: Math.max(0, rr.info.render.triangles - trisBefore)
+        });
       } finally {
         rr.setScissorTest(wasScissored);
         rr.setScissor(scissor);
