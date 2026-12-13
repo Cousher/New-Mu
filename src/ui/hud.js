@@ -1648,12 +1648,16 @@ export class HudManager {
       const ccEv = s.zoneId === (s.chaosCastleEvent?.zoneId || 'chaoscastle') && s.chaosCastleEvent?.active ? s.chaosCastleEvent : null;
       const ccDist = ccEv ? Math.hypot((p.x || 0) - (ccEv.cx || 0), (p.z || 0) - (ccEv.cz || 0)) : 0;
       const ccOutside = ccEv && ccDist > (ccEv.safeRadius || 28) && ccDist < 52;
+      const intMiss = s.interruptMissFlash && Date.now() < s.interruptMissFlash.until ? s.interruptMissFlash : null;
       if (threatTg) {
         dangerEl.classList.remove('hidden');
         dangerEl.innerHTML = `⚠ ¡ESQUIVA! <b>${threatTg.name}</b> — <span>${minRemain.toFixed(1)}s</span>`;
       } else if (ccOutside) {
         dangerEl.classList.remove('hidden');
         dangerEl.innerHTML = `⚠ ¡SUELO COLAPSANDO! <b>Vuelve al centro de Chaos Castle</b> — <span>${Math.round(ccDist)}m / ${ccEv.safeRadius}m</span>`;
+      } else if (intMiss) {
+        dangerEl.classList.remove('hidden');
+        dangerEl.innerHTML = intMiss.text;
       } else {
         dangerEl.classList.add('hidden');
       }

@@ -13,7 +13,14 @@ import { TradeManager } from './trade.js';
 import { AuthRateLimiter, WsRateLimiter, SECURITY_HEADERS, resolveSafeStaticPath } from './security.js';
 import { validateClientMessage } from '../shared/protocol.js';
 import { evaluateChatSpam, cleanPlayerText } from '../shared/escape.js';
-import { validateMoveStep, createAuthoritativeStarterCharacter, MAX_ACCOUNT_SLOTS } from '../shared/rules.js';
+import {
+  validateMoveStep,
+  createAuthoritativeStarterCharacter,
+  MAX_ACCOUNT_SLOTS,
+  MAX_MYTHIC_LEVEL,
+  MAX_MYTHIC_LOOT_LEVEL,
+  SEAL_TIERS
+} from '../shared/rules.js';
 import {
   applyServerMobReward,
   applyServerPvpReward,
@@ -371,6 +378,31 @@ export function createGameServer({
     onAntiCheat: recordAntiCheat,
     onMobKillReward: (player, mob, zoneDef, partyBonus, opts) => {
       const res = applyServerMobReward(player, mob, zoneDef, partyBonus, db, Math.random, opts);
+      if (res?.sealGrant?.granted > 0) {
+        const sDef = SEAL_TIERS[res.sealGrant.tierKey];
+        if (sDef) {
+          sendToPlayer(player.id, {
+            t: 'chat',
+            channel: 'loot',
+            text: `🛡 [${sDef.name}] +${res.sealGrant.granted} obtenido (${res.sealGrant.earned}/${res.sealGrant.cap} tope acumulativo). Úsalo en Forja [G] → Sellos Seguros.`
+          });
+        }
+      }
+      if (res?.bossPityInfo) {
+        if (res.bossPityInfo.dropped && res.bossPityInfo.pityTriggered) {
+          sendToPlayer(player.id, {
+            t: 'chat',
+            channel: 'loot',
+            text: `✦ [Protección de Mala Suerte] ¡Tras ${res.bossPityInfo.hadMisses} intentos, ${mob.name} soltó su Reliquia garantizada!`
+          });
+        } else if (!res.bossPityInfo.dropped && res.bossPityInfo.misses >= 1) {
+          sendToPlayer(player.id, {
+            t: 'chat',
+            channel: 'loot',
+            text: `✦ [Protección de Jefe] +10% acumulativo para la Reliquia de ${mob.name} (próximo intento: ${res.bossPityInfo.nextChancePct}%).`
+          });
+        }
+      }
       if (res?.triggerPreyAmbush) {
         world.spawnPreyAmbush(player, res.triggerPreyAmbush);
       }
@@ -561,31 +593,36 @@ export function createGameServer({
     onMythicComplete: (player, { zoneId, level, timed, remainSec }) => {
       const char = loadLiveChar(player, db);
       if (!char) return;
+      // Prestige keys (+11..+20) award higher Mythic Rating & glory, while item power caps at +10!
+      const lootLv = Math.min(MAX_MYTHIC_LOOT_LEVEL, Math.max(2, level));
       const spEl = SEED_SPHERE_KEYS[Math.floor(Math.random() * SEED_SPHERE_KEYS.length)];
       const gearSlots = ['weapon', 'armor', 'helm', 'pants', 'gloves', 'boots', 'trinket'];
       const slot = gearSlots[Math.floor(Math.random() * gearSlots.length)];
       const gear = generateItem({
-        level: Math.min(60, Math.max(char.level + 4, 48 + level)),
+        level: Math.min(60, Math.max(char.level + 4, 48 + lootLv)),
         classId: char.classId,
         slot,
-        rarity: level >= 6 ? 'legendary' : 'epic',
-        plus: Math.min(11, 6 + Math.floor(level / 2)),
-        bind: 'BoP'
+        rarity: lootLv >= 6 ? 'legendary' : 'epic',
+        plus: Math.min(11, 6 + Math.floor(lootLv / 2)),
+        bind: 'BoP',
+        origin: 'mythic'
       });
       gear.uid = 'srv_mplus_' + makeItemUid();
-      const coins = 20 + level * 2;
+      const coins = 20 + lootLv * 2 + (level > MAX_MYTHIC_LOOT_LEVEL ? (level - MAX_MYTHIC_LOOT_LEVEL) : 0);
       const res = grantEventReward(player, {
         source: `Mítica +${level} (${ZONES[zoneId]?.name || zoneId})`,
-        xp: 2200 + level * 650,
-        zen: 1500 + level * 480,
+        xp: 2200 + lootLv * 650,
+        zen: 1500 + lootLv * 480,
         traderCoins: coins,
         repId: 'archangel',
-        rep: 250 + level * 60,
-        jewels: { chaos: 2, harmony: level >= 4 ? 2 : 1 },
-        seedSpheres: { [spEl]: level >= 5 ? 2 : 1 },
+        rep: 250 + lootLv * 60,
+        jewels: { chaos: 2, harmony: lootLv >= 4 ? 2 : 1 },
+        seedSpheres: { [spEl]: lootLv >= 5 ? 2 : 1 },
+        seals: { mythic: 2 },
         items: [gear],
         vaultTrack: 'boss',
         vaultAmount: 2,
+        vaultDifficultyLv: Math.min(60, 40 + lootLv * 2),
         mythicZoneId: zoneId,
         mythicClearedLevel: level,
         remainSec,
@@ -601,9 +638,10 @@ export function createGameServer({
       const msTxt = res.milestonesUnlocked?.length
         ? ` • 🏆 ¡Hito M+ alcanzado: ${res.milestonesUnlocked.map(m => m.rewardLabel).join(' / ')}!`
         : '';
+      const prestigeTxt = level > MAX_MYTHIC_LOOT_LEVEL ? ' (Prestigio +11..+20: botín tope +10)' : '';
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
-        text: `🔑 [Mítica +${level} • Puntuación ${res.character.keystone?.rating || 0}] ¡Completada ${timed ? `en tiempo (${remainSec}s rest.) — Piedra Angular +${res.character.keystone.level}` : '(fuera de tiempo)'}! [${getItemDisplayName(gear)}] + ${coins} Cupones${portalTxt}${msTxt}`
+        text: `🔑 [Mítica +${level} • Puntuación ${res.character.keystone?.rating || 0}] ¡Completada ${timed ? `en tiempo (${remainSec}s rest.) — Piedra Angular +${res.character.keystone.level}` : '(fuera de tiempo)'}! [${getItemDisplayName(gear)}] + ${coins} Cupones + 2 Sellos Míticos${prestigeTxt}${portalTxt}${msTxt}`
       });
     },
     onSiegeMeritReward: (player, meritRow) => {
@@ -653,7 +691,7 @@ export function createGameServer({
       res.end(JSON.stringify({
         ok: true,
         engine: 'Three.js r187 + MU Season 6 GLB + A* Nav',
-        realm: 'MU: Crónicas de Lorencia (S6 × Warcraft)',
+        realm: 'MU: Crónicas de Lorencia (Season 6)',
         online: roster.length,
         players: roster
       }));
@@ -912,6 +950,9 @@ export function createGameServer({
         syncSessionFromChar(session, character);
       }
 
+      const mentorInfo = finalAccount ? db.getWarbandMentorInfo(finalAccount) : { count: 0, xpBonus: 0, freeMode: false };
+      session.altFreeMode = !!mentorInfo.freeMode;
+
       ws.send({
         t: 'auth_ok',
         dailyWelcome,
@@ -924,7 +965,7 @@ export function createGameServer({
         activeCharId: finalAccount?.activeCharId || character?.charId || null,
         maxSlots: MAX_ACCOUNT_SLOTS,
         characters: finalAccount ? db.getCharacterSummaries(finalAccount) : [],
-        warbandMentors: finalAccount ? db.getWarbandMentorInfo(finalAccount) : { count: 0, xpBonus: 0 },
+        warbandMentors: mentorInfo,
         seasonalEvent: getActiveSeasonalEvent(),
         stash: finalAccount?.stash || null,
         character,
@@ -1150,10 +1191,11 @@ export function createGameServer({
         const nowMs = Date.now();
         const curDef = ZONES[session.zoneId];
         const nearPortal = (curDef?.portals || []).some(pt => pt.to === targetZoneId && Math.hypot(pt.x - session.x, pt.z - session.z) <= 18);
-        const minAllowedLv = Math.max(1, (zDef.minLv || 1) - 5);
+        const minAllowedLv = Math.max(1, (zDef.reqLv ?? zDef.minLv ?? 1) - 5);
 
         if (!session.isAdmin && targetZoneId !== 'lorencia') {
-          if ((session.level || 1) < minAllowedLv && !nearPortal) {
+          const altFreeBypass = !!(session.altFreeMode && zDef.type === 'open');
+          if ((session.level || 1) < minAllowedLv && !nearPortal && !altFreeBypass) {
             recordAntiCheat(session, 'zone_minlv', `zone=${targetZoneId} lv=${session.level} req=${minAllowedLv}`);
             ws.send({
               t: 'chat',
@@ -1403,8 +1445,8 @@ export function createGameServer({
           return;
         }
         const char = loadLiveChar(session, db);
-        const maxAllowed = session.isAdmin ? 10 : Math.max(2, Math.min(10, Number(char?.keystone?.level) || 2));
-        const reqLv = Math.max(0, Math.min(10, Number(msg.level) || 0));
+        const maxAllowed = session.isAdmin ? MAX_MYTHIC_LEVEL : Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Number(char?.keystone?.level) || 2));
+        const reqLv = Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Number(msg.level) || 0));
         if (!session.isAdmin && reqLv < 2) {
           ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] El nivel mínimo de Piedra Angular es +2.' });
           return;

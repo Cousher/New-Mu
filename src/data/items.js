@@ -889,7 +889,8 @@ export function createTrinketItem(trinketId = 'pendant_lighting', { bind = null,
   };
 }
 
-export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = null, forcedName = null, forcedSetId = null, forcedModelKey = null, bind = null, plus = 0, rng = Math.random } = {}) {
+export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = null, forcedName = null, forcedSetId = null, forcedModelKey = null, bind = null, plus = 0, origin = null, rng = Math.random } = {}) {
+  const validOrigin = ['world', 'dungeon', 'mythic', 'raid'].includes(origin) ? origin : null;
   const slotKeys = ['weapon', 'offhand', 'helm', 'armor', 'pants', 'gloves', 'boots', 'ring'];
   const chosenSlot = slot || slotKeys[Math.floor(rng() * slotKeys.length)];
 
@@ -898,7 +899,9 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     const eligible = TRINKET_CATALOG.filter(t => t.reqLv <= lv + 6);
     const pool = eligible.length ? eligible : [TRINKET_CATALOG[0]];
     const picked = pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))];
-    return createTrinketItem(picked.id, { bind: bind || 'BoE', plus, rng });
+    const tr = createTrinketItem(picked.id, { bind: bind || 'BoE', plus, rng });
+    if (validOrigin) tr.origin = validOrigin;
+    return tr;
   }
 
   if (chosenSlot === 'pet') {
@@ -906,7 +909,9 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     const eligible = PET_CATALOG.filter(p => p.reqLv <= lv + 6 && (!p.allowed || p.allowed.includes(classId)));
     const pool = eligible.length ? eligible : [PET_CATALOG[0]];
     const picked = pool[Math.floor(rng() * pool.length)];
-    return createPetItem(picked.id, { bind: bind || 'BoE', plus });
+    const pt = createPetItem(picked.id, { bind: bind || 'BoE', plus });
+    if (validOrigin) pt.origin = validOrigin;
+    return pt;
   }
 
   let chosenRarity = rarity;
@@ -1032,6 +1037,7 @@ export function generateItem({ level = 1, classId = 'dk', slot = null, rarity = 
     modelKey,
     weaponKind,
     allowedClasses,
+    ...(validOrigin ? { origin: validOrigin } : {}),
     ...(item380 ? { item380: true } : {}),
     ...(isSocket ? { isSocket: true, sockets: Array(rng() < 0.35 ? 3 : 2).fill(null) } : {}),
     bind: itemBind,
@@ -1153,7 +1159,7 @@ export const PROFESSION_RECIPES = [
     buff: { id: 'flask_def', name: 'Frasco de Titán (Alquimia)', dur: 600, armorMult: 1.25, dmgTakenMult: 0.88 }
   },
   {
-    id: 'alch_weapon_oil', prof: 'alchemy', name: 'Aceite de Arma Afilado (WoW)',
+    id: 'alch_weapon_oil', prof: 'alchemy', name: 'Aceite de Arma Afilado (Alquimia)',
     desc: 'Recubre tu arma durante 15 min: +12% Daño Total y +6% Golpe Crítico (compatible con Frascos).',
     cost: { herb: 4, essence: 2, zen: 300 },
     kind: 'buff', buffColor: '#facc15',
@@ -1609,8 +1615,8 @@ export const SHOP_CATALOG = [
   { id: 'pot_hp_5',  name: 'Pack x5 Pociones de Vida [Q]',   icon: 'heart',   color: '#f87171', cost: 180,  desc: 'Restaura 42% de tu HP al instante.', kind: 'hpPots', qty: 5 },
   { id: 'pot_mp_5',  name: 'Pack x5 Pociones de Maná [E]',   icon: 'orb',     color: '#60a5fa', cost: 160,  desc: 'Restaura 55% de tu Maná/Energía.', kind: 'mpPots', qty: 5 },
   { id: 'pot_sd_5',  name: 'Pack x5 Pociones de Escudo SD [R]', icon: 'shield', color: '#facc15', cost: 260, desc: 'Restaura 60% de tu Barra SD (Escudo de Combate y PvP).', kind: 'sdPots', qty: 5 },
-  { id: 'flask_war', name: 'Frasco de Furia de Lorencia (WoW)', icon: 'fire', color: '#fb923c', cost: 450,  desc: 'Elixir de Banda (300s): +16% Daño Total y +15% Vida Máxima.', kind: 'buff', buff: { id: 'flask_war', name: 'Frasco de Furia', dur: 300, dmgMult: 1.16, hpMult: 1.15 } },
-  { id: 'flask_def', name: 'Frasco de Titán de Kalima (WoW)', icon: 'barrier', color: '#38bdf8', cost: 450, desc: 'Elixir Defensivo (300s): +25% Armadura y -12% Daño Recibido.', kind: 'buff', buff: { id: 'flask_def', name: 'Frasco de Titán', dur: 300, armorMult: 1.25, dmgTakenMult: 0.88 } },
+  { id: 'flask_war', name: 'Frasco de Furia de Lorencia', icon: 'fire', color: '#fb923c', cost: 450,  desc: 'Elixir de Banda (300s): +16% Daño Total y +15% Vida Máxima.', kind: 'buff', buff: { id: 'flask_war', name: 'Frasco de Furia', dur: 300, dmgMult: 1.16, hpMult: 1.15 } },
+  { id: 'flask_def', name: 'Frasco de Titán de Kalima', icon: 'barrier', color: '#38bdf8', cost: 450, desc: 'Elixir Defensivo (300s): +25% Armadura y -12% Daño Recibido.', kind: 'buff', buff: { id: 'flask_def', name: 'Frasco de Titán', dur: 300, armorMult: 1.25, dmgTakenMult: 0.88 } },
   { id: 'box_k1',    name: 'Box of Kundun +1 (Mercader)',    icon: 'box',     color: '#fde047', cost: 1100, desc: 'Cofre sellado abrible en tu Mochila [B].', kind: 'box', tier: 1 }
 ];
 
@@ -1763,7 +1769,7 @@ export function catalyzeItemToAncient(item, classId = 'dk') {
 // =========================================================================
 export const TRADING_POST_CATALOG = [
   { id: 'tp_winter_title',     name: 'Título: Caminante del Invierno',     cost: 35, kind: 'title',    title: 'Caminante del Invierno', color: '#38bdf8', desc: 'Título festivo de Devias visible bajo tu nombre (0 stats).' },
-  { id: 'tp_prey_title',       name: 'Título: Cazador de Presas',          cost: 40, kind: 'title',    title: 'Cazador de Presas',      color: '#e879f9', desc: 'Distintivo de los Contratos de Presa de Midnight (0 stats).' },
+  { id: 'tp_prey_title',       name: 'Título: Cazador de Presas',          cost: 40, kind: 'title',    title: 'Cazador de Presas',      color: '#e879f9', desc: 'Distintivo de los Contratos de Presa del Reino (0 stats).' },
   { id: 'tp_eclipse_title',    name: 'Título: Viajero del Eclipse',        cost: 40, kind: 'title',    title: 'Viajero del Eclipse',    color: '#c084fc', desc: 'Título estacional de la Feria de Elbeland (0 stats).' },
   { id: 'tp_set_great_dragon', name: 'Indumentaria: Set Great Dragon',     cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_great_dragon',    color: '#ef4444', desc: 'Desbloquea la apariencia Great Dragon en el Guardarropa de Cuenta.' },
   { id: 'tp_set_grand_soul',   name: 'Indumentaria: Set Grand Soul',       cost: 60, kind: 'wardrobe', bucket: 'sets',    appearanceKey: 'set_grand_soul',      color: '#60a5fa', desc: 'Desbloquea la apariencia Grand Soul en el Guardarropa de Cuenta.' },

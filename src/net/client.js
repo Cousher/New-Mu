@@ -695,9 +695,25 @@ export class NetClient {
     }
 
     if (msg.t === 'combat_event' && msg.kind === 'interrupt_miss') {
-      s.spawnFloatingText(msg.x ?? s.player.x, (msg.y ?? s.player.y) + 1.4, msg.z ?? s.player.z, '¡INTERRUPCIÓN FALLIDA!', '#94a3b8', false);
+      s.spawnFloatingText(msg.x ?? s.player.x, (msg.y ?? s.player.y) + 1.4, msg.z ?? s.player.z, '¡INTERRUPCIÓN FALLIDA!', '#f87171', true);
+      s.interruptMissFlash = {
+        text: `⚠ ¡INTERRUPCIÓN FALLIDA! <b>${msg.mobName || 'Objetivo'}</b> no estaba lanzando ningún hechizo`,
+        until: Date.now() + 2100
+      };
       s.addChat('combat', `⚠ [${msg.mobName || 'Objetivo'}] no estaba lanzando ningún hechizo interrumpible.`);
       sound.playForge(false);
+      return;
+    }
+
+    if (msg.t === 'cd_reduce') {
+      const sec = Math.max(0.5, Math.min(10, Number(msg.sec) || 3));
+      if (Array.isArray(s.player?.cds)) {
+        for (let i = 0; i < s.player.cds.length; i++) {
+          if (s.player.cds[i] > 0) s.player.cds[i] = Math.max(0, s.player.cds[i] - sec);
+        }
+      }
+      s.spawnFloatingText(s.player.x, s.player.y + 1.1, s.player.z, `⚡ -${sec}s CD (${msg.label || 'Senda'})`, '#fde047', true);
+      sound.playInterrupt();
       return;
     }
 
@@ -1162,7 +1178,7 @@ export class NetClient {
       if (s.level > prevLv) {
         sound.playLevelUp();
         s.spawnVfx('pillar', s.player.x, s.player.y, s.player.z, '#facc15', { radius: 3.4, life: 1.2 });
-        s.pushBanner(`¡SUBISTE A NIVEL ${s.level}!`, '+5 Puntos MU [C] • +1 Talento WoW [N] • Sin Resets', '#facc15');
+        s.pushBanner(`¡SUBISTE A NIVEL ${s.level}!`, '+5 Puntos MU [C] • +1 Talento [N] • Sin Resets', '#facc15');
         s.addChat('system', `¡Has alcanzado el Nivel ${s.level}! Ganaste +5 Puntos de Atributo MU y +1 Punto de Talento.`);
       } else if (s.masterLevel > prevMaster) {
         sound.playLevelUp();

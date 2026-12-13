@@ -17,13 +17,171 @@ import { cleanPlayerText } from './escape.js';
 export const MAX_HERO_LEVEL = 60;
 export const MAX_MASTER_LEVEL = 40;
 export const MAX_PLUS_LEVEL = 15;
+export const MAX_MYTHIC_LEVEL = 20;
+export const MAX_MYTHIC_LOOT_LEVEL = 10;
+export const VAULT_MAX_PLUS = 11;
 export const MAX_INVENTORY_SLOTS = 32;
 export const MAX_GREMORY_SLOTS = 24;
 export const MAX_ACCOUNT_SLOTS = 7;
 export const MAX_STASH_SLOTS = 40;
 
+export function getWeekNumber(nowMs = Date.now()) {
+  // 1970-01-01 was Thursday; +3 days aligns weekly rollover cleanly to Monday 00:00 UTC
+  return Math.floor((nowMs + 3 * 86400000) / 604800000);
+}
+
 export function getWeeklyCycleKey(nowMs = Date.now()) {
-  return 'W' + Math.floor(nowMs / 604800000); // Deterministic 7-day UTC cycle
+  return 'W' + getWeekNumber(nowMs); // Deterministic ISO Monday UTC weekly cycle
+}
+
+/**
+ * Smooth piecewise diminishing returns for secondary stats (Crit, Excellent, DmgRed, Haste):
+ * - 100% linear up to softCap (low/mid-level progression stays crisp and intuitive)
+ * - 50% slope from softCap to midCap
+ * - 25% slope from midCap to hardCap (prevents hard-wall stat cliffs while keeping endgame balanced)
+ */
+export function applyDiminishingReturns(raw, softCap, midCap, hardCap) {
+  const v = Math.max(0, Number(raw) || 0);
+  if (v <= softCap) return v;
+  const band1RawSpan = (midCap - softCap) / 0.5;
+  const over1 = v - softCap;
+  if (over1 <= band1RawSpan) {
+    return softCap + over1 * 0.5;
+  }
+  const over2 = over1 - band1RawSpan;
+  return Math.min(hardCap, midCap + over2 * 0.25);
+}
+
+/**
+ * Sublinear HP multiplier for open-world / seasonal / golden bosses (1..40+ players).
+ * 1p = 1.00x, 5p ≈ 2.62x, 10p ≈ 4.05x, 20p ≈ 6.47x, 40p ≈ 10.58x.
+ */
+export function calcWorldBossHpMultiplier(playerCount = 1) {
+  const n = Math.max(1, Math.min(60, Math.floor(Number(playerCount) || 1)));
+  if (n <= 1) return 1.0;
+  return +(1 + 0.55 * Math.pow(n - 1, 0.78)).toFixed(3);
+}
+
+/**
+ * Safe Difficulty-Based Seal Upgrades (coexists with classic MU Chaos Machine +15).
+ * Each item origin unlocks guaranteed +1 upgrades with 0% break up to its tier cap;
+ * pushing beyond that cap (and reaching +14/+15) remains the classic MU Jewel/Chaos climb.
+ */
+export const SEAL_ORDER = ['world', 'dungeon', 'mythic', 'raid'];
+export const SEAL_WEEKLY_ALLOWANCE = 6;
+export const SEAL_EXCHANGE_RATIO = 3;
+
+export const SEAL_TIERS = {
+  world: {
+    id: 'world',
+    name: 'Sello del Explorador',
+    short: 'Mundo',
+    maxPlus: 6,
+    costSeals: 2,
+    costZen: 350,
+    color: '#94a3b8',
+    nextTier: 'dungeon',
+    desc: 'Obtenido en mundo abierto y élites. Sube equipo de Mundo de forma 100% segura hasta +6.'
+  },
+  dungeon: {
+    id: 'dungeon',
+    name: 'Sello de Mazmorra',
+    short: 'Mazmorra',
+    maxPlus: 9,
+    costSeals: 2,
+    costZen: 750,
+    color: '#38bdf8',
+    nextTier: 'mythic',
+    desc: 'Obtenido en Mazmorras y Eventos clásicos. Sube equipo de Mazmorra con 0% rotura hasta +9.'
+  },
+  mythic: {
+    id: 'mythic',
+    name: 'Sello Mítico',
+    short: 'Mítica+',
+    maxPlus: 11,
+    costSeals: 2,
+    costZen: 1400,
+    color: '#c084fc',
+    nextTier: 'raid',
+    desc: 'Obtenido en Piedras Angulares Míticas+. Sube equipo Mítico con 0% rotura hasta +11.'
+  },
+  raid: {
+    id: 'raid',
+    name: 'Sello de Banda',
+    short: 'Banda',
+    maxPlus: 13,
+    costSeals: 2,
+    costZen: 2400,
+    color: '#facc15',
+    nextTier: null,
+    desc: 'Obtenido de Jefes de Banda (Kalima, Maya, Selupan, Acheron). Sube equipo de Banda seguro hasta +13.'
+  }
+};
+
+export function createDefaultSeals(nowMs = Date.now()) {
+  const wk = getWeekNumber(nowMs);
+  return {
+    seals: { world: 0, dungeon: 0, mythic: 0, raid: 0 },
+    sealCap: {
+      startWeek: wk,
+      earned: { world: 0, dungeon: 0, mythic: 0, raid: 0 }
+    }
+  };
+}
+
+/**
+ * Cumulative weekly Seal cap: +6 Seals/week per tier since character startWeek (automatic catch-up!).
+ */
+export function calcCumulativeSealCap(startWeek, nowMs = Date.now()) {
+  const curWk = getWeekNumber(nowMs);
+  const baseWk = Number.isFinite(Number(startWeek)) ? Math.floor(Number(startWeek)) : curWk;
+  const elapsedWeeks = Math.max(1, curWk - baseWk + 1);
+  return Math.min(120, elapsedWeeks * SEAL_WEEKLY_ALLOWANCE);
+}
+
+export function inferItemOrigin(item) {
+  if (!item || typeof item !== 'object') return 'world';
+  if (SEAL_TIERS[item.origin]) return item.origin;
+  if (item.item380 || item.isSocket || item.rarity === 'legendary') return 'raid';
+  if (item.rarity === 'epic') return 'mythic';
+  if (item.rarity === 'rare') return 'dungeon';
+  return 'world';
+}
+
+export function getSealUpgradeSpec(item) {
+  if (!item || typeof item !== 'object' || item.isBox || item.slot === 'box') return null;
+  const origin = inferItemOrigin(item);
+  const tier = SEAL_TIERS[origin] || SEAL_TIERS.world;
+  const curPlus = Math.max(0, Math.min(MAX_PLUS_LEVEL, Math.floor(Number(item.plus) || 0)));
+  return {
+    origin,
+    tier,
+    curPlus,
+    maxSafePlus: tier.maxPlus,
+    canUpgrade: curPlus < tier.maxPlus,
+    costSeals: tier.costSeals,
+    costZen: tier.costZen
+  };
+}
+
+/**
+ * Returns active Heroic Path & Apex Capstone mechanical rules for a character.
+ */
+export function getActiveHeroMechanics(char) {
+  const classId = CLASS_DATA[char?.classId] ? char.classId : 'dk';
+  const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.floor(Number(char?.level) || 1)));
+  const hPath = (lv >= 20 && char?.heroicPath)
+    ? (HEROIC_PATHS[classId] || []).find(p => p.id === char.heroicPath) || null
+    : null;
+  const apexRanks = Math.max(0, Math.min(4, Math.floor(Number(char?.apexPoints) || 0)));
+  const apexDef = APEX_TALENTS[classId] || null;
+  return {
+    heroic: hPath?.mechanic || null,
+    heroicName: hPath?.name || '',
+    apex: apexRanks >= 4 ? (apexDef?.capstoneMechanic || null) : null,
+    apexName: apexDef?.name || '',
+    apexRanks
+  };
 }
 
 export function refreshCatalystCharges(catalyst, nowMs = Date.now()) {
@@ -39,9 +197,10 @@ export function refreshCatalystCharges(catalyst, nowMs = Date.now()) {
 }
 
 export function calcMythicRunScore(level = 2, timed = true, remainSec = 0) {
-  const lv = Math.max(2, Math.min(10, Math.round(Number(level) || 2)));
+  const lv = Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Math.round(Number(level) || 2)));
   const bonus = timed ? (30 + Math.min(30, Math.max(0, Math.round(Number(remainSec || 0) / 10)))) : 0;
-  return lv * 47 + bonus;
+  const prestigeBonus = lv > MAX_MYTHIC_LOOT_LEVEL ? (lv - MAX_MYTHIC_LOOT_LEVEL) * 14 : 0;
+  return lv * 47 + prestigeBonus + bonus;
 }
 
 export function createDefaultStash() {
@@ -147,40 +306,56 @@ export const HELPER_RATES = {
 };
 
 /**
- * Bóveda del Reino (WoW Great Vault inspired daily cycle — rewards varying activities!).
+ * Bóveda del Reino Semanal — ciclo semanal escalado a la dificultad real completada (tope +11).
  */
 export const VAULT_TRACKS = {
   hunt: {
     id: 'hunt',
     name: 'Caza Activa & Mundo',
-    desc: 'Derrota monstruos jugando activamente (sin MU Helper).',
+    desc: 'Derrota monstruos jugando activamente (sin MU Helper). Calidad según el nivel de tus presas.',
     milestones: [12, 30, 60]
   },
   boss: {
     id: 'boss',
-    name: 'Mazmorras & Jefes',
-    desc: 'Derrota Élites, Jefes de Mapa o Jefes de Mazmorra/Raid.',
+    name: 'Mazmorras, Mítica+ & Jefes',
+    desc: 'Derrota Élites, Jefes de Banda o completa Míticas+. Calidad escalada a la dificultad más alta.',
     milestones: [1, 3, 6]
   },
   events: {
     id: 'events',
     name: 'Misiones & Eventos Públicos',
-    desc: 'Completa misiones o participa en Invasión Dorada, Crywolf o Valle de Loren.',
+    desc: 'Completa misiones, Invasión Dorada, Crywolf, Devil Square, Chaos Castle o Valle de Loren.',
     milestones: [1, 2, 4]
   }
 };
 
 export function getVaultCycleKey(nowMs = Date.now()) {
-  return new Date(nowMs).toISOString().slice(0, 10); // Daily UTC cycle YYYY-MM-DD
+  return getWeeklyCycleKey(nowMs); // Weekly UTC cycle (W...)
 }
 
 export function createDefaultVault(cycleKey = getVaultCycleKey()) {
   return {
     cycleKey,
     progress: { hunt: 0, boss: 0, events: 0 },
+    tiers: { hunt: [], boss: [], events: [] },
     claimed: false,
     options: []
   };
+}
+
+/**
+ * Computes effective activity difficulty (1..60) for a Vault slot rank (1..3):
+ * - Rank 1 uses the single hardest activity completed in the track
+ * - Rank 2 uses the 3rd-hardest activity (prevents farming 1 boss + low-level trash to max all ranks)
+ * - Rank 3 uses the 6th-hardest activity (or lowest recorded if fewer than 6)
+ */
+export function calcVaultDifficultyForTier(tierLevels = [], tierRank = 1, fallbackLv = 10) {
+  const clean = (Array.isArray(tierLevels) ? tierLevels : [])
+    .map(n => Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(Number(n) || 1))))
+    .sort((a, b) => b - a);
+  if (!clean.length) return Math.max(4, Math.min(MAX_HERO_LEVEL, Math.round(fallbackLv)));
+  const pickIdx = tierRank <= 1 ? 0 : tierRank === 2 ? Math.min(clean.length - 1, 2) : Math.min(clean.length - 1, 5);
+  return clean[pickIdx];
 }
 
 /**
@@ -219,6 +394,7 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
   const safeFaction = FACTION_DATA[factionId] ? factionId : 'alliance';
   const safeName = cleanPlayerText(String(playerName || 'Héroe'), 18) || 'Héroe';
   const spawn = ZONES.lorencia.spawn;
+  const defSeals = createDefaultSeals();
 
   return {
     playerName: safeName,
@@ -248,6 +424,9 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     apexSpentTalent: 0,
     apexSpentMaster: 0,
     jewels: { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 },
+    seals: defSeals.seals,
+    sealCap: defSeals.sealCap,
+    bossPity: {},
     seedSpheres: { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 },
     materials: { ore: 0, crystal: 0, herb: 0, essence: 0 },
     professions: { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
@@ -258,11 +437,11 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     prey: null,
     unlockedTitles: [],
     equipment: {
-      weapon: generateItem({ level: 2, classId: safeClass, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP' }),
-      offhand: generateItem({ level: 2, classId: safeClass, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP' }),
-      helm: generateItem({ level: 1, classId: safeClass, slot: 'helm', rarity: 'common', bind: 'BoP' }),
-      armor: generateItem({ level: 2, classId: safeClass, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoP' }),
-      pants: generateItem({ level: 1, classId: safeClass, slot: 'pants', rarity: 'common', bind: 'BoP' }),
+      weapon: generateItem({ level: 2, classId: safeClass, slot: 'weapon', rarity: 'uncommon', plus: 3, bind: 'BoP', origin: 'world' }),
+      offhand: generateItem({ level: 2, classId: safeClass, slot: 'offhand', rarity: 'common', plus: 1, bind: 'BoP', origin: 'world' }),
+      helm: generateItem({ level: 1, classId: safeClass, slot: 'helm', rarity: 'common', bind: 'BoP', origin: 'world' }),
+      armor: generateItem({ level: 2, classId: safeClass, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoP', origin: 'world' }),
+      pants: generateItem({ level: 1, classId: safeClass, slot: 'pants', rarity: 'common', bind: 'BoP', origin: 'world' }),
       gloves: null,
       boots: null,
       ring: null,
@@ -272,10 +451,10 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     },
     inventory: [
       createKundunBox(1),
-      generateItem({ level: 12, classId: safeClass, slot: 'weapon', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
-      generateItem({ level: 14, classId: safeClass, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
-      generateItem({ level: 3, classId: safeClass, slot: 'boots', rarity: 'uncommon', plus: 2, bind: 'BoE' }),
-      generateItem({ level: 4, classId: safeClass, slot: 'ring', rarity: 'rare', bind: 'BoE' })
+      generateItem({ level: 12, classId: safeClass, slot: 'weapon', rarity: 'uncommon', plus: 2, bind: 'BoE', origin: 'world' }),
+      generateItem({ level: 14, classId: safeClass, slot: 'armor', rarity: 'uncommon', plus: 2, bind: 'BoE', origin: 'world' }),
+      generateItem({ level: 3, classId: safeClass, slot: 'boots', rarity: 'uncommon', plus: 2, bind: 'BoE', origin: 'world' }),
+      generateItem({ level: 4, classId: safeClass, slot: 'ring', rarity: 'rare', bind: 'BoE', origin: 'dungeon' })
     ],
     reputations: createDefaultReputations(),
     activeQuests: { q_lor_1: { progress: 0 }, q_lore_1: { progress: 0 } },
@@ -363,7 +542,7 @@ export function computeHeroStats(char) {
 
   const muSet = getArmorSetBonuses(validEq);
 
-  // Fase 4: Sendas Heroicas (Nv. 20+) y Talento Ápice 1+2+1 (0..4 puntos)
+  // Sendas Heroicas (Nv. 20+) y Talento Ápice 1+2+1 (0..4 puntos)
   let apPct = 0;
   let spPct = 0;
   let armorPct = 0;
@@ -407,6 +586,10 @@ export function computeHeroStats(char) {
   excRate += muSet.excRate || 0;
 
   const trinketProc = validEq.trinket?.proc ? { ...validEq.trinket.proc } : null;
+  const effCrit = applyDiminishingReturns(crit, 45, 70, 85);
+  const effExcRate = applyDiminishingReturns(excRate, 40, 65, 78);
+  const effDmgRed = applyDiminishingReturns(dmgRed, 0.35, 0.55, 0.68);
+  const mechanics = getActiveHeroMechanics(char);
 
   return {
     classId,
@@ -418,14 +601,15 @@ export function computeHeroStats(char) {
     ap: Math.max(10, ap),
     sp: Math.max(6, sp),
     armor: Math.max(10, armor),
-    crit: Math.min(85, Math.round(crit * 10) / 10),
-    excRate: Math.min(78, Math.round(excRate)),
+    crit: Math.round(effCrit * 10) / 10,
+    excRate: Math.round(effExcRate),
     skillDmg: Math.min(2.8, skillDmg),
-    dmgRed: Math.min(0.68, Math.round(dmgRed * 1000) / 1000),
+    dmgRed: Math.round(effDmgRed * 1000) / 1000,
     moveSpd: Math.min(1.9, Math.round(moveSpd * 100) / 100),
     xpBonus: Math.min(1.0, Math.round(xpBonus * 100) / 100),
     zenBonus: Math.min(1.0, Math.round(zenBonus * 100) / 100),
-    trinketProc
+    trinketProc,
+    mechanics
   };
 }
 
@@ -535,12 +719,14 @@ export function sanitizeItem(itm) {
   const allowedClasses = Array.isArray(itm.allowedClasses)
     ? itm.allowedClasses.filter(c => typeof c === 'string' && CLASS_DATA[c])
     : null;
+  const origin = SEAL_TIERS[itm.origin] ? itm.origin : undefined;
   return {
     ...itm,
     uid: String(itm.uid || '').slice(0, 64),
     name: String(itm.name || 'Objeto').slice(0, 64),
     slot: itm.isBox || itm.slot === 'box' ? 'box' : (SLOTS[itm.slot] ? itm.slot : 'ring'),
     allowedClasses: allowedClasses && allowedClasses.length ? allowedClasses : null,
+    ...(origin ? { origin } : {}),
     plus,
     iLvl,
     value: Math.max(0, Math.min(500000, Math.round(Number(itm.value) || 0)))

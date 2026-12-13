@@ -51,6 +51,9 @@ import {
   MAX_HERO_LEVEL,
   MAX_MASTER_LEVEL,
   MAX_PLUS_LEVEL,
+  MAX_MYTHIC_LEVEL,
+  MAX_MYTHIC_LOOT_LEVEL,
+  VAULT_MAX_PLUS,
   MAX_INVENTORY_SLOTS,
   MAX_GREMORY_SLOTS,
   xpForLevel,
@@ -62,6 +65,13 @@ import {
   VAULT_TRACKS,
   getVaultCycleKey,
   createDefaultVault,
+  calcVaultDifficultyForTier,
+  SEAL_TIERS,
+  SEAL_ORDER,
+  SEAL_EXCHANGE_RATIO,
+  createDefaultSeals,
+  calcCumulativeSealCap,
+  getSealUpgradeSpec,
   refreshCatalystCharges,
   calcMythicRunScore,
   computeHeroStats,
@@ -128,6 +138,21 @@ function grantTitleToChar(char, title) {
   if (!char.heroTitle) char.heroTitle = clean;
 }
 
+export function grantSealWithCap(char, tierKey, amount = 1, nowMs = Date.now()) {
+  if (!SEAL_TIERS[tierKey] || amount <= 0) return { granted: 0, cap: 0, earned: 0, tierKey };
+  ensureCharContainers(char);
+  const cap = calcCumulativeSealCap(char.sealCap.startWeek, nowMs);
+  const prevEarned = Math.max(0, Math.floor(Number(char.sealCap.earned[tierKey]) || 0));
+  const rem = Math.max(0, cap - prevEarned);
+  const req = Math.max(1, Math.floor(amount));
+  const granted = Math.min(req, rem);
+  if (granted > 0) {
+    char.seals[tierKey] = (char.seals[tierKey] || 0) + granted;
+    char.sealCap.earned[tierKey] = prevEarned + granted;
+  }
+  return { granted, capped: granted < req, cap, earned: char.sealCap.earned[tierKey], tierKey };
+}
+
 function ensureVaultCurrent(char, nowMs = Date.now()) {
   const cycle = getVaultCycleKey(nowMs);
   if (!char.vault || typeof char.vault !== 'object' || char.vault.cycleKey !== cycle) {
@@ -139,6 +164,12 @@ function ensureVaultCurrent(char, nowMs = Date.now()) {
   char.vault.progress.hunt = Math.max(0, Math.floor(Number(char.vault.progress.hunt) || 0));
   char.vault.progress.boss = Math.max(0, Math.floor(Number(char.vault.progress.boss) || 0));
   char.vault.progress.events = Math.max(0, Math.floor(Number(char.vault.progress.events) || 0));
+  if (!char.vault.tiers || typeof char.vault.tiers !== 'object') {
+    char.vault.tiers = { hunt: [], boss: [], events: [] };
+  }
+  for (const tk of ['hunt', 'boss', 'events']) {
+    if (!Array.isArray(char.vault.tiers[tk])) char.vault.tiers[tk] = [];
+  }
   if (!Array.isArray(char.vault.options)) char.vault.options = [];
   char.vault.claimed = !!char.vault.claimed;
   return char.vault;
@@ -155,70 +186,99 @@ function getTrackUnlockedTier(trackId, progressVal) {
 }
 
 function buildVaultOptionForTrack(char, trackId, tier) {
-  const lv = Math.max(4, Math.min(MAX_HERO_LEVEL, (char.level || 1) + 2));
+  const diffLv = calcVaultDifficultyForTier(char.vault?.tiers?.[trackId], tier, char.level || 1);
+  const lv = Math.max(4, Math.min(MAX_HERO_LEVEL, diffLv + 2));
   if (trackId === 'hunt') {
     const slots = ['weapon', 'armor', 'pants', 'helm', 'gloves', 'boots', 'ring', 'trinket'];
     const slot = slots[(char.level + tier) % slots.length];
-    const rarity = tier >= 2 ? 'epic' : 'rare';
-    const plus = tier >= 3 ? 8 : tier === 2 ? 6 : 4;
-    const item = generateItem({ level: lv, classId: char.classId, slot, rarity, plus, bind: 'BoP' });
+    const rarity = (tier >= 3 && diffLv >= 44) ? 'legendary' : (tier >= 2 || diffLv >= 32) ? 'epic' : 'rare';
+    const plus = Math.min(VAULT_MAX_PLUS, 3 + tier * 2 + (diffLv >= 50 ? 2 : diffLv >= 30 ? 1 : 0));
+    const origin = diffLv >= 46 ? 'mythic' : diffLv >= 26 ? 'dungeon' : 'world';
+    const item = generateItem({ level: lv, classId: char.classId, slot, rarity, plus, bind: 'BoP', origin });
     item.uid = 'srv_vault_' + makeItemUid();
-    const zen = tier * 650;
+    const zen = Math.round(tier * (500 + diffLv * 18));
     return {
       slotIndex: 0,
       trackId: 'hunt',
       tier,
+      difficultyLv: diffLv,
       kind: 'item',
       title: getItemDisplayName(item),
-      subtitle: `Equipo de Caza (Rango ${tier}/3) + ${zen.toLocaleString()} Zen`,
+      subtitle: `Equipo Semanal (Rango ${tier}/3 · Dif. Nv.${diffLv} · tope +${VAULT_MAX_PLUS}) + ${zen.toLocaleString()} Zen`,
       item,
       zen
     };
   }
   if (trackId === 'boss') {
+    const highDiff = diffLv >= 45;
     const jewels = tier >= 3
-      ? { bless: 4, soul: 3, chaos: 3, harmony: 2 }
+      ? { bless: highDiff ? 5 : 4, soul: highDiff ? 4 : 3, chaos: 3, harmony: highDiff ? 3 : 2 }
       : tier === 2
-        ? { bless: 3, soul: 2, chaos: 2, harmony: 1 }
+        ? { bless: 3, soul: 2, chaos: 2, harmony: highDiff ? 2 : 1 }
         : { bless: 2, soul: 1, chaos: 1 };
-    const zen = tier >= 3 ? 1500 : tier === 2 ? 900 : 400;
+    const sealTier = diffLv >= 50 ? 'raid' : diffLv >= 38 ? 'mythic' : 'dungeon';
+    const sealBonus = { [sealTier]: tier + (highDiff ? 1 : 0) };
+    const zen = Math.round((tier >= 3 ? 1600 : tier === 2 ? 950 : 450) + diffLv * 25);
     return {
       slotIndex: 1,
       trackId: 'boss',
       tier,
+      difficultyLv: diffLv,
       kind: 'jewels',
-      title: `Cofre de Joyas de Banda (Rango ${tier}/3)`,
-      subtitle: Object.entries(jewels).map(([k, q]) => `${q}x ${JEWEL_INFO[k]?.short || k}`).join(' · ') + ` + ${zen.toLocaleString()} Zen`,
+      title: `Tesoro de Banda & Mítica+ (Rango ${tier}/3 · Dif. Nv.${diffLv})`,
+      subtitle: Object.entries(jewels).map(([k, q]) => `${q}x ${JEWEL_INFO[k]?.short || k}`).join(' · ')
+        + ` · +${sealBonus[sealTier]} ${SEAL_TIERS[sealTier].short} + ${zen.toLocaleString()} Zen`,
       jewels,
+      seals: sealBonus,
       zen
     };
   }
   // events track
-  const boxTier = Math.min(5, tier + 1);
-  const zen = tier >= 3 ? 4000 : tier === 2 ? 2400 : 1200;
-  const jewels = tier >= 3 ? { harmony: 1, chaos: 1 } : tier === 2 ? { chaos: 1 } : {};
+  const boxTier = Math.min(5, Math.max(tier + 1, diffLv >= 48 ? 5 : diffLv >= 34 ? 4 : diffLv >= 20 ? 3 : 2));
+  const zen = Math.round((tier >= 3 ? 4000 : tier === 2 ? 2400 : 1200) + diffLv * 20);
+  const jewels = tier >= 3 ? { harmony: 2, chaos: 1 } : tier === 2 ? { chaos: 1 } : {};
   return {
     slotIndex: 2,
     trackId: 'events',
     tier,
+    difficultyLv: diffLv,
     kind: 'box',
     boxTier,
     title: `Box of Kundun +${boxTier} del Reino`,
-    subtitle: `Recompensa de Eventos (Rango ${tier}/3) + ${zen.toLocaleString()} Zen${jewels.harmony ? ' + 1x Harmony' : ''}`,
+    subtitle: `Recompensa Semanal de Eventos (Rango ${tier}/3 · Dif. Nv.${diffLv}) + ${zen.toLocaleString()} Zen${jewels.harmony ? ` + ${jewels.harmony}x Harmony` : ''}`,
     jewels,
     zen
   };
 }
 
-export function advanceVaultProgress(char, trackId, amount = 1, nowMs = Date.now()) {
+export function advanceVaultProgress(char, trackId, amount = 1, difficultyOrNow = null, nowMsArg = null) {
   if (!VAULT_TRACKS[trackId]) return false;
+  // Backward-compatible signature: 4th arg may be difficultyLv (1..60) or legacy timestamp (>1e9)
+  let difficultyLv = null;
+  let nowMs = nowMsArg ?? Date.now();
+  if (typeof difficultyOrNow === 'number' && difficultyOrNow > 1e9) {
+    nowMs = difficultyOrNow;
+  } else if (typeof difficultyOrNow === 'number' && difficultyOrNow > 0) {
+    difficultyLv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(difficultyOrNow)));
+  }
   const v = ensureVaultCurrent(char, nowMs);
   if (v.claimed) return false;
-  v.progress[trackId] = (v.progress[trackId] || 0) + Math.max(1, Math.floor(amount));
+  const inc = Math.max(1, Math.floor(amount));
+  v.progress[trackId] = (v.progress[trackId] || 0) + inc;
+  const effDiff = difficultyLv || Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(char.level || 1)));
+  const arr = v.tiers[trackId] || [];
+  for (let i = 0; i < Math.min(inc, 6); i++) arr.push(effDiff);
+  arr.sort((a, b) => b - a);
+  if (arr.length > 24) arr.length = 24;
+  v.tiers[trackId] = arr;
+
   const tier = getTrackUnlockedTier(trackId, v.progress[trackId]);
   if (tier <= 0) return false;
+  const targetDiff = calcVaultDifficultyForTier(v.tiers[trackId], tier, effDiff);
   const existingIdx = v.options.findIndex(o => o && o.trackId === trackId);
-  if (existingIdx >= 0 && v.options[existingIdx].tier >= tier) return false;
+  if (existingIdx >= 0 && v.options[existingIdx].tier >= tier && (v.options[existingIdx].difficultyLv || 0) >= targetDiff) {
+    return false;
+  }
   const opt = buildVaultOptionForTrack(char, trackId, tier);
   if (existingIdx >= 0) v.options[existingIdx] = opt;
   else v.options.push(opt);
@@ -226,10 +286,10 @@ export function advanceVaultProgress(char, trackId, amount = 1, nowMs = Date.now
   return true;
 }
 
-export function creditVaultProgress(session, trackId, amount = 1, db = null) {
+export function creditVaultProgress(session, trackId, amount = 1, db = null, difficultyLv = null) {
   const char = loadLiveChar(session, db);
   if (!char) return null;
-  advanceVaultProgress(char, trackId, amount);
+  advanceVaultProgress(char, trackId, amount, difficultyLv);
   persistChar(session, char, db);
   return char;
 }
@@ -237,6 +297,21 @@ export function creditVaultProgress(session, trackId, amount = 1, db = null) {
 function ensureCharContainers(char) {
   if (!char.muStats || typeof char.muStats !== 'object') char.muStats = { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
   if (!char.jewels || typeof char.jewels !== 'object') char.jewels = { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0 };
+  const defSeals = createDefaultSeals();
+  if (!char.seals || typeof char.seals !== 'object') char.seals = { ...defSeals.seals };
+  for (const sk of SEAL_ORDER) {
+    char.seals[sk] = Math.max(0, Math.floor(Number(char.seals[sk]) || 0));
+  }
+  if (!char.sealCap || typeof char.sealCap !== 'object') {
+    char.sealCap = { startWeek: defSeals.sealCap.startWeek, earned: { ...defSeals.sealCap.earned } };
+  }
+  if (!Number.isFinite(Number(char.sealCap.startWeek))) char.sealCap.startWeek = defSeals.sealCap.startWeek;
+  if (!char.sealCap.earned || typeof char.sealCap.earned !== 'object') char.sealCap.earned = { ...defSeals.sealCap.earned };
+  for (const sk of SEAL_ORDER) {
+    char.sealCap.earned[sk] = Math.max(0, Math.floor(Number(char.sealCap.earned[sk]) || 0));
+  }
+  if (!char.bossPity || typeof char.bossPity !== 'object') char.bossPity = {};
+
   if (!char.seedSpheres || typeof char.seedSpheres !== 'object') {
     char.seedSpheres = { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 };
   }
@@ -264,8 +339,8 @@ function ensureCharContainers(char) {
   if (!char.keystone || typeof char.keystone !== 'object') {
     char.keystone = { level: 2, bestLevel: 0, scores: {}, rating: 0, portals: {}, claimedMilestones: {} };
   }
-  char.keystone.level = Math.max(2, Math.min(10, Math.floor(Number(char.keystone.level) || 2)));
-  char.keystone.bestLevel = Math.max(0, Math.min(10, Math.floor(Number(char.keystone.bestLevel) || 0)));
+  char.keystone.level = Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Math.floor(Number(char.keystone.level) || 2)));
+  char.keystone.bestLevel = Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Math.floor(Number(char.keystone.bestLevel) || 0)));
   if (!char.keystone.scores || typeof char.keystone.scores !== 'object') char.keystone.scores = {};
   if (!char.keystone.portals || typeof char.keystone.portals !== 'object') char.keystone.portals = {};
   if (!char.keystone.claimedMilestones || typeof char.keystone.claimedMilestones !== 'object') char.keystone.claimedMilestones = {};
@@ -414,15 +489,23 @@ export function grantEventReward(session, spec = {}, db = null) {
     }
   }
   if (spec.vaultTrack) {
-    advanceVaultProgress(char, spec.vaultTrack, spec.vaultAmount || 1);
+    const vDiff = spec.vaultDifficultyLv || (spec.mythicClearedLevel
+      ? Math.min(MAX_HERO_LEVEL, 40 + Math.min(MAX_MYTHIC_LOOT_LEVEL, spec.mythicClearedLevel) * 2)
+      : Math.max(10, char.level || 1));
+    advanceVaultProgress(char, spec.vaultTrack, spec.vaultAmount || 1, vDiff);
+  }
+  if (spec.seals && typeof spec.seals === 'object') {
+    for (const [st, qty] of Object.entries(spec.seals)) {
+      if (qty > 0) grantSealWithCap(char, st, qty);
+    }
   }
   const milestonesUnlocked = [];
   let portalUnlocked = false;
   if (spec.mythicClearedLevel) {
-    const cleared = Math.max(2, Math.min(10, Math.floor(spec.mythicClearedLevel)));
+    const cleared = Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Math.floor(spec.mythicClearedLevel)));
     if (cleared > (char.keystone.bestLevel || 0)) char.keystone.bestLevel = cleared;
-    if (spec.timed && char.keystone.level <= cleared && char.keystone.level < 10) {
-      char.keystone.level = Math.min(10, cleared + 1);
+    if (spec.timed && char.keystone.level <= cleared && char.keystone.level < MAX_MYTHIC_LEVEL) {
+      char.keystone.level = Math.min(MAX_MYTHIC_LEVEL, cleared + 1);
     }
     const zKey = spec.mythicZoneId || session.zoneId || 'bloodcastle';
     const runScore = calcMythicRunScore(cleared, !!spec.timed, spec.remainSec || 0);
@@ -550,7 +633,8 @@ export function onServerInterruptCredit(session, db) {
 
 /**
  * Authoritative Mob Kill Reward + Server-Rolled Personal Loot Drops.
- * Applies differentiated hunting spot profiles, MU Helper AFK balance, Crywolf Realm Blessing, and Kingdom Vault progression!
+ * Applies differentiated hunting spot profiles, MU Helper AFK balance, Crywolf Realm Blessing,
+ * Difficulty-Scaled Weekly Vault, Safe Seals (catch-up cap), and Boss Bad Luck Protection!
  */
 export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng = Math.random, opts = {}) {
   const char = loadLiveChar(session, db);
@@ -568,7 +652,7 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
 
   const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0) + (mentorInfo.xpBonus || 0) + seasonalXpBonus + streakXpBonus;
   const baseXpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
-  // Fase 6: XP Descansada (WoW Rested) doubles ACTIVE hunting XP until the pool is spent (never for MU Helper AFK)
+  // Fase 6: XP Descansada doubles ACTIVE hunting XP until the pool is spent (never for MU Helper AFK)
   const restedBonus = mob.pvp ? 0 : consumeRestedXp(char.daily, baseXpGain, { helper: helperActive });
   const xpGain = baseXpGain + restedBonus;
   const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0) + streakZenBonus) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
@@ -605,15 +689,33 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     char.discoveredLore[BOSS_LORE_MAP[mob.tplId]] = Date.now();
   }
 
-  // Active play advances Bóveda del Reino; MU Helper AFK kills do NOT credit Vault tracks!
+  // Determine content origin tier for item drops & Safe Seals
+  const dropOrigin = (mob.mythicLevel || 0) >= 2
+    ? 'mythic'
+    : (zoneDef?.type === 'raid' || (mob.rank === 'boss' && (mob.level || 1) >= 44))
+      ? 'raid'
+      : (zoneDef?.type === 'dungeon' || mob.rank === 'boss' || mob.golden)
+        ? 'dungeon'
+        : 'world';
+
+  // Active play advances Weekly Difficulty-Scaled Bóveda del Reino & awards Seals (MU Helper AFK does not!)
   let vaultUnlocked = false;
+  let sealGrant = null;
+  const mobDiffLv = mob.mythicLevel >= 2
+    ? Math.min(MAX_HERO_LEVEL, 40 + Math.min(MAX_MYTHIC_LOOT_LEVEL, mob.mythicLevel) * 2)
+    : Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(mob.level || char.level || 1)));
   if (!helperActive) {
-    if (advanceVaultProgress(char, 'hunt', 1)) vaultUnlocked = true;
+    if (advanceVaultProgress(char, 'hunt', 1, mobDiffLv)) vaultUnlocked = true;
     if (mob.rank === 'boss' || mob.rank === 'elite' || mob.golden) {
-      if (advanceVaultProgress(char, 'boss', 1)) vaultUnlocked = true;
+      if (advanceVaultProgress(char, 'boss', 1, mobDiffLv)) vaultUnlocked = true;
     }
     if (mob.golden || mob.isSeasonalBoss) {
-      if (advanceVaultProgress(char, 'events', 1)) vaultUnlocked = true;
+      if (advanceVaultProgress(char, 'events', 1, mobDiffLv)) vaultUnlocked = true;
+    }
+    const sealRollChance = mob.rank === 'boss' ? 1.0 : (mob.rank === 'elite' || mob.golden) ? 0.45 : 0.10;
+    if (rng() < sealRollChance) {
+      const sg = grantSealWithCap(char, dropOrigin, 1);
+      if (sg.granted > 0) sealGrant = sg;
     }
   }
 
@@ -623,19 +725,22 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     if (seasonal?.title) grantTitleToChar(char, seasonal.title);
   }
 
-  // Fase 4: Contratos de Presa (Prey) — Rastro 1..4 -> Emboscada Élite -> Recompensa dirigida
+  // Contratos de Presa (Prey) — Rastro 1..4 -> Emboscada Élite -> Recompensa dirigida
   let triggerPreyAmbush = null;
   let preyCompleted = null;
   if (char.prey?.active) {
     const isStalkerKill = mob.isPreyStalker || mob.tplId?.startsWith('prey_stalker_');
     if (isStalkerKill && (!mob.preyOwnerId || mob.preyOwnerId === session.id || mob.preyTier === char.prey.tier)) {
       const pDef = PREY_CONTRACTS.find(c => c.id === char.prey.contractId) || PREY_CONTRACTS[0];
+      const preyOrigin = pDef.tier === 'nightmare' ? 'mythic' : 'dungeon';
+      const preyDiffLv = Math.min(MAX_HERO_LEVEL, Math.max(char.level + 3, (pDef.reqLv || 8) + 6));
       const pGear = generateItem({
-        level: Math.min(MAX_HERO_LEVEL, Math.max(char.level + 3, (pDef.reqLv || 8) + 6)),
+        level: preyDiffLv,
         classId: char.classId,
         rarity: pDef.tier === 'nightmare' ? 'legendary' : 'epic',
         plus: pDef.tier === 'nightmare' ? 8 : 6,
         bind: 'BoP',
+        origin: preyOrigin,
         rng
       });
       pGear.uid = 'srv_prey_' + makeItemUid();
@@ -646,8 +751,9 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
       char.traderCoins = (char.traderCoins || 0) + coins;
       char.jewels.chaos = (char.jewels.chaos || 0) + 1;
       if (pDef.tier !== 'normal') char.jewels.harmony = (char.jewels.harmony || 0) + 1;
-      advanceVaultProgress(char, 'boss', 1);
-      advanceVaultProgress(char, 'events', 1);
+      grantSealWithCap(char, preyOrigin, 1);
+      advanceVaultProgress(char, 'boss', 1, preyDiffLv);
+      advanceVaultProgress(char, 'events', 1, preyDiffLv);
       grantTitleToChar(char, 'Cazador de Presas');
       preyCompleted = {
         contractName: pDef.name,
@@ -708,25 +814,55 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     drops.push(drop);
   }
 
-  // 2. Hybrid MU × WoW Gear Drop:
-  //    - Bosses, Elites & Golden Invaders: 100% Smart Loot for player's class (WoW style) + Signature Boss Trinkets!
-  //    - Normal open-world mobs: 60% player's class / 40% other 6 classes (BoE tradeable for Shared Stash & Auction House!)
+  // 2. Hybrid Smart Loot + Open-World BoE Drop + Boss Bad Luck Protection (char.bossPity)
   const isSmartLoot = mob.rank === 'boss' || mob.rank === 'elite' || !!mob.golden;
+  const bossTrinketId = mob.rank === 'boss' ? BOSS_TRINKET_DROPS[mob.tplId] : null;
+  let bossPityInfo = null;
+  let bossTrinketRolled = false;
+
+  if (bossTrinketId) {
+    const prevMisses = Math.max(0, Math.floor(Number(char.bossPity[mob.tplId]) || 0));
+    const effChance = Math.min(1.0, 0.38 + prevMisses * 0.10);
+    if (rng() < effChance) {
+      bossTrinketRolled = true;
+      char.bossPity[mob.tplId] = 0;
+      bossPityInfo = { bossId: mob.tplId, dropped: true, hadMisses: prevMisses, pityTriggered: prevMisses >= 2 };
+      const trinket = createTrinketItem(bossTrinketId, { bind: 'BoP', plus: 5, rng });
+      trinket.origin = dropOrigin;
+      trinket.uid = 'srv_' + makeItemUid();
+      const uid = makeDropUid();
+      const [dx, dz] = scatterPos();
+      const drop = {
+        uid, id: uid, kind: 'item', item: trinket,
+        label: getItemDisplayName(trinket), color: RARITIES[trinket.rarity]?.color || '#ff8c1a',
+        x: dx, z: dz, age: 0, life: 60
+      };
+      session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+      drops.push(drop);
+    } else {
+      char.bossPity[mob.tplId] = prevMisses + 1;
+      bossPityInfo = {
+        bossId: mob.tplId,
+        dropped: false,
+        misses: prevMisses + 1,
+        nextChancePct: Math.min(100, Math.round((0.38 + (prevMisses + 1) * 0.10) * 100))
+      };
+    }
+  }
+
   const gearChance = Math.min(0.95, ((mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.62 : 0.30) + spot.gearBonus);
-  if (rng() < gearChance) {
+  if (!bossTrinketRolled && rng() < gearChance) {
     let itm = null;
-    const bossTrinketId = mob.rank === 'boss' ? BOSS_TRINKET_DROPS[mob.tplId] : null;
-    if (bossTrinketId && rng() < 0.38) {
-      itm = createTrinketItem(bossTrinketId, { bind: 'BoP', plus: 5, rng });
-    } else if (isSmartLoot && rng() < 0.14) {
-      itm = generateItem({ level: mob.level, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', rng });
+    if (isSmartLoot && rng() < 0.14) {
+      itm = generateItem({ level: mob.level, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', origin: dropOrigin, rng });
     } else if (!isSmartLoot && rng() < 0.11) {
       const specialSlot = rng() < 0.62 ? 'trinket' : 'pet';
       if (specialSlot === 'pet') {
         const starterPets = ['guardian_angel', 'imp', 'uniria', 'panda'];
         itm = createPetItem(starterPets[Math.floor(rng() * starterPets.length)], { bind: 'BoE' });
+        itm.origin = dropOrigin;
       } else {
-        itm = generateItem({ level: mob.level, classId: char.classId, slot: 'trinket', bind: 'BoE', rng });
+        itm = generateItem({ level: mob.level, classId: char.classId, slot: 'trinket', bind: 'BoE', origin: dropOrigin, rng });
       }
     } else {
       const forcedRar = mob.rank === 'boss'
@@ -744,6 +880,7 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
         rarity: forcedRar,
         bind: dropBind,
         plus: mob.rank === 'boss' ? 7 : mob.golden ? 6 : mob.rank === 'elite' ? 4 : 0,
+        origin: dropOrigin,
         rng
       });
     }
@@ -799,6 +936,8 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     preyCompleted,
     helperActive,
     vaultUnlocked,
+    sealGrant,
+    bossPityInfo,
     restedBonus,
     dailyCompleted,
     lvlInfo,
@@ -1235,7 +1374,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       const spKey = msg.sphereKey;
       const spDef = SEED_SPHERES[spKey];
       if (!spDef) return fail('Selecciona una Seed Sphere elemental válida.', 'chaos');
-      if ((char.seedSpheres[spKey] || 0) < 1) return fail(`No tienes ${spDef.name}. Consíguela derrotando Jefes o con Joyería (Oficios WoW).`, 'chaos');
+      if ((char.seedSpheres[spKey] || 0) < 1) return fail(`No tienes ${spDef.name}. Consíguela derrotando Jefes o con Joyería (Oficios).`, 'chaos');
       if ((char.jewels.chaos || 0) < 1) return fail('Necesitas 1x Jewel of Chaos para engarzar una Seed Sphere.', 'chaos');
       if (char.zen < 800) return fail('Necesitas 800 Zen para engarzar la Seed Sphere.', 'chaos');
 
@@ -1251,6 +1390,64 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         topic: 'chaos',
         sound: bonus ? 'levelup' : 'forge_ok',
         banner: bonus ? { title: '✦ ¡BONO SOCKET ACTIVADO!', sub: bonus.label, color: '#38bdf8' } : null
+      });
+    }
+
+    case 'seal_upgrade': {
+      const found = findOwnedItem(char, msg.itemUid);
+      if (!found) return fail('Selecciona un objeto válido de tu equipo o mochila.', 'chaos');
+      const item = found.item;
+      const spec = getSealUpgradeSpec(item);
+      if (!spec) return fail('Las cajas de botín no aceptan Sellos Seguros.', 'chaos');
+      if (!spec.canUpgrade) {
+        return fail(
+          `Esta pieza (${spec.tier.short}) ya alcanzó su tope seguro con Sellos (+${spec.maxSafePlus}). Para subir más allá hasta +15 usa Joyas y Chaos Machine.`,
+          'chaos'
+        );
+      }
+      if ((char.seals[spec.origin] || 0) < spec.costSeals) {
+        return fail(
+          `Necesitas ${spec.costSeals}× ${spec.tier.name} (tienes ${char.seals[spec.origin] || 0}). Obtenlos en contenido de ${spec.tier.short} o intercambia 3→1.`,
+          'chaos'
+        );
+      }
+      if (char.zen < spec.costZen) {
+        return fail(`Necesitas ${spec.costZen.toLocaleString()} Zen para reforzar con ${spec.tier.name}.`, 'chaos');
+      }
+      char.seals[spec.origin] -= spec.costSeals;
+      char.zen -= spec.costZen;
+      item.plus = spec.curPlus + 1;
+      if (!item.origin) item.origin = spec.origin;
+      if (item.plus > (char.records.maxPlus || 0)) char.records.maxPlus = item.plus;
+      advanceQuestType(char, 'chaos_craft', (q) => q.objective.count);
+      return ok(
+        `🛡 ¡Refuerzo Seguro (100%)! ${getItemDisplayName(item)} subió a +${item.plus} usando ${spec.costSeals}× ${spec.tier.name} (-${spec.costZen.toLocaleString()} Zen).`,
+        {
+          topic: 'chaos',
+          sound: 'forge_ok',
+          banner: item.plus >= spec.maxSafePlus
+            ? { title: `🛡 TOPE DE SELLO (+${item.plus})`, sub: `${item.name} • Continúa hasta +15 con Joyas/Caos`, color: spec.tier.color }
+            : null
+        }
+      );
+    }
+
+    case 'seal_exchange': {
+      const fromKey = msg.fromTier;
+      const fromTier = SEAL_TIERS[fromKey];
+      if (!fromTier || !fromTier.nextTier) {
+        return fail('Selecciona un Sello intercambiable hacia un escalón superior (Mundo → Mazmorra → Mítica+ → Banda).', 'chaos');
+      }
+      const toKey = fromTier.nextTier;
+      const toTier = SEAL_TIERS[toKey];
+      if ((char.seals[fromKey] || 0) < SEAL_EXCHANGE_RATIO) {
+        return fail(`Necesitas ${SEAL_EXCHANGE_RATIO}× ${fromTier.name} para convertirlos en 1× ${toTier.name} (tienes ${char.seals[fromKey] || 0}).`, 'chaos');
+      }
+      char.seals[fromKey] -= SEAL_EXCHANGE_RATIO;
+      char.seals[toKey] = (char.seals[toKey] || 0) + 1;
+      return ok(`🔄 Intercambio completado: ${SEAL_EXCHANGE_RATIO}× ${fromTier.name} → 1× ${toTier.name}.`, {
+        topic: 'chaos',
+        sound: 'jewel'
       });
     }
 
@@ -1690,7 +1887,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       char.apexPoints = 0;
       char.apexSpentTalent = 0;
       char.apexSpentMaster = 0;
-      return ok(`¡Talentos WoW reiniciados (+${spent + apexPts} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!`, { topic: 'talents', sound: 'click' });
+      return ok(`¡Talentos reiniciados (+${spent + apexPts} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!`, { topic: 'talents', sound: 'click' });
     }
 
     case 'select_heroic_path': {
@@ -2013,7 +2210,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
 
     case 'claim_vault': {
       const v = ensureVaultCurrent(char);
-      if (v.claimed) return fail('Ya reclamaste tu recompensa de la Bóveda del Reino en este ciclo diario.', 'quests');
+      if (v.claimed) return fail('Ya reclamaste tu recompensa de la Bóveda del Reino en este ciclo semanal.', 'quests');
       const idx = Math.max(0, Math.min(2, Math.floor(Number(msg.slotIndex) || 0)));
       const opt = v.options.find(o => o && o.slotIndex === idx);
       if (!opt) return fail('Aún no has desbloqueado esa ranura de la Bóveda. Completa su objetivo primero.', 'quests');
@@ -2023,6 +2220,13 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (opt.jewels) {
         for (const [jk, qty] of Object.entries(opt.jewels)) {
           char.jewels[jk] = (char.jewels[jk] || 0) + qty;
+        }
+      }
+      if (opt.seals && typeof opt.seals === 'object') {
+        for (const [sk, qty] of Object.entries(opt.seals)) {
+          if (SEAL_TIERS[sk] && qty > 0) {
+            char.seals[sk] = (char.seals[sk] || 0) + qty;
+          }
         }
       }
       let gremNote = '';
@@ -2040,10 +2244,10 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
 
       v.claimed = true;
       v.claimedSlot = idx;
-      return ok(`🏛 ¡Bóveda del Reino reclamada: ${opt.title} (+40 Cupones del Viajero)!${gremNote}`, {
+      return ok(`🏛 ¡Bóveda Semanal reclamada: ${opt.title} (+40 Cupones del Viajero)!${gremNote}`, {
         topic: 'quests',
         sound: 'levelup',
-        banner: { title: '🏛 ¡BÓVEDA DEL REINO!', sub: `${opt.title} (+40 Cupones)`, color: '#facc15' }
+        banner: { title: '🏛 ¡BÓVEDA SEMANAL DEL REINO!', sub: `${opt.title} (+40 Cupones)`, color: '#facc15' }
       });
     }
 

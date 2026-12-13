@@ -20,6 +20,15 @@ import {
   calcBoxFusionCost,
   compareItemStats,
   VAULT_TRACKS,
+  VAULT_MAX_PLUS,
+  MAX_MYTHIC_LEVEL,
+  MAX_MYTHIC_LOOT_LEVEL,
+  SEAL_TIERS,
+  SEAL_ORDER,
+  SEAL_EXCHANGE_RATIO,
+  calcCumulativeSealCap,
+  getSealUpgradeSpec,
+  inferItemOrigin,
   MAX_ACCOUNT_SLOTS,
   MAX_STASH_SLOTS,
   MAX_GREMORY_SLOTS
@@ -52,8 +61,9 @@ export class PanelManager {
     this.openingBoxUid = null;
     this.pendingQuestIds = new Set();
     this.pendingCompleteQuestIds = new Set();
-    this.chaosTab = 'recipes'; // 'recipes' | 'upgrade' | 'harmony' | 'sockets380' | 'catalyst' | 'professions'
+    this.chaosTab = 'recipes'; // 'recipes' | 'seals' | 'upgrade' | 'harmony' | 'sockets380' | 'catalyst' | 'professions'
     this.chaosTargetUid = null;
+    this.sealTargetUid = null;
     this.harmonyTargetUid = null;
     this.pvp380TargetUid = null;
     this.socketTargetUid = null;
@@ -763,6 +773,11 @@ export class PanelManager {
       es.zenBonus ? `<div class="ts-pill"><span>Bonus Zen</span><b style="color:#facc15">+${Math.round(es.zenBonus * 100)}%</b></div>` : ''
     ].filter(Boolean).join('');
 
+    const sealSpec = getSealUpgradeSpec(item);
+    const originBadgeHtml = sealSpec
+      ? `<div class="wt-bind" style="color:${sealSpec.tier.color}">🛡 Origen: <b>${sealSpec.tier.short}</b> · Sello seguro hasta <b>+${sealSpec.maxSafePlus}</b></div>`
+      : '';
+
     return `
       <div class="wow-tip" style="border-color:${rar.color}">
         <div class="tip-head">
@@ -771,6 +786,7 @@ export class PanelManager {
             <div class="wt-name" style="color:${rar.color}">${getItemDisplayName(item)}</div>
             <div class="wt-sub">${rar.name} • ${getSlotLabel(item)} • <b>iLvl ${item.iLvl}</b></div>
             <div class="wt-bind">${item.bind === 'BoP' ? 'Se liga al recoger (BoP)' : 'Se liga al equipar (BoE — Subastable / Baúl)'}</div>
+            ${originBadgeHtml}
             ${classBadgeHtml}
           </div>
         </div>
@@ -1226,7 +1242,7 @@ export class PanelManager {
       <div class="inv-vault-bar">
         <div class="zen-pill gold-medallion">${svgIcon('coins', 16, '#facc15')} <b>${s.zen.toLocaleString()}</b> <span>Zen</span></div>
         <div class="jewel-dock">${jewelDock}</div>
-        <button class="mini-act-btn" id="actOpenShopFromInv" title="Comprar Pociones HP/MP/SD y Frascos WoW">Tienda</button>
+        <button class="mini-act-btn" id="actOpenShopFromInv" title="Comprar Pociones HP/MP/SD y Frascos de Banda">Tienda</button>
       </div>
 
       ${revealHtml}
@@ -1600,7 +1616,7 @@ export class PanelManager {
       <div class="wardrobe-wrap">
         <div class="wardrobe-top-bar">
           <div>
-            <b style="color:#f6d784">✨ Guardarropa de Cuenta (Transfiguración WoW)</b>
+            <b style="color:#f6d784">✨ Guardarropa de Cuenta (Transfiguración 3D)</b>
             <div class="muted">Cada set, arma, escudo o ala que obtengas se desbloquea permanentemente para todos tus personajes. <b>150 Zen</b> por ranura aplicada • <b>Ocultar Yelmo y Restaurar son gratis</b>.</div>
           </div>
           <div class="wardrobe-counts">
@@ -2022,6 +2038,11 @@ export class PanelManager {
             ${apexCur >= 4 ? '✓ Cúspide Ápice (4/4)' : !apexUnlocked ? 'Req. Nivel 45+' : `★ Mejorar Ápice (${apexCur + 1}/4)`}
           </button>
         </div>
+        ${apexDef.capstoneMechanic?.label ? `
+          <div style="margin-top:6px;padding:5px 8px;border-radius:6px;background:rgba(250,204,21,0.10);border:1px solid ${apexDef.color || '#facc15'}55;font-size:11.5px;color:#fde68a">
+            ⚡ <b>Mecánica Cúspide (R4):</b> ${apexDef.capstoneMechanic.label}
+          </div>
+        ` : ''}
         <div class="apex-steps">
           ${(apexDef.steps || []).map((st, idx) => {
             const unlocked = (idx === 0 && apexCur >= 1) || (idx === 1 && apexCur >= 2) || (idx === 2 && apexCur >= 4);
@@ -2051,8 +2072,8 @@ export class PanelManager {
         <div class="heroic-paths-box">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div>
-              <b style="color:#fde68a">⚔ Sendas Heroicas de ${cls.name} (WoW: Midnight × MU S6)</b>
-              <span class="muted" style="margin-left:6px;font-size:11.5px">${s.level >= 20 ? 'Elige 1 de 2 especializaciones heroicas (cambio libre sin coste).' : '🔒 Se desbloquea en Nivel 20.'}</span>
+              <b style="color:#fde68a">⚔ Sendas Heroicas de ${cls.name}</b>
+              <span class="muted" style="margin-left:6px;font-size:11.5px">${s.level >= 20 ? 'Elige 1 de 2 especializaciones heroicas con mecánica activa (cambio libre sin coste).' : '🔒 Se desbloquea en Nivel 20.'}</span>
             </div>
           </div>
           <div class="heroic-path-grid">
@@ -2067,6 +2088,7 @@ export class PanelManager {
                       <span class="cp-chip">${hp.role}</span>
                     </div>
                     <div class="muted" style="margin-top:4px;font-size:12px">${hp.desc}</div>
+                    ${hp.mechanic?.label ? `<div style="margin-top:6px;padding:4px 7px;border-radius:5px;background:rgba(56,189,248,0.10);border:1px solid ${hp.color || '#38bdf8'}55;font-size:11.5px;color:#e0f2fe">⚡ <b>Mecánica:</b> ${hp.mechanic.label}</div>` : ''}
                   </div>
                   <button class="${isSel ? 'btn-sub' : canPick ? 'btn-gold' : 'btn-sub'}" data-hpath="${hp.id}" ${canPick ? '' : 'disabled'}>
                     ${isSel ? '✓ Senda Heroica Activa' : s.level < 20 ? 'Requiere Nivel 20' : 'Activar Senda Heroica'}
@@ -2208,11 +2230,11 @@ export class PanelManager {
     const renderVaultHtml = () => `
       <div class="vault-banner">
         <div>
-          <div class="vb-title">Bóveda del Reino — Ciclo Diario (${vault.cycleKey || 'Hoy'})</div>
-          <div class="vb-sub">Progresa en <b>Caza Activa</b> (sin MU Helper), <b>Jefes/Mazmorras</b> y <b>Misiones/Eventos</b> para desbloquear hasta 3 opciones de recompensa y elegir <b>1 cada día</b>.</div>
+          <div class="vb-title">Bóveda Semanal del Reino (${vault.cycleKey || 'Semana Actual'})</div>
+          <div class="vb-sub">Progresa en <b>Caza Activa</b> (sin MU Helper), <b>Mazmorras/Mítica+/Jefes</b> y <b>Misiones/Eventos</b> para desbloquear hasta 3 opciones escaladas a tu <b>dificultad real</b> (tope +${VAULT_MAX_PLUS}) y elegir <b>1 cada semana</b>.</div>
         </div>
         <div class="vb-status ${vault.claimed ? 'claimed' : vaultUnlocked > 0 ? 'ready' : ''}">
-          ${vault.claimed ? '✓ Reclamada Hoy' : vaultUnlocked > 0 ? `★ ${vaultUnlocked}/3 Desbloqueadas` : '0/3 Desbloqueadas'}
+          ${vault.claimed ? '✓ Reclamada esta Semana' : vaultUnlocked > 0 ? `★ ${vaultUnlocked}/3 Desbloqueadas` : '0/3 Desbloqueadas'}
         </div>
       </div>
 
@@ -2241,7 +2263,7 @@ export class PanelManager {
         }).join('')}
       </div>
 
-      <div class="sec-label" style="margin-top:12px">Recompensas Disponibles — Elige 1 al completar al menos un hito</div>
+      <div class="sec-label" style="margin-top:12px">Recompensas Semanales — Escaladas a la dificultad completada (elige 1)</div>
       <div class="vault-grid">
         ${vaultSlotMeta.map(meta => {
           const opt = (vault.options || []).find(o => o && o.slotIndex === meta.idx);
@@ -2260,16 +2282,18 @@ export class PanelManager {
           const col = vaultTrackColors[meta.trackId];
           const rarCol = opt.item ? (RARITIES[opt.item.rarity]?.color || col) : col;
           const jList = opt.jewels ? Object.entries(opt.jewels).filter(([, q]) => q > 0).map(([k, q]) => `${q}x ${JEWEL_INFO[k]?.short || k}`).join(' · ') : '';
+          const sealList = opt.seals ? Object.entries(opt.seals).filter(([, q]) => q > 0).map(([k, q]) => `${q}× ${SEAL_TIERS[k]?.short || k}`).join(' · ') : '';
           return `
             <div class="vault-card unlocked ${isClaimedSlot ? 'claimed' : ''}" style="border-color:${rarCol}">
-              <div class="vc-head">${svgIcon(meta.icon, 18, rarCol)} <span>${meta.label}</span> <span class="vc-tier">Rango ${opt.tier}/3</span></div>
+              <div class="vc-head">${svgIcon(meta.icon, 18, rarCol)} <span>${meta.label}</span> <span class="vc-tier">Rango ${opt.tier}/3${opt.difficultyLv ? ` · Dif. Nv.${opt.difficultyLv}` : ''}</span></div>
               <div class="vc-title" style="color:${rarCol}">${opt.title}</div>
               <div class="vc-sub">${opt.subtitle || ''}</div>
               ${jList ? `<div class="vc-meta">✦ Joyas: <b>${jList}</b></div>` : ''}
+              ${sealList ? `<div class="vc-meta">🛡 Sellos: <b>${sealList}</b></div>` : ''}
               ${opt.zen ? `<div class="vc-meta">🪙 Bonus: <b>+${opt.zen.toLocaleString()} Zen</b></div>` : ''}
               <div class="vc-foot">
                 ${vault.claimed
-                  ? `<button class="btn-sub" disabled>${isClaimedSlot ? '✓ Reclamada Hoy' : 'Bóveda ya reclamada'}</button>`
+                  ? `<button class="btn-sub" disabled>${isClaimedSlot ? '✓ Reclamada esta Semana' : 'Bóveda ya reclamada'}</button>`
                   : `<button class="btn-gold" data-claimvault="${meta.idx}">Reclamar Esta Recompensa</button>`}
               </div>
             </div>
@@ -2282,7 +2306,7 @@ export class PanelManager {
       <div class="tab-strip">
         <button class="tab-btn ${this.questTab === 'quests' ? 'active' : ''}" data-qt="quests">Misiones (${allActive.length} activas / ${allAvail.length} disp.)</button>
         <button class="tab-btn ${this.questTab === 'daily' ? 'active' : ''} ${dailyClaimables > 0 ? 'vault-ready-tab' : ''}" data-qt="daily">📅 Diario${dailyClaimables > 0 ? ` (${dailyClaimables})` : ''}</button>
-        <button class="tab-btn ${this.questTab === 'vault' ? 'active' : ''} ${!vault.claimed && vaultUnlocked > 0 ? 'vault-ready-tab' : ''}" data-qt="vault">Bóveda del Reino${vaultBadge}</button>
+        <button class="tab-btn ${this.questTab === 'vault' ? 'active' : ''} ${!vault.claimed && vaultUnlocked > 0 ? 'vault-ready-tab' : ''}" data-qt="vault">Bóveda Semanal${vaultBadge}</button>
         <button class="tab-btn ${this.questTab === 'rep' ? 'active' : ''}" data-qt="rep">Reputaciones</button>
         <button class="tab-btn ${this.questTab === 'achievements' ? 'active' : ''}" data-qt="achievements">Logros (${unlockedCount}/${ACHIEVEMENTS.length})</button>
         <button class="tab-btn" id="btnJumpLoreTab">📜 Códice de Lore (${loreCount}/${totalLore}) [J]</button>
@@ -2343,7 +2367,7 @@ export class PanelManager {
           }).join('')}
         </div>
       ` : `
-        <div class="df-intro">Completa hazañas de <b>MU Online Season 6</b> y <b>World of Warcraft</b> para ganar Zen, Joyas y <b>Títulos Equipables</b> visibles sobre tu héroe y en el chat del reino.</div>
+        <div class="df-intro">Completa hazañas del continente de <b>MU Online Season 6</b> para ganar Zen, Joyas y <b>Títulos Equipables</b> visibles sobre tu héroe y en el chat del reino.</div>
         <div class="ach-grid">
           ${ACHIEVEMENTS.map(a => {
             const done = !!s.achievements?.[a.id];
@@ -2583,17 +2607,19 @@ export class PanelManager {
       ? `Switches req.: ${sg.requiredSwitches || 1} • Sello Real: Luz ${sealAl}% / Legión ${sealLg}%${sg.sealUnlockedBy ? ` (Desbloq. ${sg.sealUnlockedBy === 'alliance' ? 'Alianza' : 'Legión'})` : ''}`
       : 'Escala automáticamente: 1 Switch si hay < 4 jugadores, 2 Switches en asedio completo.';
 
-    const maxKeyLv = s.isAdmin ? 10 : Math.max(2, Math.min(10, Number(s.keystone?.level) || 2));
+    const maxKeyLv = s.isAdmin ? MAX_MYTHIC_LEVEL : Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Number(s.keystone?.level) || 2));
     if (this.mythicLevelSel > maxKeyLv) this.mythicLevelSel = maxKeyLv;
     const previewLv = this.mythicLevelSel >= 2 ? this.mythicLevelSel : (s.keystone?.level || 2);
     const tieredAffixes = getMythicAffixesForLevel(previewLv);
     const tierDesc = previewLv <= 3
-      ? `+${previewLv} Iniciación (Guía de Lindormi)`
+      ? `+${previewLv} Iniciación (Bendición del Iniciado · -5s/muerte)`
       : previewLv <= 6
-        ? `+${previewLv} Intermedio (1 Afijo)`
+        ? `+${previewLv} Intermedio (1 Afijo semanal · -5s/muerte)`
         : previewLv <= 9
-          ? `+${previewLv} Avanzado (2 Afijos)`
-          : '+10 Maestría (Tiránica + Reforzada + Afijo + Portal Mítico)';
+          ? `+${previewLv} Avanzado (2 Afijos semanales · -15s/muerte)`
+          : previewLv === MAX_MYTHIC_LOOT_LEVEL
+            ? `+10 Maestría (3 Afijos + Portal · tope de botín · -15s/muerte)`
+            : `+${previewLv} Prestigio (Escalera infinita · botín tope +${MAX_MYTHIC_LOOT_LEVEL} · -15s/muerte)`;
     const mRating = Math.max(0, Number(s.keystone?.rating) || 0);
     const mScores = s.keystone?.scores || {};
     const mPortals = s.keystone?.portals || {};
@@ -2768,15 +2794,15 @@ export class PanelManager {
       <div class="mythic-banner-box">
         <div class="mb-top">
           <div>
-            <b style="color:#c084fc">🔑 Piedras Angulares Míticas+ (Escalera WoW: Midnight +2 → +10)</b>
-            <div class="muted">Tu Piedra: <b style="color:#fde047">+${s.keystone?.level || 2}</b> • Mejor completada: <b>+${s.keystone?.bestLevel ?? 0}</b> • Puntuación Total M+: <b style="color:#4ade80">${mRating} pts</b></div>
+            <b style="color:#c084fc">🔑 Piedras Angulares Míticas+ (Escalera +2 → +${MAX_MYTHIC_LEVEL} · Botín tope +${MAX_MYTHIC_LOOT_LEVEL})</b>
+            <div class="muted">Tu Piedra: <b style="color:#fde047">+${s.keystone?.level || 2}</b> • Mejor completada: <b>+${s.keystone?.bestLevel ?? 0}</b> • Puntuación Total M+: <b style="color:#4ade80">${mRating} pts</b> • Afijos semanales (UTC)</div>
           </div>
           <div class="mb-sel-wrap">
             <label for="selMythicLv" class="muted" style="font-size:11px">Dificultad Mazmorras/Bandas:</label>
-            <select id="selMythicLv" class="wow-input" style="min-width:175px">
+            <select id="selMythicLv" class="wow-input" style="min-width:190px">
               <option value="0" ${this.mythicLevelSel < 2 ? 'selected' : ''}>Normal (Estándar)</option>
               ${Array.from({ length: maxKeyLv - 1 }, (_, i) => i + 2).map(lv => `
-                <option value="${lv}" ${this.mythicLevelSel === lv ? 'selected' : ''}>🔑 Mítica +${lv} (${lv <= 3 ? 'Lindormi' : lv <= 6 ? '1 Afijo' : lv <= 9 ? '2 Afijos' : '3 Afijos + Portal'})</option>
+                <option value="${lv}" ${this.mythicLevelSel === lv ? 'selected' : ''}>🔑 Mítica +${lv} (${lv <= 3 ? 'Iniciado' : lv <= 6 ? '1 Afijo' : lv <= 9 ? '2 Afijos' : lv === MAX_MYTHIC_LOOT_LEVEL ? '3 Afijos + Portal' : 'Prestigio'})</option>
               `).join('')}
             </select>
           </div>
@@ -2801,7 +2827,7 @@ export class PanelManager {
       <div class="prey-contracts-box">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div>
-            <b style="color:#34d399">🎯 Contratos de Presa (WoW: Midnight Prey — Caza y Emboscadas en Mundo Abierto)</b>
+            <b style="color:#34d399">🎯 Contratos de Presa del Reino (Caza y Emboscadas en Mundo Abierto)</b>
             <div class="muted">Elige un contrato, caza 4 monstruos en la región objetivo para llenar el rastro y derrota al <b>Acechador de Presa</b> que te emboscará.</div>
           </div>
           ${s.prey?.active ? `
@@ -2891,7 +2917,7 @@ export class PanelManager {
       this.close();
     });
     this.bodyEl.querySelector('#selMythicLv')?.addEventListener('change', e => {
-      this.mythicLevelSel = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+      this.mythicLevelSel = Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Number(e.target.value) || 0));
       this.render();
     });
     this.bodyEl.querySelectorAll('[data-prey-zsel]').forEach(selEl => {
@@ -2970,6 +2996,15 @@ export class PanelManager {
     const eligible = allGear.filter(i => i.plus >= 9 && i.plus < 15);
     let target = eligible.find(i => i.uid === this.chaosTargetUid) || eligible[0] || null;
     if (target) this.chaosTargetUid = target.uid;
+
+    const sealGear = allGear.filter(i => !!getSealUpgradeSpec(i));
+    let sealTarget = sealGear.find(i => i.uid === this.sealTargetUid) || sealGear.find(i => getSealUpgradeSpec(i)?.canUpgrade) || sealGear[0] || null;
+    if (sealTarget) this.sealTargetUid = sealTarget.uid;
+    const sealSpec = sealTarget ? getSealUpgradeSpec(sealTarget) : null;
+    const seals = s.seals || { world: 0, dungeon: 0, mythic: 0, raid: 0 };
+    const sealCapObj = s.sealCap || { startWeek: null, earned: {} };
+    const cumSealCap = calcCumulativeSealCap(sealCapObj.startWeek);
+    const totalSealsOwned = SEAL_ORDER.reduce((acc, k) => acc + (Number(seals[k]) || 0), 0);
 
     let harmTarget = harmonyGear.find(i => i.uid === this.harmonyTargetUid) || harmonyGear[0] || null;
     if (harmTarget) this.harmonyTargetUid = harmTarget.uid;
@@ -3077,11 +3112,12 @@ export class PanelManager {
       ${crywolfBonus > 0 ? `<div class="crywolf-chaos-note"><b>Bendición de Crywolf Activa:</b> +10% de éxito en Chaos Machine & Opción 380, +10% drop de Joyas y -15% HP enemigos en mundo abierto.</div>` : ''}
       <div class="tab-strip">
         <button class="tab-btn ${this.chaosTab === 'recipes' ? 'active' : ''}" data-ct="recipes">Recetas</button>
+        <button class="tab-btn ${this.chaosTab === 'seals' ? 'active' : ''}" data-ct="seals">🛡 Sellos Seguros (${totalSealsOwned})</button>
         <button class="tab-btn ${this.chaosTab === 'upgrade' ? 'active' : ''}" data-ct="upgrade">Subir +9 → +15</button>
         <button class="tab-btn ${this.chaosTab === 'harmony' ? 'active' : ''}" data-ct="harmony">Harmony y Cajas</button>
         <button class="tab-btn ${this.chaosTab === 'sockets380' ? 'active' : ''}" data-ct="sockets380">❖ 380 y Sockets (${totalSpheres})</button>
         <button class="tab-btn ${this.chaosTab === 'catalyst' ? 'active' : ''}" data-ct="catalyst">⚗️ Catalizador Ancient (${catCharges})</button>
-        <button class="tab-btn ${this.chaosTab === 'professions' ? 'active' : ''}" data-ct="professions">🌿 Oficios WoW</button>
+        <button class="tab-btn ${this.chaosTab === 'professions' ? 'active' : ''}" data-ct="professions">🌿 Oficios</button>
       </div>
       ${this.feedbackMsg ? `<div class="feedback-bar">${this.feedbackMsg}</div>` : ''}
       ${this.chaosTab === 'recipes' ? `
@@ -3094,6 +3130,90 @@ export class PanelManager {
               <button class="btn-gold" data-craft="${r.id}">Combinar</button>
             </div>
           `).join('')}
+        </div>
+      ` : this.chaosTab === 'seals' ? `
+        <div class="chaos-up-box">
+          <div class="seasonal-banner-box" style="border-color:rgba(56, 189, 248, 0.55);margin-bottom:10px">
+            <div>
+              <b style="color:#38bdf8">🛡 Mejora Segura por Sellos de Dificultad (100% Éxito · 0% Rotura)</b>
+              <div class="muted">Cada pieza puede reforzarse de forma garantizada hasta el tope de su origen: <b>Mundo (+6)</b>, <b>Mazmorra (+9)</b>, <b>Mítica+ (+11)</b> y <b>Banda (+13)</b>. Para superar su tope seguro hasta el brillo dorado <b>+15</b>, continúa en la pestaña <b>Chaos Machine</b>. Tope semanal acumulable: <b>${cumSealCap}</b> por rango (catch-up automático).</div>
+            </div>
+          </div>
+          <div class="harmony-split">
+            <div>
+              <div class="sec-label">Tus Sellos e Intercambio Ascendente (${SEAL_EXCHANGE_RATIO}→1)</div>
+              <div class="fusion-list">
+                ${SEAL_ORDER.map(tierKey => {
+                  const tDef = SEAL_TIERS[tierKey];
+                  const owned = Number(seals[tierKey]) || 0;
+                  const earned = Number(sealCapObj.earned?.[tierKey]) || 0;
+                  const nextDef = tDef.nextTier ? SEAL_TIERS[tDef.nextTier] : null;
+                  const canExch = !!(nextDef && owned >= SEAL_EXCHANGE_RATIO);
+                  return `
+                    <div class="fusion-card ${canExch ? 'ready' : ''}" style="border-color:${tDef.color}55">
+                      <div>
+                        <b style="color:${tDef.color}">🛡 ${tDef.name}: ${owned}</b>
+                        <div class="muted">Tope seguro: <b>+${tDef.maxPlus}</b> • Acumulado temporada: <b>${earned}/${cumSealCap}</b></div>
+                        <div class="muted" style="font-size:11px">${tDef.desc}</div>
+                      </div>
+                      ${nextDef
+                        ? `<button class="${canExch ? 'btn-gold' : 'btn-sub'}" data-sealexch="${tierKey}" ${canExch ? '' : 'disabled'} title="Convierte ${SEAL_EXCHANGE_RATIO}× ${tDef.name} en 1× ${nextDef.name}">${SEAL_EXCHANGE_RATIO}→1 ${nextDef.short}</button>`
+                        : `<span class="cp-chip" style="border-color:${tDef.color}88;color:${tDef.color}">Rango Máximo</span>`}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+            <div>
+              <div class="sec-label">Selecciona una Pieza de tu Equipo o Mochila</div>
+              ${sealGear.length ? `
+                <div class="bag-grid small-grid">
+                  ${sealGear.slice(0, 20).map(itm => {
+                    const rar = RARITIES[itm.rarity] || RARITIES.common;
+                    const sp = getSealUpgradeSpec(itm);
+                    return `<button class="bag-cell ${sealTarget?.uid === itm.uid ? 'selected' : ''}" data-sealtgt="${itm.uid}" style="border-color:${sp?.tier?.color || rar.color}">
+                      <span class="bc-star" style="color:${sp?.tier?.color || '#94a3b8'};font-size:10px">${sp?.tier?.short || 'Mundo'}</span>
+                      <span class="bc-plus">+${itm.plus || 0}/${sp?.maxSafePlus || 6}</span>
+                      ${itemArt(this.getItemIcon(itm), 30)}
+                      <span class="bc-lbl">${itm.name}</span>
+                    </button>`;
+                  }).join('')}
+                </div>
+                ${sealTarget && sealSpec ? (() => {
+                  const haveS = Number(seals[sealSpec.origin]) || 0;
+                  const hasSeals = haveS >= sealSpec.costSeals;
+                  const hasZen = s.zen >= sealSpec.costZen;
+                  const canDoSeal = sealSpec.canUpgrade && hasSeals && hasZen;
+                  return `
+                    <div class="chaos-sel" style="margin-top:10px">
+                      <div class="chaos-sel-head">
+                        <div>Pieza: <b style="color:${(RARITIES[sealTarget.rarity] || RARITIES.common).color}">${getItemDisplayName(sealTarget)}</b> <span class="cp-chip" style="border-color:${sealSpec.tier.color}88;color:${sealSpec.tier.color}">Origen: ${sealSpec.tier.short} (tope +${sealSpec.maxSafePlus})</span></div>
+                        ${sealSpec.canUpgrade ? `<div class="chaos-rate-badge high">Éxito: <b>100%</b></div>` : `<div class="chaos-rate-badge mid">Tope +${sealSpec.maxSafePlus}</div>`}
+                      </div>
+                      ${sealSpec.canUpgrade ? `
+                        <div class="chaos-preview-box">
+                          <div class="cp-row">
+                            <span class="cp-lbl">Resultado Garantizado:</span>
+                            <div class="cp-chips">
+                              <span class="cp-chip ok">+${sealSpec.curPlus} → <b>+${sealSpec.curPlus + 1}</b></span>
+                              <span class="cp-chip ${hasSeals ? 'mat-ok' : 'mat-miss'}">${hasSeals ? '✓' : '✕'} ${haveS}/${sealSpec.costSeals} ${sealSpec.tier.name}</span>
+                              <span class="cp-chip ${hasZen ? 'mat-ok' : 'mat-miss'}">${hasZen ? '✓' : '✕'} ${s.zen.toLocaleString()}/${sealSpec.costZen.toLocaleString()} Zen</span>
+                            </div>
+                          </div>
+                          <div class="chaos-risk safe">🛡 <b>0% riesgo de rotura ni retroceso:</b> Esta mejora es determinista gracias a los Sellos de Dificultad.</div>
+                        </div>
+                        <button class="btn-gold" id="btnSealUpgrade" ${canDoSeal ? '' : 'disabled'}>
+                          ${canDoSeal ? `🛡 Reforzar Seguro a +${sealSpec.curPlus + 1} (${sealSpec.costSeals}× ${sealSpec.tier.short})` : 'Faltan Sellos o Zen'}
+                        </button>
+                      ` : `
+                        <div class="chaos-risk safe">✓ Esta pieza ya alcanzó su tope seguro <b>+${sealSpec.maxSafePlus}</b> (${sealSpec.tier.short}). Para seguir subiéndola hasta <b>+15</b>, usa Joyas Bless/Soul y la pestaña <b>Subir +9 → +15</b> de la Chaos Machine.</div>
+                      `}
+                    </div>
+                  `;
+                })() : ''}
+              ` : `<div class="empty-tip">No tienes piezas elegibles en tu equipo o mochila.</div>`}
+            </div>
+          </div>
         </div>
       ` : this.chaosTab === 'upgrade' ? `
         <div class="chaos-up-box">
@@ -3237,7 +3357,7 @@ export class PanelManager {
         <div class="chaos-up-box">
           <div class="seasonal-banner-box" style="border-color:rgba(52, 211, 153, 0.55);margin-bottom:10px">
             <div>
-              <b style="color:#34d399">⚗️ Catalizador del Caos Semanal (WoW Catalyst × MU S6 Ancient Sets)</b>
+              <b style="color:#34d399">⚗️ Catalizador del Caos Semanal (MU S6 Ancient Sets)</b>
               <div class="muted">Transforma cualquier arma, armadura o anillo <b>+7 a +15</b> (no-Ancient, no-Socket y no-380) en una pieza del conjunto Ancient <b>${clsAnc.ancient}'s (${clsAnc.prefix})</b> de tu clase, <b>conservando su nivel +${catTarget ? catTarget.plus : '7..15'}, Luck y Opciones Excelentes</b>.</div>
             </div>
             <span class="coupon-pill" style="border-color:#34d399">⚗️ Cargas Semanales: <b style="color:#34d399">${catCharges}/${catMaxCharges}</b></span>
@@ -3325,6 +3445,16 @@ export class PanelManager {
       this.render();
     }));
     this.bodyEl.querySelectorAll('[data-ctgt]').forEach(b => b.addEventListener('click', () => { this.chaosTargetUid = b.dataset.ctgt; this.render(); }));
+    this.bodyEl.querySelectorAll('[data-sealtgt]').forEach(b => b.addEventListener('click', () => { this.sealTargetUid = b.dataset.sealtgt; this.render(); }));
+    this.bodyEl.querySelector('#btnSealUpgrade')?.addEventListener('click', () => {
+      if (!sealTarget) return;
+      this.feedbackMsg = s.sealUpgrade(sealTarget.uid).msg;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-sealexch]').forEach(b => b.addEventListener('click', () => {
+      this.feedbackMsg = s.sealExchange(b.dataset.sealexch).msg;
+      this.render();
+    }));
     this.bodyEl.querySelectorAll('[data-htgt]').forEach(b => b.addEventListener('click', () => { this.harmonyTargetUid = b.dataset.htgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-p380tgt]').forEach(b => b.addEventListener('click', () => { this.pvp380TargetUid = b.dataset.p380tgt; this.render(); }));
     this.bodyEl.querySelectorAll('[data-socktgt]').forEach(b => b.addEventListener('click', () => { this.socketTargetUid = b.dataset.socktgt; this.socketSlotIdx = 0; this.render(); }));
@@ -3437,7 +3567,7 @@ export class PanelManager {
       ` : `
         <div class="seasonal-banner-box" style="margin-bottom:12px">
           <div>
-            <b style="color:#38bdf8">🎪 Puesto Comercial del Reino (WoW Trading Post — 100% Cosmético, Cero P2W)</b>
+            <b style="color:#38bdf8">🎪 Puesto Comercial del Reino (100% Cosmético, Cero P2W)</b>
             <div class="muted">Canjea tus <b>Cupones del Viajero</b> (ganados en Misiones <b>+15</b>, Bóveda <b>+40</b>, Contratos de Presa <b>+20..45</b> y Eventos/Míticas+ <b>+20..35</b>) por títulos y apariencias de Guardarropa compartidas para toda tu cuenta.</div>
           </div>
           <button class="btn-sub" id="btnTpGoWardrobe">✨ Ir a Guardarropa [B]</button>
@@ -3770,9 +3900,10 @@ export class PanelManager {
                 : this.mapFilter === 'inst' ? allZones.filter(z => z.type === 'dungeon' || z.type === 'raid')
                 : allZones.filter(z => z.type === 'pvp');
 
+    const altFreeMode = !!(s.warbandMentors?.freeMode || (Number(s.warbandMentors?.count) || 0) > 0);
     this.bodyEl.innerHTML = `
       <div class="lore-progress-bar">
-        <div>Viaje rápido · <b>${ZONES[s.zoneId].name}</b></div>
+        <div>Viaje rápido · <b>${ZONES[s.zoneId].name}</b>${altFreeMode ? ` <span class="cp-chip ok" style="margin-left:6px" title="Tienes un héroe Nv.60 en tu cuenta: todos los reinos de mundo abierto están desbloqueados sin restricción de nivel.">✦ Modo Libre Alts (Mentor Nv.60)</span>` : ''}</div>
         <div style="color:#fde68a;font-family:var(--font-mono)">Reinos explorados: <b>${visitedCount}/${allZones.length}</b></div>
       </div>
       <div class="ah-filters" style="margin-bottom:10px">
@@ -4288,7 +4419,7 @@ export class PanelManager {
         <div class="party-box">
           <div class="party-box-head">
             <div>
-              <b style="color:#f6d784">📣 Buscador de Party (LFG — MU S6 × WoW)</b>
+              <b style="color:#f6d784">📣 Buscador de Party (LFG — MU S6)</b>
               <span class="muted"> • Publica tu grupo para Mazmorras M+, Devil Square, Chaos Castle o Caza Co-op. ¡Reúne 3+ clases distintas para <b>Set Party +10% XP extra</b>!</span>
             </div>
             <button class="mini-act-btn" id="btnRefreshLfg">↻ Actualizar</button>

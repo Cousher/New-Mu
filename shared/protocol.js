@@ -28,6 +28,7 @@ const STASH_ACTIONS = new Set([
 const ECO_ACTIONS = new Set([
   'pickup_drop', 'open_box', 'equip_item', 'unequip_item', 'sell_item', 'sell_common', 'sort_inv',
   'apply_jewel', 'chaos_upgrade', 'chaos_craft', 'apply_harmony', 'apply_pvp380', 'socket_insert', 'fuse_boxes',
+  'seal_upgrade', 'seal_exchange',
   'transmog_apply', 'gremory_claim', 'gremory_claim_all', 'harvest_node', 'profession_craft', 'moss_gamble',
   'buy_shop', 'buy_rep', 'use_potion',
   'invest_stat', 'auto_stats', 'respec_stats',
@@ -323,6 +324,7 @@ export function validateClientMessage(raw) {
           pathId: MAX_STR(raw.pathId, 32),
           contractId: MAX_STR(raw.contractId, 32),
           zoneId: MAX_STR(raw.zoneId, 24),
+          fromTier: MAX_STR(raw.fromTier, 16),
           transmog
         }
       };
@@ -477,7 +479,7 @@ export function validateClientMessage(raw) {
         msg: {
           t,
           zoneId: MAX_STR(raw.zoneId, 24),
-          level: Math.max(0, Math.min(10, Math.round(FINITE(raw.level, 0))))
+          level: Math.max(0, Math.min(20, Math.round(FINITE(raw.level, 0))))
         }
       };
 

@@ -91,14 +91,14 @@ export const CLASS_DATA = {
     color: '#4f9eff',
     weaponType: 'staff',
     armorType: 'Tela Arcana',
-    description: 'Archimago de los antiguos pergaminos de MU. Invoca Espíritus Malignos, tormentas de escarcha y teletransporte táctico al estilo mago de Azeroth.',
+    description: 'Archimago de los antiguos pergaminos de MU. Invoca Espíritus Malignos, tormentas de escarcha y teletransporte táctico para dominar el campo de batalla.',
     baseStats: { hp: 145, mp: 185, ap: 8, sp: 27, armor: 18, crit: 12, haste: 8 },
     perLevel: { hp: 16, mp: 15, ap: 1, sp: 5.3, armor: 2.2, crit: 0.25 },
     baseMuStats: { str: 14, agi: 18, vit: 15, ene: 35, cmd: 0 },
     autoStatPlan: { str: 0.05, agi: 0.20, vit: 0.15, ene: 0.60 },
     combo: { seq: [0, 2, 3], name: 'Combo del Gran Maestro', color: '#60a5fa' },
     proc: { slot: 3, name: 'Buena Racha', desc: 'Meteorite instantáneo, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
-    raidUtility: { id: 'time_warp', kind: 'bloodlust', name: 'Distorsión Temporal (Heroísmo)', key: 'X', cd: 180, color: '#38bdf8', desc: 'Heroísmo de Banda: +25% Celeridad, +15% Daño y +15% Velocidad a todo el Grupo por 20s (Saciado 120s).' },
+    raidUtility: { id: 'time_warp', kind: 'bloodlust', name: 'Distorsión Temporal', key: 'X', cd: 180, color: '#38bdf8', desc: 'Furia de Banda: +25% Celeridad, +15% Daño y +15% Velocidad a todo el Grupo por 20s (Saciado 120s).' },
     skills: [
       { id: 'energyball', name: 'Energy Ball', key: '1', icon: 'orb', desc: 'Proyectil arcano rápido que atraviesa la defensa mágica.', dmgMult: 1.35, cd: 1.2, mp: 12, range: 24, cast: 0.4, type: 'ranged', vfx: 'arcane', color: '#4da6ff' },
       { id: 'evilspirit', name: 'Evil Spirit', key: '2', icon: 'spirits', desc: 'Desata dragones espectrales oscuros alrededor de ti en área masiva.', dmgMult: 1.75, cd: 4.0, mp: 26, range: 18, aoe: 10.5, cast: 0.6, type: 'aoe', vfx: 'evilspirit', color: '#7a5cff' },
@@ -155,7 +155,7 @@ export const CLASS_DATA = {
     autoStatPlan: { str: 0.10, agi: 0.45, vit: 0.15, ene: 0.30 },
     combo: { seq: [0, 1, 5], name: 'Combo de la Alta Elfa', color: '#4ade80' },
     proc: { slot: 5, name: 'Tiro Preciso', desc: 'Penetration instantáneo, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
-    raidUtility: { id: 'grace_rebirth', kind: 'battlerez', name: 'Gracia de Renacimiento (Battle Rez)', key: 'X', cd: 180, color: '#4ade80', desc: 'Resurrección en Combate: cura 55% HP al Grupo y otorga Pacto de Renacimiento (auto-revive con 55% HP/SD).' },
+    raidUtility: { id: 'grace_rebirth', kind: 'battlerez', name: 'Gracia de Renacimiento', key: 'X', cd: 180, color: '#4ade80', desc: 'Resurrección en Combate: cura 55% HP al Grupo y otorga Pacto de Renacimiento (auto-revive con 55% HP/SD).' },
     skills: [
       { id: 'tripleshot', name: 'Triple Shot', key: '1', icon: 'arrow', desc: 'Dispara tres flechas rápidas de luz.', dmgMult: 1.35, cd: 1.2, mp: 10, range: 26, type: 'ranged', vfx: 'arrow', color: '#7dffb3' },
       { id: 'multishot', name: 'Multi-Shot', key: '2', icon: 'volley', desc: 'Abanico de flechas luminosas que golpea a todos frente a ti.', dmgMult: 1.7, cd: 4.5, mp: 20, range: 22, aoe: 8.0, type: 'ranged_aoe', vfx: 'arrow', color: '#45f59c' },
@@ -269,7 +269,7 @@ export const CLASS_DATA = {
     autoStatPlan: { str: 0.30, agi: 0.20, vit: 0.15, ene: 0.15, cmd: 0.20 },
     combo: { seq: [0, 1, 3], name: 'Combo Lord Emperor', color: '#facc15' },
     proc: { slot: 3, name: 'Furia del Cuervo', desc: 'Dark Raven sin cooldown, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
-    raidUtility: { id: 'emperor_bloodlust', kind: 'bloodlust', name: 'Grito del Emperador (Bloodlust)', key: 'X', cd: 180, color: '#facc15', desc: 'Ansia de Sangre Imperial: +25% Celeridad, +15% Daño y +15% Velocidad a todo el Grupo por 20s (Saciado 120s).' },
+    raidUtility: { id: 'emperor_bloodlust', kind: 'bloodlust', name: 'Grito del Emperador', key: 'X', cd: 180, color: '#facc15', desc: 'Furia Imperial de Banda: +25% Celeridad, +15% Daño y +15% Velocidad a todo el Grupo por 20s (Saciado 120s).' },
     skills: [
       { id: 'fireburst', name: 'Fire Burst', key: '1', icon: 'fire', desc: 'Cadenas de fuego imperial caen del cielo sobre tu objetivo.', dmgMult: 1.5, cd: 1.4, mp: 12, range: 22, type: 'ranged', vfx: 'fire', color: '#ffae33' },
       { id: 'chaotic', name: 'Chaotic Diseier', key: '2', icon: 'volley', desc: 'Ráfaga frenética de proyectiles oscuros en área.', dmgMult: 1.9, cd: 4.5, mp: 24, range: 20, aoe: 7.5, type: 'ranged_aoe', vfx: 'darkfire', color: '#ff6e2b' },
@@ -326,7 +326,7 @@ export const CLASS_DATA = {
     autoStatPlan: { str: 0.05, agi: 0.20, vit: 0.15, ene: 0.60 },
     combo: { seq: [0, 1, 2], name: 'Combo Dimensional', color: '#e879f9' },
     proc: { slot: 2, name: 'Trance Abisal', desc: 'Red Storm sin cooldown, 0 MP y +35% daño', dmgBonus: 0.35, dur: 7 },
-    raidUtility: { id: 'soulstone_abyss', kind: 'battlerez', name: 'Piedra de Alma Abisal (Battle Rez)', key: 'X', cd: 180, color: '#e879f9', desc: 'Resurrección en Combate: restaura 45% HP al Grupo y aplica Piedra de Alma (auto-revive con 55% HP/SD).' },
+    raidUtility: { id: 'soulstone_abyss', kind: 'battlerez', name: 'Velo de Alma Abisal', key: 'X', cd: 180, color: '#e879f9', desc: 'Resurrección en Combate: restaura 45% HP al Grupo y aplica Pacto de Alma (auto-revive con 55% HP/SD).' },
     skills: [
       { id: 'drainlife', name: 'Drain Life', key: '1', icon: 'heart', desc: 'Drena la esencia del objetivo infligiendo daño y curándote 40% del daño.', dmgMult: 1.35, cd: 1.5, mp: 14, range: 23, leechBonus: 0.4, type: 'ranged', vfx: 'crimson', color: '#ff4d94' },
       { id: 'chain', name: 'Chain Lightning', key: '2', icon: 'storm', desc: 'Rayo carmesí que salta entre varios enemigos cercanos.', dmgMult: 1.85, cd: 4.0, mp: 24, range: 24, aoe: 8.5, type: 'ranged_aoe', vfx: 'lightning', color: '#ff55cc' },
@@ -433,102 +433,179 @@ export const MASTER_TREE = [
   { id: 'm_zen', name: 'Fortuna del Mercader', branch: 'Utilidad', max: 10, desc: '+12% Zen y +8% drop de Joyas por punto Master.', stat: 'masterLoot', val: 0.12 }
 ];
 
-// Fase 4 (WoW: Midnight × MU S6): Sendas Heroicas (2 por clase, desbloqueadas en Nivel 20+)
+// Sendas Heroicas de MU S6 (2 por clase, desbloqueadas en Nivel 20+, cada una con mecánica de combate real)
 export const HEROIC_PATHS = {
   dk: [
-    { id: 'colossus_dragon', name: 'Coloso de Dragón', role: 'Tanque / Muralla', color: '#38bdf8', desc: '+16% Vida Máx, +18% Armadura y -8% Daño Recibido.', bonuses: { hpPct: 0.16, armorPct: 0.18, dmgRed: 0.08 } },
-    { id: 'slayer_crimson',  name: 'Verdugo Carmesí',  role: 'DPS Combo / Ejecución', color: '#ef4444', desc: '+14% Poder de Ataque, +8% Crítico y +10% Tasa Excelente.', bonuses: { apPct: 0.14, critFlat: 8, excRate: 10 } }
+    {
+      id: 'colossus_dragon', name: 'Coloso de Dragón', role: 'Tanque / Muralla', color: '#38bdf8',
+      desc: '+16% Vida Máx, +18% Armadura y -8% Daño Recibido.',
+      bonuses: { hpPct: 0.16, armorPct: 0.18, dmgRed: 0.08 },
+      mechanic: { kind: 'overheal_to_sd', ratio: 0.75, label: 'Muro de Escama: la curación excedente se convierte en Escudo SD (75%).' }
+    },
+    {
+      id: 'slayer_crimson', name: 'Verdugo Carmesí', role: 'DPS Combo / Ejecución', color: '#ef4444',
+      desc: '+14% Poder de Ataque, +8% Crítico y +10% Tasa Excelente.',
+      bonuses: { apPct: 0.14, critFlat: 8, excRate: 10 },
+      mechanic: { kind: 'interrupt_cdr', cdrSec: 3, bonusDmgMult: 0.25, label: 'Corte Ejecutor: interrumpir reduce 3s tus enfriamientos e inflige +25% daño de ruptura.' }
+    }
   ],
   dw: [
-    { id: 'spellslinger_kundun', name: 'Taumaturgo de Kundun', role: 'Burst Arcano', color: '#60a5fa', desc: '+16% Poder con Hechizos, +10% Tasa Excelente y +8% Celeridad.', bonuses: { spPct: 0.16, excRate: 10, hasteFlat: 8 } },
-    { id: 'frostfire_devias',    name: 'Pirofrío de Devias',    role: 'Control / Escudo', color: '#38bdf8', desc: '+10% Daño de Habilidad, +8% Crítico y -8% Daño Recibido.', bonuses: { skillDmg: 0.10, critFlat: 8, dmgRed: 0.08 } }
+    {
+      id: 'spellslinger_kundun', name: 'Taumaturgo de Kundun', role: 'Burst Arcano', color: '#60a5fa',
+      desc: '+16% Poder con Hechizos, +10% Tasa Excelente y +8% Celeridad.',
+      bonuses: { spPct: 0.16, excRate: 10, hasteFlat: 8 },
+      mechanic: { kind: 'talent_aura_proc', auraId: 'dw_burn', chance: 0.45, label: 'Chispa de Kundun: 45% de aplicar Ignición Arcana extra con cualquier hechizo.' }
+    },
+    {
+      id: 'frostfire_devias', name: 'Pirofrío de Devias', role: 'Control / Escudo', color: '#38bdf8',
+      desc: '+10% Daño de Habilidad, +8% Crítico y -8% Daño Recibido.',
+      bonuses: { skillDmg: 0.10, critFlat: 8, dmgRed: 0.08 },
+      mechanic: { kind: 'interrupt_cdr', cdrSec: 3, bonusDmgMult: 0.25, label: 'Contrahechizo Glacial: interrumpir reduce 3s tus enfriamientos e inflige +25% daño extra.' }
+    }
   ],
   fe: [
-    { id: 'herald_noria',    name: 'Heraldo de Noria',     role: 'Sanación / Auras', color: '#4ade80', desc: '+20% Curación, +14% Vida Máx y -8% Daño Recibido.', bonuses: { healPct: 0.20, hpPct: 0.14, dmgRed: 0.08 } },
-    { id: 'sentinel_lunar',  name: 'Centinela Lunar',      role: 'Tiradora Letal',   color: '#fde047', desc: '+15% Poder de Ataque, +10% Crítico y +8% Velocidad.', bonuses: { apPct: 0.15, critFlat: 10, moveSpd: 0.08 } }
+    {
+      id: 'herald_noria', name: 'Heraldo de Noria', role: 'Sanación / Auras', color: '#4ade80',
+      desc: '+20% Curación, +14% Vida Máx y -8% Daño Recibido.',
+      bonuses: { healPct: 0.20, hpPct: 0.14, dmgRed: 0.08 },
+      mechanic: { kind: 'overheal_to_sd', ratio: 0.80, label: 'Égida Silvestre: la curación excedente sobre ti o aliados se convierte en Escudo SD (80%).' }
+    },
+    {
+      id: 'sentinel_lunar', name: 'Centinela Lunar', role: 'Tiradora Letal', color: '#fde047',
+      desc: '+15% Poder de Ataque, +10% Crítico y +8% Velocidad.',
+      bonuses: { apPct: 0.15, critFlat: 10, moveSpd: 0.08 },
+      mechanic: { kind: 'execute_burst', hpThreshold: 0.30, dmgMult: 0.22, label: 'Disparo de Gracia: +22% daño de ejecución contra enemigos por debajo del 30% HP.' }
+    }
   ],
   mg: [
-    { id: 'stormbringer_rune', name: 'Portador de Tormenta', role: 'Híbrido Arcano', color: '#c084fc', desc: '+13% AP y SP, +10% Celeridad y +8% Tasa Excelente.', bonuses: { apPct: 0.13, spPct: 0.13, hasteFlat: 10, excRate: 8 } },
-    { id: 'deathblade_duel',   name: 'Hoja del Duelo',       role: 'Espadachín Rúnico', color: '#f43f5e', desc: '+14% Daño de Habilidad, +8% Crítico y +5% Robo de Vida.', bonuses: { skillDmg: 0.14, critFlat: 8, leech: 0.05 } }
+    {
+      id: 'stormbringer_rune', name: 'Portador de Tormenta', role: 'Híbrido Arcano', color: '#c084fc',
+      desc: '+13% AP y SP, +10% Celeridad y +8% Tasa Excelente.',
+      bonuses: { apPct: 0.13, spPct: 0.13, hasteFlat: 10, excRate: 8 },
+      mechanic: { kind: 'talent_aura_proc', auraId: 'mg_rune_shock', chance: 0.50, label: 'Descarga Rúnica: 50% de aplicar Choque Electro-Rúnico adicional en cada impacto.' }
+    },
+    {
+      id: 'deathblade_duel', name: 'Hoja del Duelo', role: 'Espadachín Rúnico', color: '#f43f5e',
+      desc: '+14% Daño de Habilidad, +8% Crítico y +5% Robo de Vida.',
+      bonuses: { skillDmg: 0.14, critFlat: 8, leech: 0.05 },
+      mechanic: { kind: 'combo_ground_zone', radius: 6.5, duration: 4.0, dmgScale: 0.55, color: '#f43f5e', name: 'Sello Carmesí', label: 'Sello del Duelista: completar un Combo deja una runa de fuego 4s que daña enemigos en área.' }
+    }
   ],
   dl: [
-    { id: 'commander_raven', name: 'Comandante del Cuervo', role: 'Líder / Comando', color: '#facc15', desc: '+14% AP y SP, +10% Crítico y +6% Robo de Vida.', bonuses: { apPct: 0.14, spPct: 0.14, critFlat: 10, leech: 0.06 } },
-    { id: 'bastion_loren',   name: 'Soberano de Loren',     role: 'Baluarte Imperial', color: '#f59e0b', desc: '+18% Armadura, +14% Vida Máx y -8% Daño Recibido.', bonuses: { armorPct: 0.18, hpPct: 0.14, dmgRed: 0.08 } }
+    {
+      id: 'commander_raven', name: 'Comandante del Cuervo', role: 'Líder / Comando', color: '#facc15',
+      desc: '+14% AP y SP, +10% Crítico y +6% Robo de Vida.',
+      bonuses: { apPct: 0.14, spPct: 0.14, critFlat: 10, leech: 0.06 },
+      mechanic: { kind: 'execute_burst', hpThreshold: 0.30, dmgMult: 0.22, label: 'Sentencia Imperial: +22% daño de ejecución contra enemigos bajo 30% HP.' }
+    },
+    {
+      id: 'bastion_loren', name: 'Soberano de Loren', role: 'Baluarte Imperial', color: '#f59e0b',
+      desc: '+18% Armadura, +14% Vida Máx y -8% Daño Recibido.',
+      bonuses: { armorPct: 0.18, hpPct: 0.14, dmgRed: 0.08 },
+      mechanic: { kind: 'overheal_to_sd', ratio: 0.75, label: 'Manto de Loren: la curación excedente se convierte en Escudo SD (75%).' }
+    }
   ],
   sum: [
-    { id: 'hellcaller_sahamutt', name: 'Clamainfiernos de Sahamutt', role: 'Maldición / Explosión', color: '#e879f9', desc: '+16% Poder Mágico, +10% Daño Habilidad y +8% Excelente.', bonuses: { spPct: 0.16, skillDmg: 0.10, excRate: 8 } },
-    { id: 'soulharvester_elb',   name: 'Segadora de Almas',          role: 'Drenaje / Velo',       color: '#f472b6', desc: '+8% Robo de Vida, +12% Vida Máx y +8% Crítico.', bonuses: { leech: 0.08, hpPct: 0.12, critFlat: 8 } }
+    {
+      id: 'hellcaller_sahamutt', name: 'Clamainfiernos de Sahamutt', role: 'Maldición / Explosión', color: '#e879f9',
+      desc: '+16% Poder Mágico, +10% Daño Habilidad y +8% Excelente.',
+      bonuses: { spPct: 0.16, skillDmg: 0.10, excRate: 8 },
+      mechanic: { kind: 'execute_burst', hpThreshold: 0.30, dmgMult: 0.22, label: 'Cosecha de Sahamutt: +22% daño de ejecución contra enemigos bajo 30% HP.' }
+    },
+    {
+      id: 'soulharvester_elb', name: 'Segadora de Almas', role: 'Drenaje / Velo', color: '#f472b6',
+      desc: '+8% Robo de Vida, +12% Vida Máx y +8% Crítico.',
+      bonuses: { leech: 0.08, hpPct: 0.12, critFlat: 8 },
+      mechanic: { kind: 'talent_aura_proc', auraId: 'sum_abyss_agony', chance: 0.50, leechSdPct: 0.04, label: 'Sifón Abisal: 50% de aplicar Agonía Abisal extra y restaurar +4% Escudo SD.' }
+    }
   ],
   rf: [
-    { id: 'shado_kalrutan',  name: 'Maestro Chi de Kalrutan', role: 'Ráfaga / Ignorar SD', color: '#fb923c', desc: '+15% Poder de Ataque, +10% Tasa Excelente y +8% Celeridad.', bonuses: { apPct: 0.15, excRate: 10, hasteFlat: 8 } },
-    { id: 'colossus_phoenix',name: 'Titán del Fénix',         role: 'Vitalidad / Matanza', color: '#f97316', desc: '+18% Vida Máx, +14% Armadura y +6% Robo de Vida.', bonuses: { hpPct: 0.18, armorPct: 0.14, leech: 0.06 } }
+    {
+      id: 'shado_kalrutan', name: 'Maestro Chi de Kalrutan', role: 'Ráfaga / Ignorar SD', color: '#fb923c',
+      desc: '+15% Poder de Ataque, +10% Tasa Excelente y +8% Celeridad.',
+      bonuses: { apPct: 0.15, excRate: 10, hasteFlat: 8 },
+      mechanic: { kind: 'interrupt_cdr', cdrSec: 3, bonusDmgMult: 0.25, label: 'Puño Disruptor: interrumpir reduce 3s tus enfriamientos e inflige +25% daño extra.' }
+    },
+    {
+      id: 'colossus_phoenix', name: 'Titán del Fénix', role: 'Vitalidad / Matanza', color: '#f97316',
+      desc: '+18% Vida Máx, +14% Armadura y +6% Robo de Vida.',
+      bonuses: { hpPct: 0.18, armorPct: 0.14, leech: 0.06 },
+      mechanic: { kind: 'overheal_to_sd', ratio: 0.75, label: 'Renacer Fénix: la curación excedente se convierte en Escudo SD (75%).' }
+    }
   ]
 };
 
-// Fase 4 (WoW: Midnight 12.1.7): Talento Ápice de 4 rangos (estructura 1 + 2 + 1) en Niv. 45+ / Master
+// Talento Ápice de 4 rangos (estructura 1 + 2 + 1) en Niv. 45+ / Master con Cúspide mecánica real
 export const APEX_TALENTS = {
   dk: {
     id: 'apex_dk', name: 'Ápice: Avatar de Acero de Lorencia', color: '#f97316',
     steps: [
       'Rango 1 (Despertar): +6% Daño Total y +8% Vida Máxima.',
       'Rangos 2–3 (Dominio): +6% Tasa Excelente y +5% Mitigación por rango.',
-      'Rango 4 (Cúspide): Combo Blade Master inflige +22% daño y restaura 15% Escudo SD.'
+      'Rango 4 (Cúspide): Combo Blade Master inflige +22% daño, restaura 15% SD y abre Grieta de Acero (4s).'
     ],
-    perRank: { dmgPct: 0.05, hpPct: 0.05, excRate: 3.5, dmgRed: 0.025 }
+    perRank: { dmgPct: 0.05, hpPct: 0.05, excRate: 3.5, dmgRed: 0.025 },
+    capstoneMechanic: { kind: 'combo_burst_sd', comboDmgMult: 0.22, sdRestorePct: 0.15, spawnZone: true, radius: 6.5, duration: 4.0, dmgScale: 0.55, color: '#f97316', name: 'Grieta de Acero', label: 'Combo +22% daño, restaura 15% SD y deja Grieta de Acero en el suelo (4s).' }
   },
   dw: {
     id: 'apex_dw', name: 'Ápice: Singularidad del Gran Maestro', color: '#38bdf8',
     steps: [
       'Rango 1 (Despertar): +7% Poder con Hechizos y +5% Celeridad.',
       'Rangos 2–3 (Dominio): +5% Crítico y +4% Tasa Excelente por rango.',
-      'Rango 4 (Cúspide): Tus hechizos ganan +18% Daño de Habilidad y Barrera reforzada.'
+      'Rango 4 (Cúspide): Tus hechizos ganan +12% daño extra y recargan +6% Escudo SD por impacto.'
     ],
-    perRank: { spPct: 0.06, skillDmg: 0.045, critFlat: 3, excRate: 3.5 }
+    perRank: { spPct: 0.06, skillDmg: 0.045, critFlat: 3, excRate: 3.5 },
+    capstoneMechanic: { kind: 'hit_sd_barrier', dmgBonus: 0.12, sdRestorePct: 0.06, label: 'Hechizos +12% daño extra y recargan +6% Escudo SD por impacto.' }
   },
   fe: {
     id: 'apex_fe', name: 'Ápice: Bendición Astral de Noria', color: '#4ade80',
     steps: [
       'Rango 1 (Despertar): +6% AP/SP y +8% Curación.',
       'Rangos 2–3 (Dominio): +4% Crítico y +4% Velocidad por rango.',
-      'Rango 4 (Cúspide): Flechas y Auras otorgan +16% Poder Total y +12% Escudo SD.'
+      'Rango 4 (Cúspide): Tus disparos ganan +10% daño y tus curas/auras otorgan +12% Escudo SD al grupo.'
     ],
-    perRank: { apPct: 0.055, spPct: 0.055, critFlat: 3, moveSpd: 0.03 }
+    perRank: { apPct: 0.055, spPct: 0.055, critFlat: 3, moveSpd: 0.03 },
+    capstoneMechanic: { kind: 'support_sd_shield', dmgBonus: 0.10, sdRestorePct: 0.12, label: 'Ataques +10% daño y curas/auras otorgan +12% Escudo SD al grupo.' }
   },
   mg: {
     id: 'apex_mg', name: 'Ápice: Convergencia Rúnica', color: '#c084fc',
     steps: [
       'Rango 1 (Despertar): +6% AP y +6% SP simultáneos.',
       'Rangos 2–3 (Dominio): +5% Daño de Habilidad y +4% Excelente por rango.',
-      'Rango 4 (Cúspide): Sobrecarga Rúnica permanente (+18% Poder Híbrido y +4% Leech).'
+      'Rango 4 (Cúspide): Sobrecarga Rúnica permanente (+12% daño híbrido y 4% robo de vida directo en cada golpe).'
     ],
-    perRank: { apPct: 0.055, spPct: 0.055, skillDmg: 0.045, excRate: 3.5 }
+    perRank: { apPct: 0.055, spPct: 0.055, skillDmg: 0.045, excRate: 3.5 },
+    capstoneMechanic: { kind: 'hybrid_leech_burst', dmgBonus: 0.12, hpLeechPct: 0.04, label: '+12% daño híbrido y 4% robo de vida directo en cada impacto.' }
   },
   dl: {
     id: 'apex_dl', name: 'Ápice: Soberanía del Trono Oscuro', color: '#facc15',
     steps: [
       'Rango 1 (Despertar): +6% Daño de Comando y +8% Armadura.',
       'Rangos 2–3 (Dominio): +4% Crítico y +4% Tasa Excelente por rango.',
-      'Rango 4 (Cúspide): El Cuervo y tu Cetro desatan +18% Poder Imperial y -8% Daño.'
+      'Rango 4 (Cúspide): El Cuervo y tu Cetro desatan +12% daño imperial y -8% daño recibido.'
     ],
-    perRank: { apPct: 0.055, spPct: 0.045, critFlat: 3.5, dmgRed: 0.02 }
+    perRank: { apPct: 0.055, spPct: 0.045, critFlat: 3.5, dmgRed: 0.02 },
+    capstoneMechanic: { kind: 'imperial_ward', dmgBonus: 0.12, dmgTakenMult: 0.92, label: '+12% daño imperial y -8% daño recibido en combate.' }
   },
   sum: {
     id: 'apex_sum', name: 'Ápice: Eclipse Dimensional', color: '#e879f9',
     steps: [
       'Rango 1 (Despertar): +7% Poder Mágico y +3% Robo de Vida.',
       'Rangos 2–3 (Dominio): +5% Daño de Habilidad y +4% Excelente por rango.',
-      'Rango 4 (Cúspide): Tormenta Carmesí y Maldiciones amplifican tu poder +18%.'
+      'Rango 4 (Cúspide): Tus Maldiciones/DoTs infligen +18% daño y tus hechizos +10% extra.'
     ],
-    perRank: { spPct: 0.06, skillDmg: 0.045, leech: 0.02, excRate: 3.5 }
+    perRank: { spPct: 0.06, skillDmg: 0.045, leech: 0.02, excRate: 3.5 },
+    capstoneMechanic: { kind: 'dot_amplify', dotMult: 0.18, dmgBonus: 0.10, label: 'Maldiciones/DoTs +18% daño y hechizos +10% extra.' }
   },
   rf: {
     id: 'apex_rf', name: 'Ápice: Furia del Dragón de Kalrutan', color: '#fb923c',
     steps: [
       'Rango 1 (Despertar): +7% Poder de Ataque y +7% Vida Máxima.',
       'Rangos 2–3 (Dominio): +4% Tasa Excelente y +4% Crítico por rango.',
-      'Rango 4 (Cúspide): Tus golpes de Chi perforan defensas con +18% Poder Explosivo.'
+      'Rango 4 (Cúspide): Tus golpes de Chi infligen +12% daño perforante y tus Combos dejan Onda de Chi (4s).'
     ],
-    perRank: { apPct: 0.06, hpPct: 0.05, excRate: 3.5, critFlat: 3 }
+    perRank: { apPct: 0.06, hpPct: 0.05, excRate: 3.5, critFlat: 3 },
+    capstoneMechanic: { kind: 'chi_pierce_combo', dmgBonus: 0.12, spawnZone: true, radius: 6.5, duration: 4.0, dmgScale: 0.55, color: '#fb923c', name: 'Onda de Chi', label: '+12% daño perforante y tus Combos dejan Onda de Chi en el suelo (4s).' }
   }
 };
 

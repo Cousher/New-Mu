@@ -1755,46 +1755,46 @@ export const MYTHIC_ZONES = new Set([
 export const MYTHIC_AFFIXES = {
   tyrannical: {
     id: 'tyrannical',
-    name: 'Tiránica',
+    name: 'Furia del Señor',
     color: '#ef4444',
     desc: 'Los Jefes de la instancia tienen +30% HP y +15% daño.'
   },
   fortified: {
     id: 'fortified',
-    name: 'Reforzada',
+    name: 'Horda Endurecida',
     color: '#f97316',
     desc: 'Los monstruos no-jefe tienen +25% HP y +15% daño.'
   },
   volcanic: {
     id: 'volcanic',
-    name: 'Volcánica',
+    name: 'Suelo Ígneo',
     color: '#fbbf24',
-    desc: 'Plumas volcánicas erupcionan periódicamente bajo los pies de los héroes en combate.'
+    desc: 'Plumas ígneas erupcionan periódicamente bajo los pies de los héroes en combate.'
   },
   sanguine: {
     id: 'sanguine',
-    name: 'Sanguina',
+    name: 'Sangre Maldita',
     color: '#e11d48',
-    desc: 'Al morir, los enemigos liberan icor sanguino que cura a los monstruos cercanos y hiere a los héroes.'
+    desc: 'Al morir, los enemigos liberan icor maldito que cura a los monstruos cercanos y hiere a los héroes.'
   },
   lindormi: {
     id: 'lindormi',
-    name: 'Guía de Lindormi',
+    name: 'Bendición del Iniciado',
     color: '#38bdf8',
     desc: 'Iniciación Mítica (+2..+3): +12% Velocidad de movimiento y 0 pérdida de Zen al caer.'
   }
 };
 
 export function getActiveMythicAffixes(nowMs = Date.now()) {
-  const dayNum = Math.floor(nowMs / 86400000);
-  const primary = (dayNum % 2 === 0) ? 'tyrannical' : 'fortified';
-  const secondary = (Math.floor(dayNum / 2) % 2 === 0) ? 'volcanic' : 'sanguine';
+  const weekNum = Math.floor((nowMs + 3 * 86400000) / 604800000); // Weekly ISO Monday UTC rotation
+  const primary = (weekNum % 2 === 0) ? 'tyrannical' : 'fortified';
+  const secondary = (Math.floor(weekNum / 2) % 2 === 0) ? 'volcanic' : 'sanguine';
   return [primary, secondary];
 }
 
-// Fase 4 (WoW: Midnight 12.1.7): Escalera gradual de Afijos Míticos (+2..+10)
+// Escalera gradual de Afijos Míticos (+2..+20; el botín escala hasta +10 y +11..+20 es Prestigio/Puntuación)
 export function getMythicAffixesForLevel(level = 2, nowMs = Date.now()) {
-  const lv = Math.max(2, Math.min(10, Math.round(Number(level) || 2)));
+  const lv = Math.max(2, Math.min(20, Math.round(Number(level) || 2)));
   const [primary, secondary] = getActiveMythicAffixes(nowMs);
   if (lv <= 3) return ['lindormi'];
   if (lv <= 6) return [secondary];
@@ -1808,7 +1808,7 @@ export const MYTHIC_RATING_MILESTONES = [
   { rating: 1500, id: 'mplus_1500', title: 'Señor de las Piedras', wardrobe: { wings: ['wing_storm'], weapons: ['wpn_archangel_sword'] }, rewardLabel: 'Título "Señor de las Piedras" + Wing of Storm' }
 ];
 
-// Fase 4 (WoW: Midnight): Contratos de Presa (Prey) en Mundo Abierto
+// Contratos de Presa en Mundo Abierto
 export const PREY_CONTRACTS = [
   {
     id: 'prey_normal', tier: 'normal', name: 'Contrato Normal: Rastro del Bosque', reqLv: 8,
@@ -1830,13 +1830,13 @@ export const PREY_CONTRACTS = [
   }
 ];
 
-// Fase 4: Calendario Automático de Eventos Estacionales (WoW World Events × MU S6)
+// Calendario Automático de Eventos Estacionales de MU S6
 export const SEASONAL_EVENTS = [
   {
     id: 'winter_devias', name: 'Festival de Invierno en Devias', icon: '❄️', color: '#38bdf8',
-    zoneId: 'devias', xpBonus: 0.15, bossTpl: 'winter_grinch', bossName: 'El Grinch Escarchado',
+    zoneId: 'devias', xpBonus: 0.15, bossTpl: 'winter_grinch', bossName: 'Yeti Robaregalos',
     traderCoins: 35, title: 'Caminante del Invierno',
-    desc: '+15% XP Estacional en todo el reino y Jefe Festivo "El Grinch Escarchado" en Devias.'
+    desc: '+15% XP Estacional en todo el reino y Jefe Festivo "Yeti Robaregalos" en Devias.'
   },
   {
     id: 'lunar_noria', name: 'Festival Lunar de Noria', icon: '🏮', color: '#facc15',
@@ -2304,7 +2304,7 @@ export const MOB_TEMPLATES = {
     ]
   },
   winter_grinch: {
-    id: 'winter_grinch', modelTpl: 'yeti_dev', name: 'El Grinch Escarchado (Jefe Estacional)', level: 26, rank: 'boss', isSeasonalBoss: true,
+    id: 'winter_grinch', modelTpl: 'yeti_dev', name: 'Yeti Robaregalos (Jefe Estacional)', level: 26, rank: 'boss', isSeasonalBoss: true,
     hp: 4800, dmg: 86, xp: 3100, zen: 2800, speed: 4.7, range: 5.5, scale: 2.05, bodyColor: '#0e7490', accentColor: '#38bdf8', shape: 'brute',
     phases: [{ hpPct: 0.45, yell: '¡El invierno eterno congelará vuestros regalos de Lorencia!', dmgMult: 1.20, color: '#38bdf8' }],
     mechanics: [

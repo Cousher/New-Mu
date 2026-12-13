@@ -22,6 +22,8 @@ import { findNextWaypoint, resolveObstacleCollision } from './pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine/muMapData.js';
 import { sound } from '../engine/audio.js';
 import {
+  MAX_MYTHIC_LEVEL,
+  applyDiminishingReturns,
   calcUpgradeSuccessRate,
   calcChaosUpgradeCost,
   calcBoxFusionCost,
@@ -33,6 +35,11 @@ import {
   MAX_STASH_SLOTS,
   MAX_GREMORY_SLOTS,
   PARTY_SUPPORT_BY_CLASS,
+  SEAL_TIERS,
+  SEAL_ORDER,
+  SEAL_EXCHANGE_RATIO,
+  createDefaultSeals,
+  getSealUpgradeSpec,
   refreshCatalystCharges,
   calcMythicRunScore
 } from '../../shared/rules.js';
@@ -52,8 +59,8 @@ import {
 function normalizeKeystone(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
-    level: Math.max(2, Math.min(10, Number(r.level) || 2)),
-    bestLevel: Math.max(0, Number(r.bestLevel ?? r.bestCleared) || 0),
+    level: Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Number(r.level) || 2)),
+    bestLevel: Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Number(r.bestLevel ?? r.bestCleared) || 0)),
     scores: r.scores && typeof r.scores === 'object' ? { ...r.scores } : {},
     rating: Math.max(0, Math.round(Number(r.rating) || 0)),
     portals: r.portals && typeof r.portals === 'object' ? { ...r.portals } : {},
@@ -119,6 +126,11 @@ export class GameState {
     this.apexSpentMaster = 0;
 
     this.jewels = { bless: 3, soul: 1, chaos: 2, life: 1, harmony: 1 };
+    const defSeals = createDefaultSeals();
+    this.seals = defSeals.seals;
+    this.sealCap = defSeals.sealCap;
+    this.bossPity = {};
+    this.interruptMissFlash = null;
     this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 };
     this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
     this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
@@ -129,7 +141,7 @@ export class GameState {
     this.catalyst = refreshCatalystCharges(null);
     this.prey = null;
     this.unlockedTitles = [];
-    this.warbandMentors = { count: 0, xpBonus: 0 };
+    this.warbandMentors = { count: 0, xpBonus: 0, freeMode: false };
     this.seasonalEvent = getActiveSeasonalEvent();
     this.nodeCooldowns = {};
     this.equipment = { weapon: null, offhand: null, helm: null, armor: null, pants: null, gloves: null, boots: null, ring: null, trinket: null, wings: null, pet: null };
@@ -292,6 +304,9 @@ export class GameState {
       apexSpentTalent: this.apexSpentTalent || 0,
       apexSpentMaster: this.apexSpentMaster || 0,
       jewels: this.jewels,
+      seals: this.seals || createDefaultSeals().seals,
+      sealCap: this.sealCap || createDefaultSeals().sealCap,
+      bossPity: this.bossPity || {},
       seedSpheres: this.seedSpheres || { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 },
       materials: this.materials || { ore: 0, crystal: 0, herb: 0, essence: 0 },
       professions: this.professions || { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
@@ -456,6 +471,15 @@ export class GameState {
     if (Number.isFinite(Number(d.apexSpentTalent))) this.apexSpentTalent = Math.max(0, Math.floor(Number(d.apexSpentTalent)));
     if (Number.isFinite(Number(d.apexSpentMaster))) this.apexSpentMaster = Math.max(0, Math.floor(Number(d.apexSpentMaster)));
     if (d.jewels && typeof d.jewels === 'object') this.jewels = { bless: 0, soul: 0, chaos: 0, life: 0, harmony: 0, ...d.jewels };
+    if (d.seals && typeof d.seals === 'object') this.seals = { world: 0, dungeon: 0, mythic: 0, raid: 0, ...d.seals };
+    if (d.sealCap && typeof d.sealCap === 'object') {
+      const defCap = createDefaultSeals().sealCap;
+      this.sealCap = {
+        startWeek: Number.isFinite(Number(d.sealCap.startWeek)) ? Math.floor(Number(d.sealCap.startWeek)) : defCap.startWeek,
+        earned: { world: 0, dungeon: 0, mythic: 0, raid: 0, ...(d.sealCap.earned || {}) }
+      };
+    }
+    if (d.bossPity && typeof d.bossPity === 'object') this.bossPity = { ...d.bossPity };
     if (d.seedSpheres && typeof d.seedSpheres === 'object') this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0, ...d.seedSpheres };
     if (d.materials && typeof d.materials === 'object') this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0, ...d.materials };
     if (d.professions && typeof d.professions === 'object') this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1, ...d.professions };
@@ -727,6 +751,10 @@ export class GameState {
     this.apexSpentTalent = 0;
     this.apexSpentMaster = 0;
     this.jewels = { bless: 3, soul: 2, chaos: 2, life: 1, harmony: 1 };
+    const initSeals = createDefaultSeals();
+    this.seals = initSeals.seals;
+    this.sealCap = initSeals.sealCap;
+    this.bossPity = {};
     this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 };
     this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
     this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
@@ -783,7 +811,7 @@ export class GameState {
     this.enterZone('lorencia');
     this.started = true;
 
-    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — 37 Reinos Season 6 Update 43 (MU S6 × WoW)!`);
+    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — 37 Reinos Season 6 Update 43!`);
     this.addChat('system', `Tips: Pulsa [F] frente a cualquier NPC o Piedra de Lore, [J] Códice de Lore, [M] Atlas de 37 Reinos, [I] Eventos Oficiales, [L] Campaña.`);
     this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Habla conmigo [F] o consulta tu rastreador.`);
     this.save(true);
@@ -918,7 +946,7 @@ export class GameState {
     this.recalcStats(false);
     sound.playClick();
     this.save(true);
-    return { ok: true, msg: `¡Talentos WoW reiniciados (+${spent + apexPts} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!` };
+    return { ok: true, msg: `¡Talentos reiniciados (+${spent + apexPts} pts devueltos${cost ? `, -${cost} Zen` : ', gratis Nv.1-9'})!` };
   }
 
   recalcStats(refill = false) {
@@ -1097,15 +1125,20 @@ export class GameState {
     sp = Math.round(sp * (1 + spPct));
     armor = Math.round(armor * (1 + armorPct));
 
+    const effCrit = applyDiminishingReturns(crit, 45, 70, 85);
+    const effHaste = applyDiminishingReturns(haste, 35, 55, 65);
+    const effExcRate = applyDiminishingReturns(excRate, 40, 65, 78);
+    const effDmgRed = applyDiminishingReturns(dmgRed, 0.35, 0.55, 0.68);
+
     this.computed = {
       maxHp, maxMp, maxSd, ap, sp, armor,
-      crit: Math.min(85, Math.round(crit * 10) / 10),
+      crit: Math.round(effCrit * 10) / 10,
       critDmg: Math.min(2.4, Math.round(critDmg * 100) / 100),
-      haste: Math.min(65, Math.round(haste)),
+      haste: Math.round(effHaste),
       dodge: Math.min(24, Math.round(dodge * 10) / 10),
-      excRate: Math.min(78, Math.round(excRate)),
+      excRate: Math.round(effExcRate),
       doubleRate: Math.min(48, Math.round(doubleRate)),
-      dmgRed: Math.min(0.68, dmgRed),
+      dmgRed: Math.round(effDmgRed * 1000) / 1000,
       dmgTakenMult, dmgMult, reflect, ignoreDef,
       sdRegen, sdBypass: Math.min(0.50, sdBypass),
       leech: Math.min(0.35, leech),
@@ -1137,8 +1170,9 @@ export class GameState {
   enterZone(zoneId, via = 'map') {
     const z = ZONES[zoneId];
     if (!z) return false;
-    const minAllowedLv = Math.max(1, (z.minLv || 1) - 5);
-    if (this.onlineMode && !this.isAdmin && zoneId !== 'lorencia' && (this.level || 1) < minAllowedLv) {
+    const minAllowedLv = Math.max(1, (z.reqLv ?? z.minLv ?? 1) - 5);
+    const altFreeBypass = !!(z.type === 'open' && (this.warbandMentors?.freeMode || (this.warbandMentors?.count || 0) > 0));
+    if (this.onlineMode && !this.isAdmin && !altFreeBypass && zoneId !== 'lorencia' && (this.level || 1) < minAllowedLv) {
       const nearPortal = (ZONES[this.zoneId]?.portals || []).some(pt => pt.to === zoneId && Math.hypot(pt.x - this.player.x, pt.z - this.player.z) <= 18);
       if (!nearPortal) {
         this.addChat('system', `⛔ [${z.name}] Requiere al menos Nivel ${minAllowedLv} para viajar directamente.`);
@@ -1802,7 +1836,7 @@ export class GameState {
       p.activeProc = { ...cls.proc, remain: cls.proc.dur };
       sound.playProc();
       this.spawnFloatingText(p.x, p.y + 0.8, p.z, `✦ ¡PROC: ${cls.proc.name}!`, '#fde047', true);
-      this.addChat('combat', `✦ [Proc WoW] ¡${cls.proc.name}! ${cls.proc.desc} (${cls.proc.dur}s).`);
+      this.addChat('combat', `✦ [Efecto] ¡${cls.proc.name}! ${cls.proc.desc} (${cls.proc.dur}s).`);
     }
   }
 
@@ -2274,7 +2308,7 @@ export class GameState {
         this.recalcStats(true);
         sound.playLevelUp();
         this.spawnVfx('pillar', this.player.x, this.player.y, this.player.z, '#facc15', { radius: 3.4, life: 1.2 });
-        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, '+5 Puntos MU [C] • +1 Talento WoW [N] • Sin Resets', '#facc15');
+        this.pushBanner(`¡SUBISTE A NIVEL ${this.level}!`, '+5 Puntos MU [C] • +1 Talento [N] • Sin Resets', '#facc15');
         this.addChat('system', `¡Has alcanzado el Nivel ${this.level}! Ganaste +5 Puntos de Atributo MU y +1 Punto de Talento.`);
       }
     } else if (this.masterLevel < 40) {
@@ -3339,7 +3373,7 @@ export class GameState {
     if (util.kind === 'bloodlust' && (p.satedRemain || 0) > 0) {
       const rem = Math.ceil(p.satedRemain);
       this.spawnFloatingText(p.x, p.y, p.z, `Saciado (${rem}s)`, '#f87171');
-      this.addChat('combat', `⏳ [Saciado] Aún no puedes recibir otro Heroísmo / Ansia de Sangre (${rem}s restantes).`);
+      this.addChat('combat', `⏳ [Saciado] Aún no puedes recibir otra Furia de Banda (${rem}s restantes).`);
       return { ok: false, msg: `Saciado (${rem}s restantes).` };
     }
     const target = this.getTarget();
@@ -3469,6 +3503,64 @@ export class GameState {
     this.pushBanner('⚗️ ¡PIEZA ANCIENT CATALIZADA!', `${disp} (Cargas restantes: ${this.catalyst.charges})`, '#34d399');
     this.save(true);
     return { ok: true, msg: `⚗️ ¡Transformaste tu pieza en [${disp}] conservando +${converted.plus}${converted.luck ? ' y Luck' : ''}!` };
+  }
+
+  sealUpgrade(itemUid) {
+    const invIdx = this.inventory.findIndex(i => i && i.uid === itemUid);
+    const eqSlot = Object.keys(this.equipment).find(sl => this.equipment[sl]?.uid === itemUid);
+    const item = invIdx >= 0 ? this.inventory[invIdx] : (eqSlot ? this.equipment[eqSlot] : null);
+    if (!item) return { ok: false, msg: 'Selecciona una pieza válida de tu equipo o mochila.' };
+    const spec = getSealUpgradeSpec(item);
+    if (!spec) return { ok: false, msg: 'Este objeto no admite mejora segura con Sellos.' };
+    if (!spec.canUpgrade) {
+      return { ok: false, msg: `Esta pieza (${spec.tier.short}) ya alcanzó su tope seguro +${spec.maxSafePlus}. Sigue subiéndola hasta +15 con Joyas y Chaos Machine.` };
+    }
+    const haveSeals = Number(this.seals?.[spec.origin]) || 0;
+    if (haveSeals < spec.costSeals) {
+      return { ok: false, msg: `Necesitas ${spec.costSeals}× ${spec.tier.name} (tienes ${haveSeals}).` };
+    }
+    if (this.zen < spec.costZen) {
+      return { ok: false, msg: `Necesitas ${spec.costZen.toLocaleString()} Zen.` };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('seal_upgrade', { itemUid });
+      return { ok: true, msg: `Reforzando ${item.name} con ${spec.tier.name}...` };
+    }
+    if (!this.seals || typeof this.seals !== 'object') this.seals = createDefaultSeals().seals;
+    this.seals[spec.origin] = haveSeals - spec.costSeals;
+    this.zen -= spec.costZen;
+    item.origin = spec.origin;
+    item.plus = spec.curPlus + 1;
+    this.records.maxPlus = Math.max(this.records.maxPlus || 0, item.plus);
+    this.recalcStats(false);
+    this.notifyQuestChaos();
+    sound.playForge(true);
+    const disp = getItemDisplayName(item);
+    this.pushBanner('🛡 ¡MEJORA SEGURA POR SELLO!', `${disp} (0% rotura)`, spec.tier.color || '#4ade80');
+    this.save(true);
+    return { ok: true, msg: `🛡 ¡[${disp}] reforzado de forma segura (+${item.plus}/${spec.maxSafePlus}) usando ${spec.costSeals}× ${spec.tier.name}!` };
+  }
+
+  sealExchange(fromTier) {
+    const spec = SEAL_TIERS[fromTier];
+    if (!spec || !spec.nextTier) {
+      return { ok: false, msg: 'Este Sello ya es el rango máximo y no puede ascenderse más.' };
+    }
+    const nextSpec = SEAL_TIERS[spec.nextTier];
+    const have = Number(this.seals?.[fromTier]) || 0;
+    if (have < SEAL_EXCHANGE_RATIO) {
+      return { ok: false, msg: `Necesitas ${SEAL_EXCHANGE_RATIO}× ${spec.name} para convertir en 1× ${nextSpec.name} (tienes ${have}).` };
+    }
+    if (this.onlineMode && this.net) {
+      this.net.sendEcoAction('seal_exchange', { fromTier });
+      return { ok: true, msg: `Intercambiando ${SEAL_EXCHANGE_RATIO}× ${spec.short} → 1× ${nextSpec.short}...` };
+    }
+    if (!this.seals || typeof this.seals !== 'object') this.seals = createDefaultSeals().seals;
+    this.seals[fromTier] = have - SEAL_EXCHANGE_RATIO;
+    this.seals[spec.nextTier] = (Number(this.seals[spec.nextTier]) || 0) + 1;
+    sound.playForge(true);
+    this.save(true);
+    return { ok: true, msg: `✦ Convertiste ${SEAL_EXCHANGE_RATIO}× ${spec.name} en 1× ${nextSpec.name}.` };
   }
 
   startPreyContract(contractId, zoneId = '') {

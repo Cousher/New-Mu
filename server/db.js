@@ -497,11 +497,12 @@ export class RealmDB {
 
   getWarbandMentorInfo(accountOrKey) {
     const acc = typeof accountOrKey === 'string' ? this.getAccount(accountOrKey) : accountOrKey;
-    if (!acc || !Array.isArray(acc.characters)) return { count: 0, xpBonus: 0 };
+    if (!acc || !Array.isArray(acc.characters)) return { count: 0, xpBonus: 0, freeMode: false };
     const count = acc.characters.filter(c => c && (Number(c.level) || 1) >= 60).length;
     return {
       count,
-      xpBonus: Math.min(0.30, +(count * 0.10).toFixed(2))
+      xpBonus: Math.min(0.30, +(count * 0.10).toFixed(2)),
+      freeMode: count > 0
     };
   }
 
@@ -762,6 +763,10 @@ export class RealmDB {
       classId,
       factionId
     });
+    const mentorInfo = this.getWarbandMentorInfo(acc);
+    if (mentorInfo.freeMode) {
+      starter.tutorial = { step: 5, done: true };
+    }
     const newChar = { ...starter, charId, slot: freeSlot };
     chars.push(newChar);
     chars.sort((a, b) => a.slot - b.slot);

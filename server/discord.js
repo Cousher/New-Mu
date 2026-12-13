@@ -31,7 +31,7 @@ export function notifyDiscord(eventType, { title = '', description = '', color =
       title: String(title || eventType || 'Evento del Reino').slice(0, 200),
       description: String(description || '').slice(0, 1500),
       color: embedColor,
-      footer: { text: `MU Season 6 × Warcraft • ${eventType}` },
+      footer: { text: `MU: Crónicas de Lorencia (Season 6) • ${eventType}` },
       timestamp: new Date().toISOString()
     }]
   };

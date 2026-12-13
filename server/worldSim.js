@@ -14,7 +14,15 @@ import { CLASS_DATA } from '../src/data/classes.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { findNextWaypoint, resolveObstacleCollision } from '../src/game/pathfinding.js';
 import { findNearestMuWalkable, isMuSafeZone } from '../src/engine/muMapData.js';
-import { computeHeroStats, computeServerHit, getMaxSkillReach, PARTY_SUPPORT_BY_CLASS } from '../shared/rules.js';
+import {
+  MAX_MYTHIC_LEVEL,
+  MAX_MYTHIC_LOOT_LEVEL,
+  calcWorldBossHpMultiplier,
+  computeHeroStats,
+  computeServerHit,
+  getMaxSkillReach,
+  PARTY_SUPPORT_BY_CLASS
+} from '../shared/rules.js';
 import {
   SKILL_AURA_PROCS,
   applyAuraToEntity,
@@ -83,6 +91,29 @@ export class WorldSim {
     return Math.round(sum / spanSec);
   }
 
+  /**
+   * Non-linear dynamic HP scaling for open-world / seasonal / golden bosses (1..40+ players).
+   * Preserves current HP ratio as players join so the fight scales smoothly without punishing late arrivals.
+   */
+  updateWorldBossScaling(zId, mob, playersInZone = null) {
+    if (!mob || mob.dead || !mob.scalableWorldBoss || !mob.baseWorldHp) return false;
+    const players = Array.isArray(playersInZone) ? playersInZone : this.cb.getPlayersInZone(zId);
+    const activeSet = new Set(mob.contributors ? mob.contributors.keys() : []);
+    for (const p of players) {
+      if (isMuSafeZone(zId, p.x, p.z)) continue;
+      if (Math.hypot(p.x - mob.x, p.z - mob.z) <= 45) activeSet.add(p.id);
+    }
+    const count = Math.max(1, activeSet.size);
+    const mult = calcWorldBossHpMultiplier(count);
+    const targetMaxHp = Math.max(mob.baseWorldHp, Math.round(mob.baseWorldHp * mult));
+    if (targetMaxHp === mob.maxHp && mob.scaledPlayerCount === count) return false;
+    const ratio = Math.max(0.01, Math.min(1, mob.hp / Math.max(1, mob.maxHp)));
+    mob.maxHp = targetMaxHp;
+    mob.hp = Math.max(1, Math.round(targetMaxHp * ratio));
+    mob.scaledPlayerCount = count;
+    return true;
+  }
+
   spawnPreyAmbush(player, preyInfo) {
     if (!player || !preyInfo) return { ok: false };
     const z = this.zones[player.zoneId];
@@ -137,6 +168,10 @@ export class WorldSim {
     mob.name = ev.bossName || mob.name;
     mob.noRespawn = true;
     mob.isSeasonalBoss = true;
+    mob.scalableWorldBoss = true;
+    mob.baseWorldHp = mob.maxHp;
+    mob.scaledPlayerCount = 1;
+    this.updateWorldBossScaling(zId, mob);
     z.mobs.push(mob);
     this.cb.broadcastAll({
       t: 'banner',
@@ -179,7 +214,7 @@ export class WorldSim {
     if (!MYTHIC_ZONES.has(zoneId) || !this.zones[zoneId]) {
       return { ok: false, error: 'Piedras Angulares Míticas+ solo se activan en Blood Castle, Kalima, Kanturu, Raklion, Swamp o Land of Trials.' };
     }
-    const lv = Math.max(0, Math.min(10, Math.floor(Number(level) || 0)));
+    const lv = Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Math.floor(Number(level) || 0)));
     if (lv < 2) {
       delete this.mythicRuns[zoneId];
       this.initZone(zoneId);
@@ -191,9 +226,10 @@ export class WorldSim {
     const affixes = getMythicAffixesForLevel(lv);
     this.initZone(zoneId);
     const z = this.zones[zoneId];
-    const baseHpScale = 1 + (lv - 1) * 0.16;
-    const baseDmgScale = 1 + (lv - 1) * 0.11;
-    const rewardScale = 1 + (lv - 1) * 0.18;
+    const prestigeMult = lv > MAX_MYTHIC_LOOT_LEVEL ? Math.pow(1.08, lv - MAX_MYTHIC_LOOT_LEVEL) : 1.0;
+    const baseHpScale = (1 + (lv - 1) * 0.16) * prestigeMult;
+    const baseDmgScale = (1 + (lv - 1) * 0.11) * (lv > MAX_MYTHIC_LOOT_LEVEL ? Math.pow(1.05, lv - MAX_MYTHIC_LOOT_LEVEL) : 1.0);
+    const rewardScale = 1 + (Math.min(MAX_MYTHIC_LOOT_LEVEL, lv) - 1) * 0.18;
 
     for (const m of z.mobs) {
       let hpMult = baseHpScale;
@@ -215,7 +251,7 @@ export class WorldSim {
       m.mythicLevel = lv;
     }
 
-    const totalSec = 360 + lv * 15;
+    const totalSec = 360 + Math.min(MAX_MYTHIC_LOOT_LEVEL, lv) * 15;
     const participants = new Set();
     if (starter?.id) participants.add(starter.id);
     for (const p of this.cb.getPlayersInZone(zoneId)) participants.add(p.id);
@@ -235,17 +271,18 @@ export class WorldSim {
 
     const snap = this.getMythicState(zoneId);
     const affixNames = affixes.map(a => MYTHIC_AFFIXES[a]?.name || a).join(' + ');
+    const deathPen = lv >= 7 ? 15 : 5;
     this.cb.broadcastAll({ t: 'mythic_event', ...snap, announce: true });
     this.cb.broadcastZone(zoneId, {
       t: 'banner',
-      title: `🔑 ¡PIEDRA ANGULAR MÍTICA +${lv}!`,
-      sub: `${ZONES[zoneId].name} • Afijos: ${affixNames} • Tiempo: ${Math.floor(totalSec / 60)}m ${totalSec % 60}s`,
+      title: `🔑 ¡PIEDRA ANGULAR MÍTICA +${lv}!${lv > MAX_MYTHIC_LOOT_LEVEL ? ' (PRESTIGIO)' : ''}`,
+      sub: `${ZONES[zoneId].name} • Afijos: ${affixNames} • Tiempo: ${Math.floor(totalSec / 60)}m ${totalSec % 60}s (-${deathPen}s/muerte)`,
       color: '#a855f7'
     });
     this.cb.broadcastAll({
       t: 'chat',
       channel: 'world',
-      text: `🔑 [MÍTICA +${lv}] ${starter?.name || 'Un grupo'} activó ${ZONES[zoneId].name} Mítica +${lv} (${affixNames}).`
+      text: `🔑 [MÍTICA +${lv}] ${starter?.name || 'Un grupo'} activó ${ZONES[zoneId].name} Mítica +${lv} (${affixNames}, penalización -${deathPen}s por muerte).`
     });
     return { ok: true, state: snap };
   }
@@ -262,6 +299,7 @@ export class WorldSim {
       id: zoneId,
       mobs,
       telegraphs: [],
+      heroZones: [],
       capturePoints: (def.capturePoints || []).map(cp => ({ ...cp })),
       pvpScore: { alliance: 0, legion: 0 }
     };
@@ -369,6 +407,10 @@ export class WorldSim {
 
     const mob = this.createMob(targetZoneId, tplId, cx, cz, 4, 0, 1);
     mob.noRespawn = true;
+    mob.scalableWorldBoss = true;
+    mob.baseWorldHp = mob.maxHp;
+    mob.scaledPlayerCount = 1;
+    this.updateWorldBossScaling(targetZoneId, mob);
     z.mobs.push(mob);
 
     this.goldenEvent = {
@@ -741,7 +783,10 @@ export class WorldSim {
 
     const lv = Math.max(1, target.level || 1);
     const armorMit = stats.armor / (stats.armor + 160 + lv * 12);
-    let dmgMult = (1 - armorMit) * (1 - Math.min(0.65, stats.dmgRed || 0));
+    let dmgMult = (1 - armorMit) * (1 - Math.min(0.68, stats.dmgRed || 0));
+    if (stats.mechanics?.apex?.kind === 'imperial_ward') {
+      dmgMult *= (stats.mechanics.apex.dmgTakenMult || 0.92);
+    }
     if (target.bannerMitUntil && now < target.bannerMitUntil) dmgMult *= 0.85;
     if (target.battleRezUntil && now < target.battleRezUntil) dmgMult *= 0.92;
     const finalDmg = Math.max(2, Math.round(rawDmg * dmgMult));
@@ -770,6 +815,7 @@ export class WorldSim {
     let died = false;
     let battleRezTriggered = false;
     let respawnPos = null;
+    let mythicPenaltySec = 0;
     if (target.hp <= 0) {
       if (target.battleRezUntil && now < target.battleRezUntil) {
         target.battleRezUntil = 0;
@@ -800,6 +846,21 @@ export class WorldSim {
             if (mm.aggroTarget === target.id) mm.aggroTarget = null;
           }
         }
+        // Mythic+ Progressive Death Timer Penalty (-5s for +2..+6, -15s for +7..+20)
+        const mRun = this.mythicRuns[target.zoneId];
+        if (mRun && mRun.active && !mRun.completed) {
+          mythicPenaltySec = mRun.level >= 7 ? 15 : 5;
+          mRun.remain = Math.max(0, mRun.remain - mythicPenaltySec);
+          this.cb.broadcastZone(target.zoneId, {
+            t: 'mythic_event',
+            ...this.getMythicState(target.zoneId)
+          });
+          this.cb.broadcastZone(target.zoneId, {
+            t: 'chat',
+            channel: 'combat',
+            text: `☠ [Mítica +${mRun.level}] ${target.name} cayó en combate (-${mythicPenaltySec}s al temporizador).`
+          });
+        }
       }
     }
 
@@ -811,12 +872,13 @@ export class WorldSim {
       newSd: Math.round(target.sd),
       died,
       battleRezTriggered,
+      ...(mythicPenaltySec ? { mythicPenaltySec } : {}),
       ...(respawnPos ? { respawnPos } : {}),
       source: sourceName,
       ...(extra.mobUid ? { mobUid: extra.mobUid } : {}),
       ...(extra.shake ? { shake: extra.shake } : {})
     });
-    return { dmg: finalDmg, died, battleRezTriggered };
+    return { dmg: finalDmg, died, battleRezTriggered, mythicPenaltySec };
   }
 
   /**
@@ -982,6 +1044,31 @@ export class WorldSim {
     if (mob.physVulnTimer > 0 && attackerStats.ap >= attackerStats.sp) raidMult *= 1.08;
     if (mob.magicVulnTimer > 0 && attackerStats.sp >= attackerStats.ap) raidMult *= 1.08;
     if (player.bloodlustUntil && now < player.bloodlustUntil) raidMult *= 1.15;
+
+    // Real Mechanical Heroic Path & Apex Capstone Modifiers (Server-Authoritative!)
+    const heroMech = attackerStats.mechanics?.heroic || null;
+    const apexMech = attackerStats.mechanics?.apex || null;
+    let extraTag = hit.tag;
+    let floatColor = hit.color;
+    let isBig = hit.big;
+    const mechanicProcs = [];
+
+    if (!isReflect && heroMech?.kind === 'execute_burst' && mob.maxHp > 0 && (mob.hp / mob.maxHp) <= (heroMech.hpThreshold || 0.30)) {
+      raidMult *= (1 + (heroMech.dmgMult || 0.22));
+      extraTag = `${extraTag} ¡EJECUCIÓN!`;
+      floatColor = '#f43f5e';
+      isBig = true;
+      mechanicProcs.push('execute_burst');
+    }
+    if (!isReflect && apexMech) {
+      if (apexMech.kind === 'combo_burst_sd' && isCombo) {
+        raidMult *= (1 + (apexMech.comboDmgMult || 0.22));
+        mechanicProcs.push('apex_combo_burst');
+      } else if (apexMech.dmgBonus > 0) {
+        raidMult *= (1 + apexMech.dmgBonus);
+      }
+    }
+
     const dmg = Math.max(5, Math.round(hit.dmg * raidMult));
 
     this.recordPlayerDamage(player, dmg, now);
@@ -989,6 +1076,9 @@ export class WorldSim {
     mob.hitFlash = 0.22;
     notifyEntityDamagedAuras(mob, dmg);
     mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + dmg);
+    if (mob.scalableWorldBoss && !mob.dead && mob.hp > 0) {
+      this.updateWorldBossScaling(player.zoneId, mob);
+    }
     if (!mob.helperContributors) mob.helperContributors = new Map();
     mob.helperContributors.set(player.id, !!msg.helperActive);
     if (mob.crywolfEvent) this.events.registerCrywolfParticipant(player.id);
@@ -998,6 +1088,64 @@ export class WorldSim {
     if (mob.dgEvent && this.events.doppelganger.active) this.events.doppelganger.participants.add(player.id);
     if (mob.igEvent && this.events.imperialGuardian.active) this.events.imperialGuardian.participants.add(player.id);
     if (this.mythicRuns[player.zoneId]?.active) this.mythicRuns[player.zoneId].participants.add(player.id);
+
+    // Post-hit Apex / Heroic Path sustain & ground-zone mechanics (once per cast!)
+    let vitalsChanged = false;
+    if (!isReflect && !sameCastExtraTarget) {
+      const maxHp = Math.max(100, player.maxHp || attackerStats.maxHp || 200);
+      const maxSd = Math.max(80, player.maxSd || attackerStats.maxSd || 100);
+      if (apexMech?.kind === 'combo_burst_sd' && isCombo) {
+        const sdGain = Math.round(maxSd * (apexMech.sdRestorePct || 0.15));
+        player.sd = Math.min(maxSd, (player.sd || 0) + sdGain);
+        vitalsChanged = true;
+        this.cb.sendToPlayer(player.id, {
+          t: 'float_text', x: player.x, y: player.y + 0.9, z: player.z,
+          text: `+${sdGain} SD (Ápice)`, color: '#38bdf8', big: false
+        });
+      }
+      if (apexMech?.kind === 'hit_sd_barrier') {
+        const sdGain = Math.max(4, Math.round(maxSd * (apexMech.sdRestorePct || 0.06)));
+        player.sd = Math.min(maxSd, (player.sd || 0) + sdGain);
+        vitalsChanged = true;
+      }
+      if (apexMech?.kind === 'hybrid_leech_burst') {
+        const healGain = Math.max(3, Math.round(dmg * (apexMech.hpLeechPct || 0.04)));
+        player.hp = Math.min(maxHp, (player.hp || maxHp) + healGain);
+        vitalsChanged = true;
+      }
+
+      // Combo Ground Zone (MG Hoja del Duelo, DK Apex R4 Grieta de Acero, RF Apex R4 Onda de Chi)
+      const zoneSpec = isCombo
+        ? (heroMech?.kind === 'combo_ground_zone' ? heroMech : (apexMech?.spawnZone ? apexMech : null))
+        : null;
+      if (zoneSpec) {
+        if (!Array.isArray(z.heroZones)) z.heroZones = [];
+        if (z.heroZones.length < 12) {
+          const pwr = Math.max(attackerStats.ap, attackerStats.sp);
+          z.heroZones.push({
+            casterId: player.id,
+            casterName: player.name,
+            name: zoneSpec.name || 'Runa de Combate',
+            x: mob.x,
+            z: mob.z,
+            radius: zoneSpec.radius || 6.5,
+            remain: zoneSpec.duration || 4.0,
+            tickCd: 0.9,
+            tickDmg: Math.max(12, Math.round(pwr * (zoneSpec.dmgScale || 0.55))),
+            color: zoneSpec.color || '#f43f5e'
+          });
+          mechanicProcs.push('combo_ground_zone');
+          this.cb.broadcastZone(player.zoneId, {
+            t: 'vfx', kind: 'ring', x: mob.x, y: mob.y, z: mob.z,
+            color: zoneSpec.color || '#f43f5e', radius: zoneSpec.radius || 6.5, life: 1.2
+          });
+          this.cb.broadcastZone(player.zoneId, {
+            t: 'float_text', x: mob.x, y: mob.y + mob.scale * 1.15, z: mob.z,
+            text: `✦ ${zoneSpec.name || 'Runa de Combate'}`, color: zoneSpec.color || '#f43f5e', big: true
+          });
+        }
+      }
+    }
 
     // Social Pack Aggro ("Call for Help"): idle camp mates within 8u assist when attacked!
     if (wasIdle && mob.rank !== 'boss' && !mob.golden && !mob.crywolfEvent && !mob.dsEvent && !mob.ccEvent && !mob.itEvent && !mob.dgEvent && !mob.igEvent) {
@@ -1013,7 +1161,7 @@ export class WorldSim {
       }
     }
 
-    // WoW Real Threat Table & Tank Taunt (only if skill actually has taunt!)
+    // Real Threat Table & Tank Taunt (only if skill actually has taunt!)
     const skillDef = hit.skill;
     const allowTaunt = !!(skillDef?.taunt && msg.taunt);
     const threatMult = Math.max(0.25, Math.min(3.5, Number(skillDef?.threatMult) || (isReflect ? 0.7 : 1.0)));
@@ -1038,7 +1186,7 @@ export class WorldSim {
       }
     }
 
-    // WoW Multi-Phase Raid Boss Transitions (65% & 30% HP)
+    // Multi-Phase Raid Boss Transitions (65% & 30% HP)
     if (mob.hp > 0 && mob.phases && mob.phaseIdx < mob.phases.length) {
       const ph = mob.phases[mob.phaseIdx];
       if (ph && mob.hp / mob.maxHp <= ph.hpPct) {
@@ -1058,7 +1206,7 @@ export class WorldSim {
       }
     }
 
-    // Interrupt boss cast ONLY if skill legitimately interrupts (+ Midnight 12.1 Failed Interrupt Feedback!)
+    // Interrupt boss cast ONLY if skill legitimately interrupts (+ Failed Interrupt Feedback + Heroic interrupt_cdr!)
     if (skillDef?.interrupt && msg.interrupt) {
       if (mob.casting) {
         const spellName = mob.casting.name;
@@ -1075,6 +1223,25 @@ export class WorldSim {
           spellName,
           x: mob.x, y: mob.y, z: mob.z
         });
+        if (heroMech?.kind === 'interrupt_cdr') {
+          const cdrSec = heroMech.cdrSec || 3;
+          const cdrMs = cdrSec * 1000;
+          if (player.skillLastCast) {
+            for (const rec of Object.values(player.skillLastCast)) {
+              if (rec && Number.isFinite(rec.at)) rec.at -= cdrMs;
+            }
+          }
+          const ruptureDmg = Math.max(10, Math.round(dmg * (heroMech.bonusDmgMult || 0.25)));
+          mob.hp -= ruptureDmg;
+          mob.contributors.set(player.id, (mob.contributors.get(player.id) || 0) + ruptureDmg);
+          this.recordPlayerDamage(player, ruptureDmg, now);
+          mechanicProcs.push('interrupt_cdr');
+          this.cb.sendToPlayer(player.id, { t: 'cd_reduce', sec: cdrSec, label: attackerStats.mechanics?.heroicName || 'Ruptura' });
+          this.cb.broadcastZone(player.zoneId, {
+            t: 'float_text', x: mob.x, y: mob.y + mob.scale * 1.25, z: mob.z,
+            text: `⚡ +${ruptureDmg} RUPTURA (-${cdrSec}s CD)`, color: '#fde047', big: true
+          });
+        }
       } else {
         this.cb.sendToPlayer(player.id, {
           t: 'combat_event',
@@ -1111,16 +1278,50 @@ export class WorldSim {
       }
     }
 
+    // Heroic Path Talent Aura Proc (Chispa de Kundun, Descarga Rúnica, Sifón Abisal)
+    if (!isReflect && heroMech?.kind === 'talent_aura_proc' && heroMech.auraId && mob.hp > 0 && rng() < (heroMech.chance || 0.45)) {
+      const extraAura = applyAuraToEntity(mob, heroMech.auraId, {
+        casterId: player.id,
+        casterName: player.name,
+        ap: attackerStats.ap,
+        sp: attackerStats.sp,
+        isPvp: false,
+        isBoss: mob.rank === 'boss',
+        nowMs: now
+      });
+      if (extraAura.applied) {
+        mechanicProcs.push('talent_aura_proc');
+        this.hooks.emit('auraApplied', { target: mob, aura: extraAura.aura, caster: player });
+      }
+      if (heroMech.leechSdPct > 0) {
+        const maxSd = Math.max(80, player.maxSd || attackerStats.maxSd || 100);
+        player.sd = Math.min(maxSd, (player.sd || 0) + Math.max(4, Math.round(maxSd * heroMech.leechSdPct)));
+        vitalsChanged = true;
+      }
+    }
+
+    if (vitalsChanged) {
+      this.cb.sendToPlayer(player.id, {
+        t: 'vitals_sync',
+        hp: Math.round(player.hp || 0),
+        maxHp: Math.round(player.maxHp || attackerStats.maxHp || 200),
+        mp: Math.round(player.mp || 0),
+        maxMp: Math.round(player.maxMp || attackerStats.maxMp || 100),
+        sd: Math.round(player.sd || 0),
+        maxSd: Math.round(player.maxSd || attackerStats.maxSd || 100)
+      });
+    }
+
     // Broadcast authoritative damage number to ALL players in zone (including attacker!)
     this.cb.broadcastZone(player.zoneId, {
       t: 'float_text',
       x: mob.x, y: mob.y + mob.scale * 0.6, z: mob.z,
-      text: `${dmg}${hit.tag}`,
-      color: hit.color,
-      big: hit.big
+      text: `${dmg}${extraTag}`,
+      color: floatColor,
+      big: isBig
     });
 
-    // 4. Authoritative WoW-Style Trinket On-Hit Proc!
+    // 4. Authoritative Trinket On-Hit Proc!
     let procTriggered = null;
     const proc = attackerStats.trinketProc;
     if (!isReflect && proc && proc.trigger === 'hit') {
@@ -1176,7 +1377,7 @@ export class WorldSim {
     if (mob.hp <= 0) {
       this.killMob(z, mob, player);
     }
-    return { ok: true, dmg, killed: mob.dead, procTriggered };
+    return { ok: true, dmg, killed: mob.dead, procTriggered, mechanicProcs };
   }
 
   killMob(z, mob, killer) {
@@ -1544,6 +1745,68 @@ export class WorldSim {
   }
 
   /**
+   * Applies healing to a player and converts excess overheal into Shield Defense (SD)
+   * when either caster or target has an `overheal_to_sd` Heroic Path mechanic!
+   * Also applies FE Apex Rank 4 `support_sd_shield` bonus SD when triggered by caster.
+   */
+  applyHealWithOverhealSd(caster, target, rawHealAmt, casterStats = null) {
+    if (!target) return { healed: 0, overhealSd: 0, apexSd: 0 };
+    const tStats = this.getAttackerStats(target);
+    const cStats = casterStats || (caster ? this.getAttackerStats(caster) : null);
+    const maxHp = Math.max(100, target.maxHp || tStats.maxHp || 200);
+    const maxSd = Math.max(80, target.maxSd || tStats.maxSd || 100);
+    target.maxHp = maxHp;
+    target.maxSd = maxSd;
+    if (!Number.isFinite(target.hp)) target.hp = maxHp;
+    if (!Number.isFinite(target.sd)) target.sd = maxSd;
+
+    const healAmt = Math.max(0, Math.round(rawHealAmt || 0));
+    const missing = Math.max(0, maxHp - target.hp);
+    const actualHeal = Math.min(missing, healAmt);
+    const overheal = Math.max(0, healAmt - actualHeal);
+    target.hp = Math.min(maxHp, target.hp + actualHeal);
+
+    let overhealSd = 0;
+    const cMech = cStats?.mechanics?.heroic;
+    const tMech = tStats?.mechanics?.heroic;
+    const ohMech = cMech?.kind === 'overheal_to_sd' ? cMech : (tMech?.kind === 'overheal_to_sd' ? tMech : null);
+    if (ohMech && overheal > 0) {
+      const ratio = ohMech.ratio || 0.75;
+      const beforeSd = target.sd;
+      target.sd = Math.min(maxSd, target.sd + Math.round(overheal * ratio));
+      overhealSd = Math.max(0, Math.round(target.sd - beforeSd));
+    }
+
+    let apexSd = 0;
+    if (cStats?.mechanics?.apex?.kind === 'support_sd_shield') {
+      const beforeSd = target.sd;
+      target.sd = Math.min(maxSd, target.sd + Math.round(maxSd * (cStats.mechanics.apex.sdRestorePct || 0.12)));
+      apexSd = Math.max(0, Math.round(target.sd - beforeSd));
+    }
+
+    const totalSdGain = overhealSd + apexSd;
+    if (totalSdGain > 0) {
+      this.cb.sendToPlayer(target.id, {
+        t: 'vitals_sync',
+        hp: Math.round(target.hp),
+        maxHp: Math.round(maxHp),
+        mp: Math.round(target.mp || 0),
+        maxMp: Math.round(target.maxMp || tStats.maxMp || 100),
+        sd: Math.round(target.sd),
+        maxSd: Math.round(maxSd)
+      });
+      this.cb.broadcastZone(target.zoneId, {
+        t: 'float_text',
+        x: target.x, y: target.y + 0.9, z: target.z,
+        text: `+${totalSdGain} SD`,
+        color: '#38bdf8',
+        big: false
+      });
+    }
+    return { healed: actualHeal, overhealSd, apexSd };
+  }
+
+  /**
    * Authoritative 7-Class Party Support Handler:
    * Strictly validates caster.classId against PARTY_SUPPORT_BY_CLASS and applies server-owned buff values & cooldown.
    */
@@ -1571,14 +1834,17 @@ export class WorldSim {
     }
 
     caster._lastSupportAt = now;
+    const casterStats = this.getAttackerStats(caster);
+    let totalOverhealSd = 0;
     if (validatedBuff?.reflect > 0) {
       const ownSkill = (CLASS_DATA[caster.classId]?.skills || []).find(sk => sk.buff?.id === reqBuffId);
       const selfDur = ownSkill?.buff?.dur || validatedBuff.dur || 14;
       caster.reflectUntil = now + selfDur * 1000;
     }
-    if (healPct > 0) {
-      caster.hp = Math.min(caster.maxHp || 200, (caster.hp || 100) + Math.round((caster.maxHp || 200) * healPct));
-      if (caster.classId === 'fe') applyAuraToEntity(caster, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
+    if (healPct > 0 || casterStats.mechanics?.apex?.kind === 'support_sd_shield') {
+      const selfRes = this.applyHealWithOverhealSd(caster, caster, Math.round((caster.maxHp || casterStats.maxHp || 200) * healPct), casterStats);
+      totalOverhealSd += selfRes.overhealSd + selfRes.apexSd;
+      if (healPct > 0 && caster.classId === 'fe') applyAuraToEntity(caster, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
     }
     const partySet = new Set(this.cb.getPartyMemberIds?.(caster.id) || []);
     const allies = this.cb.getPlayersInZone(caster.zoneId)
@@ -1586,9 +1852,10 @@ export class WorldSim {
 
     for (const ally of allies) {
       if (validatedBuff?.reflect > 0) ally.reflectUntil = now + (validatedBuff.dur || 14) * 1000;
-      if (healPct > 0) {
-        ally.hp = Math.min(ally.maxHp || 200, (ally.hp || 100) + Math.round((ally.maxHp || 200) * healPct));
-        if (caster.classId === 'fe') applyAuraToEntity(ally, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
+      if (healPct > 0 || casterStats.mechanics?.apex?.kind === 'support_sd_shield') {
+        const allyRes = this.applyHealWithOverhealSd(caster, ally, Math.round((ally.maxHp || 200) * healPct), casterStats);
+        totalOverhealSd += allyRes.overhealSd + allyRes.apexSd;
+        if (healPct > 0 && caster.classId === 'fe') applyAuraToEntity(ally, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
       }
       this.cb.sendToPlayer(ally.id, {
         t: 'ally_support_rx',
@@ -1602,13 +1869,13 @@ export class WorldSim {
     if (allies.length > 0 && caster.zoneId === 'loren_pvp') {
       this.events.creditSiegeMerit(caster, 'allyHeal', 1);
     }
-    return { ok: true, count: allies.length, healPct, buff: validatedBuff };
+    return { ok: true, count: allies.length, healPct, buff: validatedBuff, overhealSd: totalOverhealSd };
   }
 
   /**
-   * Fase 4 (WoW: Midnight × MU S6): Utilidades Estratégicas de Banda [X]
-   * - Bloodlust / Heroísmo (DL, DW): +25% Celeridad, +15% Daño, +15% Velocidad 20s + Saciado 120s
-   * - Battle Rez / Piedra de Alma (FE, SUM): Cura grupal + Pacto auto-resurrección 60s
+   * Utilidades Estratégicas de Banda [X]
+   * - Furia de Banda (DL, DW): +25% Celeridad, +15% Daño, +15% Velocidad 20s + Saciado 120s
+   * - Resurrección en Combate (FE, SUM): Cura grupal + Pacto auto-resurrección 60s
    * - Marcas Únicas de Banda (DK, MG, RF): Vulnerabilidad Física/Mágica/Debilitamiento sobre Jefes + buff de grupo
    */
   handleRaidUtility(caster, msg = {}) {
@@ -1631,7 +1898,7 @@ export class WorldSim {
         const rem = Math.ceil((caster.satedUntil - now) / 1000);
         this.cb.sendToPlayer(caster.id, {
           t: 'chat', channel: 'combat',
-          text: `⏳ [Saciado] Aún no puedes recibir otro Heroísmo / Ansia de Sangre (${rem}s restantes).`
+          text: `⏳ [Saciado] Aún no puedes recibir otra Furia de Banda (${rem}s restantes).`
         });
         return { ok: false, reason: 'sated', remainSec: rem };
       }
@@ -1663,9 +1930,10 @@ export class WorldSim {
 
     if (util.kind === 'battlerez') {
       caster._lastRaidUtilAt = now;
+      const casterStats = this.getAttackerStats(caster);
       const healPct = caster.classId === 'fe' ? 0.55 : 0.45;
       for (const ally of groupTargets) {
-        ally.hp = Math.min(ally.maxHp || 240, (ally.hp || 100) + Math.round((ally.maxHp || 240) * healPct));
+        this.applyHealWithOverhealSd(caster, ally, Math.round((ally.maxHp || 240) * healPct), casterStats);
         ally.battleRezUntil = now + 60000;
         this.cb.sendToPlayer(ally.id, {
           t: 'raid_utility_rx',
@@ -1818,25 +2086,36 @@ export class WorldSim {
         if (m.atkCd > 0) m.atkCd = Math.max(0, m.atkCd - dt);
         for (const mk of Object.keys(m.mechCds)) m.mechCds[mk] = Math.max(0, m.mechCds[mk] - dt);
 
-        // Tick periodic DoT auras on live mob
+        if (m.scalableWorldBoss && !m.evading) {
+          this.updateWorldBossScaling(zId, m, players);
+        }
+
+        // Tick periodic DoT auras on live mob (+ SUM Apex R4 dot_amplify!)
         if (m.auras && m.auras.size > 0 && !m.evading) {
           let killedByDot = false;
           let dotKiller = null;
           tickEntityAuras(m, dt, ({ kind, aura, def: aDef, amount }) => {
             if (kind !== 'dot' || m.dead) return;
-            m.hp -= amount;
+            const casterP = aura.casterId ? this.cb.getPlayerById(aura.casterId) : null;
+            let dotDmg = amount;
+            if (casterP) {
+              const cStats = this.getAttackerStats(casterP);
+              if (cStats?.mechanics?.apex?.kind === 'dot_amplify') {
+                dotDmg = Math.round(dotDmg * (1 + (cStats.mechanics.apex.dotMult || 0.18)));
+              }
+            }
+            m.hp -= dotDmg;
             if (aura.casterId) {
-              m.contributors.set(aura.casterId, (m.contributors.get(aura.casterId) || 0) + amount);
-              const casterP = this.cb.getPlayerById(aura.casterId);
+              m.contributors.set(aura.casterId, (m.contributors.get(aura.casterId) || 0) + dotDmg);
               if (casterP) {
-                this.recordPlayerDamage(casterP, amount);
+                this.recordPlayerDamage(casterP, dotDmg);
                 dotKiller = casterP;
               }
             }
             this.cb.broadcastZone(zId, {
               t: 'float_text',
               x: m.x, y: m.y + m.scale * 0.85, z: m.z,
-              text: `${aDef.badge} ${amount}`,
+              text: `${aDef.badge} ${dotDmg}`,
               color: aDef.color || '#fb923c',
               big: false
             });
@@ -2018,7 +2297,7 @@ export class WorldSim {
               const victim = combatPlayers[Math.floor(Math.random() * combatPlayers.length)];
               z.telegraphs.push({
                 mobUid: 'mythic_volcanic',
-                name: 'Pluma Volcánica (M+)',
+                name: 'Suelo Ígneo (M+)',
                 x: victim.x,
                 z: victim.z,
                 radius: 3.4,
@@ -2069,6 +2348,42 @@ export class WorldSim {
               this.applyMobDamageToPlayer(p, tg.dmg, tg.name, { shake: 0.85, noDodge: true });
             }
           }
+        }
+      }
+
+      // Tick Heroic Path / Apex Capstone ground AoE zones (e.g. Sello Carmesí, Grieta de Acero, Onda de Chi)
+      if (Array.isArray(z.heroZones) && z.heroZones.length) {
+        for (let hi = z.heroZones.length - 1; hi >= 0; hi--) {
+          const hz = z.heroZones[hi];
+          hz.remain -= dt;
+          hz.tickCd -= dt;
+          if (hz.tickCd <= 0) {
+            hz.tickCd = 1.0;
+            const casterP = hz.casterId ? this.cb.getPlayerById(hz.casterId) : null;
+            this.cb.broadcastZone(zId, {
+              t: 'vfx', kind: 'ring', x: hz.x, y: terrainHeight(zId, hz.x, hz.z), z: hz.z,
+              color: hz.color, radius: hz.radius, life: 0.65
+            });
+            for (const mm of z.mobs) {
+              if (mm.dead || mm.evading) continue;
+              if (Math.hypot(mm.x - hz.x, mm.z - hz.z) <= hz.radius + (mm.scale || 1)) {
+                mm.hp -= hz.tickDmg;
+                if (hz.casterId) mm.contributors.set(hz.casterId, (mm.contributors.get(hz.casterId) || 0) + hz.tickDmg);
+                if (casterP) this.recordPlayerDamage(casterP, hz.tickDmg);
+                this.cb.broadcastZone(zId, {
+                  t: 'float_text',
+                  x: mm.x, y: mm.y + mm.scale * 0.8, z: mm.z,
+                  text: `✦ ${hz.tickDmg}`,
+                  color: hz.color,
+                  big: false
+                });
+                if (mm.hp <= 0) {
+                  this.killMob(z, mm, casterP);
+                }
+              }
+            }
+          }
+          if (hz.remain <= 0) z.heroZones.splice(hi, 1);
         }
       }
     }
