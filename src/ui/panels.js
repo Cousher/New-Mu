@@ -2503,24 +2503,31 @@ export class PanelManager {
     const cw = s.crywolfEvent;
     const cwBlessed = s.isCrywolfBlessingActive ? s.isCrywolfBlessingActive() : false;
     const cwStatus = cw?.active
-      ? `🔥 EN CURSO — Oleada ${cw.wave || 1}/3 (${cw.remain || 0}s) • Altares vivos: ${(cw.altars || []).filter(a => a.hp > 0).length}/2`
+      ? `🔥 EN CURSO en Crywolf — Oleada ${cw.wave || 1}/3 (${cw.remain || 0}s) • Altares vivos: ${(cw.altars || []).filter(a => a.hp > 0).length}/2`
       : cwBlessed
         ? `✦ Bendición de Crywolf ACTIVA (+10% Chaos Machine, +10% Drop Joyas, -15% HP enemigos mundo abierto)`
-        : 'Evento periódico automático en Lorencia (escala de 1 a 5+ defensores).';
+        : 'Evento cooperativo en la Fortaleza de Crywolf (escala de 1 a 5+ defensores).';
 
     const ds = s.devilSquareEvent;
     const dsStatus = ds?.active
-      ? `🔥 ACTIVO en Catacumbas — Oleada ${ds.wave}/${ds.maxWaves || 4} • ${ds.score || 0} pts (${ds.remain || 0}s rest.)`
+      ? `🔥 ACTIVO en Devil Square — Oleada ${ds.wave}/${ds.maxWaves || 4} • ${ds.score || 0} pts (${ds.remain || 0}s rest.)`
       : ds?.lastResult
         ? `Último resultado: Rango ${ds.lastResult.rank} (${(ds.lastResult.score || 0).toLocaleString()} pts) • Listo para iniciar`
-        : '4 oleadas cronometradas en Catacumbas de Dungeon con puntuación y Rango S/A/B/C.';
+        : '4 oleadas cronometradas en la Plaza Oficial de Devil Square con puntuación y Rango S/A/B/C.';
 
     const cc = s.chaosCastleEvent;
     const ccStatus = cc?.active
-      ? `🔥 ACTIVO en Kalima — Fase ${cc.phase}/${cc.maxPhases || 3} • Radio seguro: ${cc.safeRadius || 28}m (${cc.remain || 0}s)`
+      ? `🔥 ACTIVO en Chaos Castle — Fase ${cc.phase}/${cc.maxPhases || 3} • Radio seguro: ${cc.safeRadius || 28}m (${cc.remain || 0}s)`
       : cc?.lastResult
         ? `Último Chaos Castle: ${cc.lastResult.victory ? '¡VICTORIA!' : 'Finalizado'} (Fase ${cc.lastResult.phase}/3)`
-        : 'Arena de supervivencia con suelo colapsante (28m → 20m → 13m). ¡Ancient + Seed Sphere garantizados!';
+        : 'Fortaleza flotante con suelo colapsante (28m → 20m → 13m). ¡Ancient + Seed Sphere garantizados!';
+
+    const it = s.illusionTempleEvent;
+    const itStatus = it?.active
+      ? `🔥 ACTIVO en Illusion Temple — Fase ${it.phase}/${it.maxPhases || 3} • Reliquias: ${it.relicsSecured || 0}/3 (${it.remain || 0}s)`
+      : it?.lastResult
+        ? `Último Illusion Temple: ${it.lastResult.victory ? '¡VICTORIA!' : 'Finalizado'} (${it.lastResult.relicsSecured || 0}/3 Reliquias)`
+        : 'Templo Sagrado de Miragen: recupera las 3 Reliquias y derrota al Guardián de la Reliquia.';
 
     const sg = s.siegeState;
     const sealAl = sg?.sealProgress?.alliance ?? 0;
@@ -2548,37 +2555,47 @@ export class PanelManager {
 
     const instances = [
       {
-        id: 'dungeon', tag: 'EVENTO CLÁSICO MU · 4 OLEADAS', color: '#f97316',
-        title: 'Devil Square (Catacumbas)',
+        id: 'devilsquare', tag: 'EVENTO CLÁSICO MU · 4 OLEADAS', color: '#f97316',
+        title: 'Devil Square (Mapa Oficial)',
         boss: '4 Oleadas de Hordas Oscuras + Señor de Devil Square',
-        mech: 'Supera 4 oleadas antes de que se agote el tiempo. Cada baja suma puntos y el tiempo restante otorga bonificación para Rango S.',
-        loot: 'XP masiva, Joyas Bless/Soul/Chaos, Box of Kundun +2/+3, Cupones y Bóveda.',
+        mech: 'Supera 4 oleadas en la arena dedicada de Devil Square antes de que se agote el tiempo. Cada baja suma puntos para Rango S.',
+        loot: 'XP masiva, Joyas Bless/Soul/Chaos, Box of Kundun +2/+3, Seed Spheres, Cupones y Bóveda.',
         status: dsStatus,
         btnLabel: ds?.active ? 'Unirse a Devil Square' : 'Entrar e Iniciar Devil Square',
         specialAction: 'devilsquare'
       },
       {
-        id: 'kalima', tag: 'ARENA COLAPSANTE MU · ANCIENT', color: '#c084fc',
-        title: 'Chaos Castle (Plaza de Kalima)',
+        id: 'chaoscastle', tag: 'ARENA COLAPSANTE MU · ANCIENT', color: '#c084fc',
+        title: 'Chaos Castle (Fortaleza del Caos)',
         boss: '3 Fases de Guardias y Campeones del Caos',
-        mech: 'El radio seguro se reduce en 3 fases (28m → 20m → 13m). Salir del círculo mágico inflige daño del vacío. ¡Sobrevive y derrota a los campeones!',
+        mech: 'El radio seguro se reduce en 3 fases (28m → 20m → 13m) sobre la plataforma flotante oficial. ¡Sobrevive dentro del anillo!',
         loot: 'Pieza de Conjunto Ancient GARANTIZADA + Seed Sphere elemental + Joyas + Cupones.',
         status: ccStatus,
         btnLabel: cc?.active ? 'Entrar al Chaos Castle' : 'Entrar e Iniciar Chaos Castle',
         specialAction: 'chaoscastle'
       },
       {
-        id: 'lorencia', tag: 'DEFENSA COOPERATIVA', color: '#38bdf8',
-        title: 'Defensa de Crywolf',
-        boss: '3 Oleadas (Balram, Dark Elf) + Balgass (Jefe de Guerra)',
-        mech: 'Defiende los 2 Altares del Lobo en Lorencia. Victoria otorga 30 min de Bendición (+10% Chaos Machine, +10% Drop Joyas y -15% HP enemigos mundo abierto).',
-        loot: 'Joyas Bless/Soul/Chaos, Box of Kundun +2, Zen, Cupones y Bendición Global.',
+        id: 'illusiontemple', tag: 'EVENTO CLÁSICO MU · 3 RELIQUIAS', color: '#38bdf8',
+        title: 'Illusion Temple (Reliquias Sagradas)',
+        boss: 'Espíritus de la Ilusión + Guardián de la Reliquia (3 Fases)',
+        mech: 'Purga 3 oleadas arcanas en el mapa oficial de Illusion Temple para asegurar las Reliquias de Miragen y vencer al Guardián.',
+        loot: 'Box of Kundun +4, Joyas Bless/Soul/Chaos/Harmony, Seed Sphere, Cupones y Bóveda.',
+        status: itStatus,
+        btnLabel: it?.active ? 'Unirse a Illusion Temple' : 'Entrar e Iniciar Illusion Temple',
+        specialAction: 'illusiontemple'
+      },
+      {
+        id: 'crywolf', tag: 'DEFENSA COOPERATIVA · MAPA OFICIAL', color: '#38bdf8',
+        title: 'Defensa de Crywolf (Fortaleza)',
+        boss: '3 Oleadas (Balram, Dark Elf) + General Balgass',
+        mech: 'Defiende los 2 Altares del Lobo en la Fortaleza de Crywolf. Victoria otorga 30 min de Bendición (+10% Chaos Machine, +10% Joyas y -15% HP enemigos).',
+        loot: 'Joyas Bless/Soul/Chaos/Harmony, Box of Kundun +2/+3, Emblema de Balgass y Bendición Global.',
         status: cwStatus,
-        btnLabel: 'Viajar a Lorencia (Altares)',
+        btnLabel: 'Viajar a Crywolf (Altares)',
         isCrywolf: true
       },
       {
-        id: 'loren_pvp', tag: 'ASEDIO · PvP', color: '#f59e0b',
+        id: 'loren_pvp', tag: 'ASEDIO · CASTLE SIEGE PvP', color: '#f59e0b',
         boss: 'Alianza de la Luz vs Legión de Kundun (Switch → Sello Real)',
         mech: 'Captura Switch Norte y Switch Sur (o solo 1 si hay < 4 jugadores) para desbloquear el Altar del Sello Real (0→100%). Recompensa Méritos por rol.',
         loot: 'Puntos de Honor, Zen por Mérito de Rol, Cupones y Equipo PvP Épico.',
@@ -2599,10 +2616,31 @@ export class PanelManager {
         mythicReady: true
       },
       {
-        id: 'kanturu', tag: 'BANDA ENDGAME MASTER · MÍTICA+', color: '#22d3ee',
-        boss: 'Nightmare (Maya) & Selupan de LaCleon (3 Fases)',
-        mech: 'Refinería helada con láseres AoE de Maya, tormenta venenosa de Selupan y regeneración glacial interrumpible.',
-        loot: 'Equipo Socket & Nivel 380 Endgame, Master XP masiva, Seed Spheres y Alas Lv.3.',
+        id: 'kanturu', tag: 'BANDA ENDGAME · MÍTICA+ COMPATIBLE', color: '#22d3ee',
+        boss: 'Nightmare — Mano de Maya (3 Fases)',
+        mech: 'Refinería de Kanturu custodiada por Kentauros y Genociders. Esquiva los Láseres de Refinería e interrumpe el Pulso de Maya [4].',
+        loot: 'Joyas de Armonía, Equipo Nivel 380, Master XP masiva, Seed Spheres y Puntuación M+.',
+        mythicReady: true
+      },
+      {
+        id: 'landoftrials', tag: 'BANDA ENDGAME · MÍTICA+ COMPATIBLE', color: '#f59e0b',
+        boss: 'Erohim, Señor de Land of Trials (3 Fases)',
+        mech: 'Cámara secreta tras las murallas de Loren. Esquiva el Juicio de Erohim e interrumpe [4] su Escudo del Guardián.',
+        loot: 'Conjuntos Ancient, Joyas de Guardian, Corona de Erohim (Abalorio) y Puntuación M+.',
+        mythicReady: true
+      },
+      {
+        id: 'swamp', tag: 'BANDA ENDGAME · MÍTICA+ COMPATIBLE', color: '#2dd4bf',
+        boss: 'Medusa, Emperatriz del Pantano (3 Fases)',
+        mech: 'Swamp of Calmness: evade la Ciénaga Venenosa e interrumpe [4] su Mirada Petrificante mortal.',
+        loot: 'Equipo Socket & Ancient Endgame, Mirada de Medusa (Abalorio), Seed Spheres y Puntuación M+.',
+        mythicReady: true
+      },
+      {
+        id: 'raklion', tag: 'BANDA ENDGAME MASTER · MÍTICA+', color: '#38bdf8',
+        boss: 'Selupan de LaCleon — Jefe Master (3 Fases)',
+        mech: 'Glaciar oficial de Raklion: evade la Tormenta Venenosa de LaCleon e interrumpe [4] su Regeneración Glacial.',
+        loot: 'Equipo Socket 400 Endgame (Titan, Brave, Hades, Seraphim), Sello de Selupan, Alas Lv.3 y Puntuación M+.',
         mythicReady: true
       }
     ];
@@ -2723,7 +2761,9 @@ export class PanelManager {
                   ? `<button class="btn-gold" id="btnStartDevilSquare">${btnText}</button>`
                   : inst.specialAction === 'chaoscastle'
                     ? `<button class="btn-gold" id="btnStartChaosCastle">${btnText}</button>`
-                    : `<button class="btn-gold" data-enter="${inst.id}" data-mythic="${inst.mythicReady ? '1' : '0'}">${btnText}</button>`}
+                    : inst.specialAction === 'illusiontemple'
+                      ? `<button class="btn-gold" id="btnStartIllusionTemple">${btnText}</button>`
+                      : `<button class="btn-gold" data-enter="${inst.id}" data-mythic="${inst.mythicReady ? '1' : '0'}">${btnText}</button>`}
                 ${hasPortal ? `<button class="btn-sub" data-mportal="${inst.id}" title="Teletransporte instantáneo desbloqueado por completar Mítica +10 en tiempo">⚡ Portal Mítico</button>` : ''}
                 ${inst.isCrywolf && s.isAdmin && !cw?.active ? `<button class="btn-sub" id="btnTriggerCrywolf">Iniciar Crywolf (Admin)</button>` : ''}
               </div>
@@ -2770,6 +2810,10 @@ export class PanelManager {
     });
     this.bodyEl.querySelector('#btnStartChaosCastle')?.addEventListener('click', () => {
       s.triggerChaosCastle();
+      this.close();
+    });
+    this.bodyEl.querySelector('#btnStartIllusionTemple')?.addEventListener('click', () => {
+      s.triggerIllusionTemple();
       this.close();
     });
     this.bodyEl.querySelectorAll('[data-mportal]').forEach(b => {
@@ -3766,7 +3810,7 @@ export class PanelManager {
       else if (npc.role === 'auction') svc = { panel: 'auction', label: 'Abrir Casa de Subastas [H]' };
       else if (npc.role === 'dungeon' || npc.role === 'pvp') svc = { panel: 'dungeon', label: 'Buscador de Mazmorras y PvP [I]' };
       else if (npc.role === 'lore') svc = { panel: 'lore', label: 'Abrir Códice de Lore [J]' };
-      else if (npc.role === 'map') svc = { panel: 'map', label: 'Abrir Atlas de los 13 Reinos [M]' };
+      else if (npc.role === 'map') svc = { panel: 'map', label: 'Abrir Atlas de los 26 Reinos [M]' };
       else if (npc.role === 'inventory') svc = { panel: 'inventory', label: 'Abrir Arsenal & Bóveda [B]' };
     }
 
@@ -4020,10 +4064,14 @@ export class PanelManager {
     const LFG_ACTIVITIES = [
       { id: 'bloodcastle', label: 'Blood Castle (Mazmorra / M+)' },
       { id: 'kalima', label: 'Kalima — Lord of Kundun (Raid / M+)' },
-      { id: 'kanturu', label: 'Kanturu — Selupan & Maya (Endgame / M+)' },
+      { id: 'kanturu', label: 'Kanturu — Nightmare / Maya (Raid / M+)' },
+      { id: 'raklion', label: 'Raklion — Selupan de LaCleon (Master / M+)' },
+      { id: 'swamp', label: 'Swamp of Calmness — Medusa (Raid / M+)' },
+      { id: 'landoftrials', label: 'Land of Trials — Erohim (Raid / M+)' },
       { id: 'devilsquare', label: 'Devil Square (4 Oleadas)' },
       { id: 'chaoscastle', label: 'Chaos Castle (Arena Ancient)' },
-      { id: 'crywolf', label: 'Defensa de Crywolf (Lorencia)' },
+      { id: 'illusiontemple', label: 'Illusion Temple (3 Reliquias)' },
+      { id: 'crywolf', label: 'Defensa de Crywolf (Fortaleza)' },
       { id: 'loren_pvp', label: 'Asedio de Loren (PvP)' },
       { id: 'hunt', label: 'Caza Libre / Leveo Co-op' }
     ];

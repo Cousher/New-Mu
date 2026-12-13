@@ -512,11 +512,11 @@ export class MuWorldRenderer {
     const lp = lightPixels?.data;
 
     // Zone-specific crisp MU minimap palette
-    const isSnow = zoneId === 'devias';
-    const isNoria = zoneId === 'noria';
-    const isBlood = zoneId === 'bloodcastle';
-    const isKalima = zoneId === 'kalima';
-    const isKanturu = zoneId === 'kanturu';
+    const isSnow = zoneId === 'devias' || zoneId === 'raklion';
+    const isNoria = zoneId === 'noria' || zoneId === 'aida' || zoneId === 'swamp';
+    const isBlood = zoneId === 'bloodcastle' || zoneId === 'vulcanus' || zoneId === 'devilsquare' || zoneId === 'barracks';
+    const isKalima = zoneId === 'kalima' || zoneId === 'chaoscastle' || zoneId === 'illusiontemple';
+    const isKanturu = zoneId === 'kanturu' || zoneId === 'landoftrials';
 
     for (let y = 0; y < 256; y++) {
       // Top of minimap = North (-Z = higher MU ty) -> flip Y so North is UP on minimap!
@@ -750,13 +750,13 @@ export class MuWorldRenderer {
       uSkyHorizon:    { value: new THREE.Vector3(zone.skyHorizon[0], zone.skyHorizon[1], zone.skyHorizon[2]) },
       uFogColor:      { value: fogColor.clone() },
       uFogDensity:    { value: fogDensity },
-      uAmbientLift:   { value: zone.id === 'kalima' ? 0.30 : zone.id === 'bloodcastle' ? 0.32 : 0.36 },
+      uAmbientLift:   { value: (zone.id === 'kalima' || zone.id === 'chaoscastle' || zone.id === 'illusiontemple') ? 0.30 : (zone.id === 'bloodcastle' || zone.id === 'vulcanus' || zone.id === 'devilsquare' || zone.id === 'barracks') ? 0.32 : 0.36 },
       uHeroPos:       { value: new THREE.Vector3(0, 0, 0) },
       uSpellPos:      { value: new THREE.Vector3(0, -100, 0) },
       uSpellCol:      { value: new THREE.Vector3(0, 0, 0) },
       uForgePos:      { value: forgePos },
       uForgeCol:      { value: forgeCol },
-      uZoneSpec:      { value: zone.id === 'devias' || zone.id === 'kanturu' ? 0.85 : zone.id === 'kalima' ? 0.65 : 0.35 },
+      uZoneSpec:      { value: (zone.id === 'devias' || zone.id === 'kanturu' || zone.id === 'raklion') ? 0.85 : (zone.id === 'kalima' || zone.id === 'chaoscastle' || zone.id === 'illusiontemple' || zone.id === 'swamp') ? 0.65 : 0.35 },
       uStyleD:        { value: isD ? 1.0 : 0.0 },
       uDetailQuality: { value: 1.0 },
       uContact:       { value: 0.0 }
@@ -886,7 +886,7 @@ export class MuWorldRenderer {
   // Single-draw-call GPU-instanced wind-swaying painterly 3D grass clumps / frost crystals / kelp on open terrain!
   buildGroundFoliage(zone, bundle) {
     const zId = zone.id;
-    if (zId === 'bloodcastle' || zId === 'dungeon' || zId === 'losttower' || zId === 'icarus') return null;
+    if (zId === 'bloodcastle' || zId === 'dungeon' || zId === 'losttower' || zId === 'icarus' || zId === 'devilsquare' || zId === 'chaoscastle' || zId === 'barracks' || zId === 'vulcanus' || zId === 'lorenmarket' || zId === 'illusiontemple') return null;
     const { terrain, objectsJson, lightPixels } = bundle;
     if (objectsJson?.terrainHidden) return null;
     const { height, layer1, att } = terrain;
@@ -894,11 +894,11 @@ export class MuWorldRenderer {
     const S = MU_TILE_SCALE;
     const lp = lightPixels?.data;
 
-    const isSnow = zId === 'devias' || zId === 'kanturu';
-    const isNoria = zId === 'noria' || zId === 'elbeland';
+    const isSnow = zId === 'devias' || zId === 'kanturu' || zId === 'raklion';
+    const isNoria = zId === 'noria' || zId === 'elbeland' || zId === 'aida' || zId === 'swamp';
     const isKalima = zId === 'kalima';
     const isAtlans = zId === 'atlans';
-    const isTarkan = zId === 'tarkan';
+    const isTarkan = zId === 'tarkan' || zId === 'karutan';
     const kind = (isSnow || isKalima || isAtlans) ? 'crystal' : isNoria ? 'noria' : 'grass';
 
     // Crossed X-billboard UV-mapped quads (only 4 triangles per lush 13-blade painted clump!)
@@ -1166,7 +1166,7 @@ export class MuWorldRenderer {
     const sortedLights = [...lights].sort((a, b) => ((a[0] - spX) ** 2 + (a[2] - spZ) ** 2) - ((b[0] - spX) ** 2 + (b[2] - spZ) ** 2));
     const maxDynamicLights = quality === 'low' ? 4 : quality === 'medium' ? 8 : 10;
     const initPairBudget = quality === 'low' ? 8 : quality === 'medium' ? 16 : 36;
-    const isWarmFireZone = zone.id === 'lorencia' || zone.id === 'dungeon' || zone.id === 'losttower' || zone.id === 'bloodcastle' || zone.id === 'tarkan' || zone.id === 'loren_pvp';
+    const isWarmFireZone = zone.id === 'lorencia' || zone.id === 'dungeon' || zone.id === 'losttower' || zone.id === 'bloodcastle' || zone.id === 'tarkan' || zone.id === 'loren_pvp' || zone.id === 'vulcanus' || zone.id === 'devilsquare' || zone.id === 'barracks' || zone.id === 'crywolf' || zone.id === 'landoftrials' || zone.id === 'karutan';
 
     for (let i = 0; i < sortedLights.length; i++) {
       const [lx, ly, lz, hex, range] = sortedLights[i];

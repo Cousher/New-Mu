@@ -380,15 +380,22 @@ test('WebSocket E2E: Phase 3 LFG Party Finder (Set Party +10% XP), Devil Square,
     const lfgCleared = await wsDw.waitFor(m => m.t === 'lfg_sync' && m.listings.length === 0);
     assert.equal(lfgCleared.listings.length, 0);
 
-    // 2. Trigger Devil Square, Chaos Castle & Mythic +2 over WebSocket!
+    // 2. Trigger Devil Square, Chaos Castle, Illusion Temple & Mythic +2 over WebSocket (dedicated maps)!
     wsDk.sendJson({ t: 'trigger_devilsquare' });
     const dsEv = await wsDk.waitFor(m => m.t === 'devilsquare_event' && m.active === true);
     assert.equal(dsEv.wave, 1);
+    assert.equal(dsEv.zoneId, 'devilsquare');
 
     wsDk.sendJson({ t: 'trigger_chaoscastle' });
     const ccEv = await wsDk.waitFor(m => m.t === 'chaoscastle_event' && m.active === true);
     assert.equal(ccEv.phase, 1);
     assert.equal(ccEv.safeRadius, 28);
+    assert.equal(ccEv.zoneId, 'chaoscastle');
+
+    wsDk.sendJson({ t: 'trigger_illusiontemple' });
+    const itEv = await wsDk.waitFor(m => m.t === 'illusiontemple_event' && m.active === true);
+    assert.equal(itEv.phase, 1);
+    assert.equal(itEv.zoneId, 'illusiontemple');
 
     wsDk.sendJson({ t: 'start_mythic', zoneId: 'bloodcastle', level: 2 });
     const mEv = await wsDk.waitFor(m => m.t === 'mythic_event' && m.active === true && m.zoneId === 'bloodcastle');

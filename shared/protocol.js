@@ -15,7 +15,7 @@ export const CLIENT_MSG_TYPES = new Set([
   'guild_create', 'guild_invite', 'guild_accept', 'guild_leave', 'guild_kick', 'guild_rank',
   'guild_chat', 'guild_bank_deposit', 'guild_bank_withdraw', 'guild_info',
   'trade_request', 'trade_accept', 'trade_update', 'trade_lock', 'trade_confirm', 'trade_cancel',
-  'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'start_mythic',
+  'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'trigger_illusiontemple', 'start_mythic',
   'raid_utility', 'mythic_teleport', 'trigger_seasonal_boss',
   'admin_cmd', 'ping'
 ]);
@@ -121,7 +121,7 @@ export function validateClientMessage(raw) {
         return { ok: false, error: `Acción de baúl no permitida: ${action}` };
       }
       const jewelKey = MAX_STR(raw.jewelKey, 16);
-      if ((action === 'deposit_jewel' || action === 'withdraw_jewel') && !['bless', 'soul', 'chaos', 'life', 'harmony'].includes(jewelKey)) {
+      if ((action === 'deposit_jewel' || action === 'withdraw_jewel') && !['bless', 'soul', 'chaos', 'life', 'harmony', 'creation', 'guardian'].includes(jewelKey)) {
         return { ok: false, error: `Joya inválida para el baúl: ${jewelKey}` };
       }
       return {
@@ -438,6 +438,7 @@ export function validateClientMessage(raw) {
     case 'trigger_crywolf':
     case 'trigger_devilsquare':
     case 'trigger_chaoscastle':
+    case 'trigger_illusiontemple':
     case 'trigger_seasonal_boss':
       return { ok: true, msg: { t } };
 

@@ -279,6 +279,8 @@ export class HudManager {
       s.triggerDevilSquare();
     } else if (lower === '/chaoscastle' || lower === '/cc') {
       s.triggerChaosCastle();
+    } else if (lower === '/illusiontemple' || lower === '/it') {
+      s.triggerIllusionTemple();
     } else if (lower === '/helper') {
       s.toggleHelper();
     } else if (lower === '/portal') {
@@ -549,10 +551,11 @@ export class HudManager {
       ctx.fillText(lbl, sc.x, sc.y);
     }
 
-    // Crywolf Wolf Altar 3D Labels
-    if (s.zoneId === 'lorencia' && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
+    // Crywolf Wolf Altar 3D Labels (Dedicated crywolf fortress map)
+    const cwZoneId = s.crywolfEvent?.zoneId || 'crywolf';
+    if (s.zoneId === cwZoneId && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
       for (const a of s.crywolfEvent.altars) {
-        const ay = terrainHeight('lorencia', a.x, a.z) + 6.8;
+        const ay = terrainHeight(cwZoneId, a.x, a.z) + 6.8;
         const sc = projectToScreen(a.x, ay, a.z, vp, w, h);
         if (!sc || !sc.visible) continue;
         const hpPct = a.maxHp > 0 ? Math.max(0, Math.round((a.hp / a.maxHp) * 100)) : 0;
@@ -1452,7 +1455,7 @@ export class HudManager {
         </div>
       `;
     }
-    if (s.zoneId === 'lorencia' && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
+    if (s.zoneId === (s.crywolfEvent?.zoneId || 'crywolf') && s.crywolfEvent?.active && Array.isArray(s.crywolfEvent.altars)) {
       const cw = s.crywolfEvent;
       html += `
         <div class="tracker-pvp tracker-crywolf">
@@ -1465,7 +1468,7 @@ export class HudManager {
         </div>
       `;
     }
-    if (s.zoneId === 'dungeon' && s.devilSquareEvent?.active) {
+    if (s.zoneId === (s.devilSquareEvent?.zoneId || 'devilsquare') && s.devilSquareEvent?.active) {
       const ds = s.devilSquareEvent;
       const mm = Math.floor((ds.remain || 0) / 60);
       const ss = String(Math.floor((ds.remain || 0) % 60)).padStart(2, '0');
@@ -1473,12 +1476,12 @@ export class HudManager {
         <div class="tracker-pvp tracker-ds">
           <div class="tp-title">😈 Devil Square · Oleada ${ds.wave}/${ds.maxWaves || 4}</div>
           <div class="tp-row"><span>Puntos:</span> <b style="color:#facc15">${(ds.score || 0).toLocaleString()}</b></div>
-          <div class="tp-row"><span>Enemigos / Tiempo:</span> <b>${ds.mobsAlive || 0} · ${mm}:${ss}</b></div>
+          <div class="tp-row"><span>Enemigos / Tiempo:</span> <b>${ds.aliveMobs ?? ds.mobsAlive ?? 0} · ${mm}:${ss}</b></div>
           <div class="tp-sub">Limpia las 4 oleadas rápido para Rango S</div>
         </div>
       `;
     }
-    if (s.zoneId === 'kalima' && s.chaosCastleEvent?.active) {
+    if (s.zoneId === (s.chaosCastleEvent?.zoneId || 'chaoscastle') && s.chaosCastleEvent?.active) {
       const cc = s.chaosCastleEvent;
       const mm = Math.floor((cc.remain || 0) / 60);
       const ss = String(Math.floor((cc.remain || 0) % 60)).padStart(2, '0');
@@ -1488,8 +1491,21 @@ export class HudManager {
         <div class="tracker-pvp tracker-cc">
           <div class="tp-title">🏰 Chaos Castle · Fase ${cc.phase}/${cc.maxPhases || 3}</div>
           <div class="tp-row"><span>Radio Seguro:</span> <b style="color:${inSafe ? '#4ade80' : '#f43f5e'}">${cc.safeRadius || 28}m ${inSafe ? '(Seguro)' : '(¡VACÍO!)'}</b></div>
-          <div class="tp-row"><span>Rivales / Tiempo:</span> <b>${cc.mobsAlive || 0} · ${mm}:${ss}</b></div>
+          <div class="tp-row"><span>Rivales / Tiempo:</span> <b>${cc.aliveMobs ?? cc.mobsAlive ?? 0} · ${mm}:${ss}</b></div>
           <div class="tp-sub">Victoria → Objeto Ancient + Seed Sphere garantizados</div>
+        </div>
+      `;
+    }
+    if (s.zoneId === (s.illusionTempleEvent?.zoneId || 'illusiontemple') && s.illusionTempleEvent?.active) {
+      const it = s.illusionTempleEvent;
+      const mm = Math.floor((it.remain || 0) / 60);
+      const ss = String(Math.floor((it.remain || 0) % 60)).padStart(2, '0');
+      html += `
+        <div class="tracker-pvp tracker-cc" style="border-color:rgba(56,189,248,0.65)">
+          <div class="tp-title">🔮 Illusion Temple · Fase ${it.phase}/${it.maxPhases || 3}</div>
+          <div class="tp-row"><span>Reliquias:</span> <b style="color:#38bdf8">${it.relicsSecured || 0}/3</b></div>
+          <div class="tp-row"><span>Espíritus / Tiempo:</span> <b>${it.aliveMobs ?? 0} · ${mm}:${ss}</b></div>
+          <div class="tp-sub">Victoria → Box of Kundun +4 + Seed Sphere + Joyas</div>
         </div>
       `;
     }
@@ -1598,7 +1614,7 @@ export class HudManager {
           if (rem < minRemain) { minRemain = rem; threatTg = tg; }
         }
       }
-      const ccEv = s.zoneId === 'kalima' && s.chaosCastleEvent?.active ? s.chaosCastleEvent : null;
+      const ccEv = s.zoneId === (s.chaosCastleEvent?.zoneId || 'chaoscastle') && s.chaosCastleEvent?.active ? s.chaosCastleEvent : null;
       const ccDist = ccEv ? Math.hypot((p.x || 0) - (ccEv.cx || 0), (p.z || 0) - (ccEv.cz || 0)) : 0;
       const ccOutside = ccEv && ccDist > (ccEv.safeRadius || 28) && ccDist < 52;
       if (threatTg) {

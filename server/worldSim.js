@@ -56,6 +56,8 @@ export class WorldSim {
   triggerDevilSquare() { return this.events.triggerDevilSquare(); }
   getChaosCastleState() { return this.events.getChaosCastleState(); }
   triggerChaosCastle() { return this.events.triggerChaosCastle(); }
+  getIllusionTempleState() { return this.events.getIllusionTempleState(); }
+  triggerIllusionTemple() { return this.events.triggerIllusionTemple(); }
   getSiegeState() { return this.events.getSiegeState(); }
 
   recordPlayerDamage(player, dmg, now = Date.now()) {
@@ -164,7 +166,7 @@ export class WorldSim {
 
   startMythicRun(zoneId, level = 2, starter = null) {
     if (!MYTHIC_ZONES.has(zoneId) || !this.zones[zoneId]) {
-      return { ok: false, error: 'Piedras Angulares Míticas+ solo se activan en Blood Castle, Kalima o Kanturu.' };
+      return { ok: false, error: 'Piedras Angulares Míticas+ solo se activan en Blood Castle, Kalima, Kanturu, Raklion, Swamp o Land of Trials.' };
     }
     const lv = Math.max(0, Math.min(10, Math.floor(Number(level) || 0)));
     if (lv < 2) {
@@ -471,7 +473,7 @@ export class WorldSim {
     const mobs = [];
     const mMap = new Map();
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent;
+      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent || m.itEvent;
       if (viewer && !m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       mobs.push(sm);
@@ -483,9 +485,10 @@ export class WorldSim {
       elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
     }));
 
-    const crywolf = zoneId === 'lorencia' ? this.events.getCrywolfState() : null;
-    const devilSquare = zoneId === 'dungeon' ? this.events.getDevilSquareState() : null;
-    const chaosCastle = zoneId === 'kalima' ? this.events.getChaosCastleState() : null;
+    const crywolf = zoneId === 'crywolf' ? this.events.getCrywolfState() : null;
+    const devilSquare = zoneId === 'devilsquare' ? this.events.getDevilSquareState() : null;
+    const chaosCastle = zoneId === 'chaoscastle' ? this.events.getChaosCastleState() : null;
+    const illusionTemple = zoneId === 'illusiontemple' ? this.events.getIllusionTempleState() : null;
     const mythicRun = MYTHIC_ZONES.has(zoneId) ? this.getMythicState(zoneId) : null;
     const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
 
@@ -500,6 +503,7 @@ export class WorldSim {
       ...(crywolf ? { crywolf } : {}),
       ...(devilSquare ? { devilSquare } : {}),
       ...(chaosCastle ? { chaosCastle } : {}),
+      ...(illusionTemple ? { illusionTemple } : {}),
       ...(mythicRun ? { mythicRun } : {}),
       ...(siege ? { siege } : {})
     };
@@ -515,6 +519,7 @@ export class WorldSim {
         evSig: JSON.stringify({
           ds: devilSquare ? [devilSquare.active, devilSquare.wave, devilSquare.score, devilSquare.remain] : null,
           cc: chaosCastle ? [chaosCastle.active, chaosCastle.phase, chaosCastle.safeRadius, chaosCastle.remain] : null,
+          it: illusionTemple ? [illusionTemple.active, illusionTemple.phase, illusionTemple.relicsSecured, illusionTemple.score, illusionTemple.remain] : null,
           my: mythicRun ? [mythicRun.active, mythicRun.level, mythicRun.remain] : null
         })
       };
@@ -549,7 +554,7 @@ export class WorldSim {
     const nextMobs = new Map();
     const mobsUpsert = [];
     for (const m of z.mobs) {
-      const always = m.rank === 'boss' || m.golden || m.crywolfEvent || m.dsEvent || m.ccEvent;
+      const always = m.rank === 'boss' || m.golden || m.isPreyStalker || m.isSeasonalBoss || m.crywolfEvent || m.dsEvent || m.ccEvent || m.itEvent;
       if (!m.dead && !this.inAoi(viewer, m.x, m.z, always)) continue;
       const sm = this.serializeMob(m);
       const sig = JSON.stringify(sm);
@@ -565,9 +570,10 @@ export class WorldSim {
       name: tg.name, x: +tg.x.toFixed(2), z: +tg.z.toFixed(2), radius: tg.radius,
       elapsed: +tg.elapsed.toFixed(2), duration: tg.duration, color: tg.color
     }));
-    const crywolf = zoneId === 'lorencia' ? this.events.getCrywolfState() : null;
-    const devilSquare = zoneId === 'dungeon' ? this.events.getDevilSquareState() : null;
-    const chaosCastle = zoneId === 'kalima' ? this.events.getChaosCastleState() : null;
+    const crywolf = zoneId === 'crywolf' ? this.events.getCrywolfState() : null;
+    const devilSquare = zoneId === 'devilsquare' ? this.events.getDevilSquareState() : null;
+    const chaosCastle = zoneId === 'chaoscastle' ? this.events.getChaosCastleState() : null;
+    const illusionTemple = zoneId === 'illusiontemple' ? this.events.getIllusionTempleState() : null;
     const mythicRun = MYTHIC_ZONES.has(zoneId) ? this.getMythicState(zoneId) : null;
     const siege = zoneId === 'loren_pvp' ? this.events.getSiegeState() : null;
 
@@ -577,6 +583,7 @@ export class WorldSim {
     const evSig = JSON.stringify({
       ds: devilSquare ? [devilSquare.active, devilSquare.wave, devilSquare.score, devilSquare.remain] : null,
       cc: chaosCastle ? [chaosCastle.active, chaosCastle.phase, chaosCastle.safeRadius, chaosCastle.remain] : null,
+      it: illusionTemple ? [illusionTemple.active, illusionTemple.phase, illusionTemple.relicsSecured, illusionTemple.score, illusionTemple.remain] : null,
       my: mythicRun ? [mythicRun.active, mythicRun.level, mythicRun.remain] : null
     });
 
@@ -611,6 +618,7 @@ export class WorldSim {
     if (evChanged) {
       if (devilSquare) delta.devilSquare = devilSquare;
       if (chaosCastle) delta.chaosCastle = chaosCastle;
+      if (illusionTemple) delta.illusionTemple = illusionTemple;
       if (mythicRun) delta.mythicRun = mythicRun;
     }
     return delta;
@@ -1221,6 +1229,9 @@ export class WorldSim {
     }
     if (mob.ccEvent) {
       this.events.onChaosCastleMobKilled(mob, recList);
+    }
+    if (mob.itEvent) {
+      this.events.onIllusionTempleMobKilled(mob, recList);
     }
 
     // Mythic+ Sanguine pool on mob death + Boss completion check

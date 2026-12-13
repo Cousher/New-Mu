@@ -1,7 +1,10 @@
-// Collective Realm Events Engine:
-// 1. Defensa Cooperativa de Crywolf (2 Altares del Lobo, 3 oleadas escaladas 1..5+ defensores, Balgass + Bendición de Crywolf 30 min)
-// 2. Asedio Compacto del Valle de Loren (Switch Norte + Switch Sur -> Sello Real + Marcador de Méritos por Rol)
-import { CRYWOLF_ALTARS, DEVIL_SQUARE_ARENA, CHAOS_CASTLE_ARENA, ZONES } from '../src/data/world.js';
+// Collective Realm Events Engine (Louis S6 Update 43 — Every Event on its Official Dedicated Map!):
+// 1. Defensa Cooperativa de Crywolf (Fortaleza de Crywolf — 2 Altares del Lobo, 3 oleadas, Balgass + Bendición 30 min)
+// 2. Devil Square (Mapa Oficial Devil Square — 4 oleadas contrarreloj)
+// 3. Chaos Castle (Fortaleza Chaos Castle — 3 fases colapsables, botín Ancient)
+// 4. Illusion Temple (Templo Sagrado Illusion Temple — 3 fases de reliquias)
+// 5. Asedio Compacto del Valle de Loren (Switch Norte + Switch Sur -> Sello Real + Marcador de Méritos por Rol)
+import { CRYWOLF_ALTARS, DEVIL_SQUARE_ARENA, CHAOS_CASTLE_ARENA, ILLUSION_TEMPLE_ARENA, ZONES } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { notifyDiscord } from './discord.js';
 
@@ -16,7 +19,7 @@ export class WorldEventsManager {
 
     this.crywolf = {
       active: false,
-      zoneId: 'lorencia',
+      zoneId: CRYWOLF_ALTARS[0]?.zoneId || 'crywolf',
       wave: 0,
       maxWaves: 3,
       scale: 1,
@@ -51,6 +54,20 @@ export class WorldEventsManager {
       scale: 1,
       remain: 0,
       voidTickCd: 0,
+      mobUids: new Set(),
+      participants: new Set(),
+      lastResult: null
+    };
+
+    this.illusionTemple = {
+      active: false,
+      zoneId: ILLUSION_TEMPLE_ARENA.zoneId,
+      phase: 0,
+      maxPhases: ILLUSION_TEMPLE_ARENA.maxPhases,
+      relicsSecured: 0,
+      score: 0,
+      scale: 1,
+      remain: 0,
       mobUids: new Set(),
       participants: new Set(),
       lastResult: null
@@ -119,15 +136,16 @@ export class WorldEventsManager {
     };
   }
 
-  // ==================== DEFENSA COOPERATIVA DE CRYWOLF ====================
+  // ==================== DEFENSA COOPERATIVA DE CRYWOLF (MAPA DEDICADO: CRYWOLF) ====================
   triggerCrywolf(nowMs = Date.now()) {
     if (this.crywolf.active) {
       return { ok: false, active: true, state: this.getCrywolfState(nowMs) };
     }
-    const z = this.world.zones.lorencia;
+    const zId = this.crywolf.zoneId;
+    const z = this.world.zones[zId];
     if (!z) return { ok: false };
 
-    const playersInZone = this.cb.getPlayersInZone?.('lorencia') || [];
+    const playersInZone = this.cb.getPlayersInZone?.(zId) || [];
     const scale = Math.max(1, Math.min(5, playersInZone.length || 1));
     const altarMaxHp = 1400 + (scale - 1) * 500;
 
@@ -155,19 +173,20 @@ export class WorldEventsManager {
     this.cb.broadcastAll?.({
       t: 'banner',
       title: '🐺 ¡DEFENSA DE CRYWOLF INICIADA!',
-      sub: `Protege los 2 Altares del Lobo en Lorencia (Oleada 1/3 · Escala ${scale}x) para activar la Bendición +10% Chaos!`,
+      sub: `Protege los 2 Altares del Lobo en Fortaleza de Crywolf (Oleada 1/3 · Escala ${scale}x) para activar la Bendición +10% Chaos!`,
       color: '#f59e0b'
     });
     this.cb.broadcastAll?.({
       t: 'chat',
       channel: 'world',
-      text: `🐺 [CRYWOLF] ¡Balgass marcha sobre los Altares del Lobo al Este y Sur de Lorencia! Defiende al menos 1 altar durante 3 oleadas para activar la Bendición del Reino (+10% Chaos Machine y +10% Joyas durante 30 min).`
+      text: `🐺 [CRYWOLF] ¡Balgass marcha sobre los Altares del Lobo en la Fortaleza de Crywolf! Defiende al menos 1 altar durante 3 oleadas para activar la Bendición del Reino (+10% Chaos Machine y +10% Joyas durante 30 min).`
     });
     return { ok: true, state: snap };
   }
 
   spawnCrywolfWave(waveNum) {
-    const z = this.world.zones.lorencia;
+    const zId = this.crywolf.zoneId;
+    const z = this.world.zones[zId];
     if (!z) return;
     const s = this.crywolf.scale;
     const hpMult = 0.72 + s * 0.28; // 1.0x solo, 1.84x with 4 players, 2.12x with 5 players
@@ -191,7 +210,7 @@ export class WorldEventsManager {
 
     toSpawn.forEach((tplId, i) => {
       const targetAltar = livingAltars.length ? livingAltars[i % livingAltars.length] : fallbackAltar;
-      const mob = this.world.createMob('lorencia', tplId, targetAltar.spawnX, targetAltar.spawnZ, 5, i, toSpawn.length);
+      const mob = this.world.createMob(zId, tplId, targetAltar.spawnX, targetAltar.spawnZ, 5, i, toSpawn.length);
       mob.noRespawn = true;
       mob.crywolfEvent = true;
       mob.crywolfAltarId = targetAltar.id;
@@ -216,7 +235,8 @@ export class WorldEventsManager {
     this.crywolf.mobUids.delete(mob.uid);
     for (const pid of contributorIds) this.crywolf.participants.add(pid);
 
-    const z = this.world.zones.lorencia;
+    const zId = this.crywolf.zoneId;
+    const z = this.world.zones[zId];
     const remainingAlive = z ? z.mobs.filter(m => m.crywolfEvent && !m.dead).length : 0;
     if (remainingAlive > 0) return;
 
@@ -225,7 +245,7 @@ export class WorldEventsManager {
       this.spawnCrywolfWave(this.crywolf.wave);
       const isBossWave = this.crywolf.wave === this.crywolf.maxWaves;
       this.cb.broadcastAll?.({ t: 'crywolf_event', ...this.getCrywolfState() });
-      this.cb.broadcastZone?.('lorencia', {
+      this.cb.broadcastZone?.(zId, {
         t: 'banner',
         title: isBossWave ? '🔥 ¡OLEADA FINAL 3/3: GENERAL BALGASS!' : `🐺 ¡CRYWOLF OLEADA ${this.crywolf.wave}/3!`,
         sub: isBossWave ? '¡Derrota a Balgass antes de que destruya los Altares del Lobo!' : '¡Refuerzos oscuros marchan hacia los Altares!',
@@ -237,7 +257,8 @@ export class WorldEventsManager {
   }
 
   finishCrywolf(victory, nowMs = Date.now()) {
-    const z = this.world.zones.lorencia;
+    const zId = this.crywolf.zoneId;
+    const z = this.world.zones[zId];
     if (z) {
       z.mobs = z.mobs.filter(m => !m.crywolfEvent);
     }
@@ -252,8 +273,8 @@ export class WorldEventsManager {
       this.crywolf.blessingUntil = nowMs + CRYWOLF_BLESSING_MS;
     }
 
-    // Also include defenders currently standing near an altar in Lorencia
-    const zonePlayers = this.cb.getPlayersInZone?.('lorencia') || [];
+    // Also include defenders currently standing near an altar in Fortaleza de Crywolf
+    const zonePlayers = this.cb.getPlayersInZone?.(zId) || [];
     for (const p of zonePlayers) {
       for (const a of this.crywolf.altars) {
         if (Math.hypot(p.x - a.x, p.z - a.z) <= 34) {
@@ -283,7 +304,7 @@ export class WorldEventsManager {
       this.cb.broadcastAll?.({
         t: 'chat',
         channel: 'system',
-        text: `🐺 [CRYWOLF] ¡Los héroes rechazaron a Balgass con ${intactAltars}/2 Altares intactos! Bendición de Crywolf activa por 30 min (+10% éxito en Chaos Machine, +10% drop de Joyas y enemigos -15% HP efectivo).`
+        text: `🐺 [CRYWOLF] ¡Los héroes rechazaron a Balgass en la Fortaleza de Crywolf con ${intactAltars}/2 Altares intactos! Bendición de Crywolf activa por 30 min (+10% éxito en Chaos Machine, +10% drop de Joyas y enemigos -15% HP efectivo).`
       });
       notifyDiscord('crywolf', {
         title: '🐺 ¡Victoria en la Defensa de Crywolf!',
@@ -300,19 +321,20 @@ export class WorldEventsManager {
       this.cb.broadcastAll?.({
         t: 'chat',
         channel: 'system',
-        text: '🐺 [CRYWOLF] Los Altares del Lobo cayeron ante Balgass. La Bendición de Crywolf no pudo activarse.'
+        text: '🐺 [CRYWOLF] Los Altares del Lobo cayeron ante Balgass en Crywolf. La Bendición de Crywolf no pudo activarse.'
       });
     }
   }
 
   stepCrywolf(dt, anyOnline, nowMs = Date.now()) {
+    const zId = this.crywolf.zoneId;
     if (!this.crywolf.active) {
       if (anyOnline) {
         this.crywolf.nextIn -= dt;
         if (this.crywolf.nextIn <= 0) {
           this.crywolf.nextIn = CRYWOLF_INTERVAL_SEC;
-          const lorPlayers = this.cb.getPlayersInZone?.('lorencia') || [];
-          if (lorPlayers.length > 0) this.triggerCrywolf(nowMs);
+          const cwPlayers = this.cb.getPlayersInZone?.(zId) || [];
+          if (cwPlayers.length > 0) this.triggerCrywolf(nowMs);
         }
       }
       return;
@@ -324,7 +346,7 @@ export class WorldEventsManager {
       return;
     }
 
-    const z = this.world.zones.lorencia;
+    const z = this.world.zones[zId];
     if (!z) return;
 
     // Move un-aggroed Crywolf raiders toward their assigned living altar and attack it
@@ -349,24 +371,24 @@ export class WorldEventsManager {
         const spd = (m.speed || 4.6) * (m.slowTimer > 0 ? 0.5 : 1.0);
         m.x += (dx / dist) * spd * dt;
         m.z += (dz / dist) * spd * dt;
-        m.y = terrainHeight('lorencia', m.x, m.z);
+        m.y = terrainHeight(zId, m.x, m.z);
         m.yaw = Math.atan2(dx, dz);
       } else if (m.atkCd <= 0) {
         m.atkCd = 1.85;
         m.swingAnim = 1.0;
         const dmg = Math.max(15, Math.round((m.dmg || 30) * 1.15));
         altar.hp = Math.max(0, altar.hp - dmg);
-        this.cb.broadcastZone?.('lorencia', {
+        this.cb.broadcastZone?.(zId, {
           t: 'float_text',
           x: altar.x,
-          y: terrainHeight('lorencia', altar.x, altar.z) + 2.4,
+          y: terrainHeight(zId, altar.x, altar.z) + 2.4,
           z: altar.z,
           text: `-${dmg} ALTAR`,
           color: '#f87171',
           big: true
         });
         if (altar.hp <= 0) {
-          this.cb.broadcastZone?.('lorencia', {
+          this.cb.broadcastZone?.(zId, {
             t: 'chat',
             channel: 'combat',
             text: `🐺 [CRYWOLF] ¡${altar.name} ha sido destruido!`
@@ -380,7 +402,7 @@ export class WorldEventsManager {
     }
   }
 
-  // ==================== DEVIL SQUARE (4 OLEADAS CONTRARRELOJ EN DUNGEON) ====================
+  // ==================== DEVIL SQUARE (4 OLEADAS CONTRARRELOJ EN MAPA DEDICADO) ====================
   getDevilSquareState() {
     const z = this.world.zones[this.devilSquare.zoneId];
     const aliveMobs = this.devilSquare.active && z
@@ -425,13 +447,13 @@ export class WorldEventsManager {
     this.cb.broadcastAll?.({
       t: 'banner',
       title: '😈 ¡DEVIL SQUARE ABIERTO!',
-      sub: `Sobrevive 4 oleadas en Catacumbas de Dungeon (${DEVIL_SQUARE_ARENA.durationSec}s) por Rango S, Joyas y Seed Spheres!`,
+      sub: `Sobrevive 4 oleadas en la Plaza de Devil Square (${DEVIL_SQUARE_ARENA.durationSec}s) por Rango S, Joyas y Seed Spheres!`,
       color: '#ef4444'
     });
     this.cb.broadcastAll?.({
       t: 'chat',
       channel: 'world',
-      text: '😈 [DEVIL SQUARE] ¡Las puertas infernales de Devil Square se abrieron en Catacumbas de Dungeon! Derrota las 4 oleadas antes de que acabe el tiempo.'
+      text: '😈 [DEVIL SQUARE] ¡Las puertas infernales de Devil Square se abrieron en su arena oficial! Derrota las 4 oleadas antes de que acabe el tiempo.'
     });
     return { ok: true, state: snap };
   }
@@ -541,7 +563,7 @@ export class WorldEventsManager {
     }
   }
 
-  // ==================== CHAOS CASTLE (ANILLO COLAPSABLE DE 3 FASES EN KALIMA) ====================
+  // ==================== CHAOS CASTLE (ANILLO COLAPSABLE EN MAPA DEDICADO) ====================
   getChaosCastleState() {
     const z = this.world.zones[this.chaosCastle.zoneId];
     const aliveMobs = this.chaosCastle.active && z
@@ -586,13 +608,13 @@ export class WorldEventsManager {
     this.cb.broadcastAll?.({
       t: 'banner',
       title: '🏰 ¡CHAOS CASTLE INICIADO!',
-      sub: 'Mantente dentro del anillo violeta en la Plaza de Kalima — ¡Premio Ancient Garantizado!',
+      sub: 'Mantente dentro del anillo violeta en la Fortaleza de Chaos Castle — ¡Premio Ancient Garantizado!',
       color: '#c084fc'
     });
     this.cb.broadcastAll?.({
       t: 'chat',
       channel: 'world',
-      text: '🏰 [CHAOS CASTLE] ¡La plataforma de Chaos Castle colapsa en Kalima! Sobrevive las 3 fases dentro del círculo seguro para ganar una pieza Ancient garantizada y Seed Spheres.'
+      text: '🏰 [CHAOS CASTLE] ¡La plataforma flotante de Chaos Castle ha comenzado a colapsar! Sobrevive las 3 fases dentro del círculo seguro para ganar una pieza Ancient garantizada y Seed Spheres.'
     });
     return { ok: true, state: snap };
   }
@@ -678,7 +700,7 @@ export class WorldEventsManager {
     this.cb.broadcastAll?.({
       t: 'banner',
       title: victory ? '🏰 ¡VICTORIA EN CHAOS CASTLE!' : '🏰 CHAOS CASTLE FINALIZADO',
-      sub: victory ? '¡Pieza Ancient garantizada + Seed Sphere otorgadas a los sobrevivientes!' : 'El vacío se ha cerrado sobre Kalima.',
+      sub: victory ? '¡Pieza Ancient garantizada + Seed Sphere otorgadas a los sobrevivientes!' : 'El vacío se ha cerrado sobre Chaos Castle.',
       color: victory ? '#c084fc' : '#f87171'
     });
     if (victory) {
@@ -718,6 +740,164 @@ export class WorldEventsManager {
           });
         }
       }
+    }
+  }
+
+  // ==================== ILLUSION TEMPLE (RELIQUIAS SAGRADAS — MAPA DEDICADO) ====================
+  getIllusionTempleState() {
+    const z = this.world.zones[this.illusionTemple.zoneId];
+    const aliveMobs = this.illusionTemple.active && z
+      ? z.mobs.filter(m => !m.dead && m.itEvent).length
+      : 0;
+    return {
+      active: this.illusionTemple.active,
+      zoneId: this.illusionTemple.zoneId,
+      name: ILLUSION_TEMPLE_ARENA.name,
+      cx: ILLUSION_TEMPLE_ARENA.x,
+      cz: ILLUSION_TEMPLE_ARENA.z,
+      radius: ILLUSION_TEMPLE_ARENA.radius,
+      phase: this.illusionTemple.phase,
+      maxPhases: this.illusionTemple.maxPhases,
+      relicsSecured: this.illusionTemple.relicsSecured,
+      score: this.illusionTemple.score,
+      remain: Math.max(0, Math.round(this.illusionTemple.remain)),
+      aliveMobs,
+      lastResult: this.illusionTemple.lastResult
+    };
+  }
+
+  triggerIllusionTemple(nowMs = Date.now()) {
+    if (this.illusionTemple.active) {
+      return { ok: false, active: true, state: this.getIllusionTempleState() };
+    }
+    const z = this.world.zones[ILLUSION_TEMPLE_ARENA.zoneId];
+    if (!z) return { ok: false };
+    const players = this.cb.getPlayersInZone?.(ILLUSION_TEMPLE_ARENA.zoneId) || [];
+    const scale = Math.max(1, Math.min(5, players.length || 1));
+
+    this.illusionTemple.active = true;
+    this.illusionTemple.phase = 1;
+    this.illusionTemple.relicsSecured = 0;
+    this.illusionTemple.score = 0;
+    this.illusionTemple.scale = scale;
+    this.illusionTemple.remain = ILLUSION_TEMPLE_ARENA.durationSec;
+    this.illusionTemple.mobUids = new Set();
+    this.illusionTemple.participants = new Set(players.map(p => p.id));
+
+    this.spawnIllusionTemplePhase(1);
+    const snap = this.getIllusionTempleState();
+    this.cb.broadcastAll?.({ t: 'illusiontemple_event', ...snap, announce: true });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: '🔮 ¡ILLUSION TEMPLE ABIERTO!',
+      sub: `Recupera las 3 Reliquias Sagradas de Miragen en Illusion Temple (${ILLUSION_TEMPLE_ARENA.durationSec}s)!`,
+      color: '#38bdf8'
+    });
+    this.cb.broadcastAll?.({
+      t: 'chat',
+      channel: 'world',
+      text: '🔮 [ILLUSION TEMPLE] ¡Las Reliquias Sagradas de Miragen han despertado en Illusion Temple! Purga las 3 fases de espíritus ilusorios y vence al Guardián de la Reliquia.'
+    });
+    return { ok: true, state: snap };
+  }
+
+  spawnIllusionTemplePhase(phaseNum) {
+    const z = this.world.zones[ILLUSION_TEMPLE_ARENA.zoneId];
+    if (!z) return;
+    const s = this.illusionTemple.scale;
+    const hpMult = 0.78 + s * 0.22;
+    const list = [];
+    if (phaseNum === 1) {
+      for (let i = 0; i < 3 + s; i++) list.push('it_sorcerer');
+    } else if (phaseNum === 2) {
+      for (let i = 0; i < 4 + s; i++) list.push('it_sorcerer');
+    } else {
+      for (let i = 0; i < 2 + Math.floor(s / 2); i++) list.push('it_sorcerer');
+      list.push('it_guardian');
+    }
+    list.forEach((tplId, i) => {
+      const mob = this.world.createMob(ILLUSION_TEMPLE_ARENA.zoneId, tplId, ILLUSION_TEMPLE_ARENA.x, ILLUSION_TEMPLE_ARENA.z, 10, i, list.length);
+      mob.noRespawn = true;
+      mob.itEvent = true;
+      mob.maxHp = Math.max(320, Math.round(mob.maxHp * hpMult));
+      mob.hp = mob.maxHp;
+      z.mobs.push(mob);
+      this.illusionTemple.mobUids.add(mob.uid);
+    });
+  }
+
+  onIllusionTempleMobKilled(mob, contributorIds = []) {
+    if (!this.illusionTemple.active || !mob?.itEvent) return;
+    this.illusionTemple.mobUids.delete(mob.uid);
+    for (const pid of contributorIds) this.illusionTemple.participants.add(pid);
+    this.illusionTemple.score += mob.rank === 'boss' ? 1200 : 280;
+
+    const z = this.world.zones[ILLUSION_TEMPLE_ARENA.zoneId];
+    const alive = z ? z.mobs.filter(m => m.itEvent && !m.dead).length : 0;
+    if (alive > 0) return;
+
+    this.illusionTemple.relicsSecured = Math.min(this.illusionTemple.maxPhases, this.illusionTemple.phase);
+    if (this.illusionTemple.phase < this.illusionTemple.maxPhases) {
+      this.illusionTemple.phase++;
+      this.spawnIllusionTemplePhase(this.illusionTemple.phase);
+      const isFinal = this.illusionTemple.phase === this.illusionTemple.maxPhases;
+      this.cb.broadcastAll?.({ t: 'illusiontemple_event', ...this.getIllusionTempleState() });
+      this.cb.broadcastZone?.(ILLUSION_TEMPLE_ARENA.zoneId, {
+        t: 'banner',
+        title: isFinal ? '🔮 ¡ILLUSION TEMPLE — GUARDIÁN DE LA RELIQUIA!' : `🔮 ¡RELIQUIA ${this.illusionTemple.relicsSecured}/3 ASEGURADA!`,
+        sub: isFinal ? '¡Derrota al Guardián de la Reliquia para completar el Templo!' : `Fase ${this.illusionTemple.phase}/3 iniciada · Puntos: ${this.illusionTemple.score.toLocaleString()}`,
+        color: '#38bdf8'
+      });
+    } else {
+      this.finishIllusionTemple(true);
+    }
+  }
+
+  finishIllusionTemple(victory, nowMs = Date.now()) {
+    const z = this.world.zones[ILLUSION_TEMPLE_ARENA.zoneId];
+    if (z) z.mobs = z.mobs.filter(m => !m.itEvent);
+    const timeBonus = victory ? Math.round(this.illusionTemple.remain * 14) : 0;
+    const totalScore = this.illusionTemple.score + timeBonus;
+    const relicsSecured = victory ? this.illusionTemple.maxPhases : this.illusionTemple.relicsSecured;
+
+    const zonePlayers = this.cb.getPlayersInZone?.(ILLUSION_TEMPLE_ARENA.zoneId) || [];
+    for (const p of zonePlayers) {
+      this.illusionTemple.participants.add(p.id);
+    }
+
+    this.illusionTemple.active = false;
+    this.illusionTemple.mobUids.clear();
+    this.illusionTemple.remain = 0;
+    this.illusionTemple.lastResult = { victory, relicsSecured, score: totalScore, at: nowMs };
+
+    for (const pid of this.illusionTemple.participants) {
+      const p = this.cb.getPlayerById?.(pid);
+      if (p) this.cb.onIllusionTempleReward?.(p, { victory, relicsSecured, score: totalScore });
+    }
+    this.illusionTemple.participants.clear();
+
+    const snap = this.getIllusionTempleState();
+    this.cb.broadcastAll?.({ t: 'illusiontemple_event', ...snap });
+    this.cb.broadcastAll?.({
+      t: 'banner',
+      title: victory ? '🔮 ¡ILLUSION TEMPLE COMPLETADO!' : '🔮 ILLUSION TEMPLE FINALIZADO',
+      sub: victory ? `¡3/3 Reliquias Sagradas recuperadas (${totalScore.toLocaleString()} pts) — Box of Kundun +4 y Seed Sphere!` : `Reliquias aseguradas: ${relicsSecured}/3`,
+      color: victory ? '#38bdf8' : '#f87171'
+    });
+    if (victory) {
+      notifyDiscord('illusion_temple', {
+        title: '🔮 ¡Victoria en Illusion Temple!',
+        description: `Los héroes aseguraron las 3 Reliquias Sagradas con **${totalScore.toLocaleString()} pts**.`,
+        color: 'cyan'
+      });
+    }
+  }
+
+  stepIllusionTemple(dt, nowMs = Date.now()) {
+    if (!this.illusionTemple.active) return;
+    this.illusionTemple.remain -= dt;
+    if (this.illusionTemple.remain <= 0) {
+      this.finishIllusionTemple(false, nowMs);
     }
   }
 
@@ -937,6 +1117,7 @@ export class WorldEventsManager {
     this.stepCrywolf(dt, anyOnline, nowMs);
     this.stepDevilSquare(dt, nowMs);
     this.stepChaosCastle(dt, nowMs);
+    this.stepIllusionTemple(dt, nowMs);
     this.stepLorenSiege(dt);
   }
 }

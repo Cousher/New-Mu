@@ -55,205 +55,243 @@ export function rollOpenWorldDropClass(playerClassId = 'dk', rng = Math.random) 
 }
 
 export const JEWEL_INFO = {
-  bless:   { id: 'bless',   name: 'Jewel of Bless',   color: '#e879f9', short: 'Bless',   desc: 'Mejora equipo de +0 a +6 con 100% de éxito.' },
-  soul:    { id: 'soul',    name: 'Jewel of Soul',    color: '#c084fc', short: 'Soul',    desc: 'Mejora equipo de +6 a +9 (75% éxito, +15% con Luck).' },
-  life:    { id: 'life',    name: 'Jewel of Life',    color: '#60a5fa', short: 'Life',    desc: 'Añade opción Adicional (+4 a +16 Poder/Defensa) al objeto.' },
-  chaos:   { id: 'chaos',   name: 'Jewel of Chaos',   color: '#facc15', short: 'Chaos',   desc: 'Piedra clave para la Chaos Machine (+10 a +15, Alas y Mascotas).' },
-  harmony: { id: 'harmony', name: 'Jewel of Harmony', color: '#34d399', short: 'Harmony', desc: 'Protege contra destrucción en Chaos Machine y otorga bonos PvP.' }
+  bless:    { id: 'bless',    name: 'Jewel of Bless',    color: '#e879f9', short: 'Bless',    desc: 'Mejora equipo de +0 a +6 con 100% de éxito.' },
+  soul:     { id: 'soul',     name: 'Jewel of Soul',     color: '#c084fc', short: 'Soul',     desc: 'Mejora equipo de +6 a +9 (75% éxito, +15% con Luck).' },
+  life:     { id: 'life',     name: 'Jewel of Life',     color: '#60a5fa', short: 'Life',     desc: 'Añade opción Adicional (+4 a +16 Poder/Defensa) al objeto.' },
+  chaos:    { id: 'chaos',    name: 'Jewel of Chaos',    color: '#facc15', short: 'Chaos',    desc: 'Piedra clave para la Chaos Machine (+10 a +15, Alas y Mascotas).' },
+  harmony:  { id: 'harmony',  name: 'Jewel of Harmony',  color: '#34d399', short: 'Harmony',  desc: 'Protege contra destrucción en Chaos Machine y otorga bonos PvP.' },
+  creation: { id: 'creation', name: 'Jewel of Creation', color: '#f472b6', short: 'Creation', desc: 'Esencia de creación S6 para forjar Dark Horse, Dark Raven y Frutas.' },
+  guardian: { id: 'guardian', name: 'Jewel of Guardian', color: '#22d3ee', short: 'Guardian', desc: 'Joya del Castillo de Loren para desbloquear opciones moradas 380 PvP.' }
 };
 
-// Authentic MU Season 6 Weapon Progression (aligned with Item.txt class flags!)
+// Authentic MU Season 6 Weapon Progression (aligned with Louis Update 43 Item.txt class flags!)
 export const WEAPON_CATALOG = {
   dk: [
     { name: 'Short Sword',          modelKey: 'wpn_short_sword',       kind: 'sword',   allowed: ['dk', 'mg', 'dl', 'rf'] },
+    { name: 'Katana',               modelKey: 'wpn_katana',            kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
     { name: 'Gladius',              modelKey: 'wpn_gladius',           kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Falchion',             modelKey: 'wpn_falchion',          kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
     { name: 'Blade',                modelKey: 'wpn_blade',             kind: 'sword',   allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Serpent Sword',        modelKey: 'wpn_serpent_sword',     kind: 'sword',   allowed: ['dk', 'mg'] },
+    { name: 'Heliacal Sword',       modelKey: 'wpn_heliacal_sword',    kind: 'twohand', allowed: ['dk', 'mg'] },
     { name: 'Crystal Sword',        modelKey: 'wpn_crystal_sword',     kind: 'twohand', allowed: ['dk', 'mg'] },
+    { name: 'Chaos Dragon Axe',     modelKey: 'wpn_chaos_dragon_axe',  kind: 'twohand', allowed: ['dk', 'mg'] },
     { name: 'Lightning Sword',      modelKey: 'wpn_lightning_sword',   kind: 'sword',   allowed: ['dk', 'mg'] },
+    { name: 'Bill of Balrog',       modelKey: 'wpn_bill_balrog',       kind: 'twohand', allowed: ['dk', 'mg'] },
     { name: 'Sword of Destruction', modelKey: 'wpn_destruction_sword', kind: 'twohand', allowed: ['dk', 'mg'] },
+    { name: 'Dark Breaker',         modelKey: 'wpn_dark_breaker',      kind: 'twohand', allowed: ['dk'] },
+    { name: 'Dragon Spear',         modelKey: 'wpn_dragon_spear',      kind: 'twohand', allowed: ['dk', 'mg'] },
     { name: 'Knight Blade',         modelKey: 'wpn_knight_blade',      kind: 'sword',   allowed: ['dk'] },
+    { name: 'Daybreak',             modelKey: 'wpn_daybreak',          kind: 'twohand', allowed: ['dk'] },
     { name: 'Bone Blade',           modelKey: 'wpn_bone_blade',        kind: 'sword',   allowed: ['dk'], item380: true },
-    { name: 'Flameberge',           modelKey: 'wpn_archangel_sword',   kind: 'sword',   allowed: ['dk'], isSocket: true }
+    { name: 'Sword Breaker',        modelKey: 'wpn_sword_breaker',     kind: 'sword',   allowed: ['dk'], isSocket: true },
+    { name: 'Flameberge',           modelKey: 'wpn_flameberge',        kind: 'sword',   allowed: ['dk'], isSocket: true },
+    { name: 'Divine Sword of Archangel', modelKey: 'wpn_archangel_sword', kind: 'sword', allowed: ['dk', 'mg'] }
   ],
   dw: [
     { name: 'Skull Staff',           modelKey: 'wpn_skull_staff',        kind: 'wand', allowed: ['dw', 'mg'] },
     { name: 'Angelic Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand', allowed: ['dw', 'mg'] },
-    { name: 'Serpent Staff',         modelKey: 'wpn_angelic_staff',      kind: 'wand', allowed: ['dw', 'mg'] },
-    { name: 'Thunder Staff',         modelKey: 'wpn_gorgon_staff',       kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Serpent Staff',         modelKey: 'wpn_serpent_staff',      kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Thunder Staff',         modelKey: 'wpn_thunder_staff',      kind: 'wand', allowed: ['dw', 'mg'] },
     { name: 'Gorgon Staff',          modelKey: 'wpn_gorgon_staff',       kind: 'wand', allowed: ['dw', 'mg'] },
     { name: 'Legendary Staff',       modelKey: 'wpn_legendary_staff',    kind: 'wand', allowed: ['dw', 'mg'] },
     { name: 'Staff of Resurrection', modelKey: 'wpn_resurrection_staff', kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Chaos Lighting Staff',  modelKey: 'wpn_chaos_staff',        kind: 'wand', allowed: ['dw', 'mg'] },
+    { name: 'Staff of Destruction',  modelKey: 'wpn_destruction_staff',  kind: 'wand', allowed: ['dw'] },
+    { name: 'Dragon Soul Staff',     modelKey: 'wpn_dragon_soul_staff',  kind: 'wand', allowed: ['dw'] },
     { name: 'Staff of Kundun',       modelKey: 'wpn_kundun_staff',       kind: 'wand', allowed: ['dw'] },
-    { name: 'Grand Viper Staff',     modelKey: 'wpn_archangel_staff',    kind: 'wand', allowed: ['dw'], item380: true }
+    { name: 'Platina Staff',         modelKey: 'wpn_platina_staff',      kind: 'wand', allowed: ['dw'] },
+    { name: 'Grand Viper Staff',     modelKey: 'wpn_grand_viper_staff',  kind: 'wand', allowed: ['dw'], item380: true },
+    { name: 'Deadly Staff',          modelKey: 'wpn_deadly_staff',       kind: 'wand', allowed: ['dw'], isSocket: true },
+    { name: 'Divine Staff of Archangel', modelKey: 'wpn_archangel_staff', kind: 'wand', allowed: ['dw', 'mg'] }
   ],
   fe: [
-    { name: 'Short Bow',          modelKey: 'wpn_short_bow',     kind: 'bow', allowed: ['fe'] },
-    { name: 'Elven Bow',          modelKey: 'wpn_elven_bow',     kind: 'bow', allowed: ['fe'] },
-    { name: 'Battle Bow',         modelKey: 'wpn_elven_bow',     kind: 'bow', allowed: ['fe'] },
-    { name: 'Tiger Bow',          modelKey: 'wpn_tiger_bow',     kind: 'bow', allowed: ['fe'] },
-    { name: 'Silver Bow',         modelKey: 'wpn_silver_bow',    kind: 'bow', allowed: ['fe'] },
-    { name: 'Celestial Bow',      modelKey: 'wpn_celestial_bow', kind: 'bow', allowed: ['fe'] },
-    { name: 'Arrow Viper Bow',    modelKey: 'wpn_viper_bow',     kind: 'bow', allowed: ['fe'] },
-    { name: 'Sylph Wind Bow',     modelKey: 'wpn_sylph_bow',     kind: 'bow', allowed: ['fe'], item380: true },
-    { name: 'Dark Stinger Bow',   modelKey: 'wpn_archangel_bow', kind: 'bow', allowed: ['fe'], isSocket: true }
+    { name: 'Short Bow',             modelKey: 'wpn_short_bow',        kind: 'bow', allowed: ['fe'] },
+    { name: 'Crossbow',              modelKey: 'wpn_crossbow',         kind: 'bow', allowed: ['fe'] },
+    { name: 'Elven Bow',             modelKey: 'wpn_elven_bow',        kind: 'bow', allowed: ['fe'] },
+    { name: 'Battle Bow',            modelKey: 'wpn_battle_bow',       kind: 'bow', allowed: ['fe'] },
+    { name: 'Tiger Bow',             modelKey: 'wpn_tiger_bow',        kind: 'bow', allowed: ['fe'] },
+    { name: 'Silver Bow',            modelKey: 'wpn_silver_bow',       kind: 'bow', allowed: ['fe'] },
+    { name: 'Chaos Nature Bow',      modelKey: 'wpn_chaos_nature_bow', kind: 'bow', allowed: ['fe'] },
+    { name: 'Saint Crossbow',        modelKey: 'wpn_saint_crossbow',   kind: 'bow', allowed: ['fe'] },
+    { name: 'Celestial Bow',         modelKey: 'wpn_celestial_bow',    kind: 'bow', allowed: ['fe'] },
+    { name: 'Great Reign Crossbow',  modelKey: 'wpn_great_reign_cbow', kind: 'bow', allowed: ['fe'] },
+    { name: 'Arrow Viper Bow',       modelKey: 'wpn_viper_bow',        kind: 'bow', allowed: ['fe'] },
+    { name: 'Albatross Bow',         modelKey: 'wpn_albatross_bow',    kind: 'bow', allowed: ['fe'] },
+    { name: 'Sylph Wind Bow',        modelKey: 'wpn_sylph_bow',        kind: 'bow', allowed: ['fe'], item380: true },
+    { name: 'Dark Stinger Bow',      modelKey: 'wpn_dark_stinger_bow', kind: 'bow', allowed: ['fe'], isSocket: true },
+    { name: 'Divine Crossbow of Archangel', modelKey: 'wpn_archangel_bow', kind: 'bow', allowed: ['fe'] }
   ],
   mg: [
-    { name: 'Rune Bastard Sword', modelKey: 'wpn_gladius',           kind: 'twohand', allowed: ['mg'] },
+    { name: 'Rune Bastard Sword', modelKey: 'wpn_rune_bastard',      kind: 'twohand', allowed: ['mg'] },
     { name: 'Thunder Blade',      modelKey: 'wpn_lightning_sword',   kind: 'twohand', allowed: ['mg'] },
     { name: 'Rune Blade',         modelKey: 'wpn_rune_blade',        kind: 'twohand', allowed: ['mg'] },
     { name: 'Dark Reign Blade',   modelKey: 'wpn_dark_reign',        kind: 'twohand', allowed: ['mg'] },
-    { name: 'Sword Dancer',       modelKey: 'wpn_destruction_sword', kind: 'twohand', allowed: ['mg'] },
+    { name: 'Sword Dancer',       modelKey: 'wpn_sword_dancer',      kind: 'twohand', allowed: ['mg'] },
     { name: 'Explosion Blade',    modelKey: 'wpn_explosion_blade',   kind: 'twohand', allowed: ['mg'], item380: true },
-    { name: 'Imperial Rune Blade',modelKey: 'wpn_archangel_sword',   kind: 'twohand', allowed: ['mg'], isSocket: true }
+    { name: 'Imperial Rune Blade',modelKey: 'wpn_flameberge',        kind: 'twohand', allowed: ['mg'], isSocket: true }
   ],
   dl: [
-    { name: 'Battle Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword', allowed: ['dl'] },
-    { name: 'Master Scepter',      modelKey: 'wpn_battle_scepter',    kind: 'sword', allowed: ['dl'] },
-    { name: 'Great Scepter',       modelKey: 'wpn_great_scepter',     kind: 'sword', allowed: ['dl'] },
-    { name: 'Lord Scepter',        modelKey: 'wpn_lord_scepter',      kind: 'sword', allowed: ['dl'] },
-    { name: 'Great Lord Scepter',  modelKey: 'wpn_lord_scepter',      kind: 'sword', allowed: ['dl'] },
-    { name: 'Shining Scepter',     modelKey: 'wpn_shining_scepter',   kind: 'sword', allowed: ['dl'] },
-    { name: 'Soleil Scepter',      modelKey: 'wpn_shining_scepter',   kind: 'sword', allowed: ['dl'], item380: true },
-    { name: 'Absolute Scepter',    modelKey: 'wpn_archangel_scepter', kind: 'sword', allowed: ['dl'], isSocket: true }
+    { name: 'Battle Scepter',            modelKey: 'wpn_battle_scepter',    kind: 'sword', allowed: ['dl'] },
+    { name: 'Master Scepter',            modelKey: 'wpn_master_scepter',    kind: 'sword', allowed: ['dl'] },
+    { name: 'Great Scepter',             modelKey: 'wpn_great_scepter',     kind: 'sword', allowed: ['dl'] },
+    { name: 'Lord Scepter',              modelKey: 'wpn_lord_scepter',      kind: 'sword', allowed: ['dl'] },
+    { name: 'Great Lord Scepter',        modelKey: 'wpn_great_lord_scepter',kind: 'sword', allowed: ['dl'] },
+    { name: 'Shining Scepter',           modelKey: 'wpn_shining_scepter',   kind: 'sword', allowed: ['dl'] },
+    { name: 'Soleil Scepter',            modelKey: 'wpn_soleil_scepter',    kind: 'sword', allowed: ['dl'], item380: true },
+    { name: 'Frost Mace',                modelKey: 'wpn_frost_mace',        kind: 'sword', allowed: ['dl'], isSocket: true },
+    { name: 'Striker Scepter',           modelKey: 'wpn_striker_scepter',   kind: 'sword', allowed: ['dl'], isSocket: true },
+    { name: 'Absolute Scepter',          modelKey: 'wpn_archangel_scepter', kind: 'sword', allowed: ['dl'], isSocket: true }
   ],
   sum: [
-    { name: 'Mystery Stick',       modelKey: 'wpn_mystery_stick',   kind: 'wand', allowed: ['sum'] },
-    { name: 'Violent Wind Stick',  modelKey: 'wpn_mystery_stick',   kind: 'wand', allowed: ['sum'] },
-    { name: 'Red Wing Stick',      modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
-    { name: 'Ancient Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
-    { name: 'Demonic Stick',       modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'] },
-    { name: 'Storm Blitz Stick',   modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'], item380: true },
-    { name: 'Eternal Wing Stick',  modelKey: 'wpn_redwing_stick',   kind: 'wand', allowed: ['sum'], isSocket: true }
+    { name: 'Mystery Stick',       modelKey: 'wpn_mystery_stick',      kind: 'wand', allowed: ['sum'] },
+    { name: 'Violent Wind Stick',  modelKey: 'wpn_violent_wind_stick', kind: 'wand', allowed: ['sum'] },
+    { name: 'Red Wing Stick',      modelKey: 'wpn_redwing_stick',      kind: 'wand', allowed: ['sum'] },
+    { name: 'Ancient Stick',       modelKey: 'wpn_ancient_stick',      kind: 'wand', allowed: ['sum'] },
+    { name: 'Demonic Stick',       modelKey: 'wpn_demonic_stick',      kind: 'wand', allowed: ['sum'] },
+    { name: 'Lilium Stick',        modelKey: 'wpn_lilium_stick',       kind: 'wand', allowed: ['sum'] },
+    { name: 'Storm Blitz Stick',   modelKey: 'wpn_storm_blitz_stick',  kind: 'wand', allowed: ['sum'], item380: true },
+    { name: 'Eternal Wing Stick',  modelKey: 'wpn_lilium_stick',       kind: 'wand', allowed: ['sum'], isSocket: true }
   ],
   rf: [
-    { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
-    { name: 'Holly Storm Claws',   modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
-    { name: 'Piercing Glove',      modelKey: 'wpn_sacred_glove', kind: 'fist', allowed: ['rf'] },
-    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_claw', kind: 'fist', allowed: ['rf'], item380: true },
-    { name: 'Garras de Kalrutan',  modelKey: 'wpn_phoenix_claw', kind: 'fist', allowed: ['rf'], isSocket: true },
-    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw', kind: 'fist', allowed: ['rf'] }
+    { name: 'Sacred Glove',        modelKey: 'wpn_sacred_glove',     kind: 'fist', allowed: ['rf'] },
+    { name: 'Holly Storm Claws',   modelKey: 'wpn_holly_storm_claw', kind: 'fist', allowed: ['rf'] },
+    { name: 'Piercing Glove',      modelKey: 'wpn_piercing_glove',   kind: 'fist', allowed: ['rf'] },
+    { name: 'Phoenix Soul Star',   modelKey: 'wpn_phoenix_claw',     kind: 'fist', allowed: ['rf'], item380: true },
+    { name: 'Garras de Kalrutan',  modelKey: 'wpn_piercing_glove',   kind: 'fist', allowed: ['rf'], isSocket: true },
+    { name: 'Puños del Arcángel',  modelKey: 'wpn_phoenix_claw',     kind: 'fist', allowed: ['rf'] }
   ]
 };
 
 export const OFFHAND_CATALOG = {
   dk: [
-    { name: 'Buckler',           modelKey: 'shd_buckler',   allowed: ['dk', 'dw', 'fe', 'mg', 'dl'] },
-    { name: 'Horn Shield',       modelKey: 'shd_horn',      allowed: ['dk', 'mg', 'dl'] },
-    { name: 'Kite Shield',       modelKey: 'shd_kite',      allowed: ['dk', 'fe', 'mg', 'dl'] },
-    { name: 'Skull Shield',      modelKey: 'shd_skull',     allowed: ['dk', 'dw', 'mg', 'dl'] },
-    { name: 'Plate Shield',      modelKey: 'shd_plate',     allowed: ['dk', 'mg', 'dl'] },
-    { name: 'Dragon Shield',     modelKey: 'shd_dragon',    allowed: ['dk', 'mg'] },
-    { name: 'Crimson Glory',     modelKey: 'shd_dragon',    allowed: ['dk', 'dl'], isSocket: true }
+    { name: 'Small Shield',         modelKey: 'shd_small',         allowed: ['dk', 'dw', 'fe', 'mg', 'dl'] },
+    { name: 'Buckler',              modelKey: 'shd_buckler',       allowed: ['dk', 'dw', 'fe', 'mg', 'dl'] },
+    { name: 'Horn Shield',          modelKey: 'shd_horn',          allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Kite Shield',          modelKey: 'shd_kite',          allowed: ['dk', 'fe', 'mg', 'dl'] },
+    { name: 'Dragon Slayer Shield', modelKey: 'shd_dragon_slayer', allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Skull Shield',         modelKey: 'shd_skull',         allowed: ['dk', 'dw', 'mg', 'dl'] },
+    { name: 'Plate Shield',         modelKey: 'shd_plate',         allowed: ['dk', 'mg', 'dl'] },
+    { name: 'Dragon Shield',        modelKey: 'shd_dragon',        allowed: ['dk', 'mg'] },
+    { name: 'Crimson Glory',        modelKey: 'shd_crimson_glory', allowed: ['dk', 'dl'], isSocket: true }
   ],
   dw: [
-    { name: 'Skull Shield',      modelKey: 'shd_skull',     allowed: ['dw', 'dk', 'mg', 'dl'] },
-    { name: 'Legendary Shield',  modelKey: 'shd_legendary', allowed: ['dw', 'mg'] },
-    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul', allowed: ['dw'] },
-    { name: 'Guardian Shield',   modelKey: 'shd_grandsoul', allowed: ['dw'], isSocket: true }
+    { name: 'Skull Shield',      modelKey: 'shd_skull',           allowed: ['dw', 'dk', 'mg', 'dl'] },
+    { name: 'Legendary Shield',  modelKey: 'shd_legendary',       allowed: ['dw', 'mg'] },
+    { name: 'Grand Soul Shield', modelKey: 'shd_grandsoul',       allowed: ['dw'] },
+    { name: 'Guardian Shield',   modelKey: 'shd_guardian_socket', allowed: ['dw'], isSocket: true }
   ],
   fe: [
-    { name: 'Elven Shield',      modelKey: 'shd_elemental', allowed: ['fe'] },
-    { name: 'Elemental Shield',  modelKey: 'shd_elemental', allowed: ['fe'] },
-    { name: 'Carcaj Celestial',  modelKey: 'shd_elemental', allowed: ['fe'] },
-    { name: 'Frost Barrier',     modelKey: 'shd_elemental', allowed: ['fe'], isSocket: true }
+    { name: 'Elven Shield',      modelKey: 'shd_elemental',     allowed: ['fe'] },
+    { name: 'Elemental Shield',  modelKey: 'shd_elemental',     allowed: ['fe'] },
+    { name: 'Carcaj Celestial',  modelKey: 'shd_elemental',     allowed: ['fe'] },
+    { name: 'Frost Barrier',     modelKey: 'shd_frost_barrier', allowed: ['fe'], isSocket: true }
   ],
   mg: [
-    { name: 'Bronze Shield',     modelKey: 'shd_kite',      allowed: ['mg', 'dk', 'dl'] },
-    { name: 'Plate Shield',      modelKey: 'shd_plate',     allowed: ['mg', 'dk', 'dl'] },
-    { name: 'Dragon Shield',     modelKey: 'shd_dragon',    allowed: ['mg', 'dk'] },
-    { name: 'Salamander Shield', modelKey: 'shd_dragon',    allowed: ['mg'], isSocket: true }
+    { name: 'Bronze Shield',     modelKey: 'shd_bronze',     allowed: ['mg', 'dk', 'dl'] },
+    { name: 'Plate Shield',      modelKey: 'shd_plate',      allowed: ['mg', 'dk', 'dl'] },
+    { name: 'Dragon Shield',     modelKey: 'shd_dragon',     allowed: ['mg', 'dk'] },
+    { name: 'Salamander Shield', modelKey: 'shd_salamander', allowed: ['mg'], isSocket: true }
   ],
   dl: [
-    { name: 'Spiked Shield',     modelKey: 'shd_kite',      allowed: ['dl', 'dk', 'mg'] },
-    { name: 'Tower Shield',      modelKey: 'shd_plate',     allowed: ['dl', 'dk', 'mg'] },
-    { name: 'Serpent Shield',    modelKey: 'shd_horn',      allowed: ['dl', 'dk', 'mg'] },
-    { name: 'Cross Shield',      modelKey: 'shd_plate',     allowed: ['dl'], isSocket: true }
+    { name: 'Spiked Shield',     modelKey: 'shd_spiked',          allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Tower Shield',      modelKey: 'shd_tower',           allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Serpent Shield',    modelKey: 'shd_serpent',         allowed: ['dl', 'dk', 'mg'] },
+    { name: 'Cross Shield',      modelKey: 'shd_guardian_socket', allowed: ['dl'], isSocket: true }
   ],
   sum: [
     { name: 'Book of Sahamutt',  modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
-    { name: 'Book of Neil',      modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
-    { name: 'Book of Lagle',     modelKey: 'shd_sahamutt_book', allowed: ['sum'] },
-    { name: 'Grimorio de Queen', modelKey: 'shd_sahamutt_book', allowed: ['sum'], isSocket: true }
+    { name: 'Book of Neil',      modelKey: 'shd_neil_book',     allowed: ['sum'] },
+    { name: 'Book of Lagle',     modelKey: 'shd_lagle_book',    allowed: ['sum'] },
+    { name: 'Grimorio de Queen', modelKey: 'shd_lagle_book',    allowed: ['sum'], isSocket: true }
   ],
   rf: [
-    { name: 'Brazal de Chi',      modelKey: 'wpn_sacred_glove', allowed: ['rf'] },
-    { name: 'Guantelete Sagrado', modelKey: 'wpn_sacred_glove', allowed: ['rf'] },
-    { name: 'Garra Secundaria',   modelKey: 'wpn_phoenix_claw', allowed: ['rf'] },
-    { name: 'Sello de Fénix',     modelKey: 'wpn_phoenix_claw', allowed: ['rf'], isSocket: true }
+    { name: 'Brazal de Chi',      modelKey: 'wpn_sacred_glove',     allowed: ['rf'] },
+    { name: 'Guantelete Sagrado', modelKey: 'wpn_holly_storm_claw', allowed: ['rf'] },
+    { name: 'Garra Secundaria',   modelKey: 'wpn_piercing_glove',   allowed: ['rf'] },
+    { name: 'Sello de Fénix',     modelKey: 'wpn_phoenix_claw',     allowed: ['rf'], isSocket: true }
   ]
 };
 
-// Authentic MU Season 6 Armor Progression + 49-Set Ancient Mapping (Item.txt + SetItemType.txt)
+// Authentic MU Season 6 Armor Progression + 49-Set Ancient Mapping (Louis Update 43 Item.txt + SetItemType.txt)
 export const CLASS_ARMOR_TIERS = {
   dk: [
-    { minLv: 1,  prefix: 'Leather',       setId: 'set_leather',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
-    { minLv: 7,  prefix: 'Bronze',        setId: 'set_bronze',       allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },
-    { minLv: 13, prefix: 'Scale',         setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete', 'Berserker'] },
-    { minLv: 19, prefix: 'Brass',         setId: 'set_brass',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Garuda'] },
-    { minLv: 25, prefix: 'Plate',         setId: 'set_plate',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Kantata', 'Rave'] },
-    { minLv: 32, prefix: 'Dragon',        setId: 'set_dragon',       allowed: ['dk', 'mg'],             ancient: ['Hyon', 'Vicious'] },
-    { minLv: 39, prefix: 'Black Dragon',  setId: 'set_black_dragon', allowed: ['dk'],                   ancient: ['Hyon'] },
-    { minLv: 45, prefix: 'Dark Phoenix',  setId: 'set_great_dragon', allowed: ['dk'],                   ancient: ['Vicious'] },
-    { minLv: 50, prefix: 'Great Dragon',  setId: 'set_great_dragon', allowed: ['dk'],                   ancient: ['Hyon'] },
-    { minLv: 54, prefix: 'Dragon Knight', setId: 'set_great_dragon', allowed: ['dk'],                   ancient: null, item380: true },
-    { minLv: 58, prefix: 'Titan',         setId: 'set_great_dragon', allowed: ['dk'],                   ancient: null, isSocket: true }
+    { minLv: 1,  prefix: 'Leather',       setId: 'set_leather',       allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
+    { minLv: 7,  prefix: 'Bronze',        setId: 'set_bronze',        allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },
+    { minLv: 13, prefix: 'Scale',         setId: 'set_scale',         allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete', 'Berserker'] },
+    { minLv: 19, prefix: 'Brass',         setId: 'set_brass',         allowed: ['dk', 'mg', 'rf'],       ancient: ['Garuda'] },
+    { minLv: 25, prefix: 'Plate',         setId: 'set_plate',         allowed: ['dk', 'mg', 'rf'],       ancient: ['Kantata', 'Rave'] },
+    { minLv: 31, prefix: 'Dragon',        setId: 'set_dragon',        allowed: ['dk', 'mg'],             ancient: ['Hyon', 'Vicious'] },
+    { minLv: 37, prefix: 'Black Dragon',  setId: 'set_black_dragon',  allowed: ['dk'],                   ancient: ['Hyon'] },
+    { minLv: 42, prefix: 'Dark Phoenix',  setId: 'set_dark_phoenix',  allowed: ['dk'],                   ancient: ['Vicious'] },
+    { minLv: 46, prefix: 'Ashcrow',       setId: 'set_ashcrow',       allowed: ['dk'],                   ancient: null },
+    { minLv: 50, prefix: 'Great Dragon',  setId: 'set_great_dragon',  allowed: ['dk'],                   ancient: ['Hyon'] },
+    { minLv: 54, prefix: 'Dragon Knight', setId: 'set_dragon_knight', allowed: ['dk'],                   ancient: null, item380: true },
+    { minLv: 56, prefix: 'Brave',         setId: 'set_brave',         allowed: ['dk'],                   ancient: null, isSocket: true },
+    { minLv: 58, prefix: 'Titan',         setId: 'set_titan',         allowed: ['dk'],                   ancient: null, isSocket: true }
   ],
   dw: [
     { minLv: 1,  prefix: 'Pad',        setId: 'set_pad',        allowed: ['dw', 'mg'], ancient: ['Apollo'] },
-    { minLv: 10, prefix: 'Bone',       setId: 'set_bone',       allowed: ['dw', 'mg'], ancient: ['Evis', 'Sylion'] },
-    { minLv: 19, prefix: 'Sphinx',     setId: 'set_sphinx',     allowed: ['dw', 'mg'], ancient: ['Heras', 'Minet'] },
-    { minLv: 29, prefix: 'Legendary',  setId: 'set_legendary',  allowed: ['dw', 'mg'], ancient: ['Anubis', 'Isis'] },
-    { minLv: 39, prefix: 'Grand Soul', setId: 'set_grand_soul', allowed: ['dw'],       ancient: ['Anubis'] },
-    { minLv: 47, prefix: 'Dark Soul',  setId: 'set_grand_soul', allowed: ['dw'],       ancient: ['Isis'] },
-    { minLv: 53, prefix: 'Venom Mist', setId: 'set_grand_soul', allowed: ['dw'],       ancient: null, item380: true },
-    { minLv: 58, prefix: 'Hades',      setId: 'set_grand_soul', allowed: ['dw'],       ancient: null, isSocket: true }
+    { minLv: 9,  prefix: 'Bone',       setId: 'set_bone',       allowed: ['dw', 'mg'], ancient: ['Evis', 'Sylion'] },
+    { minLv: 18, prefix: 'Sphinx',     setId: 'set_sphinx',     allowed: ['dw', 'mg'], ancient: ['Heras', 'Minet'] },
+    { minLv: 27, prefix: 'Legendary',  setId: 'set_legendary',  allowed: ['dw', 'mg'], ancient: ['Anubis', 'Isis'] },
+    { minLv: 36, prefix: 'Grand Soul', setId: 'set_grand_soul', allowed: ['dw'],       ancient: ['Anubis'] },
+    { minLv: 43, prefix: 'Eclipse',    setId: 'set_eclipse',    allowed: ['dw'],       ancient: null },
+    { minLv: 48, prefix: 'Dark Soul',  setId: 'set_dark_soul',  allowed: ['dw'],       ancient: ['Isis'] },
+    { minLv: 53, prefix: 'Venom Mist', setId: 'set_venom_mist', allowed: ['dw'],       ancient: null, item380: true },
+    { minLv: 58, prefix: 'Hades',      setId: 'set_hades',      allowed: ['dw'],       ancient: null, isSocket: true }
   ],
   fe: [
-    { minLv: 1,  prefix: 'Vine',        setId: 'set_vine',       allowed: ['fe'], ancient: ['Drake', 'Ceto'] },
-    { minLv: 10, prefix: 'Silk',        setId: 'set_silk',       allowed: ['fe'], ancient: ['Gaia'] },
-    { minLv: 19, prefix: 'Wind',        setId: 'set_wind',       allowed: ['fe'], ancient: ['Odin', 'Elvian'] },
-    { minLv: 28, prefix: 'Spirit',      setId: 'set_spirit',     allowed: ['fe'], ancient: ['Argo', 'Karis'] },
-    { minLv: 36, prefix: 'Guardian',    setId: 'set_guardian',   allowed: ['fe'], ancient: ['Gywen', 'Aruan'] },
-    { minLv: 43, prefix: 'Divine',      setId: 'set_red_spirit', allowed: ['fe'], ancient: ['Gywen'] },
-    { minLv: 49, prefix: 'Red Spirit',  setId: 'set_red_spirit', allowed: ['fe'], ancient: ['Aruan'] },
-    { minLv: 54, prefix: 'Sylphid Ray', setId: 'set_red_spirit', allowed: ['fe'], ancient: null, item380: true },
-    { minLv: 58, prefix: 'Seraphim',    setId: 'set_red_spirit', allowed: ['fe'], ancient: null, isSocket: true }
+    { minLv: 1,  prefix: 'Vine',        setId: 'set_vine',        allowed: ['fe'], ancient: ['Drake', 'Ceto'] },
+    { minLv: 9,  prefix: 'Silk',        setId: 'set_silk',        allowed: ['fe'], ancient: ['Gaia'] },
+    { minLv: 17, prefix: 'Wind',        setId: 'set_wind',        allowed: ['fe'], ancient: ['Odin', 'Elvian'] },
+    { minLv: 25, prefix: 'Spirit',      setId: 'set_spirit',      allowed: ['fe'], ancient: ['Argo', 'Karis'] },
+    { minLv: 33, prefix: 'Guardian',    setId: 'set_guardian',    allowed: ['fe'], ancient: ['Gywen', 'Aruan'] },
+    { minLv: 40, prefix: 'Divine',      setId: 'set_divine',      allowed: ['fe'], ancient: ['Gywen'] },
+    { minLv: 45, prefix: 'Iris',        setId: 'set_iris',        allowed: ['fe'], ancient: null },
+    { minLv: 49, prefix: 'Red Spirit',  setId: 'set_red_spirit',  allowed: ['fe'], ancient: ['Aruan'] },
+    { minLv: 54, prefix: 'Sylphid Ray', setId: 'set_sylphid_ray', allowed: ['fe'], ancient: null, item380: true },
+    { minLv: 56, prefix: 'Faith',       setId: 'set_faith',       allowed: ['fe'], ancient: null, isSocket: true },
+    { minLv: 58, prefix: 'Seraphim',    setId: 'set_seraphim',    allowed: ['fe'], ancient: null, isSocket: true }
   ],
   mg: [
     { minLv: 1,  prefix: 'Leather',      setId: 'set_leather',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
-    { minLv: 11, prefix: 'Scale',        setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete'] },
-    { minLv: 21, prefix: 'Plate',        setId: 'set_plate',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Kantata'] },
-    { minLv: 31, prefix: 'Storm Crow',   setId: 'set_storm_crow',   allowed: ['mg'],                   ancient: ['Gaion', 'Muren'] },
-    { minLv: 40, prefix: 'Thunder Hawk', setId: 'set_storm_crow',   allowed: ['mg'],                   ancient: ['Gaion'] },
-    { minLv: 48, prefix: 'Hurricane',    setId: 'set_black_dragon', allowed: ['mg'],                   ancient: ['Muren'] },
-    { minLv: 54, prefix: 'Volcano',      setId: 'set_black_dragon', allowed: ['mg'],                   ancient: null, item380: true },
-    { minLv: 58, prefix: 'Phantom',      setId: 'set_black_dragon', allowed: ['mg'],                   ancient: null, isSocket: true }
+    { minLv: 10, prefix: 'Scale',        setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete'] },
+    { minLv: 20, prefix: 'Plate',        setId: 'set_plate',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Kantata'] },
+    { minLv: 30, prefix: 'Storm Crow',   setId: 'set_storm_crow',   allowed: ['mg'],                   ancient: ['Gaion', 'Muren'] },
+    { minLv: 38, prefix: 'Thunder Hawk', setId: 'set_thunder_hawk', allowed: ['mg'],                   ancient: ['Gaion'] },
+    { minLv: 44, prefix: 'Valiant',      setId: 'set_valiant',      allowed: ['mg'],                   ancient: null },
+    { minLv: 49, prefix: 'Hurricane',    setId: 'set_hurricane',    allowed: ['mg'],                   ancient: ['Muren'] },
+    { minLv: 54, prefix: 'Volcano',      setId: 'set_volcano',      allowed: ['mg'],                   ancient: null, item380: true },
+    { minLv: 56, prefix: 'Destroy',      setId: 'set_destroy',      allowed: ['mg'],                   ancient: null, isSocket: true },
+    { minLv: 58, prefix: 'Phantom',      setId: 'set_phantom',      allowed: ['mg'],                   ancient: null, isSocket: true }
   ],
   dl: [
     { minLv: 1,  prefix: 'Leather',     setId: 'set_leather',     allowed: ['dk', 'mg', 'dl'],       ancient: ['Warrior'] },
-    { minLv: 11, prefix: 'Bronze',      setId: 'set_bronze',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },
-    { minLv: 20, prefix: 'Light Plate', setId: 'set_plate',       allowed: ['dl'],                   ancient: ['Agnis'] },
-    { minLv: 29, prefix: 'Adamantine',  setId: 'set_dark_steel',  allowed: ['dl'],                   ancient: ['Agnis', 'Broy'] },
-    { minLv: 38, prefix: 'Dark Steel',  setId: 'set_dark_steel',  allowed: ['dl'],                   ancient: ['Agnis'] },
-    { minLv: 46, prefix: 'Dark Master', setId: 'set_dark_master', allowed: ['dl'],                   ancient: ['Broy'] },
-    { minLv: 54, prefix: 'Sunlight',    setId: 'set_dark_master', allowed: ['dl'],                   ancient: null, item380: true },
-    { minLv: 58, prefix: 'Royal',       setId: 'set_dark_master', allowed: ['dl'],                   ancient: null, isSocket: true }
+    { minLv: 10, prefix: 'Bronze',      setId: 'set_bronze',      allowed: ['dk', 'mg', 'dl'],       ancient: ['Hyperion'] },
+    { minLv: 19, prefix: 'Light Plate', setId: 'set_light_plate', allowed: ['dl'],                   ancient: ['Agnis'] },
+    { minLv: 28, prefix: 'Adamantine',  setId: 'set_adamantine',  allowed: ['dl'],                   ancient: ['Agnis', 'Broy'] },
+    { minLv: 37, prefix: 'Dark Steel',  setId: 'set_dark_steel',  allowed: ['dl'],                   ancient: ['Agnis'] },
+    { minLv: 44, prefix: 'Glorious',    setId: 'set_glorious',    allowed: ['dl'],                   ancient: null },
+    { minLv: 49, prefix: 'Dark Master', setId: 'set_dark_master', allowed: ['dl'],                   ancient: ['Broy'] },
+    { minLv: 54, prefix: 'Sunlight',    setId: 'set_sunlight',    allowed: ['dl'],                   ancient: null, item380: true },
+    { minLv: 58, prefix: 'Royal',       setId: 'set_royal',       allowed: ['dl'],                   ancient: null, isSocket: true }
   ],
   sum: [
-    { minLv: 1,  prefix: 'Violent Wind', setId: 'set_mystery',  allowed: ['sum'], ancient: ['Ophion'] },
-    { minLv: 14, prefix: 'Red Wing',     setId: 'set_red_wing', allowed: ['sum'], ancient: ['Chrono', 'Semeden'] },
-    { minLv: 26, prefix: 'Ancient',      setId: 'set_red_wing', allowed: ['sum'], ancient: ['Chrono'] },
-    { minLv: 38, prefix: 'Demonic',      setId: 'set_red_wing', allowed: ['sum'], ancient: ['Semeden'] },
-    { minLv: 48, prefix: 'Lilium',       setId: 'set_red_wing', allowed: ['sum'], ancient: ['Chrono'] },
-    { minLv: 54, prefix: 'Storm Blitz',  setId: 'set_red_wing', allowed: ['sum'], ancient: null, item380: true },
-    { minLv: 58, prefix: 'Queen',        setId: 'set_red_wing', allowed: ['sum'], ancient: null, isSocket: true }
+    { minLv: 1,  prefix: 'Violent Wind', setId: 'set_mystery',     allowed: ['sum'], ancient: ['Ophion'] },
+    { minLv: 14, prefix: 'Red Wing',     setId: 'set_red_wing',    allowed: ['sum'], ancient: ['Chrono', 'Semeden'] },
+    { minLv: 26, prefix: 'Ancient',      setId: 'set_ancient',     allowed: ['sum'], ancient: ['Chrono'] },
+    { minLv: 38, prefix: 'Demonic',      setId: 'set_demonic',     allowed: ['sum'], ancient: ['Semeden'] },
+    { minLv: 48, prefix: 'Lilium',       setId: 'set_lilium',      allowed: ['sum'], ancient: ['Chrono'] },
+    { minLv: 54, prefix: 'Storm Blitz',  setId: 'set_storm_blitz', allowed: ['sum'], ancient: null, item380: true },
+    { minLv: 58, prefix: 'Queen',        setId: 'set_queen',       allowed: ['sum'], ancient: null, isSocket: true }
   ],
   rf: [
     { minLv: 1,  prefix: 'Scale',        setId: 'set_scale',        allowed: ['dk', 'mg', 'dl', 'rf'], ancient: ['Eplete'] },
     { minLv: 12, prefix: 'Brass',        setId: 'set_brass',        allowed: ['dk', 'mg', 'rf'],       ancient: ['Garuda'] },
     { minLv: 24, prefix: 'Sacred',       setId: 'set_sacred_fire',  allowed: ['rf'],                   ancient: ['Vega', 'Chamer'] },
-    { minLv: 36, prefix: 'Storm Hard',   setId: 'set_sacred_fire',  allowed: ['rf'],                   ancient: ['Vega'] },
-    { minLv: 46, prefix: 'Piercing',     setId: 'set_phoenix_soul', allowed: ['rf'],                   ancient: ['Chamer'] },
+    { minLv: 36, prefix: 'Storm Hard',   setId: 'set_storm_hard',   allowed: ['rf'],                   ancient: ['Vega'] },
+    { minLv: 46, prefix: 'Piercing',     setId: 'set_piercing',     allowed: ['rf'],                   ancient: ['Chamer'] },
     { minLv: 54, prefix: 'Phoenix Soul', setId: 'set_phoenix_soul', allowed: ['rf'],                   ancient: null, item380: true }
   ]
 };
@@ -312,8 +350,11 @@ export const PET_CATALOG = [
   { id: 'guardian_angel',  name: 'Guardian Angel',          rarity: 'uncommon',  reqLv: 1,  iLvl: 18, icon: 'pet',      allowed: null,   value: 900,   stats: { hp: 55, armor: 18, dmgRed: 0.12 },                                      desc: 'Espíritu guardián clásico de MU: -12% Daño Recibido y +55 HP.' },
   { id: 'imp',             name: 'Imp (Satan)',             rarity: 'uncommon',  reqLv: 1,  iLvl: 18, icon: 'pet_dark', allowed: null,   value: 950,   stats: { ap: 14, sp: 14, dmgMult: 0.12 },                                        desc: 'Diablillo ofensivo de MU: +12% Daño Total en combate.' },
   { id: 'uniria',          name: 'Horn of Uniria',          rarity: 'uncommon',  reqLv: 5,  iLvl: 22, icon: 'pet',      allowed: null,   value: 1100,  stats: { armor: 14, moveSpd: 0.14 },                                             desc: 'Montura clásica de Lorencia: +14% Velocidad de Movimiento.' },
+  { id: 'rudolf',          name: 'Pet Rudolf',              rarity: 'rare',      reqLv: 8,  iLvl: 28, icon: 'pet',      allowed: null,   value: 2200,  stats: { hp: 45, moveSpd: 0.08, zenBonus: 0.25 },                                desc: 'Reno recolector de Season 6: +25% Zen al cazar y +8% Velocidad.' },
+  { id: 'unicorn',         name: 'Pet Unicorn',             rarity: 'rare',      reqLv: 14, iLvl: 36, icon: 'pet',      allowed: null,   value: 2900,  stats: { armor: 34, hp: 90, zenBonus: 0.22, dmgRed: 0.08 },                      desc: 'Unicornio protector S6: +22% Zen, +34 Armadura y -8% Daño Recibido.' },
   { id: 'dinorant',        name: 'Horn of Dinorant',        rarity: 'rare',      reqLv: 18, iLvl: 42, icon: 'pet',      allowed: null,   value: 3200,  stats: { ap: 18, sp: 18, armor: 24, moveSpd: 0.16, dmgMult: 0.08, dmgRed: 0.06 },desc: 'Montura alada forjada en Chaos Machine: +16% Vel., +8% Daño, -6% Daño recibido.' },
   { id: 'panda',           name: 'Pet Panda',               rarity: 'rare',      reqLv: 10, iLvl: 34, icon: 'pet',      allowed: null,   value: 2800,  stats: { armor: 26, hp: 70, xpBonus: 0.18, zenBonus: 0.18 },                     desc: 'Compañero afortunado de MU: +18% XP y +18% Zen al cazar.' },
+  { id: 'skeleton_pet',    name: 'Pet Skeleton',            rarity: 'epic',      reqLv: 22, iLvl: 54, icon: 'pet_dark', allowed: null,   value: 4600,  stats: { ap: 26, sp: 26, haste: 5, xpBonus: 0.22, dmgMult: 0.12 },               desc: 'Esqueleto veterano de Season 6: +22% XP, +12% Daño Total y +5% Celeridad.' },
   { id: 'dark_horse',      name: 'Dark Horse (DL)',         rarity: 'epic',      reqLv: 25, iLvl: 64, icon: 'pet_dark', allowed: ['dl'], value: 6800,  stats: { armor: 65, hp: 160, moveSpd: 0.20, dmgRed: 0.18 },                      desc: 'Corcel oscuro exclusivo de Dark Lord: +20% Vel. y -18% Daño Recibido.' },
   { id: 'dark_raven',      name: 'Dark Raven (DL)',         rarity: 'epic',      reqLv: 25, iLvl: 64, icon: 'pet_dark', allowed: ['dl'], value: 6800,  stats: { ap: 38, sp: 32, crit: 8, dmgMult: 0.14 },                               desc: 'Cuervo oscuro exclusivo de Dark Lord: +14% Daño Total y +8% Crítico.' },
   { id: 'spirit_guardian', name: 'Spirit of Guardian',      rarity: 'epic',      reqLv: 30, iLvl: 62, icon: 'pet',      allowed: null,   value: 5400,  stats: { armor: 46, hp: 140, dmgRed: 0.16, hpPct: 0.06 },                        desc: 'Espíritu ancestral de protección: -16% Daño Recibido y +6% Vida Máxima.' },
@@ -332,9 +373,19 @@ export const TRINKET_CATALOG = [
     proc: { id: 'lightning_arc', trigger: 'hit', chance: 0.16, cd: 6, dmgScale: 0.40, color: '#38bdf8', label: 'Tormenta Eléctrica', desc: 'Al golpear (16%, CD 6s): descarga un rayo extra por +40% de tu poder.' }
   },
   {
+    id: 'pendant_wind', name: 'Pendant of Wind', rarity: 'uncommon', reqLv: 8, iLvl: 26, value: 1200,
+    stats: { ap: 12, sp: 12, haste: 5, moveSpd: 0.05 },
+    proc: { id: 'wind_gust', trigger: 'hit', chance: 0.16, cd: 6, dmgScale: 0.38, color: '#86efac', label: 'Ráfaga de Noria', desc: 'Al golpear (16%, CD 6s): ráfaga cortante por +38% de tu poder.' }
+  },
+  {
     id: 'pendant_fire', name: 'Pendant of Fire', rarity: 'rare', reqLv: 12, iLvl: 34, value: 1850,
     stats: { ap: 16, sp: 16, crit: 4, excRate: 3 },
     proc: { id: 'flame_nova', trigger: 'hit', chance: 0.17, cd: 6, dmgScale: 0.44, color: '#fb923c', label: 'Estallido Ígneo', desc: 'Al golpear (17%, CD 6s): detona llamas por +44% de tu poder.' }
+  },
+  {
+    id: 'pendant_water', name: 'Pendant of Water', rarity: 'rare', reqLv: 16, iLvl: 38, value: 2100,
+    stats: { ap: 15, sp: 18, hp: 60, sdMax: 80 },
+    proc: { id: 'water_surge', trigger: 'hit', chance: 0.16, cd: 7, dmgScale: 0.40, healPct: 0.05, color: '#22d3ee', label: 'Marea de Atlans', desc: 'Al golpear (16%, CD 7s): +40% daño de agua y regenera 5% HP.' }
   },
   {
     id: 'pendant_ice', name: 'Pendant of Ice', rarity: 'rare', reqLv: 18, iLvl: 42, value: 2400,
@@ -352,6 +403,16 @@ export const TRINKET_CATALOG = [
     proc: { id: 'hydra_barrier', trigger: 'low_hp', threshold: 0.38, cd: 26, sdRestorePct: 0.45, color: '#22d3ee', label: 'Barrera Abisal', desc: 'Al bajar de 38% HP (CD 26s): restaura 45% de tu Escudo SD al instante.' }
   },
   {
+    id: 'hell_maine_heart', name: 'Corazón de Hell Maine', rarity: 'epic', reqLv: 38, iLvl: 78, value: 9200,
+    stats: { ap: 36, sp: 34, hp: 140, crit: 6 },
+    proc: { id: 'aida_roar', trigger: 'hit', chance: 0.18, cd: 7, dmgScale: 0.54, color: '#34d399', label: 'Rugido de Aida', desc: 'Al golpear (18%, CD 7s): descarga la ira salvaje de Hell Maine por +54% poder.' }
+  },
+  {
+    id: 'balgass_emblem', name: 'Emblema de Balgass', rarity: 'epic', reqLv: 44, iLvl: 84, value: 11800,
+    stats: { ap: 40, sp: 40, armor: 36, excRate: 5 },
+    proc: { id: 'crywolf_cleave', trigger: 'hit', chance: 0.19, cd: 7, dmgScale: 0.58, color: '#f97316', label: 'Embestida de Crywolf', desc: 'Al golpear (19%, CD 7s): tajo bélico de Balgass por +58% de tu poder.' }
+  },
+  {
     id: 'kundun_eye', name: 'Ojo de Kundun', rarity: 'legendary', reqLv: 42, iLvl: 88, value: 14500,
     stats: { ap: 44, sp: 44, crit: 7, excRate: 6 },
     proc: { id: 'kundun_siphon', trigger: 'hit', chance: 0.20, cd: 8, dmgScale: 0.52, healPct: 0.08, color: '#c084fc', label: 'Sifón de Kalima', desc: 'Al golpear (20%, CD 8s): +52% daño arcano y drena 8% de tu HP máximo.' }
@@ -362,6 +423,16 @@ export const TRINKET_CATALOG = [
     proc: { id: 'phoenix_fury', trigger: 'hit', chance: 0.16, cd: 20, buffDur: 8, dmgMult: 1.18, hasteFlat: 15, color: '#facc15', label: 'Renacer Astral', desc: 'En combate (16%, CD 20s): +18% Daño y +15% Celeridad durante 8s.' }
   },
   {
+    id: 'erohim_crown', name: 'Corona de Erohim', rarity: 'legendary', reqLv: 52, iLvl: 102, value: 21500,
+    stats: { ap: 52, sp: 52, armor: 48, hp: 180, excRate: 6 },
+    proc: { id: 'erohim_wrath', trigger: 'hit', chance: 0.20, cd: 7, dmgScale: 0.62, color: '#f59e0b', label: 'Sentencia de Loren', desc: 'Al golpear (20%, CD 7s): martillo de Land of Trials por +62% poder.' }
+  },
+  {
+    id: 'medusa_gaze', name: 'Mirada de Medusa', rarity: 'legendary', reqLv: 54, iLvl: 106, value: 23000,
+    stats: { ap: 55, sp: 56, crit: 8, haste: 6 },
+    proc: { id: 'medusa_petrify', trigger: 'hit', chance: 0.20, cd: 8, dmgScale: 0.62, slow: 4.0, color: '#a855f7', label: 'Mirada del Pantano', desc: 'Al golpear (20%, CD 8s): +62% daño tóxico y petrifica/ralentiza al objetivo.' }
+  },
+  {
     id: 'selupan_seal', name: 'Sello de Selupan', rarity: 'legendary', reqLv: 54, iLvl: 108, value: 24000,
     stats: { ap: 58, sp: 58, armor: 42, crit: 8, excRate: 7 },
     proc: { id: 'selupan_lance', trigger: 'hit', chance: 0.22, cd: 7, dmgScale: 0.65, color: '#34d399', label: 'Juicio Master', desc: 'Al golpear (22%, CD 7s): lanza de hielo tóxico por +65% de tu poder.' }
@@ -370,27 +441,28 @@ export const TRINKET_CATALOG = [
 
 // Name-to-visual lookup tables so saved & multi-tier MU items display accurate 3D armor GLBs!
 const ARMOR_NAME_TO_SET = [
-  ['dragon knight', 'set_great_dragon'],
-  ['dark phoenix',  'set_great_dragon'],
+  ['dragon knight', 'set_dragon_knight'],
+  ['dark phoenix',  'set_dark_phoenix'],
   ['great dragon',  'set_great_dragon'],
   ['black dragon',  'set_black_dragon'],
-  ['titan',         'set_great_dragon'],
-  ['brave',         'set_great_dragon'],
-  ['ashcrow',       'set_great_dragon'],
+  ['titan',         'set_titan'],
+  ['brave',         'set_brave'],
+  ['ashcrow',       'set_ashcrow'],
   ['dragon',        'set_dragon'],
-  ['venom mist',    'set_grand_soul'],
-  ['dark soul',     'set_grand_soul'],
-  ['eclipse',       'set_grand_soul'],
-  ['hades',         'set_grand_soul'],
+  ['venom mist',    'set_venom_mist'],
+  ['dark soul',     'set_dark_soul'],
+  ['eclipse',       'set_eclipse'],
+  ['hades',         'set_hades'],
   ['grand soul',    'set_grand_soul'],
   ['legendary',     'set_legendary'],
   ['sphinx',        'set_sphinx'],
   ['bone',          'set_bone'],
   ['pad',           'set_pad'],
-  ['sylphid ray',   'set_red_spirit'],
-  ['seraphim',      'set_red_spirit'],
-  ['divine',        'set_red_spirit'],
-  ['iris',          'set_red_spirit'],
+  ['sylphid ray',   'set_sylphid_ray'],
+  ['seraphim',      'set_seraphim'],
+  ['faith',         'set_faith'],
+  ['divine',        'set_divine'],
+  ['iris',          'set_iris'],
   ['red spirit',    'set_red_spirit'],
   ['guardian',      'set_guardian'],
   ['spirit',        'set_spirit'],
@@ -398,27 +470,29 @@ const ARMOR_NAME_TO_SET = [
   ['wind',          'set_wind'],
   ['silk',          'set_silk'],
   ['vine',          'set_vine'],
-  ['thunder hawk',  'set_storm_crow'],
-  ['hurricane',     'set_black_dragon'],
-  ['volcano',       'set_black_dragon'],
-  ['phantom',       'set_black_dragon'],
+  ['thunder hawk',  'set_thunder_hawk'],
+  ['hurricane',     'set_hurricane'],
+  ['valiant',       'set_valiant'],
+  ['volcano',       'set_volcano'],
+  ['destroy',       'set_destroy'],
+  ['phantom',       'set_phantom'],
   ['storm crow',    'set_storm_crow'],
-  ['sunlight',      'set_dark_master'],
-  ['glorious',      'set_dark_master'],
-  ['royal',         'set_dark_master'],
+  ['sunlight',      'set_sunlight'],
+  ['glorious',      'set_glorious'],
+  ['royal',         'set_royal'],
   ['dark master',   'set_dark_master'],
-  ['adamantine',    'set_dark_steel'],
+  ['adamantine',    'set_adamantine'],
   ['dark steel',    'set_dark_steel'],
-  ['light plate',   'set_plate'],
-  ['storm blitz',   'set_red_wing'],
-  ['demonic',       'set_red_wing'],
-  ['lilium',        'set_red_wing'],
-  ['queen',         'set_red_wing'],
+  ['light plate',   'set_light_plate'],
+  ['storm blitz',   'set_storm_blitz'],
+  ['demonic',       'set_demonic'],
+  ['lilium',        'set_lilium'],
+  ['queen',         'set_queen'],
   ['red wing',      'set_red_wing'],
   ['mystery',       'set_mystery'],
   ['phoenix soul',  'set_phoenix_soul'],
-  ['piercing',      'set_phoenix_soul'],
-  ['storm hard',    'set_sacred_fire'],
+  ['piercing',      'set_piercing'],
+  ['storm hard',    'set_storm_hard'],
   ['sacred',        'set_sacred_fire'],
   ['plate',         'set_plate'],
   ['brass',         'set_brass'],
@@ -454,8 +528,8 @@ const ARMOR_NAME_TO_SET = [
   ['aruan',         'set_guardian'],
   ['gaion',         'set_storm_crow'],
   ['muren',         'set_storm_crow'],
-  ['agnis',         'set_dark_steel'],
-  ['broy',          'set_dark_steel'],
+  ['agnis',         'set_adamantine'],
+  ['broy',          'set_adamantine'],
   ['chrono',        'set_red_wing'],
   ['semeden',       'set_red_wing'],
   ['ophion',        'set_mystery'],
@@ -464,42 +538,14 @@ const ARMOR_NAME_TO_SET = [
 ];
 
 const SET_GLB_ALIASES = {
-  set_dragon_knight: 'set_great_dragon',
-  set_dark_phoenix:  'set_great_dragon',
-  set_titan:         'set_great_dragon',
-  set_brave:         'set_great_dragon',
-  set_ashcrow:       'set_great_dragon',
-  set_dark_soul:     'set_grand_soul',
-  set_venom_mist:    'set_grand_soul',
-  set_eclipse:       'set_grand_soul',
-  set_hades:         'set_grand_soul',
-  set_divine:        'set_red_spirit',
-  set_sylphid_ray:   'set_red_spirit',
-  set_seraphim:      'set_red_spirit',
-  set_iris:          'set_red_spirit',
-  set_thunder_hawk:  'set_storm_crow',
-  set_hurricane:     'set_black_dragon',
-  set_volcano:       'set_black_dragon',
-  set_phantom:       'set_black_dragon',
-  set_light_plate:   'set_plate',
-  set_adamantine:    'set_dark_steel',
-  set_sunlight:      'set_dark_master',
-  set_glorious:      'set_dark_master',
-  set_royal:         'set_dark_master',
-  set_violent_wind:  'set_mystery',
-  set_demonic:       'set_red_wing',
-  set_lilium:        'set_red_wing',
-  set_storm_blitz:   'set_red_wing',
-  set_queen:         'set_red_wing',
-  set_storm_hard:    'set_sacred_fire',
-  set_piercing:      'set_phoenix_soul'
+  set_violent_wind: 'set_mystery'
 };
 
 const ITEM_GLB_ALIASES = {
   sword_archangel:    'wpn_archangel_sword',
   sword_bone_blade:   'wpn_bone_blade',
   sword_knight_blade: 'wpn_knight_blade',
-  sword_flameberge:   'wpn_archangel_sword',
+  sword_flameberge:   'wpn_flameberge',
   sword_destruction:  'wpn_destruction_sword',
   sword_lightning:    'wpn_lightning_sword',
   sword_crystal:      'wpn_crystal_sword',
@@ -547,7 +593,7 @@ export function resolveItemVisual(item, classId = 'dk') {
       for (const [needle, setId] of ARMOR_NAME_TO_SET) {
         if (lowName.includes(needle)) { nameSet = setId; break; }
       }
-      if (!nameSet && classId === 'sum' && /\bancient\b/.test(lowName)) nameSet = 'set_red_wing';
+      if (!nameSet && classId === 'sum' && /\bancient\b/.test(lowName)) nameSet = 'set_ancient';
     }
     if (item.setId) {
       // Preserve explicit setId (including aliases like set_dragon_knight) unless the item's own name clearly contradicts it!
@@ -1112,11 +1158,23 @@ export const PROFESSION_RECIPES = [
 
 export const SET_LABELS = {
   set_leather: 'Leather', set_bronze: 'Bronze', set_scale: 'Scale', set_brass: 'Brass',
-  set_plate: 'Plate', set_dragon: 'Dragon', set_black_dragon: 'Black Dragon', set_great_dragon: 'Great Dragon',
-  set_pad: 'Pad', set_bone: 'Bone', set_sphinx: 'Sphinx', set_legendary: 'Legendary', set_grand_soul: 'Grand Soul',
-  set_vine: 'Vine', set_silk: 'Silk', set_wind: 'Wind', set_spirit: 'Spirit', set_guardian: 'Guardian', set_red_spirit: 'Red Spirit',
-  set_storm_crow: 'Storm Crow', set_dark_steel: 'Dark Steel', set_dark_master: 'Dark Master',
-  set_mystery: 'Violent Wind', set_red_wing: 'Red Wing', set_sacred_fire: 'Sacred Fire', set_phoenix_soul: 'Phoenix Soul'
+  set_plate: 'Plate', set_dragon: 'Dragon', set_black_dragon: 'Black Dragon',
+  set_dark_phoenix: 'Dark Phoenix', set_ashcrow: 'Ashcrow', set_great_dragon: 'Great Dragon',
+  set_dragon_knight: 'Dragon Knight', set_brave: 'Brave', set_titan: 'Titan',
+  set_pad: 'Pad', set_bone: 'Bone', set_sphinx: 'Sphinx', set_legendary: 'Legendary',
+  set_grand_soul: 'Grand Soul', set_eclipse: 'Eclipse', set_dark_soul: 'Dark Soul',
+  set_venom_mist: 'Venom Mist', set_hades: 'Hades',
+  set_vine: 'Vine', set_silk: 'Silk', set_wind: 'Wind', set_spirit: 'Spirit',
+  set_guardian: 'Guardian', set_divine: 'Divine', set_iris: 'Iris', set_red_spirit: 'Red Spirit',
+  set_sylphid_ray: 'Sylphid Ray', set_faith: 'Faith', set_seraphim: 'Seraphim',
+  set_storm_crow: 'Storm Crow', set_thunder_hawk: 'Thunder Hawk', set_valiant: 'Valiant',
+  set_hurricane: 'Hurricane', set_volcano: 'Volcano', set_destroy: 'Destroy', set_phantom: 'Phantom',
+  set_light_plate: 'Light Plate', set_adamantine: 'Adamantine', set_dark_steel: 'Dark Steel',
+  set_glorious: 'Glorious', set_dark_master: 'Dark Master', set_sunlight: 'Sunlight', set_royal: 'Royal',
+  set_mystery: 'Violent Wind', set_red_wing: 'Red Wing', set_ancient: 'Ancient',
+  set_demonic: 'Demonic', set_lilium: 'Lilium', set_storm_blitz: 'Storm Blitz', set_queen: 'Queen',
+  set_sacred_fire: 'Sacred Fire', set_storm_hard: 'Storm Hard', set_piercing: 'Piercing',
+  set_phoenix_soul: 'Phoenix Soul'
 };
 
 export const WING_LABELS = {
@@ -1403,8 +1461,10 @@ export function rollKundunBoxReward(box, classId = 'dk', playerLevel = 1) {
   let jewelQty = 0;
   if (Math.random() < jewelChance) {
     const pool = t === 5
-      ? ['bless', 'soul', 'chaos', 'harmony', 'life']
-      : ['bless', 'soul', 'chaos', 'life'];
+      ? ['bless', 'soul', 'chaos', 'harmony', 'life', 'creation', 'guardian']
+      : t === 4
+        ? ['bless', 'soul', 'chaos', 'life', 'creation', 'guardian']
+        : ['bless', 'soul', 'chaos', 'life'];
     jewel = pool[Math.floor(Math.random() * pool.length)];
     jewelQty = t === 5 ? 2 : 1;
   }
@@ -1548,7 +1608,7 @@ export const ACHIEVEMENTS = [
   { id: 'phoenix_slayer', name: 'Alas de Ícaro',               desc: 'Derrota al Fénix de la Oscuridad en los Cielos de Ícaro.',    title: 'Heraldo de Ícaro',       rewardZen: 4800, rewardJewels: { harmony: 3, chaos: 2 }, check: s => (s.records?.bossIds?.phoenix_boss || 0) >= 1 },
   { id: 'bc_hero',        name: 'Campeón de Blood Castle',     desc: 'Derrota al Guardián del Puente en Blood Castle.',             title: 'Campeón del Arcángel',   rewardZen: 2000, rewardJewels: { bless: 2, soul: 2 }, check: s => (s.records?.bossIds?.bc_boss || 0) >= 1 },
   { id: 'kundun_slayer',  name: 'Azote de Kalima',             desc: 'Derrota al Lord of Kundun en el Santuario de Kalima.',        title: 'Asesino de Kundun',      rewardZen: 4500, rewardJewels: { harmony: 2, chaos: 2 }, check: s => (s.records?.bossIds?.kundun_boss || 0) >= 1 },
-  { id: 'selupan_lord',   name: 'Leyenda de LaCleon',          desc: 'Derrota a Selupan en las Ruinas de Kanturu.',                 title: 'Leyenda Master S6',      rewardZen: 6500, rewardJewels: { harmony: 3, chaos: 3 }, check: s => (s.records?.bossIds?.selupan_boss || 0) >= 1 },
+  { id: 'selupan_lord',   name: 'Leyenda de LaCleon',          desc: 'Derrota a Selupan en el Glaciar de Raklion (LaCleon).',       title: 'Leyenda Master S6',      rewardZen: 6500, rewardJewels: { harmony: 3, chaos: 3 }, check: s => (s.records?.bossIds?.selupan_boss || 0) >= 1 },
   { id: 'pvp_gladiator',  name: 'Gladiador de Loren',          desc: 'Consigue 3 victorias o bajas PvP en el Valle de Loren.',      title: 'Señor de la Guerra',     rewardZen: 2500, rewardJewels: { harmony: 2 }, check: s => (s.pvpKills || 0) >= 3 },
   { id: 'max_level',      name: 'Héroe Sin Resets',            desc: 'Alcanza el Nivel 60 y desbloquea el Master Tree S6.',         title: 'Gran Maestro Eterno',    rewardZen: 5000, rewardJewels: { bless: 3, soul: 3, harmony: 2 }, check: s => (s.level || 1) >= 60 }
 ];

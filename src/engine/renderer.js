@@ -4014,10 +4014,11 @@ export class GameRenderer {
       item.tMat.opacity = (0.55 + pct * 0.40) * pulse;
     });
 
-    // Crywolf Cooperative Defense: 2 Wolf Altar 3D Beacons in Lorencia
+    // Crywolf Cooperative Defense: 2 Wolf Altar 3D Beacons in Fortaleza de Crywolf
     for (const a of this.crywolfAltarPool) a.grp.visible = false;
     const cw = state.crywolfEvent;
-    if (state.zoneId === 'lorencia' && cw?.active && Array.isArray(cw.altars)) {
+    const cwZoneId = cw?.zoneId || 'crywolf';
+    if (state.zoneId === cwZoneId && cw?.active && Array.isArray(cw.altars)) {
       cw.altars.forEach((altar, i) => {
         let vis = this.crywolfAltarPool[i];
         if (!vis) {
@@ -4041,7 +4042,7 @@ export class GameRenderer {
           this.crywolfAltarPool[i] = vis;
         }
         vis.grp.visible = true;
-        const ay = terrainHeight('lorencia', altar.x, altar.z);
+        const ay = terrainHeight(cwZoneId, altar.x, altar.z);
         vis.grp.position.set(altar.x, ay, altar.z);
         const hpRatio = altar.maxHp > 0 ? Math.max(0, altar.hp / altar.maxHp) : 0;
         vis.beam.visible = hpRatio > 0;
@@ -4052,9 +4053,10 @@ export class GameRenderer {
       });
     }
 
-    // 7. Chaos Castle 3D Collapsing Void Ring (Kalima Arena)
+    // 7. Chaos Castle 3D Collapsing Void Ring (Dedicated Chaos Castle Map)
     const ccEv = state.chaosCastleEvent;
-    const showCcRing = state.zoneId === 'kalima' && ccEv && ccEv.active;
+    const ccZoneId = ccEv?.zoneId || 'chaoscastle';
+    const showCcRing = state.zoneId === ccZoneId && ccEv && ccEv.active;
     if (showCcRing) {
       if (!this.chaosCastleRing) {
         const grp = new THREE.Group();
@@ -4078,7 +4080,7 @@ export class GameRenderer {
       const cx = Number.isFinite(ccEv.cx) ? ccEv.cx : 0;
       const cz = Number.isFinite(ccEv.cz) ? ccEv.cz : 0;
       const safeR = Math.max(4, Number(ccEv.safeRadius) || 28);
-      const cy = terrainHeight('kalima', cx, cz) + 0.16;
+      const cy = terrainHeight(ccZoneId, cx, cz) + 0.16;
       const phaseCol = ccEv.phase >= 3 ? 0xf43f5e : ccEv.phase === 2 ? 0xf472b6 : 0xc084fc;
       this.chaosCastleRing.grp.visible = true;
       this.chaosCastleRing.grp.position.set(cx, cy, cz);

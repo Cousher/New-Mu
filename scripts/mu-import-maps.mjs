@@ -44,9 +44,35 @@ function convertBux(buf) {
 }
 
 function parseTerrainHeight(buf) {
-  const out = new Uint8Array(TERRAIN_SIZE * TERRAIN_SIZE);
+  const n = TERRAIN_SIZE * TERRAIN_SIZE;
+  const out = new Uint8Array(n);
+  // MU TerrainHeight.OZB = 4-byte header + standard Windows BMP ("BM" at offset 4)
+  if (buf.length > 58 && buf[4] === 0x42 && buf[5] === 0x4D) {
+    const dataOff = 4 + buf.readUInt32LE(4 + 10);
+    const dibSize = buf.readUInt32LE(4 + 14);
+    const bpp = buf.readUInt16LE(4 + 28);
+    if (bpp === 24 && dataOff + n * 3 <= buf.length) {
+      // Season 4+ 24-bit BGR heightmap (e.g. World64 Vulcanus): height = (G*256 + R) - 500
+      for (let i = 0; i < n; i++) {
+        const p = dataOff + i * 3;
+        const raw = (buf[p + 1] << 8) | buf[p + 2];
+        out[i] = Math.max(0, Math.min(255, raw - 500));
+      }
+      return out;
+    }
+    if (bpp === 8 && dataOff + n <= buf.length) {
+      const palStart = 4 + 14 + dibSize;
+      const clrUsed = buf.readUInt32LE(4 + 46) || 256;
+      const hasPal = palStart + clrUsed * 4 <= dataOff;
+      for (let i = 0; i < n; i++) {
+        const idx = buf[dataOff + i] || 0;
+        out[i] = (hasPal && idx < clrUsed) ? (buf[palStart + idx * 4] || 0) : idx;
+      }
+      return out;
+    }
+  }
   const off = 1084;
-  for (let i = 0; i < TERRAIN_SIZE * TERRAIN_SIZE; i++) {
+  for (let i = 0; i < n; i++) {
     out[i] = buf[off + i] || 0;
   }
   return out;
@@ -434,6 +460,12 @@ async function resolveTextureCompact(folder, texNameRaw, maxDim = 256) {
       continue;
     }
   }
+  if (!out && folder !== 'Object2' && folder !== 'Monster') {
+    for (const fb of ['Object2', 'Monster']) {
+      out = await resolveTextureCompact(fb, texNameRaw, maxDim);
+      if (out) break;
+    }
+  }
   resolvedTexCache.set(cacheKey, out);
   return out;
 }
@@ -694,6 +726,157 @@ const MAP_CONFIGS = [
       10: { hex: 0xfde047, range: 20, dy: 2.5 }
     },
     windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  // --- LOUIS S6 UPDATE 43 EXPANSION: 13 AUTHENTIC 1:1 MU SEASON 6 WORLDS ---
+  {
+    zoneId: 'arena',
+    worldNum: 7,
+    origin: [62, 115],
+    tiles: FULL_TILES.slice(0, 12),
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 15: { hex: 0xffaa44, range: 18, dy: 2.2 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'devilsquare',
+    worldNum: 10,
+    origin: [137, 95],
+    tiles: [
+      'TileGrass01','TileGrass02','TileGround01','TileGround01','TileGround03',
+      'TileRock01','TileWood01','TileRock01','TileRock02','TileRock03','TileRock04'
+    ],
+    effectOnly: new Set([]),
+    blendMeshes: {},
+    lightTypes: { 3: { hex: 0xff5a22, range: 20, dy: 2.2 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'chaoscastle',
+    worldNum: 19,
+    origin: [34, 92],
+    tiles: FULL_TILES,
+    effectOnly: new Set([6, 7, 8, 10, 11, 12]),
+    blendMeshes: {},
+    lightTypes: { 10: { hex: 0xa855f7, range: 20, dy: 2.4 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'landoftrials',
+    worldNum: 32,
+    origin: [64, 15],
+    tiles: FULL_TILES,
+    effectOnly: new Set([1, 3, 42, 44, 45, 53]),
+    blendMeshes: {},
+    lightTypes: { 20: { hex: 0xff9933, range: 18, dy: 2.2 } },
+    windTypes: id => (id >= 0 && id <= 4),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'aida',
+    worldNum: 34,
+    origin: [85, 11],
+    tiles: FULL_TILES,
+    effectOnly: new Set([0, 56, 57, 58, 59, 60, 62, 63, 67]),
+    blendMeshes: {},
+    lightTypes: { 24: { hex: 0x34d399, range: 18, dy: 2.4 } },
+    windTypes: id => (id >= 0 && id <= 8),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'crywolf',
+    worldNum: 35,
+    origin: [234, 42],
+    tiles: FULL_TILES,
+    effectOnly: new Set([51, 57, 71, 73, 74, 77, 78, 82, 84]),
+    blendMeshes: {},
+    lightTypes: { 22: { hex: 0xff7b29, range: 20, dy: 2.4 } },
+    windTypes: id => (id >= 0 && id <= 6),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'barracks',
+    worldNum: 42,
+    origin: [30, 80],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([1, 2, 3, 85, 88, 89]),
+    blendMeshes: {},
+    lightTypes: { 14: { hex: 0xf97316, range: 18, dy: 2.0 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'illusiontemple',
+    worldNum: 47,
+    origin: [103, 132],
+    tiles: [
+      'TileGrass01','TileGrass02','TileGround01','TileGround02','TileGround03',
+      'TileWater01','TileRock01','TileRock01','TileRock02','TileRock03',
+      'TileRock04','TileRock05','TileRock06','TileRock07'
+    ],
+    effectOnly: new Set([70, 71, 72, 73, 74, 75, 76, 77, 78, 79]),
+    blendMeshes: {},
+    lightTypes: { 12: { hex: 0x38bdf8, range: 20, dy: 2.6 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'swamp',
+    worldNum: 57,
+    origin: [138, 108],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([51, 57, 71, 72, 73, 74, 77, 78, 84]),
+    blendMeshes: {},
+    lightTypes: { 18: { hex: 0xc084fc, range: 18, dy: 2.2 } },
+    windTypes: id => (id >= 0 && id <= 6),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'raklion',
+    worldNum: 58,
+    origin: [223, 211],
+    tiles: FULL_TILES,
+    effectOnly: new Set([80]),
+    blendMeshes: {},
+    lightTypes: { 20: { hex: 0x7dd3fc, range: 18, dy: 2.2 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'vulcanus',
+    worldNum: 64,
+    origin: [123, 131],
+    tiles: FULL_TILES.slice(0, 11),
+    effectOnly: new Set([0, 1, 3, 5, 6]),
+    blendMeshes: {},
+    lightTypes: { 16: { hex: 0xff4d1a, range: 22, dy: 2.0 } },
+    windTypes: () => false,
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'lorenmarket',
+    worldNum: 80,
+    origin: [127, 145],
+    tiles: FULL_TILES,
+    effectOnly: new Set([54, 55, 56, 57]),
+    blendMeshes: {},
+    lightTypes: { 12: { hex: 0xfbbf24, range: 20, dy: 2.6 } },
+    windTypes: id => (id >= 0 && id <= 5),
+    bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
+  },
+  {
+    zoneId: 'karutan',
+    worldNum: 81,
+    origin: [125, 124],
+    tiles: FULL_TILES,
+    effectOnly: new Set([113, 114, 116, 118]),
+    blendMeshes: {},
+    lightTypes: { 18: { hex: 0xf59e0b, range: 18, dy: 2.2 } },
+    windTypes: id => (id >= 0 && id <= 6),
     bmdName: id => `Object${String(id + 1).padStart(2, '0')}.bmd`
   }
 ];
@@ -967,6 +1150,12 @@ async function importMap(cfg) {
   let totalGlbBytes = 0;
   let convertedCount = 0;
   let totalInstCount = 0;
+
+  // Clean stale effectOnly emitter-box GLBs if previously exported
+  for (const effId of cfg.effectOnly) {
+    const stale = path.join(outModelDir, `obj_${effId}.glb`);
+    if (fs.existsSync(stale)) fs.unlinkSync(stale);
+  }
 
   const sortedIds = Array.from(byType.keys()).sort((a, b) => a - b);
   for (const id of sortedIds) {

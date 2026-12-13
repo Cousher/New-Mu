@@ -193,6 +193,10 @@ export class NetClient {
     return this.send({ t: 'trigger_chaoscastle' });
   }
 
+  triggerIllusionTemple() {
+    return this.send({ t: 'trigger_illusiontemple' });
+  }
+
   startMythic(zoneId, level) {
     return this.send({ t: 'start_mythic', zoneId, level });
   }
@@ -303,6 +307,7 @@ export class NetClient {
       if (msg.crywolfEvent) s.crywolfEvent = { ...s.crywolfEvent, ...msg.crywolfEvent };
       if (msg.devilSquareEvent) s.devilSquareEvent = { ...s.devilSquareEvent, ...msg.devilSquareEvent };
       if (msg.chaosCastleEvent) s.chaosCastleEvent = { ...s.chaosCastleEvent, ...msg.chaosCastleEvent };
+      if (msg.illusionTempleEvent) s.illusionTempleEvent = { ...s.illusionTempleEvent, ...msg.illusionTempleEvent };
       if (msg.mythicState) s.mythicState = { affixes: msg.mythicState.affixes || [], activeRuns: { ...(msg.mythicState.activeRuns || {}) } };
       if (Array.isArray(msg.lfgListings)) s.lfgListings = msg.lfgListings;
       if (Array.isArray(msg.auctions)) s.auctionListings = msg.auctions;
@@ -511,6 +516,13 @@ export class NetClient {
 
     if (msg.t === 'chaoscastle_event') {
       s.chaosCastleEvent = { ...s.chaosCastleEvent, ...msg };
+      if (msg.active && msg.announce) sound.playGoldenHorn();
+      if (s.onUiNotify) s.onUiNotify('events');
+      return;
+    }
+
+    if (msg.t === 'illusiontemple_event') {
+      s.illusionTempleEvent = { ...s.illusionTempleEvent, ...msg };
       if (msg.active && msg.announce) sound.playGoldenHorn();
       if (s.onUiNotify) s.onUiNotify('events');
       return;
@@ -1074,6 +1086,9 @@ export class NetClient {
     }
     if (pkt.chaosCastle) {
       s.chaosCastleEvent = { ...s.chaosCastleEvent, ...pkt.chaosCastle };
+    }
+    if (pkt.illusionTemple) {
+      s.illusionTempleEvent = { ...s.illusionTempleEvent, ...pkt.illusionTemple };
     }
     if (pkt.mythicRun) {
       s.mythicState = s.mythicState || { affixes: [], activeRuns: {} };

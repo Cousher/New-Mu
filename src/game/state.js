@@ -186,9 +186,10 @@ export class GameState {
     this.combatLogDps = [];
     this.liveDps = 0;
     this.goldenEvent = { active: false, zoneId: null, mobName: '', label: '', remain: 0, nextIn: 140 };
-    this.crywolfEvent = { active: false, zoneId: 'lorencia', wave: 0, maxWaves: 3, scale: 1, remain: 0, nextIn: 300, altars: [], blessingActive: false, blessingUntil: 0, blessingRemainSec: 0 };
-    this.devilSquareEvent = { active: false, zoneId: 'dungeon', wave: 0, maxWaves: 4, score: 0, remain: 0, mobsAlive: 0, lastResult: null };
-    this.chaosCastleEvent = { active: false, zoneId: 'kalima', cx: 0, cz: 0, phase: 0, maxPhases: 3, safeRadius: 28, remain: 0, mobsAlive: 0, lastResult: null };
+    this.crywolfEvent = { active: false, zoneId: 'crywolf', wave: 0, maxWaves: 3, scale: 1, remain: 0, nextIn: 300, altars: [], blessingActive: false, blessingUntil: 0, blessingRemainSec: 0 };
+    this.devilSquareEvent = { active: false, zoneId: 'devilsquare', wave: 0, maxWaves: 4, score: 0, remain: 0, mobsAlive: 0, lastResult: null };
+    this.chaosCastleEvent = { active: false, zoneId: 'chaoscastle', cx: 0, cz: 0, phase: 0, maxPhases: 3, safeRadius: 28, remain: 0, mobsAlive: 0, lastResult: null };
+    this.illusionTempleEvent = { active: false, zoneId: 'illusiontemple', phase: 0, maxPhases: 3, relicsSecured: 0, score: 0, remain: 0, aliveMobs: 0, lastResult: null };
     this.mythicState = { affixes: getActiveMythicAffixes(), activeRuns: {} };
     this.lfgListings = [];
     this.siegeState = null;
@@ -779,8 +780,8 @@ export class GameState {
     this.enterZone('lorencia');
     this.started = true;
 
-    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — Expansión 13 Reinos (MU S6 × WoW)!`);
-    this.addChat('system', `Tips: Pulsa [F] frente a cualquier NPC o Piedra de Lore, [J] Códice de Lore, [M] Atlas de 13 Reinos, [L] Campaña y Misiones.`);
+    this.addChat('system', `¡Bienvenido a MU: Crónicas de Lorencia — 26 Reinos Season 6 Update 43 (MU S6 × WoW)!`);
+    this.addChat('system', `Tips: Pulsa [F] frente a cualquier NPC o Piedra de Lore, [J] Códice de Lore, [M] Atlas de 26 Reinos, [I] Eventos Oficiales, [L] Campaña.`);
     this.addChat('world', `[${this.factionData.short}] Comandante Liam: ¡${this.playerName}, los Budge Dragons atacan el este de Lorencia! Habla conmigo [F] o consulta tu rastreador.`);
     this.save(true);
   }
@@ -3062,23 +3063,33 @@ export class GameState {
   }
 
   triggerDevilSquare() {
-    if (this.zoneId !== 'dungeon') this.enterZone('dungeon');
+    if (this.zoneId !== 'devilsquare') this.enterZone('devilsquare');
     if (this.onlineMode && this.net) {
       this.net.triggerDevilSquare();
-      return { ok: true, msg: 'Iniciando Devil Square en Catacumbas de Dungeon...' };
+      return { ok: true, msg: 'Iniciando Devil Square en su arena oficial...' };
     }
     this.pushBanner('😈 DEVIL SQUARE (MODO LOCAL)', 'Conéctate al servidor para oleadas multijugador con Ranking S/A/B/C.', '#f97316');
     return { ok: false, msg: 'Devil Square requiere conexión al servidor multijugador.' };
   }
 
   triggerChaosCastle() {
-    if (this.zoneId !== 'kalima') this.enterZone('kalima');
+    if (this.zoneId !== 'chaoscastle') this.enterZone('chaoscastle');
     if (this.onlineMode && this.net) {
       this.net.triggerChaosCastle();
-      return { ok: true, msg: 'Iniciando Chaos Castle en Plaza de Kalima...' };
+      return { ok: true, msg: 'Iniciando Chaos Castle en la Fortaleza del Caos...' };
     }
     this.pushBanner('🏰 CHAOS CASTLE (MODO LOCAL)', 'Conéctate al servidor para el anillo colapsante y Ancient garantizado.', '#c084fc');
     return { ok: false, msg: 'Chaos Castle requiere conexión al servidor multijugador.' };
+  }
+
+  triggerIllusionTemple() {
+    if (this.zoneId !== 'illusiontemple') this.enterZone('illusiontemple');
+    if (this.onlineMode && this.net) {
+      this.net.triggerIllusionTemple();
+      return { ok: true, msg: 'Iniciando Illusion Temple en el Templo Sagrado...' };
+    }
+    this.pushBanner('🔮 ILLUSION TEMPLE (MODO LOCAL)', 'Conéctate al servidor para recuperar las 3 Reliquias Sagradas.', '#38bdf8');
+    return { ok: false, msg: 'Illusion Temple requiere conexión al servidor multijugador.' };
   }
 
   startMythicRun(zoneId, level) {
@@ -3577,6 +3588,7 @@ export class GameState {
   }
 
   triggerCrywolf() {
+    if (this.zoneId !== 'crywolf') this.enterZone('crywolf');
     if (this.onlineMode && this.net) {
       this.net.send({ t: 'trigger_crywolf' });
       return true;

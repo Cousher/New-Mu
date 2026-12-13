@@ -12,21 +12,35 @@ export const MU_TW_NOMOVE   = 0x04;
 export const MU_TW_NOGROUND = 0x08;
 export const MU_TW_WATER    = 0x10;
 
-// Authentic MU Season 6 map spawn tile origins (from OpenMU VersionSeasonSix/Gates.cs)
+// Authentic MU Season 6 map spawn tile origins (from Louis Update 43 Move/Gate.txt & OpenMU)
 export const MU_MAP_ORIGINS = {
-  lorencia:    [135, 131],
-  elbeland:    [61, 201],
-  dungeon:     [232, 126],
-  noria:       [174, 123],
-  devias:      [219, 24],
-  losttower:   [208, 81],
-  atlans:      [20, 20],
-  tarkan:      [200, 58],
-  icarus:      [14, 12],
-  bloodcastle: [14, 12],
-  kalima:      [13, 19],
-  loren_pvp:   [95, 38],
-  kanturu:     [20, 218]
+  lorencia:       [135, 131],
+  elbeland:       [61, 201],
+  dungeon:        [232, 126],
+  noria:          [174, 123],
+  devias:         [219, 24],
+  losttower:      [208, 81],
+  atlans:         [20, 20],
+  tarkan:         [200, 58],
+  icarus:         [14, 12],
+  bloodcastle:    [14, 12],
+  kalima:         [13, 19],
+  loren_pvp:      [95, 38],
+  kanturu:        [20, 218],
+  // Louis S6 Update 43 expansion (13 authentic maps)
+  arena:          [62, 115],
+  devilsquare:    [137, 95],
+  chaoscastle:    [34, 92],
+  landoftrials:   [64, 15],
+  aida:           [85, 11],
+  crywolf:        [234, 42],
+  barracks:       [30, 80],
+  illusiontemple: [103, 132],
+  swamp:          [138, 108],
+  raklion:        [223, 211],
+  vulcanus:       [123, 131],
+  lorenmarket:    [127, 145],
+  karutan:        [125, 124]
 };
 
 const terrainCache = new Map();     // zoneId -> { height, layer1, layer2, alpha, att, raw }
@@ -163,6 +177,7 @@ export function isMuWalkable(zoneId, wx, wz) {
 }
 
 export function isMuSafeZone(zoneId, wx, wz) {
+  if (zoneId === 'chaoscastle' || zoneId === 'devilsquare') return false;
   const data = terrainCache.get(zoneId);
   if (!data) return false;
   const { tx, ty } = worldToMuTile(zoneId, wx, wz);

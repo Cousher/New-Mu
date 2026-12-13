@@ -25,7 +25,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const KNOWN_SET_EXCEPTIONS = {
   set_storm_crow:  { missingSlots: ['helm'],   note: 'Magic Gladiator sets intentionally omit independent helm mesh (head uses base_mg).' },
+  set_thunder_hawk:{ missingSlots: ['helm'],   note: 'Magic Gladiator sets intentionally omit independent helm mesh (head uses base_mg).' },
+  set_valiant:     { missingSlots: ['helm'],   note: 'Magic Gladiator sets intentionally omit independent helm mesh (head uses base_mg).' },
+  set_hurricane:   { missingSlots: ['helm'],   note: 'Magic Gladiator sets intentionally omit independent helm mesh (head uses base_mg).' },
+  set_volcano:     { missingSlots: ['helm'],   note: 'Magic Gladiator sets intentionally omit independent helm mesh (head uses base_mg).' },
+  set_destroy:     { missingSlots: ['helm'],   note: 'Magic Gladiator sets intentionally omit independent helm mesh (head uses base_mg).' },
   set_sacred_fire: { missingSlots: ['gloves'], note: 'Rage Fighter Sacred Fire omits independent gloves mesh (hands use base_rf).' },
+  set_storm_hard:  { missingSlots: ['gloves'], note: 'Rage Fighter Storm Hard omits independent gloves mesh (hands use base_rf).' },
+  set_piercing:    { missingSlots: ['gloves'], note: 'Rage Fighter Piercing omits independent gloves mesh (hands use base_rf).' },
   set_phoenix_soul:{ missingSlots: ['gloves'], note: 'Rage Fighter Phoenix Soul omits independent gloves mesh (hands use base_rf).' }
 };
 

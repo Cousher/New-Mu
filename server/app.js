@@ -86,7 +86,7 @@ export function createGameServer({
   const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set, readyCheck?: object }
   const lfgListings = new Map();   // listingId -> { id, leaderId, partyId, activity, note, minLv, createdAt }
   const guildInvites = new Map();  // `${guildId}:${targetId}` -> { guildId, guildName, guildTag, fromName, createdAt }
-  const eventCooldowns = { devilSquareAt: 0, chaosCastleAt: 0 };
+  const eventCooldowns = { devilSquareAt: 0, chaosCastleAt: 0, illusionTempleAt: 0 };
   let partySeq = 1;
   let lfgSeq = 1;
 
@@ -472,6 +472,36 @@ export function createGameServer({
           : '🏰 [Chaos Castle] Recompensa de participación recibida (+600 Zen, +10 Cupones, +1 Chaos).'
       });
     },
+    onIllusionTempleReward: (player, { victory, score, relicsSecured }) => {
+      const char = loadLiveChar(player, db);
+      if (!char) return;
+      const spEl = SEED_SPHERE_KEYS[Math.floor(Math.random() * SEED_SPHERE_KEYS.length)];
+      const items = [];
+      if (victory) {
+        items.push(createKundunBox(4));
+      }
+      const res = grantEventReward(player, {
+        source: 'Illusion Temple',
+        xp: victory ? 4200 : 900,
+        zen: victory ? 3000 : 750,
+        traderCoins: victory ? 30 : 12,
+        repId: 'elbeland',
+        rep: victory ? 400 : 120,
+        jewels: victory ? { chaos: 2, bless: 2, soul: 2, harmony: 1 } : { chaos: 1, bless: 1 },
+        seedSpheres: victory ? { [spEl]: 1 } : {},
+        items,
+        vaultTrack: 'events',
+        vaultAmount: 1
+      }, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: victory
+          ? `🔮 [Illusion Temple] ¡Victoria (${relicsSecured}/3 Reliquias · ${score.toLocaleString()} pts)! Recibiste Box of Kundun +4, +30 Cupones, +1 Seed Sphere, +2 Bless, +2 Soul, +2 Chaos y +1 Harmony.`
+          : '🔮 [Illusion Temple] Recompensa de participación recibida (+750 Zen, +12 Cupones, +1 Bless, +1 Chaos).'
+      });
+    },
     onMythicComplete: (player, { zoneId, level, timed, remainSec }) => {
       const char = loadLiveChar(player, db);
       if (!char) return;
@@ -841,6 +871,7 @@ export function createGameServer({
         crywolfEvent: world.getCrywolfState(),
         devilSquareEvent: world.getDevilSquareState(),
         chaosCastleEvent: world.getChaosCastleState(),
+        illusionTempleEvent: world.getIllusionTempleState(),
         mythicState: world.getMythicState(),
         lfgListings: buildLfgSnapshot()
       });
@@ -1162,17 +1193,17 @@ export function createGameServer({
 
       if (msg.t === 'trigger_crywolf') {
         if (!session.isAdmin) {
-          ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden iniciar Crywolf manualmente (ocurre automáticamente cada 8 minutos en Lorencia).' });
+          ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden iniciar Crywolf manualmente (ocurre automáticamente cada 8 minutos en Fortaleza de Crywolf).' });
           return;
         }
         const res = world.triggerCrywolf();
         if (res.ok) {
-          db.logAdminAction(session.accountKey || session.name, 'trigger_crywolf', 'lorencia', `scale=${res.state.scale}`);
-          for (const p of getPlayersInZone('lorencia')) {
-            p.ws.send(world.getZoneSnapshot('lorencia', p));
+          db.logAdminAction(session.accountKey || session.name, 'trigger_crywolf', 'crywolf', `scale=${res.state.scale}`);
+          for (const p of getPlayersInZone('crywolf')) {
+            p.ws.send(world.getZoneSnapshot('crywolf', p));
           }
         } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `🐺 [CRYWOLF] Ya está en curso (Oleada ${res.state.wave}/3, ${res.state.remain}s restantes).` });
+          ws.send({ t: 'chat', channel: 'world', text: `🐺 [CRYWOLF] Ya está en curso en Fortaleza de Crywolf (Oleada ${res.state.wave}/3, ${res.state.remain}s restantes).` });
         }
         return;
       }
@@ -1187,11 +1218,11 @@ export function createGameServer({
         const res = world.triggerDevilSquare();
         if (res.ok) {
           eventCooldowns.devilSquareAt = nowMs;
-          for (const p of getPlayersInZone('dungeon')) {
-            p.ws.send(world.getZoneSnapshot('dungeon', p));
+          for (const p of getPlayersInZone('devilsquare')) {
+            p.ws.send(world.getZoneSnapshot('devilsquare', p));
           }
         } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `😈 [DEVIL SQUARE] Ya está activo en Catacumbas de Dungeon (Oleada ${res.state.wave}/4, ${res.state.remain}s rest.).` });
+          ws.send({ t: 'chat', channel: 'world', text: `😈 [DEVIL SQUARE] Ya está activo en Devil Square (Oleada ${res.state.wave}/4, ${res.state.remain}s rest.).` });
         }
         return;
       }
@@ -1206,11 +1237,30 @@ export function createGameServer({
         const res = world.triggerChaosCastle();
         if (res.ok) {
           eventCooldowns.chaosCastleAt = nowMs;
-          for (const p of getPlayersInZone('kalima')) {
-            p.ws.send(world.getZoneSnapshot('kalima', p));
+          for (const p of getPlayersInZone('chaoscastle')) {
+            p.ws.send(world.getZoneSnapshot('chaoscastle', p));
           }
         } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `🏰 [CHAOS CASTLE] Ya está activo en Kalima (Fase ${res.state.phase}/3, radio seguro ${res.state.safeRadius}m).` });
+          ws.send({ t: 'chat', channel: 'world', text: `🏰 [CHAOS CASTLE] Ya está activo en Chaos Castle (Fase ${res.state.phase}/3, radio seguro ${res.state.safeRadius}m).` });
+        }
+        return;
+      }
+
+      if (msg.t === 'trigger_illusiontemple') {
+        const nowMs = Date.now();
+        if (!session.isAdmin && eventCooldowns.illusionTempleAt && (nowMs - eventCooldowns.illusionTempleAt) < 90000 && !world.getIllusionTempleState()?.active) {
+          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.illusionTempleAt)) / 1000);
+          ws.send({ t: 'chat', channel: 'system', text: `🔮 [ILLUSION TEMPLE] El templo reabrirá en ${waitSec}s.` });
+          return;
+        }
+        const res = world.triggerIllusionTemple();
+        if (res.ok) {
+          eventCooldowns.illusionTempleAt = nowMs;
+          for (const p of getPlayersInZone('illusiontemple')) {
+            p.ws.send(world.getZoneSnapshot('illusiontemple', p));
+          }
+        } else if (res.active) {
+          ws.send({ t: 'chat', channel: 'world', text: `🔮 [ILLUSION TEMPLE] Ya está activo en Illusion Temple (Fase ${res.state.phase}/3, ${res.state.remain}s rest.).` });
         }
         return;
       }
@@ -1218,7 +1268,7 @@ export function createGameServer({
       if (msg.t === 'start_mythic') {
         const zId = MYTHIC_ZONES.has(msg.zoneId) ? msg.zoneId : session.zoneId;
         if (!MYTHIC_ZONES.has(zId)) {
-          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Selecciona Blood Castle, Kalima o Kanturu para activar una Piedra Angular.' });
+          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Selecciona Blood Castle, Kalima, Kanturu, Raklion, Swamp o Land of Trials para activar una Piedra Angular.' });
           return;
         }
         const char = loadLiveChar(session, db);

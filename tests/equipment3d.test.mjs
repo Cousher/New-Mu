@@ -244,11 +244,14 @@ test('3D visuals strictly match equipped inventory items (empty slots, transmog,
   assert.equal(resolveItemVisual(corruptedLeather, 'dk').setId, 'set_leather');
   const corruptedScale = { slot: 'helm', name: 'Yelmo Scale', setId: 'set_great_dragon' };
   assert.equal(resolveItemVisual(corruptedScale, 'dk').setId, 'set_scale');
-  // Valid tier alias matching name stays preserved for wardrobe compatibility, and normalizes to a real GLB on disk
+  // Dedicated exported 380 armor GLBs resolve directly to themselves, while unexported legacy aliases still map to real GLBs on disk
   const dk380 = { slot: 'armor', name: 'Dragon Knight Armor', setId: 'set_dragon_knight' };
   assert.equal(resolveItemVisual(dk380, 'dk').setId, 'set_dragon_knight');
-  assert.equal(normalizeSetGlbId('set_dragon_knight'), 'set_great_dragon');
+  assert.equal(normalizeSetGlbId('set_dragon_knight'), 'set_dragon_knight');
+  assert.equal(normalizeSetGlbId('set_violent_wind'), 'set_mystery');
   assert.ok(fs.existsSync(new URL(`../assets/models/mu/sets/${normalizeSetGlbId('set_dragon_knight')}.glb`, import.meta.url)));
+  assert.ok(fs.existsSync(new URL(`../assets/models/mu/sets/${normalizeSetGlbId('set_dark_phoenix')}.glb`, import.meta.url)));
+  assert.ok(fs.existsSync(new URL(`../assets/models/mu/sets/${normalizeSetGlbId('set_titan')}.glb`, import.meta.url)));
   assert.ok(fs.existsSync(new URL(`../assets/models/mu/items/${normalizeItemGlbKey('sword_archangel')}.glb`, import.meta.url)));
 
   // 4. Ancient set names without parenthesized base name resolve accurately instead of defaulting to Great Dragon

@@ -57,38 +57,39 @@ function makePlayer(id, classId = 'dk', factionId = 'alliance', zoneId = 'lorenc
   };
 }
 
-test('Crywolf Cooperative Defense scales 1..5 defenders, progresses 3 waves to Balgass & activates 30-min Realm Blessing', () => {
+test('Crywolf Cooperative Defense scales 1..5 defenders on dedicated crywolf map, progresses 3 waves to Balgass & activates 30-min Realm Blessing', () => {
   // Solo scale = 1
-  const soloP = makePlayer('p1', 'dk', 'alliance', 'lorencia', 28, -8);
+  const soloP = makePlayer('p1', 'dk', 'alliance', 'crywolf', 28, -8);
   const hSolo = makeHarness([soloP]);
   const res1 = hSolo.sim.triggerCrywolf();
   assert.equal(res1.ok, true);
+  assert.equal(res1.state.zoneId, 'crywolf');
   assert.equal(res1.state.scale, 1);
   assert.equal(res1.state.altars.length, 2);
   const soloAltarHp = res1.state.altars[0].maxHp;
-  const soloWave1Mobs = hSolo.sim.zones.lorencia.mobs.filter(m => m.crywolfEvent && !m.dead);
+  const soloWave1Mobs = hSolo.sim.zones.crywolf.mobs.filter(m => m.crywolfEvent && !m.dead);
   assert.equal(soloWave1Mobs.length, 2); // scale + 1
 
   // 4-player scale = 4 -> higher altar HP & more wave 1 raiders
   const squad = [
-    makePlayer('s1', 'dk', 'alliance', 'lorencia', 28, -8),
-    makePlayer('s2', 'fe', 'alliance', 'lorencia', 29, -8),
-    makePlayer('s3', 'dw', 'alliance', 'lorencia', 30, -8),
-    makePlayer('s4', 'dl', 'alliance', 'lorencia', 31, -8)
+    makePlayer('s1', 'dk', 'alliance', 'crywolf', 28, -8),
+    makePlayer('s2', 'fe', 'alliance', 'crywolf', 29, -8),
+    makePlayer('s3', 'dw', 'alliance', 'crywolf', 30, -8),
+    makePlayer('s4', 'dl', 'alliance', 'crywolf', 31, -8)
   ];
   const hSquad = makeHarness(squad);
   const res4 = hSquad.sim.triggerCrywolf();
   assert.equal(res4.ok, true);
   assert.equal(res4.state.scale, 4);
   assert.ok(res4.state.altars[0].maxHp > soloAltarHp, '4 defenders should scale altar HP upward');
-  assert.equal(hSquad.sim.zones.lorencia.mobs.filter(m => m.crywolfEvent && !m.dead).length, 5);
+  assert.equal(hSquad.sim.zones.crywolf.mobs.filter(m => m.crywolfEvent && !m.dead).length, 5);
 
   // Clear Wave 1 -> Wave 2 -> Wave 3 (Balgass) on solo harness
   const clearCurrentWave = () => {
-    const alive = hSolo.sim.zones.lorencia.mobs.filter(m => m.crywolfEvent && !m.dead);
+    const alive = hSolo.sim.zones.crywolf.mobs.filter(m => m.crywolfEvent && !m.dead);
     for (const m of alive) {
       m.contributors.set(soloP.id, 100);
-      hSolo.sim.killMob(hSolo.sim.zones.lorencia, m, soloP);
+      hSolo.sim.killMob(hSolo.sim.zones.crywolf, m, soloP);
     }
   };
 
@@ -99,7 +100,7 @@ test('Crywolf Cooperative Defense scales 1..5 defenders, progresses 3 waves to B
   clearCurrentWave();
   assert.equal(hSolo.sim.events.crywolf.wave, 3, 'Clearing Wave 2 must advance to Wave 3');
   assert.ok(
-    hSolo.sim.zones.lorencia.mobs.some(m => m.crywolfEvent && m.tplId === 'balgass_boss' && !m.dead),
+    hSolo.sim.zones.crywolf.mobs.some(m => m.crywolfEvent && m.tplId === 'balgass_boss' && !m.dead),
     'Wave 3 must spawn Balgass'
   );
 
@@ -193,12 +194,13 @@ test('Authoritative 7-Class Party Support validates class allowlist, blocks spoo
   assert.equal(hSpoof.antiCheat[0].kind, 'spoof_support');
 });
 
-test('Phase 3 Events: Devil Square 4 Waves (Rank S) & Chaos Castle 3 Collapsing Phases (Void Damage + Ancient Reward)', () => {
+test('Dedicated Event Maps: Devil Square (devilsquare), Chaos Castle (chaoscastle), Illusion Temple (illusiontemple) & Louis S6 Raid Bosses', () => {
   const dsRewards = [];
   const ccRewards = [];
+  const itRewards = [];
   const players = new Map();
   const direct = [];
-  const p1 = makePlayer('ev1', 'dk', 'alliance', 'dungeon', 0, 0);
+  const p1 = makePlayer('ev1', 'dk', 'alliance', 'devilsquare', 0, 0);
   players.set(p1.id, p1);
 
   const sim = new WorldSim({
@@ -209,16 +211,18 @@ test('Phase 3 Events: Devil Square 4 Waves (Rank S) & Chaos Castle 3 Collapsing 
     broadcastAll: () => {},
     sendToPlayer: (id, pkt) => direct.push({ id, pkt }),
     onDevilSquareReward: (p, info) => dsRewards.push({ id: p.id, ...info }),
-    onChaosCastleReward: (p, info) => ccRewards.push({ id: p.id, ...info })
+    onChaosCastleReward: (p, info) => ccRewards.push({ id: p.id, ...info }),
+    onIllusionTempleReward: (p, info) => itRewards.push({ id: p.id, ...info })
   });
 
-  // 1. Devil Square: 4 timed waves -> Rank S & reward callback
+  // 1. Devil Square: 4 timed waves on dedicated devilsquare map -> Rank S & reward callback
   const dsStart = sim.triggerDevilSquare();
   assert.equal(dsStart.ok, true);
+  assert.equal(dsStart.state.zoneId, 'devilsquare');
   assert.equal(dsStart.state.wave, 1);
   for (let wave = 1; wave <= 4; wave++) {
-    const waveMobs = sim.zones.dungeon.mobs.filter(m => m.dsEvent && !m.dead);
-    assert.ok(waveMobs.length > 0, `Wave ${wave} should spawn Devil Square mobs`);
+    const waveMobs = sim.zones.devilsquare.mobs.filter(m => m.dsEvent && !m.dead);
+    assert.ok(waveMobs.length > 0, `Wave ${wave} should spawn Devil Square mobs on devilsquare map`);
     for (const m of waveMobs) {
       m.dead = true;
       m.hp = 0;
@@ -230,10 +234,11 @@ test('Phase 3 Events: Devil Square 4 Waves (Rank S) & Chaos Castle 3 Collapsing 
   assert.equal(dsRewards[0].victory, true);
   assert.equal(dsRewards[0].rank, 'S', 'Fast 4-wave clear must award Rank S');
 
-  // 2. Chaos Castle: 3 phases shrinking safeRadius (28 -> 20 -> 13) + void damage outside ring
-  p1.zoneId = 'kalima';
+  // 2. Chaos Castle: 3 phases shrinking safeRadius (28 -> 20 -> 13) on dedicated chaoscastle map + void damage outside ring
+  p1.zoneId = 'chaoscastle';
   const ccStart = sim.triggerChaosCastle();
   assert.equal(ccStart.ok, true);
+  assert.equal(ccStart.state.zoneId, 'chaoscastle');
   assert.equal(ccStart.state.safeRadius, 28);
 
   // Place player outside safeRadius (dist = 35 > 28) and step 2s -> must take void damage!
@@ -245,8 +250,8 @@ test('Phase 3 Events: Devil Square 4 Waves (Rank S) & Chaos Castle 3 Collapsing 
   // Clear all 3 phases -> safeRadius shrinks 28 -> 20 -> 13 and fires guaranteed Ancient reward
   const seenRadii = [sim.getChaosCastleState().safeRadius];
   for (let ph = 1; ph <= 3; ph++) {
-    const ccMobs = sim.zones.kalima.mobs.filter(m => m.ccEvent && !m.dead);
-    assert.ok(ccMobs.length > 0, `Phase ${ph} should spawn Chaos Castle enemies`);
+    const ccMobs = sim.zones.chaoscastle.mobs.filter(m => m.ccEvent && !m.dead);
+    assert.ok(ccMobs.length > 0, `Phase ${ph} should spawn Chaos Castle enemies on chaoscastle map`);
     for (const m of ccMobs) {
       m.dead = true;
       m.hp = 0;
@@ -258,6 +263,38 @@ test('Phase 3 Events: Devil Square 4 Waves (Rank S) & Chaos Castle 3 Collapsing 
   assert.equal(sim.getChaosCastleState().active, false);
   assert.equal(ccRewards.length, 1, 'Chaos Castle clear must grant reward callback');
   assert.equal(ccRewards[0].victory, true);
+
+  // 3. Illusion Temple: 3 relic phases on dedicated illusiontemple map
+  p1.zoneId = 'illusiontemple';
+  const itStart = sim.triggerIllusionTemple();
+  assert.equal(itStart.ok, true);
+  assert.equal(itStart.state.zoneId, 'illusiontemple');
+  assert.equal(itStart.state.phase, 1);
+  for (let ph = 1; ph <= 3; ph++) {
+    const itMobs = sim.zones.illusiontemple.mobs.filter(m => m.itEvent && !m.dead);
+    assert.ok(itMobs.length > 0, `Phase ${ph} should spawn Illusion Temple spirits`);
+    if (ph === 3) {
+      assert.ok(itMobs.some(m => m.tplId === 'it_guardian'), 'Phase 3 must spawn Illusion Guardian boss');
+    }
+    for (const m of itMobs) {
+      m.dead = true;
+      m.hp = 0;
+      sim.events.onIllusionTempleMobKilled(m, [p1.id]);
+    }
+  }
+  assert.equal(sim.getIllusionTempleState().active, false);
+  assert.equal(itRewards.length, 1, 'Illusion Temple clear must fire reward callback');
+  assert.equal(itRewards[0].victory, true);
+  assert.equal(itRewards[0].relicsSecured, 3);
+
+  // 4. Dedicated Louis S6 Raid & Open-World Boss placement
+  assert.ok(sim.zones.raklion.mobs.some(m => m.tplId === 'selupan_boss'), 'Selupan must spawn in Raklion');
+  assert.ok(!sim.zones.kanturu.mobs.some(m => m.tplId === 'selupan_boss'), 'Selupan must no longer spawn in Kanturu');
+  assert.ok(sim.zones.kanturu.mobs.some(m => m.tplId === 'maya_nightmare'), 'Nightmare (Maya) remains in Kanturu');
+  assert.ok(sim.zones.swamp.mobs.some(m => m.tplId === 'medusa_boss'), 'Medusa must spawn in Swamp of Calmness');
+  assert.ok(sim.zones.landoftrials.mobs.some(m => m.tplId === 'erohim_boss'), 'Erohim must spawn in Land of Trials');
+  assert.ok(sim.zones.aida.mobs.some(m => m.tplId === 'hell_maine_boss'), 'Hell Maine must spawn in Aida');
+  assert.ok(sim.zones.barracks.mobs.some(m => m.tplId === 'refuge_darkelf'), 'Dark Elf Refuge boss must spawn in Barracks');
 });
 
 test('Phase 3 Endgame: Mythic+ Keystone Scaling/Completion, Crywolf -15% Open-World Bonus & Kundun Passive Regen', () => {

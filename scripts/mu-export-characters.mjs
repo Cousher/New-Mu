@@ -347,6 +347,9 @@ async function resolveTexture(folder, texNameRaw, maxDim = 256) {
       }
     } catch { continue; }
   }
+  if (!out && folder === 'Monster') {
+    out = await resolveTexture('NPC', texNameRaw, maxDim);
+  }
   resolvedTexCache.set(key, out);
   return out;
 }
@@ -684,12 +687,13 @@ async function exportModularArmorSet(playerBmd, setDef) {
   const { rootNode, worldBindMats, skin } = buildSkeletonInDoc(doc, buffer, playerBmd, 1);
   const texCache = new Map();
 
+  const fp = setDef.filePrefix || '';
   const slots = [
-    ['Slot_Helm',   `Helm${setDef.pre}${setDef.n}.bmd`],
-    ['Slot_Armor',  `Armor${setDef.pre}${setDef.n}.bmd`],
-    ['Slot_Pants',  `Pant${setDef.pre}${setDef.n}.bmd`],
-    ['Slot_Gloves', `Glove${setDef.pre}${setDef.n}.bmd`],
-    ['Slot_Boots',  `Boot${setDef.pre}${setDef.n}.bmd`]
+    ['Slot_Helm',   `${fp}Helm${setDef.pre}${setDef.n}.bmd`],
+    ['Slot_Armor',  `${fp}Armor${setDef.pre}${setDef.n}.bmd`],
+    ['Slot_Pants',  `${fp}Pant${setDef.pre}${setDef.n}.bmd`],
+    ['Slot_Gloves', `${fp}Glove${setDef.pre}${setDef.n}.bmd`],
+    ['Slot_Boots',  `${fp}Boot${setDef.pre}${setDef.n}.bmd`]
   ];
 
   let exportedSlots = 0;
@@ -936,7 +940,217 @@ async function exportMonster(mDef, folder = 'Monster') {
   return sz;
 }
 
+const LOUIS_ARMOR_SETS = [
+  // Classic & High-Tier MU S6 Sets (Item.txt Sec 8 exact indices)
+  { id: 'set_dark_phoenix',  pre: 'Male', n: '18', metallic: 0.54, roughness: 0.36 },
+  { id: 'set_divine',        pre: 'Male', n: '20', metallic: 0.44, roughness: 0.40 },
+  { id: 'set_thunder_hawk',  pre: 'Male', n: '21', metallic: 0.50, roughness: 0.38 },
+  { id: 'set_dark_soul',     pre: 'Male', n: '23', metallic: 0.48, roughness: 0.40 },
+  { id: 'set_hurricane',     pre: 'Male', n: '24', metallic: 0.52, roughness: 0.38 },
+  { id: 'set_light_plate',   pre: 'Male', n: '26', metallic: 0.52, roughness: 0.38 },
+  { id: 'set_adamantine',    pre: 'Male', n: '27', metallic: 0.52, roughness: 0.38 },
+  // 380 PvP Sets (HDK_)
+  { id: 'set_dragon_knight', filePrefix: 'HDK_', pre: 'Male', n: '01', metallic: 0.58, roughness: 0.34 },
+  { id: 'set_venom_mist',    filePrefix: 'HDK_', pre: 'Male', n: '02', metallic: 0.50, roughness: 0.38 },
+  { id: 'set_sylphid_ray',   filePrefix: 'HDK_', pre: 'Male', n: '03', metallic: 0.46, roughness: 0.38 },
+  { id: 'set_volcano',       filePrefix: 'HDK_', pre: 'Male', n: '04', metallic: 0.54, roughness: 0.36 },
+  { id: 'set_sunlight',      filePrefix: 'HDK_', pre: 'Male', n: '05', metallic: 0.56, roughness: 0.34 },
+  // Crywolf Sets (CW_)
+  { id: 'set_ashcrow',       filePrefix: 'CW_',  pre: 'Male', n: '01', metallic: 0.55, roughness: 0.36 },
+  { id: 'set_eclipse',       filePrefix: 'CW_',  pre: 'Male', n: '02', metallic: 0.48, roughness: 0.40 },
+  { id: 'set_iris',          filePrefix: 'CW_',  pre: 'Male', n: '03', metallic: 0.45, roughness: 0.40 },
+  { id: 'set_valiant',       filePrefix: 'CW_',  pre: 'Male', n: '04', metallic: 0.52, roughness: 0.38 },
+  { id: 'set_glorious',      filePrefix: 'CW_',  pre: 'Male', n: '05', metallic: 0.54, roughness: 0.36 },
+  // Summoner S6 Sets
+  { id: 'set_ancient',       pre: 'Male', n: '42', metallic: 0.40, roughness: 0.44 },
+  { id: 'set_demonic',       pre: 'Male', n: '43', metallic: 0.44, roughness: 0.42 },
+  { id: 'set_storm_blitz',   pre: 'Male', n: '44', metallic: 0.48, roughness: 0.38 },
+  { id: 'set_lilium',        pre: 'Male', n: '45', metallic: 0.46, roughness: 0.40 },
+  // Season 4/6 Socket Sets (Raklion / Swamp)
+  { id: 'set_titan',         pre: 'Male', n: '46', metallic: 0.58, roughness: 0.34 },
+  { id: 'set_brave',         pre: 'Male', n: '47', metallic: 0.56, roughness: 0.36 },
+  { id: 'set_phantom',       pre: 'Male', n: '48', metallic: 0.54, roughness: 0.36 },
+  { id: 'set_destroy',       pre: 'Male', n: '49', metallic: 0.56, roughness: 0.36 },
+  { id: 'set_seraphim',      pre: 'Male', n: '50', metallic: 0.46, roughness: 0.38 },
+  { id: 'set_faith',         pre: 'Male', n: '51', metallic: 0.46, roughness: 0.38 },
+  { id: 'set_royal',         pre: 'Male', n: '52', metallic: 0.56, roughness: 0.34 },
+  { id: 'set_hades',         pre: 'Male', n: '53', metallic: 0.50, roughness: 0.38 },
+  { id: 'set_queen',         pre: 'Male', n: '54', metallic: 0.46, roughness: 0.40 },
+  // Rage Fighter S6 Sets
+  { id: 'set_storm_hard',    pre: 'Male', n: '61', metallic: 0.46, roughness: 0.40 },
+  { id: 'set_piercing',      pre: 'Male', n: '62', metallic: 0.48, roughness: 0.38 }
+];
+
+const LOUIS_ITEMS = [
+  // Missing Swords, Axes, Spears, Maces
+  { id: 'wpn_katana',            file: 'Sword04.bmd',   metallic: 0.64, roughness: 0.30 },
+  { id: 'wpn_falchion',          file: 'Sword08.bmd',   metallic: 0.62, roughness: 0.32 },
+  { id: 'wpn_serpent_sword',     file: 'Sword09.bmd',   metallic: 0.64, roughness: 0.30 },
+  { id: 'wpn_heliacal_sword',    file: 'Sword13.bmd',   metallic: 0.66, roughness: 0.28 },
+  { id: 'wpn_dark_breaker',      file: 'Sword18.bmd',   metallic: 0.66, roughness: 0.26 },
+  { id: 'wpn_daybreak',          file: 'CW_Sword.bmd',  metallic: 0.68, roughness: 0.24 },
+  { id: 'wpn_sword_dancer',      file: 'CW_Sword2.bmd', metallic: 0.66, roughness: 0.26 },
+  { id: 'wpn_flameberge',        file: 'Sword_27.bmd',  metallic: 0.68, roughness: 0.24 },
+  { id: 'wpn_sword_breaker',     file: 'Sword_28.bmd',  metallic: 0.68, roughness: 0.25 },
+  { id: 'wpn_rune_bastard',      file: 'Sword_29.bmd',  metallic: 0.66, roughness: 0.26 },
+  { id: 'wpn_chaos_dragon_axe',  file: 'Mace07.bmd',    metallic: 0.65, roughness: 0.28 },
+  { id: 'wpn_bill_balrog',       file: 'Spear10.bmd',   metallic: 0.64, roughness: 0.28 },
+  { id: 'wpn_dragon_spear',      file: 'spear11.bmd',   metallic: 0.66, roughness: 0.26 },
+  // Missing Staffs & Sticks
+  { id: 'wpn_serpent_staff',     file: 'Staff03.bmd',   metallic: 0.52, roughness: 0.36 },
+  { id: 'wpn_thunder_staff',     file: 'Staff04.bmd',   metallic: 0.54, roughness: 0.34 },
+  { id: 'wpn_chaos_staff',       file: 'Staff08.bmd',   metallic: 0.60, roughness: 0.28 },
+  { id: 'wpn_destruction_staff', file: 'Staff09.bmd',   metallic: 0.58, roughness: 0.30 },
+  { id: 'wpn_dragon_soul_staff', file: 'Staff10.bmd',   metallic: 0.62, roughness: 0.26 },
+  { id: 'wpn_grand_viper_staff', file: 'HDK_Staff.bmd', metallic: 0.64, roughness: 0.26 },
+  { id: 'wpn_platina_staff',     file: 'CW_Staff.bmd',  metallic: 0.62, roughness: 0.26 },
+  { id: 'wpn_deadly_staff',      file: 'Staff_31.bmd',  metallic: 0.64, roughness: 0.26 },
+  { id: 'wpn_violent_wind_stick',file: 'Staff16.bmd',   metallic: 0.52, roughness: 0.34 },
+  { id: 'wpn_ancient_stick',     file: 'Staff18.bmd',   metallic: 0.56, roughness: 0.32 },
+  { id: 'wpn_demonic_stick',     file: 'Staff19.bmd',   metallic: 0.58, roughness: 0.30 },
+  { id: 'wpn_storm_blitz_stick', file: 'Staff20.bmd',   metallic: 0.60, roughness: 0.28 },
+  { id: 'wpn_lilium_stick',      file: 'Staff21.bmd',   metallic: 0.58, roughness: 0.30 },
+  // Missing Bows & Crossbows
+  { id: 'wpn_battle_bow',        file: 'Bow04.bmd',     metallic: 0.44, roughness: 0.38 },
+  { id: 'wpn_chaos_nature_bow',  file: 'Bow07.bmd',     metallic: 0.56, roughness: 0.30 },
+  { id: 'wpn_crossbow',          file: 'CrossBow01.bmd',metallic: 0.46, roughness: 0.38 },
+  { id: 'wpn_saint_crossbow',    file: 'CrossBow07.bmd',metallic: 0.56, roughness: 0.30 },
+  { id: 'wpn_great_reign_cbow',  file: 'CrossBow17.bmd',metallic: 0.60, roughness: 0.28 },
+  { id: 'wpn_albatross_bow',     file: 'CW_Bow.bmd',    metallic: 0.60, roughness: 0.28 },
+  { id: 'wpn_dark_stinger_bow',  file: 'Bow_24.bmd',    metallic: 0.62, roughness: 0.26 },
+  // Missing Scepters & RF Claws
+  { id: 'wpn_master_scepter',    file: 'Mace10.bmd',    metallic: 0.60, roughness: 0.30 },
+  { id: 'wpn_great_lord_scepter',file: 'Mace13.bmd',    metallic: 0.66, roughness: 0.26 },
+  { id: 'wpn_soleil_scepter',    file: 'HDK_Mace.bmd',  metallic: 0.68, roughness: 0.24 },
+  { id: 'wpn_frost_mace',        file: 'Mace_17.bmd',   metallic: 0.66, roughness: 0.26 },
+  { id: 'wpn_striker_scepter',   file: 'Mace_18.bmd',   metallic: 0.68, roughness: 0.24 },
+  { id: 'wpn_holly_storm_claw',  file: 'Sword34.bmd',   metallic: 0.60, roughness: 0.30 },
+  { id: 'wpn_piercing_glove',    file: 'Sword35.bmd',   metallic: 0.62, roughness: 0.28 },
+  // Missing Shields & Summoner Books
+  { id: 'shd_small',             file: 'Shield01.bmd',  metallic: 0.50, roughness: 0.44 },
+  { id: 'shd_dragon_slayer',     file: 'Shield06.bmd',  metallic: 0.56, roughness: 0.34 },
+  { id: 'shd_spiked',            file: 'Shield08.bmd',  metallic: 0.56, roughness: 0.36 },
+  { id: 'shd_tower',             file: 'Shield09.bmd',  metallic: 0.58, roughness: 0.34 },
+  { id: 'shd_serpent',           file: 'Shield12.bmd',  metallic: 0.58, roughness: 0.34 },
+  { id: 'shd_bronze',            file: 'Shield13.bmd',  metallic: 0.56, roughness: 0.36 },
+  { id: 'shd_crimson_glory',     file: 'Shield_18.bmd', metallic: 0.64, roughness: 0.28 },
+  { id: 'shd_salamander',        file: 'Shield_19.bmd', metallic: 0.62, roughness: 0.28 },
+  { id: 'shd_frost_barrier',     file: 'Shield_20.bmd', metallic: 0.60, roughness: 0.28 },
+  { id: 'shd_guardian_socket',   file: 'Shield_21.bmd', metallic: 0.64, roughness: 0.28 },
+  { id: 'shd_neil_book',         file: 'Book_of_Neil.bmd',   metallic: 0.40, roughness: 0.44 },
+  { id: 'shd_lagle_book',        file: 'Book_of_Rargle.bmd', metallic: 0.42, roughness: 0.42 },
+  // Missing Authentic Class Wings (MG / SUM / RF)
+  { id: 'wing_darkness',         file: 'Wing07.bmd',    wing: true, additiveGlow: true },
+  { id: 'wing_ruin',             file: 'wing11.bmd',    wing: true, additiveGlow: true },
+  { id: 'wing_curse',            file: 'Wing42.bmd',    wing: true, additiveGlow: true },
+  { id: 'wing_despair',          file: 'Wing43.bmd',    wing: true, additiveGlow: true },
+  { id: 'wing_dimension',        file: 'Wing44.bmd',    wing: true, additiveGlow: true }
+];
+
+const LOUIS_MONSTERS = [
+  // Existing map missing mobs (Louis MonsterSetBase)
+  { outName: 'mob_spider',           file: 'Monster10.bmd' },
+  { outName: 'mob_giant',            file: 'Monster06.bmd' },
+  { outName: 'mob_chain_scorpion',   file: 'Monster21.bmd' },
+  { outName: 'mob_forest_monster',   file: 'Monster24.bmd' },
+  { outName: 'mob_captain_grizzly',  file: 'Monster136.bmd' },
+  { outName: 'mob_cyclops',          file: 'Monster11.bmd' },
+  { outName: 'mob_ghost',            file: 'Monster08.bmd' },
+  { outName: 'mob_worm',             file: 'Monster18.bmd' },
+  { outName: 'mob_hommerd',          file: 'Monster17.bmd' },
+  { outName: 'mob_death_cow',        file: 'Monster31.bmd' },
+  { outName: 'mob_iron_wheel',       file: 'Monster42.bmd', metallic: 0.50, roughness: 0.40 },
+  { outName: 'mob_mega_crust',       file: 'Monster53.bmd', metallic: 0.36, roughness: 0.44 },
+  { outName: 'mob_aegis',            file: 'Monster67.bmd', metallic: 0.42, roughness: 0.46 },
+  { outName: 'mob_necron',           file: 'Monster69.bmd', metallic: 0.38, roughness: 0.48 },
+  { outName: 'mob_schriker',         file: 'Monster70.bmd', metallic: 0.36, roughness: 0.48 },
+  // Kanturu authentic mobs & Nightmare
+  { outName: 'mob_splinter_wolf',    file: 'Monster108.bmd' },
+  { outName: 'mob_satyros',          file: 'Monster110.bmd', metallic: 0.36, roughness: 0.48 },
+  { outName: 'mob_kentauros',        file: 'Monster112.bmd', metallic: 0.38, roughness: 0.46 },
+  { outName: 'mob_berserker',        file: 'Monster107.bmd', metallic: 0.40, roughness: 0.44 },
+  { outName: 'mob_genocider',        file: 'Monster114.bmd', metallic: 0.44, roughness: 0.42 },
+  { outName: 'mob_twin_tale',        file: 'Monster116.bmd', metallic: 0.36, roughness: 0.46 },
+  { outName: 'boss_nightmare',       file: 'Monster122.bmd', metallic: 0.48, roughness: 0.38 },
+  // Aida (World34)
+  { outName: 'mob_death_tree',       file: 'Monster105.bmd' },
+  { outName: 'mob_forest_orc',       file: 'Monster104.bmd' },
+  { outName: 'mob_death_rider',      file: 'Monster103.bmd', metallic: 0.40, roughness: 0.46 },
+  { outName: 'mob_blue_golem',       file: 'Monster102.bmd', metallic: 0.32, roughness: 0.54 },
+  { outName: 'mob_witch_queen',      file: 'Monster101.bmd', metallic: 0.32, roughness: 0.46 },
+  { outName: 'boss_hell_maine',      file: 'Monster106.bmd', metallic: 0.42, roughness: 0.42 },
+  // Crywolf (World35) & Barracks (World42)
+  { outName: 'mob_balram',           file: 'Monster92.bmd',  metallic: 0.42, roughness: 0.46 },
+  { outName: 'mob_lance_scout',      file: 'Monster98.bmd',  metallic: 0.40, roughness: 0.46 },
+  { outName: 'mob_bow_scout',        file: 'Monster97.bmd',  metallic: 0.36, roughness: 0.48 },
+  { outName: 'mob_death_spirit',     file: 'Monster94.bmd',  metallic: 0.34, roughness: 0.46 },
+  { outName: 'mob_soram',            file: 'Monster95.bmd',  metallic: 0.44, roughness: 0.44 },
+  { outName: 'boss_dark_elf',        file: 'Monster93.bmd',  metallic: 0.40, roughness: 0.42 },
+  { outName: 'boss_balgass',         file: 'Monster90.bmd',  metallic: 0.48, roughness: 0.38 },
+  // Land of Trials (World32)
+  { outName: 'mob_axe_warrior',      file: 'Monster86.bmd',  metallic: 0.42, roughness: 0.46 },
+  { outName: 'mob_lizard_warrior',   file: 'Monster82.bmd',  metallic: 0.34, roughness: 0.48 },
+  { outName: 'mob_poison_golem',     file: 'Monster85.bmd',  metallic: 0.30, roughness: 0.56 },
+  { outName: 'mob_queen_bee',        file: 'Monster84.bmd',  metallic: 0.32, roughness: 0.44 },
+  { outName: 'mob_fire_golem',       file: 'Monster83.bmd',  metallic: 0.36, roughness: 0.50 },
+  { outName: 'boss_erohim',          file: 'Monster88.bmd',  metallic: 0.46, roughness: 0.38 },
+  // Swamp of Calmness (World57)
+  { outName: 'mob_sapi_tres',        file: 'Monster139.bmd', metallic: 0.32, roughness: 0.48 },
+  { outName: 'mob_shadow_knight',    file: 'Monster141.bmd', metallic: 0.44, roughness: 0.42 },
+  { outName: 'mob_shadow_master',    file: 'Monster204.bmd', metallic: 0.46, roughness: 0.40 },
+  { outName: 'mob_blaze_napin',      file: 'Monster145.bmd', metallic: 0.34, roughness: 0.46 },
+  { outName: 'mob_sapi_queen',       file: 'Monster202.bmd', metallic: 0.38, roughness: 0.44 },
+  { outName: 'boss_medusa',          file: 'Monster193.bmd', metallic: 0.38, roughness: 0.42 },
+  // Raklion (World58)
+  { outName: 'mob_ice_walker',       file: 'Monster146.bmd', metallic: 0.34, roughness: 0.44 },
+  { outName: 'mob_giant_mammoth',    file: 'Monster147.bmd', metallic: 0.24, roughness: 0.62 },
+  { outName: 'mob_ice_giant',        file: 'Monster148.bmd', metallic: 0.36, roughness: 0.40 },
+  { outName: 'mob_coolutin',         file: 'Monster149.bmd', metallic: 0.30, roughness: 0.50 },
+  { outName: 'mob_iron_knight',      file: 'Monster150.bmd', metallic: 0.52, roughness: 0.36 },
+  // Vulcanus (World64)
+  { outName: 'mob_ash_slaughterer',  file: 'Monster160.bmd', metallic: 0.42, roughness: 0.44 },
+  { outName: 'mob_blood_assassin',   file: 'Monster161.bmd', metallic: 0.38, roughness: 0.46 },
+  { outName: 'mob_lava_giant',       file: 'Monster164.bmd', metallic: 0.36, roughness: 0.48 },
+  // Karutan (World81)
+  { outName: 'mob_venom_scorpion',   file: 'Monster210.bmd', metallic: 0.32, roughness: 0.48 },
+  { outName: 'mob_bone_scorpion',    file: 'Monster211.bmd', metallic: 0.34, roughness: 0.50 },
+  { outName: 'mob_orcus',            file: 'Monster212.bmd', metallic: 0.36, roughness: 0.50 },
+  { outName: 'mob_gollock',          file: 'Monster213.bmd', metallic: 0.34, roughness: 0.52 },
+  { outName: 'mob_crypta',           file: 'Monster214.bmd', metallic: 0.36, roughness: 0.48 },
+  { outName: 'mob_crypos',           file: 'Monster215.bmd', metallic: 0.42, roughness: 0.42 },
+  { outName: 'mob_condra',           file: 'Monster216.bmd', metallic: 0.38, roughness: 0.46 },
+  { outName: 'mob_narcondra',        file: 'Monster217.bmd', metallic: 0.44, roughness: 0.42 },
+  // Events (Illusion Temple, Chaos Castle, Golden Dragon)
+  { outName: 'mob_illusion_spirit',  file: 'Monster124.bmd', metallic: 0.36, roughness: 0.44 },
+  { outName: 'mob_chaos_guard',      file: 'Monster71.bmd',  metallic: 0.46, roughness: 0.42 },
+  { outName: 'mob_golden_dragon',    file: 'Monster32.bmd',  metallic: 0.58, roughness: 0.32 }
+];
+
 async function main() {
+  if (process.argv.includes('--louis')) {
+    const playerRaw = await fetchDataFile('Player', 'player.bmd');
+    if (!playerRaw) throw new Error('Missing Player/player.bmd');
+    const playerBmd = parseBmd(playerRaw);
+
+    console.log('=== LOUIS S6: Exporting 32 Missing Modular Armor Sets ===');
+    let setBytes = 0;
+    for (const s of LOUIS_ARMOR_SETS) {
+      try { setBytes += await exportModularArmorSet(playerBmd, s); } catch (e) { console.error(`FAIL set ${s.id}:`, e.message); }
+    }
+    console.log('\n=== LOUIS S6: Exporting 57 Missing Weapons, Shields, Books & Wings ===');
+    let itemBytes = 0;
+    for (const it of LOUIS_ITEMS) {
+      try { itemBytes += await exportItemOrWing(it); } catch (e) { console.error(`FAIL item ${it.id}:`, e.message); }
+    }
+    console.log('\n=== LOUIS S6: Exporting 66 Missing Monsters & Bosses ===');
+    let mobBytes = 0;
+    for (const m of LOUIS_MONSTERS) {
+      try { mobBytes += await exportMonster(m, 'Monster'); } catch (e) { console.error(`FAIL mob ${m.outName}:`, e.message); }
+    }
+    console.log(`\nLOUIS S6 DONE! Sets=${(setBytes/1024/1024).toFixed(2)}MB, Items=${(itemBytes/1024/1024).toFixed(2)}MB, Mobs=${(mobBytes/1024/1024).toFixed(2)}MB`);
+    return;
+  }
+
   if (process.argv.includes('--expansion')) {
     console.log('=== EXPANSION: Exporting 25 Authentic MU Monsters & Bosses ===');
     let mobBytes = 0;

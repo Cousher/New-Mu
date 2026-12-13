@@ -21,7 +21,9 @@ const ITEM_ART_ALIASES = {
   pants: 'armor',
   trinket: 'chaos',
   pet: 'alliance',
-  pet_dark: 'legion'
+  pet_dark: 'legion',
+  creation: 'chaos',
+  guardian: 'harmony'
 };
 
 export function itemArt(icon, size) {
@@ -46,8 +48,24 @@ export function portrait(classId) {
   return `<img class="portrait" src="./assets/ui/portraits/${classId}.webp" alt="">`;
 }
 
+const PLACE_ART_ALIASES = {
+  arena: 'loren_pvp',
+  devilsquare: 'dungeon',
+  chaoscastle: 'kalima',
+  landoftrials: 'loren_pvp',
+  aida: 'noria',
+  barracks: 'losttower',
+  illusiontemple: 'elbeland',
+  swamp: 'atlans',
+  raklion: 'devias',
+  vulcanus: 'tarkan',
+  lorenmarket: 'lorencia',
+  karutan: 'tarkan'
+};
+
 export function landscape(place) {
-  return `<img class="landscape" src="./assets/ui/places/${place}.webp" loading="lazy" alt="">`;
+  const file = PLACE_ART_ALIASES[place] || place;
+  return `<img class="landscape" src="./assets/ui/places/${file}.webp" loading="lazy" alt="">`;
 }
 
 const icons = {

@@ -95,8 +95,12 @@ const BOSS_TRINKET_DROPS = {
   balrog_boss: 'balrog_heart',
   hydra_scale: 'hydra_scale',
   hydra_boss: 'hydra_scale',
+  hell_maine_boss: 'hell_maine_heart',
+  balgass_boss: 'balgass_emblem',
   kundun_boss: 'kundun_eye',
   phoenix_boss: 'phoenix_feather',
+  erohim_boss: 'erohim_crown',
+  medusa_boss: 'medusa_gaze',
   selupan_boss: 'selupan_seal'
 };
 
