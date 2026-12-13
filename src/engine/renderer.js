@@ -3484,6 +3484,7 @@ export class GameRenderer {
       }
       rig.group.position.set(rp.x, rp.y, rp.z);
       rig.group.rotation.y = rp.yaw;
+      rig.setGearDistance?.(this.camera.position.distanceTo(rig.group.position), this.quality);
       if (rig.isModularHero) {
         rig.update(dt, {
           walkPhase: rp.walkPhase || 0,

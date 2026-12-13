@@ -516,6 +516,15 @@ export function deriveMuDetailMaps(srcTex, surface = 'armor', maxAnisotropy = 8)
 export function applyMuDetailToMaterial(mat, assetUrl = '', maxAnisotropy = 8) {
   if (!mat || mat.isMeshBasicMaterial || !mat.map || mat.userData.muSurface) return mat;
   const surface = classifyMuSurface(mat.name, assetUrl);
+  // Authored GLB maps already encode the engraved pattern and material masks.
+  if (mat.userData.dragonPBR === 2 && mat.normalMap && mat.metalnessMap && mat.roughnessMap) {
+    mat.userData.muSurface = surface;
+    mat.userData.gearProfile = gearSurface(assetUrl, surface);
+    mat.normalMap.anisotropy = mat.metalnessMap.anisotropy = maxAnisotropy;
+    mat.envMapIntensity = 0.88;
+    mat.needsUpdate = true;
+    return mat;
+  }
   const derived = deriveMuDetailMaps(mat.map, surface, maxAnisotropy);
   if (!derived) return mat;
 

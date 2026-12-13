@@ -1,3 +1,4 @@
+import { dragonController } from './dragonLod.js';
 // Production GLTF/GLB Asset Container for Authentic MU Online Season 6 Models
 // Features:
 // - URL deduplication & per-zone lazy preloading
@@ -197,7 +198,7 @@ export class ModelLibrary {
                 // Refine all game-owned GLBs once per cached asset (Líneas III, IV & V: sets, items, drops, 20 NPCs, 33 mobs, 9 bosses).
                 // Explicitly exclude player_skeleton.glb so its 60 bones & 44 clips stay byte-for-byte untouched!
                 const isPlayerSkel = /player_skeleton\.glb/i.test(rawUrl);
-                if (!isPlayerSkel && /\/mu\/(sets\/|items\/|item_|drop_|npc_|mob_|boss_|dk_|dw_|fe_|mg_|prop_)/.test(rawUrl)) {
+                if (!obj.geometry.userData.dragonStrips && !obj.geometry.userData.dragonQuarters && !isPlayerSkel && /\/mu\/(sets\/|items\/|item_|drop_|npc_|mob_|boss_|dk_|dw_|fe_|mg_|prop_)/.test(rawUrl)) {
                   const matsArr = Array.isArray(obj.material) ? obj.material : [obj.material];
                   const surf = matsArr[0]?.userData?.muSurface;
                   if (surf) {
@@ -505,6 +506,7 @@ export class ModelLibrary {
     wrapper.add(aoShadow);
 
     const clonedMats = [];
+    const gearLod = dragonController();
     const shadowMeshes = [];
     const enchantUniforms = [];
     const subMixers = [];
@@ -627,6 +629,7 @@ export class ModelLibrary {
         sm.frustumCulled = false;
         muRoot.add(sm);
         sm.bind(heroSkeleton, anchorMesh.bindMatrix);
+        gearLod.bind(sm);
         shadowMeshes.push(sm);
       }
     }
@@ -657,7 +660,7 @@ export class ModelLibrary {
           obj.castShadow = !isWing;
           obj.receiveShadow = !isWing;
           obj.frustumCulled = false;
-          if (!isWing) shadowMeshes.push(obj);
+          if (!isWing) { gearLod.bind(obj); shadowMeshes.push(obj); }
           if (obj.material) {
             const cloneOne = m => {
               const c = m.clone();
@@ -920,6 +923,7 @@ export class ModelLibrary {
       group: wrapper,
       isGlb: true,
       isModularHero: true,
+      setGearDistance: gearLod.update,
       isMu: true,
       isMounted: hasMount,
       mountFamily: hasMount ? mountFamily : null,
