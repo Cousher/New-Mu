@@ -1,5 +1,15 @@
 // MU Online Season 6 (Louis Update 43) x World of Warcraft — 26 Authentic 1:1 MU Zones, 50+ Iconic NPCs, 40 Campaign & Side Quests, 8 Factions & Multi-Phase Bosses
 import { muTileToWorld, MU_TILE_SCALE, MU_WORLD_SCALE_RATIO } from '../engine/muMapData.js';
+import { LOUIS_PHYSICAL_GATES_BY_ZONE } from './gates.js';
+export {
+  LOUIS_PHYSICAL_GATES,
+  LOUIS_PHYSICAL_GATES_BY_ZONE,
+  LOUIS_ZONE_WARPS,
+  getPhysicalGatesForZone,
+  findGateById,
+  getWarpsForZone,
+  findWarpById
+} from './gates.js';
 
 const WORLD_BOUNDS = Math.ceil(256 * MU_TILE_SCALE) + 12;
 
@@ -339,13 +349,25 @@ export const ZONES = {
       { id: 'npc_julia', name: 'Mística Julia',  title: 'Cartógrafa de Portales', ...P('losttower', 211, 79), role: 'map',   modelKey: 'npc_julia',     color: '#38bdf8', quests: ['q_lt_3'] }
     ],
     spawns: [
+      // Lost Tower 1
       S('losttower', 217, 76,  8,  'lt_shadow',    6),
       S('losttower', 208, 100, 9,  'death_cow',    6),
       S('losttower', 220, 94,  9,  'lt_devil',     6),
       S('losttower', 199, 52,  9,  'lt_devil',     5),
       S('losttower', 196, 124, 9,  'death_knight', 6),
       S('losttower', 226, 91,  9,  'death_knight', 5),
-      S('losttower', 229, 43,  6,  'balrog_boss',  1)
+      S('losttower', 229, 43,  6,  'balrog_boss',  1),
+      // Lost Tower 2–7 (multi-floor exploration via Louis Gate.txt portals!)
+      S('losttower', 222, 225, 8,  'lt_shadow',    5),
+      S('losttower', 190, 198, 8,  'death_cow',    5),
+      S('losttower', 104, 195, 8,  'death_cow',    5),
+      S('losttower', 122, 226, 8,  'lt_devil',     5),
+      S('losttower', 108, 109, 8,  'lt_devil',     5),
+      S('losttower', 127, 121, 8,  'death_knight', 5),
+      S('losttower', 132, 34,  8,  'death_knight', 5),
+      S('losttower', 30,  32,  8,  'death_knight', 5),
+      S('losttower', 24,  140, 8,  'death_knight', 6),
+      S('losttower', 32,  211, 7,  'balrog_boss',  1)
     ]
   },
 
@@ -1643,6 +1665,13 @@ export const ZONES = {
     ]
   }
 };
+
+// Merge all authentic Louis S6 Update 43 Gate.txt physical border & multi-floor portals onto each zone
+for (const [zId, gates] of Object.entries(LOUIS_PHYSICAL_GATES_BY_ZONE)) {
+  if (ZONES[zId]) {
+    ZONES[zId].portals = [...(ZONES[zId].portals || []), ...gates];
+  }
+}
 
 // Authentic Louis S6 Update 43 Golden Invasion Spots (InvasionSetBase.txt across all open continents!)
 export const GOLDEN_INVASION_SPOTS = [

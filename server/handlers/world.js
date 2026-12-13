@@ -17,7 +17,8 @@ import {
   MYTHIC_ZONES,
   ABYSS_MAX_TIER,
   ABYSS_TIERS,
-  COMPANION_ROLES
+  COMPANION_ROLES,
+  findWarpById
 } from '../../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../../src/data/classes.js';
 import { terrainHeight } from '../../src/engine/math.js';
@@ -36,13 +37,44 @@ export function createWorldHandlers(ctx) {
     recordAntiCheat
   } = ctx;
 
-  const executeValidatedZoneTransition = (session, ws, targetZoneId, via = 'portal') => {
+  const executeValidatedZoneTransition = (session, ws, targetZoneId, via = 'portal', opts = null) => {
     const zDef = ZONES[targetZoneId];
     if (!zDef) return false;
     const nowMs = Date.now();
     const curDef = ZONES[session.zoneId];
-    const nearPortal = (curDef?.portals || []).some(pt => pt.to === targetZoneId && Math.hypot(pt.x - session.x, pt.z - session.z) <= 18);
-    const minAllowedLv = Math.max(1, (zDef.reqLv ?? zDef.minLv ?? 1) - 5);
+    const reqGateId = opts?.gateId || '';
+    const reqWarpId = opts?.warpId || '';
+    const sameZone = targetZoneId === session.zoneId;
+
+    // Locate specific physical portal (if gateId provided) or nearest matching portal to targetZoneId
+    const curPortals = curDef?.portals || [];
+    let matchedGate = null;
+    if (reqGateId) {
+      const candidate = curPortals.find(pt => pt.id === reqGateId && pt.target === targetZoneId);
+      if (candidate && Math.hypot(candidate.x - session.x, candidate.z - session.z) <= 18) {
+        matchedGate = candidate;
+      }
+    } else {
+      matchedGate = curPortals.find(pt => pt.target === targetZoneId && Math.hypot(pt.x - session.x, pt.z - session.z) <= 18) || null;
+    }
+    const nearPortal = !!matchedGate;
+
+    // Locate authorized Move.txt sub-warp destination (e.g. Lost Tower 2..7, Dungeon 2..3, Devias 2..4)
+    const matchedWarp = reqWarpId ? findWarpById(targetZoneId, reqWarpId) : null;
+
+    // Same-zone travel is ONLY permitted via an adjacent physical same-map gate OR an authorized Move.txt sub-warp (never raw same-zone teleport!)
+    if (sameZone && !matchedGate && !matchedWarp) {
+      return false;
+    }
+    if (sameZone && matchedWarp && !matchedGate && !session.isAdmin) {
+      if (session._lastWarpAt && (nowMs - session._lastWarpAt) < 12000) {
+        ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
+        return false;
+      }
+    }
+
+    const baseReqLv = matchedWarp?.minLv ?? matchedGate?.minLv ?? zDef.reqLv ?? zDef.minLv ?? 1;
+    const minAllowedLv = Math.max(1, baseReqLv - 5);
 
     if (!session.isAdmin && targetZoneId !== 'lorencia') {
       const altFreeBypass = !!(session.altFreeMode && zDef.type === 'open');
@@ -63,21 +95,38 @@ export function createWorldHandlers(ctx) {
       }
     }
 
+    // Authoritative landing point: Gate.txt target coords > Move.txt warp coords > Zone spawn
+    const destX = Number.isFinite(matchedGate?.destX)
+      ? matchedGate.destX
+      : (matchedWarp ? matchedWarp.x : zDef.spawn.x);
+    const destZ = Number.isFinite(matchedGate?.destZ)
+      ? matchedGate.destZ
+      : (matchedWarp ? matchedWarp.z : zDef.spawn.z);
+    const destY = terrainHeight(targetZoneId, destX, destZ);
+
     const oldZone = session.zoneId;
     if (oldZone !== targetZoneId) {
       trades.cancelTradeForPlayer(session.id, 'Intercambio cancelado al cambiar de zona.');
     }
+    if (sameZone && matchedWarp && !matchedGate) {
+      session._lastWarpAt = nowMs;
+    }
     session.zoneId = targetZoneId;
-    session.x = zDef.spawn.x;
-    session.z = zDef.spawn.z;
-    session.y = terrainHeight(targetZoneId, zDef.spawn.x, zDef.spawn.z);
+    session.x = destX;
+    session.z = destZ;
+    session.y = destY;
     session.allowTeleportUntil = nowMs + 4500;
-    session.serverTeleportTarget = { x: zDef.spawn.x, z: zDef.spawn.z, zoneId: targetZoneId };
+    session.serverTeleportTarget = { x: destX, z: destZ, zoneId: targetZoneId };
     session.lastMoveAt = nowMs;
     session._deltaCache = null;
-    const updatedChar = onServerZoneVisited(session, session.zoneId, db);
-    if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
+    if (oldZone !== targetZoneId) {
+      const updatedChar = onServerZoneVisited(session, session.zoneId, db);
+      if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
+    }
     ws.send(world.getZoneSnapshot(session.zoneId, session));
+    if (sameZone || Number.isFinite(matchedGate?.destX) || matchedWarp) {
+      ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: destX, y: destY, z: destZ });
+    }
     if (session.partyId) syncParty(session.partyId);
     broadcastRoster();
     return true;
@@ -145,8 +194,11 @@ export function createWorldHandlers(ctx) {
 
     ['zone_travel', (session, msg, ws) => {
       if (!ZONES[msg.zoneId]) return;
-      if (msg.zoneId === session.zoneId) return;
-      executeValidatedZoneTransition(session, ws, msg.zoneId, msg.via || 'map');
+      if (msg.zoneId === session.zoneId && !msg.gateId && !msg.warpId) return;
+      executeValidatedZoneTransition(session, ws, msg.zoneId, msg.via || 'map', {
+        gateId: msg.gateId || '',
+        warpId: msg.warpId || ''
+      });
     }],
 
     ['move', (session, msg, ws) => {

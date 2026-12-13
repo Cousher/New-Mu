@@ -5,7 +5,7 @@ import {
   MYTHIC_ZONES, getActiveMythicAffixes,
   PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier,
   getActiveLegacyReturnEvent,
-  ABYSS_MAX_TIER, ABYSS_TIERS, COMPANION_ROLES
+  ABYSS_MAX_TIER, ABYSS_TIERS, COMPANION_ROLES, findWarpById
 } from '../data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../data/lore.js';
 import {
@@ -205,7 +205,7 @@ export class GameState {
       yaw: Math.PI * 0.5, facingYaw: Math.PI * 0.5, pitch: -0.04,
       hp: 220, maxHp: 220, mp: 90, maxMp: 90, sd: 140, maxSd: 140,
       grounded: true, isMoving: false, sprinting: false, inSafeZone: true, hitFlash: 0,
-      stunTimer: 0, townPortalCd: 0, trinketProcAt: 0, trinketDefProcAt: 0,
+      stunTimer: 0, townPortalCd: 0, portalCooldown: 0, trinketProcAt: 0, trinketDefProcAt: 0,
       raidUtilCd: 0, satedRemain: 0, battleRezRemain: 0,
       walkPhase: 0, attackAnim: 0, attackStyle: 'slash', attackColor: '#ff944d', attackSeq: 0, camShake: 0,
       cameraMode: 0,
@@ -279,6 +279,7 @@ export class GameState {
       this.player.x = safeP.x;
       this.player.z = safeP.z;
       this.player.y = terrainHeight(zId, safeP.x, safeP.z);
+      this.player.inSafeZone = isMuSafeZone(zId, safeP.x, safeP.z);
       if (!this.onlineMode) {
         const def = ZONES[zId];
         for (const m of this.mobs) {
@@ -1117,28 +1118,86 @@ export class GameState {
     }
   }
 
-  enterZone(zoneId, via = 'map') {
+  usePortal(portal) {
+    if (!portal || !portal.target) return false;
+    return this.enterZone(portal.target, 'portal', {
+      gateId: portal.id || '',
+      destX: Number.isFinite(portal.destX) ? portal.destX : null,
+      destZ: Number.isFinite(portal.destZ) ? portal.destZ : null,
+      destLabel: portal.destLabel || portal.label || ''
+    });
+  }
+
+  warpToSpot(zoneId, warpId) {
+    const warp = findWarpById(zoneId, warpId);
+    if (!warp) return this.enterZone(zoneId, 'map');
+    return this.enterZone(zoneId, 'map', {
+      warpId: warp.id,
+      destX: warp.x,
+      destZ: warp.z,
+      destLabel: warp.label,
+      minLvOverride: warp.minLv
+    });
+  }
+
+  enterZone(zoneId, via = 'map', opts = null) {
     const z = ZONES[zoneId];
     if (!z) return false;
-    const minAllowedLv = Math.max(1, (z.reqLv ?? z.minLv ?? 1) - 5);
+    const baseReqLv = opts?.minLvOverride ?? z.reqLv ?? z.minLv ?? 1;
+    const minAllowedLv = Math.max(1, baseReqLv - 5);
     const altFreeBypass = !!(z.type === 'open' && (this.warbandMentors?.freeMode || (this.warbandMentors?.count || 0) > 0));
+    const curPortals = ZONES[this.zoneId]?.portals || [];
+    const nearPortal = curPortals.some(pt =>
+      pt.target === zoneId
+      && (!opts?.gateId || pt.id === opts.gateId)
+      && Math.hypot(pt.x - this.player.x, pt.z - this.player.z) <= 18
+    );
     if (this.onlineMode && !this.isAdmin && !altFreeBypass && zoneId !== 'lorencia' && (this.level || 1) < minAllowedLv) {
-      const nearPortal = (ZONES[this.zoneId]?.portals || []).some(pt => pt.to === zoneId && Math.hypot(pt.x - this.player.x, pt.z - this.player.z) <= 18);
       if (!nearPortal) {
-        this.addChat('system', `⛔ [${z.name}] Requiere al menos Nivel ${minAllowedLv} para viajar directamente.`);
-        this.pushBanner('Nivel Insuficiente', `${z.name} requiere Nivel ${minAllowedLv}+`, '#f87171');
+        this.addChat('system', `⛔ [${opts?.destLabel || z.name}] Requiere al menos Nivel ${minAllowedLv} para viajar directamente.`);
+        this.pushBanner('Nivel Insuficiente', `${opts?.destLabel || z.name} requiere Nivel ${minAllowedLv}+`, '#f87171');
         return false;
       }
     }
+
+    const destX = Number.isFinite(opts?.destX) ? opts.destX : z.spawn.x;
+    const destZ = Number.isFinite(opts?.destZ) ? opts.destZ : z.spawn.z;
+    const isSameZone = this.zoneId === zoneId && this.started && (opts?.gateId || opts?.warpId);
+
+    // Same-map multi-floor / multi-wing gate teleport (e.g. Lost Tower 1..7, Dungeon 1..3, Swamp 4 Wings, Illusion Temple, Acheron)
+    if (isSameZone) {
+      const safeP = findNearestMuWalkable(zoneId, destX, destZ, { avoidSafe: false, maxRadiusTiles: 8 });
+      this.player.x = safeP.x;
+      this.player.z = safeP.z;
+      this.player.y = terrainHeight(zoneId, safeP.x, safeP.z);
+      this.player.vy = 0;
+      this.player.casting = null;
+      this.player.portalCooldown = 2.6;
+      this.player.inSafeZone = isMuSafeZone(zoneId, safeP.x, safeP.z);
+      this.targetId = null;
+      for (const m of this.mobs) m.aggro = false;
+      if (this.onlineMode && this.net?.connected) {
+        this.net.sendZoneTravel(zoneId, via, { gateId: opts?.gateId, warpId: opts?.warpId });
+      }
+      this.broadcastVfx('pillar', this.player.x, this.player.y, this.player.z, '#38bdf8', { radius: 2.0, life: 0.65 });
+      sound.playSkill('blink');
+      const floorTitle = opts?.destLabel || z.name;
+      this.pushBanner(floorTitle, z.name, '#38bdf8');
+      this.addChat('system', `✦ [Portal] Teletransportado a ${floorTitle}.`);
+      return true;
+    }
+
     this.zoneId = zoneId;
-    this.player.x = z.spawn.x;
-    this.player.z = z.spawn.z;
-    this.player.y = terrainHeight(zoneId, z.spawn.x, z.spawn.z);
+    this.player.x = destX;
+    this.player.z = destZ;
+    this.player.y = terrainHeight(zoneId, destX, destZ);
     this.player.vy = 0;
     this.player.yaw = z.spawn.yaw;
     this.player.facingYaw = z.spawn.yaw;
     this.player.pitch = -0.04;
     this.player.casting = null;
+    this.player.portalCooldown = 2.6;
+    this.player.inSafeZone = isMuSafeZone(zoneId, destX, destZ);
     this.talkingNpcId = null;
     this.targetId = null;
     this.mobs = [];
@@ -1150,7 +1209,7 @@ export class GameState {
     this.pvpScore = { ally: 0, enemy: 0 };
 
     if (this.onlineMode && this.net?.connected) {
-      this.net.sendZoneTravel(zoneId, via);
+      this.net.sendZoneTravel(zoneId, via, { gateId: opts?.gateId, warpId: opts?.warpId });
     } else {
       // Offline mode: spawn local mobs
       for (const sp of z.spawns) {
@@ -1160,8 +1219,9 @@ export class GameState {
       }
     }
 
-    this.pushBanner(z.name, z.subtitle, z.type === 'raid' ? '#c084fc' : z.type === 'pvp' ? '#f87171' : '#f5b041');
-    this.addChat('system', `Entraste a ${z.name} — ${z.subtitle}.`);
+    const bannerTitle = opts?.destLabel || z.name;
+    this.pushBanner(bannerTitle, z.subtitle, z.type === 'raid' ? '#c084fc' : z.type === 'pvp' ? '#f87171' : '#f5b041');
+    this.addChat('system', `Entraste a ${bannerTitle} — ${z.subtitle}.`);
 
     // Track Continental Exploration, Regional Lore & visit_zone quests!
     const firstVisit = !this.visitedZones?.[zoneId];
@@ -4280,6 +4340,7 @@ export class GameState {
     if (p.inCombat > 0) p.inCombat = Math.max(0, p.inCombat - dt);
     if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
     if (p.townPortalCd > 0) p.townPortalCd = Math.max(0, p.townPortalCd - dt);
+    if (p.portalCooldown > 0) p.portalCooldown = Math.max(0, p.portalCooldown - dt);
     if (p.raidUtilCd > 0) p.raidUtilCd = Math.max(0, p.raidUtilCd - dt);
     if (p.satedRemain > 0) p.satedRemain = Math.max(0, p.satedRemain - dt);
     if (p.battleRezRemain > 0) p.battleRezRemain = Math.max(0, p.battleRezRemain - dt);
@@ -4321,7 +4382,9 @@ export class GameState {
     let moveDirX = 0, moveDirZ = 0;
     if (p.isMoving) {
       if (mag > 1) { moveF /= mag; moveS /= mag; }
-      const spd = 11.5 * c.moveSpd * (input.shift ? 1.38 : 1.0);
+      const spd = p.inSafeZone
+        ? 10.2 * Math.min(c.moveSpd, 1.18) * (input.shift ? 1.26 : 1.0)
+        : 11.5 * c.moveSpd * (input.shift ? 1.38 : 1.0);
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
       const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
       moveDirX = fx * moveF + rx * moveS;
@@ -4334,8 +4397,20 @@ export class GameState {
       const res = resolveObstacleCollision(this.zoneId, nx, nz, 0.65, p.x, p.z);
       p.x = res.x; p.z = res.z;
       p.inSafeZone = isMuSafeZone(this.zoneId, p.x, p.z);
-      p.walkPhase += dt * (input.shift ? 13 : 9.5);
+      p.walkPhase += dt * (p.inSafeZone ? (input.shift ? 10.5 : 8.2) : (input.shift ? 13 : 9.5));
       if (this.tutorial && !this.tutorial.done && this.tutorial.step === 0) this.advanceTutorial('move');
+
+      // Authentic MU Online physical walk-through gates (inter-map border gates & multi-floor portals like Lost Tower 1..7)
+      if ((p.portalCooldown || 0) <= 0 && zone?.portals?.length) {
+        for (const pt of zone.portals) {
+          if (!pt.walkThrough) continue;
+          if (Math.hypot(pt.x - p.x, pt.z - p.z) <= 3.4) {
+            if (this.usePortal(pt)) return;
+            p.portalCooldown = 1.6;
+            break;
+          }
+        }
+      }
     }
 
     // Realistic 3rd-Person / MU Isometric Body Orientation (faces lateral A/D, diagonal & backward movement!)

@@ -210,7 +210,7 @@ function interactNearest() {
   } else if (near.type === 'resource_node') {
     state.harvestResourceNode(near.obj.id);
   } else if (near.type === 'portal') {
-    state.enterZone(near.obj.target);
+    state.usePortal(near.obj);
   } else if (near.type === 'npc') {
     panels.openNpcDialogue(near.obj);
   }

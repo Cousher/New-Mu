@@ -812,7 +812,12 @@ export class ModelLibrary {
       }
     };
 
-    const pickIdleClip = (hasWings, wk) => {
+    const pickIdleClip = (hasWings, wk, inSafeZone = false) => {
+      if (inSafeZone) {
+        if (classId === 'sum' && actions.IdleSum) return { clip: 'IdleSum', mount: null };
+        if (classId === 'fe' && actions.IdleFemale) return { clip: 'IdleFemale', mount: null };
+        return { clip: 'IdleMale', mount: null };
+      }
       if (hasMount) {
         if (mountFamily === 'fenrir') {
           if (isRf && actions.RageFenrirStand) return { clip: 'RageFenrirStand', mount: 'Stand' };
@@ -837,16 +842,13 @@ export class ModelLibrary {
       return { clip: 'IdleMale', mount: null };
     };
 
-    const pickMoveClip = (hasWings, wk, inSafeZone, sprinting) => {
+    const pickMoveClip = (hasWings, wk, inSafeZone, _sprinting) => {
+      // Authentic MU Online city/safe-zone movement: ALWAYS grounded walk on foot (no mount, no flying, no combat crouch!)
+      if (inSafeZone) {
+        return { clip: isFemale ? 'WalkFemale' : 'WalkMale', mount: null };
+      }
       if (hasMount) {
         if (mountFamily === 'fenrir') {
-          if (inSafeZone && !sprinting) {
-            if (isRf && actions.RageFenrirWalk) return { clip: 'RageFenrirWalk', mount: 'Walk' };
-            if (wk === 'bow' && actions.FenrirWalkLeft) return { clip: 'FenrirWalkLeft', mount: 'Walk' };
-            if (wk === 'twohand' && actions.FenrirWalk2H) return { clip: 'FenrirWalk2H', mount: 'Walk' };
-            if ((wk === 'sword' || wk === 'wand') && actions.FenrirWalkRight) return { clip: 'FenrirWalkRight', mount: 'Walk' };
-            return { clip: actions.FenrirWalk ? 'FenrirWalk' : 'FenrirRun', mount: 'Walk' };
-          }
           if (isRf && actions.RageFenrirRun) return { clip: 'RageFenrirRun', mount: 'Run' };
           if (isFemale) {
             if (wk === 'bow' && actions.FenrirRunElfLeft) return { clip: 'FenrirRunElfLeft', mount: 'Run' };
@@ -863,14 +865,8 @@ export class ModelLibrary {
         const rRun = wk !== 'unarmed' && actions.RideRunWeapon ? 'RideRunWeapon' : 'RideRun';
         return { clip: actions[rRun] ? rRun : 'Run', mount: 'Run' };
       }
-      // Wearing Wings or Class Cape -> SOAR / FLY (authentic MU Online flight!)
+      // Wearing Wings or Class Cape outside safe zone -> SOAR / FLY (authentic MU Online flight!)
       if (hasWings) return { clip: wk === 'bow' ? 'FlyBow' : 'Fly', mount: null };
-      if (inSafeZone && !sprinting) {
-        if (wk === 'bow') return { clip: 'WalkBow', mount: null };
-        if (wk === 'twohand') return { clip: 'Walk2H', mount: null };
-        if (wk === 'sword') return { clip: 'WalkSword', mount: null };
-        return { clip: isFemale ? 'WalkFemale' : 'WalkMale', mount: null };
-      }
       if (wk === 'bow') return { clip: 'RunBow', mount: null };
       if (wk === 'twohand') return { clip: 'Run2H', mount: null };
       if (wk === 'wand') return { clip: 'RunWand', mount: null };
@@ -921,8 +917,8 @@ export class ModelLibrary {
       return { clip: (seq % 2 === 1) ? 'AttackSword2' : 'AttackSword1', mount: null };
     };
 
-    // Start immediately in the exact authentic stance (Mount > Wings/Cape > Foot)
-    const startStance = pickIdleClip(hasFlyingBackpiece, visuals.weaponKind || 'unarmed');
+    // Start immediately in the exact authentic stance (SafeZone > Mount > Wings/Cape > Foot)
+    const startStance = pickIdleClip(hasFlyingBackpiece, visuals.weaponKind || 'unarmed', !!opts.inSafeZone);
     switchAction(startStance.clip, 1.0, 0.01, true, startStance.mount);
 
     return {
@@ -982,8 +978,8 @@ export class ModelLibrary {
           }
         } else {
           isDeadState = false;
-          const seqTriggered = attackSeq > 0 && attackSeq !== lastAttackSeq;
-          const swingRose = swingAnim > lastSwingAnim + 0.25;
+          const seqTriggered = !inSafeZone && attackSeq > 0 && attackSeq !== lastAttackSeq;
+          const swingRose = !inSafeZone && swingAnim > lastSwingAnim + 0.25;
           lastSwingAnim = swingAnim;
 
           if ((seqTriggered || swingRose) && swingAnim > 0.05) {
@@ -992,23 +988,25 @@ export class ModelLibrary {
             activeAttackAction = actions[atkPick.clip] || actions.AttackSword1;
             const spd = attackStyle === 'spin' ? 1.15 : attackStyle === 'slam' ? 1.05 : 1.12;
             switchAction(atkPick.clip, spd, 0.06, true, atkPick.mount);
-          } else if (swingAnim > 0.05 && activeAttackAction) {
+          } else if (!inSafeZone && swingAnim > 0.05 && activeAttackAction) {
             // Let active skill/attack clip play through cleanly!
           } else {
             activeAttackAction = null;
             const hitClipName = hasMount && mountFamily === 'fenrir'
               ? (isRf && actions.RageFenrirHit ? 'RageFenrirHit' : (actions.FenrirHit ? 'FenrirHit' : 'Hit'))
               : 'Hit';
-            if (hitFlash > 0.65 && !movingNow && actions[hitClipName]) {
+            if (!inSafeZone && hitFlash > 0.65 && !movingNow && actions[hitClipName]) {
               switchAction(hitClipName, 1.15, 0.06, false, hasMount ? (mountActions.Hit ? 'Hit' : 'Stand') : null);
             } else if (movingNow) {
               const mPick = pickMoveClip(hasWings, wk, inSafeZone, sprinting);
-              const mSpd = hasMount
-                ? (sprinting ? 1.15 : 1.0)
-                : hasWings ? (sprinting ? 1.25 : 1.02) : (sprinting ? 1.28 : inSafeZone ? 1.0 : 1.10);
+              const mSpd = inSafeZone
+                ? (sprinting ? 1.24 : 0.96)
+                : hasMount
+                  ? (sprinting ? 1.15 : 1.0)
+                  : hasWings ? (sprinting ? 1.25 : 1.02) : (sprinting ? 1.28 : 1.10);
               switchAction(mPick.clip, mSpd, 0.11, false, mPick.mount);
             } else {
-              const iPick = pickIdleClip(hasWings, wk);
+              const iPick = pickIdleClip(hasWings, wk, inSafeZone);
               switchAction(iPick.clip, 1.0, 0.15, false, iPick.mount);
             }
           }
@@ -1017,14 +1015,17 @@ export class ModelLibrary {
         mixer.update(dt);
         if (mountMixer) mountMixer.update(dt);
         for (const smx of subMixers) smx.update(dt);
-        if (customBackpiece) customBackpiece.update(timeSec, movingNow, hasWings && !hasMount);
+        const flyingNow = hasWings && !hasMount && !inSafeZone;
+        if (customBackpiece) customBackpiece.update(timeSec, movingNow, flyingNow);
         if (proceduralWingSides) {
-          const flap = Math.sin(timeSec * 4.6 + walkPhase * 0.5) * 0.24;
+          const flapAmp = flyingNow ? 0.24 : 0.08;
+          const flapRate = flyingNow ? 4.6 : 2.1;
+          const flap = Math.sin(timeSec * flapRate + walkPhase * 0.5) * flapAmp;
           for (const w of proceduralWingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
         }
 
-        // Dynamic AO contact shadow expands under mounts and shrinks subtly while hovering with Wings/Cape!
-        const targetShadowR = hasMount ? aoBaseR * 1.48 : (hasWings ? aoBaseR * 0.72 : aoBaseR);
+        // Dynamic AO contact shadow expands under mounts and shrinks subtly while hovering with Wings/Cape outside town!
+        const targetShadowR = hasMount ? aoBaseR * 1.48 : (flyingNow ? aoBaseR * 0.72 : aoBaseR);
         aoShadow.scale.setScalar(targetShadowR);
 
         for (const u of enchantUniforms) u.uMuTime.value = timeSec;

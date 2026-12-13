@@ -219,8 +219,11 @@ export class NetClient {
     return this.send({ t: 'mythic_teleport', zoneId });
   }
 
-  sendZoneTravel(zoneId, via = 'map') {
-    return this.send({ t: 'zone_travel', zoneId, via });
+  sendZoneTravel(zoneId, via = 'map', opts = null) {
+    const pkt = { t: 'zone_travel', zoneId, via };
+    if (opts?.gateId) pkt.gateId = opts.gateId;
+    if (opts?.warpId) pkt.warpId = opts.warpId;
+    return this.send(pkt);
   }
 
   sendReadyCheck(label = 'Encuentro de Grupo') {

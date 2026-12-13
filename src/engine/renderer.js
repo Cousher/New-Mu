@@ -1556,9 +1556,11 @@ export class GameRenderer {
       vortex.position.y = 1.55;
       pGrp.add(vortex);
 
-      const pl = new THREE.PointLight(col, 3.5, 12, 1.7);
-      pl.position.y = 1.6;
-      pGrp.add(pl);
+      if (this.portalGroups.length < 6) {
+        const pl = new THREE.PointLight(col, 3.5, 12, 1.7);
+        pl.position.y = 1.6;
+        pGrp.add(pl);
+      }
       markSubtreeZoneOwned(pGrp);
       this.zoneGroup.add(pGrp);
       this.portalGroups.push({ group: pGrp, x: pt.x, z: pt.z });
@@ -3196,7 +3198,7 @@ export class GameRenderer {
 
     // 1. Update Camera (0 = 1st-Person, 1 = 3rd-Person, 2 = Clásica MU Online Isométrica!)
     const camMode = p.cameraMode ?? (p.thirdPerson ? 1 : 0);
-    const localMountVis = state.started ? getMountVisualForPet(state.equipment?.pet) : null;
+    const localMountVis = (state.started && !p.inSafeZone) ? getMountVisualForPet(state.equipment?.pet) : null;
     const mountCamLift = localMountVis?.mountKey ? (localMountVis.mountFamily === 'horse' ? 0.65 : 0.52) : 0;
     const bob = p.isMoving && camMode === 0 ? Math.sin(timeSec * (mountCamLift > 0 ? 10.5 : 8.5)) * (mountCamLift > 0 ? 0.11 : 0.075) : 0;
     const shake = p.camShake || 0;
@@ -3383,9 +3385,11 @@ export class GameRenderer {
       const rBase = `base_${rClsId}`;
       const rTier = Math.max(0, Math.min(3, Number(rv?.wt ?? rp.wingsTier) || 0));
       const fallbackWingKey = rTier > 0 ? (WINGS_BY_CLASS_TIER[rTier]?.[rClsId]?.wingKey || WINGS_BY_CLASS_TIER[rTier]?.def?.wingKey || null) : null;
+      const rpSafe = isMuSafeZone(state.zoneId, rp.x, rp.z);
       const rMount = rv?.mt
         ? { mountKey: rv.mt, mountFamily: rv.mt.startsWith('mount_fenrir_') ? 'fenrir' : rv.mt === 'mount_dark_horse' ? 'horse' : 'ride' }
         : getMountVisualForPet(rv?.pt);
+      if (rMount.mountKey) this.models.ensureItem(rMount.mountKey);
       const rVis = rv ? {
         classId: rClsId,
         baseSet: rBase,
@@ -3404,8 +3408,8 @@ export class GameRenderer {
         wingKey: rv.wg || fallbackWingKey,
         wingsTier: rTier,
         wingColor: rv.wc || rp.wingColor || null,
-        mountKey: rMount.mountKey || null,
-        mountFamily: rMount.mountFamily || null
+        mountKey: rpSafe ? null : (rMount.mountKey || null),
+        mountFamily: rpSafe ? null : (rMount.mountFamily || null)
       } : {
         classId: rClsId,
         baseSet: rBase,
@@ -3441,6 +3445,7 @@ export class GameRenderer {
           bodyRgb,
           accentRgb,
           isPlayer: true,
+          inSafeZone: rpSafe,
           weaponType: rCls.weaponType,
           wings: hasWings,
           wingsTier: rVis.wingsTier || 0,
@@ -3472,7 +3477,7 @@ export class GameRenderer {
           walkPhase: rp.walkPhase || 0,
           isMoving: !!rp.isMoving,
           sprinting: !!rp.sprinting,
-          inSafeZone: isMuSafeZone(state.zoneId, rp.x, rp.z),
+          inSafeZone: rpSafe,
           hasWings,
           weaponKind: rVis.weaponKind,
           swingAnim: rp.attackAnim || 0,
@@ -3705,25 +3710,29 @@ export class GameRenderer {
     }
 
     // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + Mounts + Transmog + 82-Action State Machine!)
-    const localVis = state.started ? getEquipmentVisuals(state.equipment, state.classId, state.transmog) : null;
+    // Authentic MU Online rule: mounts automatically dismount inside city Safe Zones and re-mount upon leaving town!
+    const rawLocalVis = state.started ? getEquipmentVisuals(state.equipment, state.classId, state.transmog) : null;
+    const localVis = rawLocalVis && p.inSafeZone && rawLocalVis.mountKey
+      ? { ...rawLocalVis, mountKey: null, mountFamily: null }
+      : rawLocalVis;
     const groundUni = this.muWorld?.activeTerrainUni;
     if (groundUni?.uContact) {
       // Honor DL & RF cape flight (all wingKey items fly outside safe zone unless riding a ground mount!)
       const flying = !!(localVis?.wingKey && !localVis?.mountKey && !p.inSafeZone);
       groundUni.uContact.value = localVis && camMode !== 0 && !flying ? 1 : 0;
     }
-    if (localVis) {
-      // Pre-warm equipped modular set & weapon/wing/mount GLBs even in 1st-person so [V] camera switch is instant!
-      this.models.ensureSet(localVis.baseSet);
-      this.models.ensureSet(localVis.helmSet);
-      this.models.ensureSet(localVis.armorSet);
-      this.models.ensureSet(localVis.pantsSet);
-      this.models.ensureSet(localVis.glovesSet);
-      this.models.ensureSet(localVis.bootsSet);
-      if (localVis.weaponKey) this.models.ensureItem(localVis.weaponKey);
-      if (localVis.offhandKey) this.models.ensureItem(localVis.offhandKey);
-      if (localVis.wingKey) this.models.ensureItem(localVis.wingKey);
-      if (localVis.mountKey) this.models.ensureItem(localVis.mountKey);
+    if (rawLocalVis) {
+      // Pre-warm equipped modular set & weapon/wing/mount GLBs even in 1st-person or safe zone so transitions are instant!
+      this.models.ensureSet(rawLocalVis.baseSet);
+      this.models.ensureSet(rawLocalVis.helmSet);
+      this.models.ensureSet(rawLocalVis.armorSet);
+      this.models.ensureSet(rawLocalVis.pantsSet);
+      this.models.ensureSet(rawLocalVis.glovesSet);
+      this.models.ensureSet(rawLocalVis.bootsSet);
+      if (rawLocalVis.weaponKey) this.models.ensureItem(rawLocalVis.weaponKey);
+      if (rawLocalVis.offhandKey) this.models.ensureItem(rawLocalVis.offhandKey);
+      if (rawLocalVis.wingKey) this.models.ensureItem(rawLocalVis.wingKey);
+      if (rawLocalVis.mountKey) this.models.ensureItem(rawLocalVis.mountKey);
     }
 
     if (p.thirdPerson && state.started && localVis) {
@@ -3746,6 +3755,7 @@ export class GameRenderer {
           bodyRgb: [0.18, 0.26, 0.40],
           accentRgb: hexToRgb(state.classData.color),
           isPlayer: true,
+          inSafeZone: !!p.inSafeZone,
           weaponType: state.classData.weaponType,
           wings: !!localVis.wingKey,
           wingsTier: localVis.wingsTier || 0,

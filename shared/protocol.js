@@ -460,7 +460,9 @@ export function validateClientMessage(raw) {
         msg: {
           t,
           zoneId: MAX_STR(raw.zoneId, 24),
-          via: MAX_STR(raw.via, 24)
+          via: MAX_STR(raw.via, 24),
+          gateId: MAX_STR(raw.gateId, 48),
+          warpId: MAX_STR(raw.warpId, 48)
         }
       };
 

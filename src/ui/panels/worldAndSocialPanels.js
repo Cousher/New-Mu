@@ -1,6 +1,6 @@
 // World Map, Lore Codex, NPC Dialogue, Online Roster & Trade Panels
 import { CLASS_DATA, FACTION_DATA } from '../../data/classes.js';
-import { ZONES, QUESTS, REPUTATIONS, MOSS_CHESTS } from '../../data/world.js';
+import { ZONES, QUESTS, REPUTATIONS, MOSS_CHESTS, getWarpsForZone } from '../../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../../data/lore.js';
 import { RARITIES, getItemDisplayName } from '../../data/items.js';
 import { svgIcon } from '../icons.js';
@@ -37,6 +37,7 @@ export const worldAndSocialPanelMethods = {
           const stones = LORE_STONES.filter(st => st.zoneId === z.id);
           const stonesRead = stones.filter(st => s.discoveredStones?.[st.id]).length;
           const npcCount = (z.npcs || []).length;
+          const warps = getWarpsForZone(z.id);
           return `
             <div class="map-card ${isCur ? 'current' : ''}">
               ${landscape(z.id)}
@@ -58,6 +59,11 @@ export const worldAndSocialPanelMethods = {
                 ${z.bossName ? `<span style="color:#fca5a5">☠ ${z.bossName}</span>` : ''}
               </div>
               <div class="mc-rep">Facción: ${REPUTATIONS[z.repId]?.name || '—'}</div>
+              ${warps.length > 1 ? `
+                <div style="display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 8px">
+                  ${warps.map(w => `<button class="pill-btn" style="padding:3px 7px;font-size:11px" data-warp-zone="${z.id}" data-warp-id="${w.id}" title="${w.label} (Niv. ${w.minLv}+)">${w.shortLabel}</button>`).join('')}
+                </div>
+              ` : ''}
               <button class="${isCur ? 'btn-sub' : 'btn-gold'}" data-travel="${z.id}" style="width:100%">
                 ${isCur ? 'Volver al inicio de la zona' : `Viajar a ${z.name}`}
               </button>
@@ -70,9 +76,11 @@ export const worldAndSocialPanelMethods = {
       this.mapFilter = b.dataset.mf;
       this.render();
     }));
+    this.bodyEl.querySelectorAll('[data-warp-id]').forEach(b => b.addEventListener('click', () => {
+      if (s.warpToSpot(b.dataset.warpZone, b.dataset.warpId)) this.close();
+    }));
     this.bodyEl.querySelectorAll('[data-travel]').forEach(b => b.addEventListener('click', () => {
-      s.enterZone(b.dataset.travel);
-      this.close();
+      if (s.enterZone(b.dataset.travel)) this.close();
     }));
   },
 
