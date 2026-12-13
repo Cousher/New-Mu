@@ -14,6 +14,8 @@
     "audit:glbs": "node scripts/audit-glb-catalog.mjs",
     "build:atlas-d": "node scripts/generate-world-pbr-atlas.mjs",
     "build:glbs-d": "node scripts/build-glbs-d.mjs",
+    "lint": "eslint shared server src sw.js && npm run typecheck",
+    "typecheck": "tsc -p tsconfig.check.json",
     "test": "node --test tests/*.test.mjs"
   },
   "engines": {
@@ -23,6 +25,8 @@
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
     "esbuild": "^0.28.2",
-    "three": "^0.187.0"
+    "eslint": "^10.17.0",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2"
   }
 }

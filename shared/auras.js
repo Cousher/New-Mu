@@ -1,3 +1,4 @@
+// @ts-check
 // Data-Driven Combat Auras, Periodic DoT/HoT Engine, PvP Diminishing Returns & MU Kill Streak Tiers
 // Reimplemented cleanly in pure JS (MIT) inspired by public-domain Warcraft-Arena data-driven spell/aura patterns.
 

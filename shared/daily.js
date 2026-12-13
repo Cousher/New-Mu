@@ -1,3 +1,4 @@
+// @ts-check
 // Fase 6 — Ritual Diario × Mundo Vivo (MU S6 × WoW)
 // Isomorphic (client local mode + authoritative server) daily retention systems:
 //   1. Calendario de Conexión de 7 días (login streak)

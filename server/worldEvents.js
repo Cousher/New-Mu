@@ -6,7 +6,7 @@
 // 5. Asedio Compacto del Valle de Loren (Switch Norte + Switch Sur -> Sello Real + Marcador de Méritos por Rol)
 import {
   CRYWOLF_ALTARS, DEVIL_SQUARE_ARENA, CHAOS_CASTLE_ARENA, ILLUSION_TEMPLE_ARENA,
-  DOPPELGANGER_ARENA, IMPERIAL_GUARDIAN_ARENA, ZONES
+  DOPPELGANGER_ARENA, IMPERIAL_GUARDIAN_ARENA
 } from '../src/data/world.js';
 import { terrainHeight } from '../src/engine/math.js';
 import { notifyDiscord } from './discord.js';
@@ -453,7 +453,7 @@ export class WorldEventsManager {
     };
   }
 
-  triggerDevilSquare(nowMs = Date.now()) {
+  triggerDevilSquare(_nowMs = Date.now()) {
     if (this.devilSquare.active) {
       return { ok: false, active: true, state: this.getDevilSquareState() };
     }
@@ -613,7 +613,7 @@ export class WorldEventsManager {
     };
   }
 
-  triggerChaosCastle(nowMs = Date.now()) {
+  triggerChaosCastle(_nowMs = Date.now()) {
     if (this.chaosCastle.active) {
       return { ok: false, active: true, state: this.getChaosCastleState() };
     }
@@ -795,7 +795,7 @@ export class WorldEventsManager {
     };
   }
 
-  triggerIllusionTemple(nowMs = Date.now()) {
+  triggerIllusionTemple(_nowMs = Date.now()) {
     if (this.illusionTemple.active) {
       return { ok: false, active: true, state: this.getIllusionTempleState() };
     }
@@ -952,7 +952,7 @@ export class WorldEventsManager {
     };
   }
 
-  triggerDoppelganger(nowMs = Date.now()) {
+  triggerDoppelganger(_nowMs = Date.now()) {
     if (this.doppelganger.active) {
       return { ok: false, active: true, state: this.getDoppelgangerState() };
     }
@@ -1094,7 +1094,7 @@ export class WorldEventsManager {
     };
   }
 
-  triggerImperialGuardian(nowMs = Date.now()) {
+  triggerImperialGuardian(_nowMs = Date.now()) {
     if (this.imperialGuardian.active) {
       return { ok: false, active: true, state: this.getImperialGuardianState() };
     }

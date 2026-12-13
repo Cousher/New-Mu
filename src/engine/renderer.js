@@ -19,7 +19,7 @@ import { createItemDisplay, itemDisplaySpec } from './itemDisplay.js';
 import { ModelLibrary } from './modelLoader.js';
 import { MuWorldRenderer } from './muWorldRenderer.js';
 import { isMuSafeZone } from './muMapData.js';
-import { createCharacterRig, createViewmodelRig, getSharedGeos, injectMuEnchantShader } from './characterRig.js';
+import { createCharacterRig, createViewmodelRig } from './characterRig.js';
 import { createMuEnchantUniforms, injectOpenMuShader, resolveMuChromeProfile, setVisualStyleD } from './muDetailMaps.js';
 import { MuSkillVfxRenderer, buildMuMapAmbientFx, createWeaponFx } from './muEffects.js';
 import { disposeZoneObjectTree, disposeEntityRig, markSubtreeZoneOwned } from './zoneDisposal.js';
@@ -336,23 +336,6 @@ void main() {
   float edgeFade = sin(vUv.y * 3.14159) * (1.0 - vUv.y * 0.45);
   vec3 col = uColor * (0.70 + spiral * 0.60 + bands * 0.25);
   gl_FragColor = vec4(col, (0.12 + 0.24 * spiral) * edgeFade);
-}
-`;
-
-// Translucent Spiraling Arcane/Golden Energy Pillar (replaces solid blinding white cylinder!)
-const VORTEX_PILLAR_FS = `
-uniform float uTime;
-uniform vec3 uColor;
-uniform float uOpacity;
-varying vec2 vUv;
-void main() {
-  float s1 = sin(vUv.x * 25.13 + vUv.y * 8.5 - uTime * 9.0) * 0.5 + 0.5;
-  float s2 = sin(vUv.x * 12.56 - vUv.y * 14.0 - uTime * 6.5) * 0.5 + 0.5;
-  float strands = pow(s1 * 0.65 + s2 * 0.45, 2.2);
-  float vFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
-  vec3 core = mix(uColor, vec3(1.0, 0.96, 0.85), strands * 0.35);
-  float a = (0.08 + strands * 0.58) * vFade * uOpacity;
-  gl_FragColor = vec4(core * 1.15, a);
 }
 `;
 
@@ -2981,7 +2964,6 @@ export class GameRenderer {
     const bobX = p.isMoving ? Math.sin(timeSec * 8.5) * 0.028 : Math.sin(timeSec * 1.8) * 0.006;
     const bobY = p.isMoving ? Math.abs(Math.cos(timeSec * 8.5)) * 0.028 : Math.cos(timeSec * 1.8) * 0.005;
     const sw = p.attackAnim || 0;
-    const swingArc = Math.sin(sw * Math.PI);
 
     // MU Season 6 +7..+15 Enchantment Aura, OpenMU Chrome01/Chrome02 & Held Weapon Glints
     const { bladeMat, runeMat, muEnchant, offEnchant, vmFxList, rightHand, leftHand, spinners } = this.viewmodel.dyn;

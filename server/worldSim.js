@@ -152,7 +152,7 @@ export class WorldSim {
     return { ok: true, mob };
   }
 
-  spawnSeasonalBoss(player = null, { force = false } = {}) {
+  spawnSeasonalBoss(_player = null, { force = false } = {}) {
     const ev = getActiveSeasonalEvent();
     const zId = ev?.zoneId || 'devias';
     const z = this.zones[zId];
@@ -853,6 +853,7 @@ export class WorldSim {
         target.z = sp.z;
         target.y = terrainHeight(target.zoneId, sp.x, sp.z);
         target.allowTeleportUntil = now + 4500;
+        target.serverTeleportTarget = { x: sp.x, z: sp.z, zoneId: target.zoneId };
         respawnPos = { x: target.x, y: target.y, z: target.z };
         const z = this.zones[target.zoneId];
         if (z) {
@@ -993,6 +994,55 @@ export class WorldSim {
     return true;
   }
 
+  recordComboSkillStep(player, skillIdx, now = Date.now()) {
+    const cls = CLASS_DATA[player.classId] || CLASS_DATA.dk;
+    const seq = cls.combo?.seq;
+    if (!Array.isArray(seq) || seq.length < 2) return;
+    const st = player.comboState || (player.comboState = { step: 0, expiresAt: 0, readyUntil: 0, activeCastSeq: 0 });
+    if (st.expiresAt && now > st.expiresAt) st.step = 0;
+    if (skillIdx === seq[st.step]) {
+      st.step++;
+      st.expiresAt = now + 7000;
+      if (st.step >= seq.length) {
+        st.step = 0;
+        st.expiresAt = 0;
+        st.readyUntil = now + 2500;
+      }
+    } else if (skillIdx === seq[0]) {
+      st.step = 1;
+      st.expiresAt = now + 7000;
+    }
+  }
+
+  validateComboDetonation(player, castSeq, sameCastExtraTarget, now = Date.now()) {
+    const cls = CLASS_DATA[player.classId] || CLASS_DATA.dk;
+    const seq = cls.combo?.seq;
+    if (!Array.isArray(seq) || seq.length < 2) return { ok: false, reason: 'no_combo' };
+    const st = player.comboState;
+    if (sameCastExtraTarget && st && castSeq && st.activeCastSeq === castSeq) {
+      return { ok: true, mpCost: 0 };
+    }
+    if (!st || !st.readyUntil || now > st.readyUntil) {
+      return { ok: false, reason: 'combo_unearned' };
+    }
+    const finisherSkill = cls.skills[seq[seq.length - 1]] || cls.skills[0];
+    const mpCost = Math.max(6, Math.round((finisherSkill?.mp || 16) * 0.35));
+    if (Number.isFinite(player.mp) && player.mp < mpCost) {
+      return { ok: false, reason: 'mp' };
+    }
+    return { ok: true, mpCost };
+  }
+
+  consumeComboDetonation(player, castSeq, mpCost) {
+    if (player.comboState) {
+      player.comboState.readyUntil = 0;
+      player.comboState.activeCastSeq = castSeq || 0;
+    }
+    if (mpCost > 0 && Number.isFinite(player.mp)) {
+      player.mp = Math.max(0, player.mp - mpCost);
+    }
+  }
+
   // Authoritative Server-Calculated Damage against Shared World Mob or Raid Boss!
   handleMobDamage(player, msg, rng = Math.random, { serverReflect = false } = {}) {
     if (msg.isReflect && !serverReflect) return { ok: false, reason: 'client_reflect' };
@@ -1011,9 +1061,18 @@ export class WorldSim {
       return { ok: false, reason: 'evading' };
     }
 
-    const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
+    const rawSkillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
+    const skillIdx = Math.max(0, Math.min(5, rawSkillIdx));
     const isCombo = !!msg.isCombo;
     const isReflect = !!msg.isReflect;
+    const cls = CLASS_DATA[player.classId] || CLASS_DATA.dk;
+    const sk = cls.skills[skillIdx];
+
+    // Reject non-damaging skill slots (buffs/heals/blinks) as extra attack channels!
+    if (!isReflect && !isCombo && (!sk || !(Number(sk.dmgMult) > 0))) {
+      this.cb.onAntiCheat?.(player, 'non_dmg_skill', `skill=${rawSkillIdx}`);
+      return { ok: false, reason: 'non_damage_skill' };
+    }
 
     // 0. Crowd control applies in PvE too (it was only enforced in PvP)
     if (!isReflect) {
@@ -1030,15 +1089,25 @@ export class WorldSim {
       return { ok: false, reason: 'range' };
     }
 
-    // 2. Authoritative Cooldown Check
+    // 2. Authoritative Combo Sequence + Cooldown Check
+    const now = Date.now();
     const sameCastExtraTarget = !!(msg.castSeq && player.skillLastCast?.[isCombo ? 'combo' : `s_${skillIdx}`]?.seq === msg.castSeq);
+    let comboCheck = null;
+    if (isCombo && !isReflect) {
+      comboCheck = this.validateComboDetonation(player, msg.castSeq || 0, sameCastExtraTarget, now);
+      if (!comboCheck.ok) {
+        if (comboCheck.reason === 'combo_unearned') {
+          this.cb.onAntiCheat?.(player, 'fake_combo', `skill=${skillIdx}`);
+        }
+        return { ok: false, reason: comboCheck.reason };
+      }
+    }
     if (!this.checkSkillCooldown(player, skillIdx, isCombo, isReflect, msg.castSeq, mob.uid)) {
       this.cb.onAntiCheat?.(player, 'cd_mob', `skill=${skillIdx}`);
       return { ok: false, reason: 'cooldown' };
     }
 
     // 3. Authoritative Server Damage Calculation (client dmg is completely ignored!)
-    const now = Date.now();
     player.lastCombatAt = now;
     const wasIdle = !mob.aggroTarget && mob.threatMap.size === 0;
     const attackerStats = this.getAttackerStats(player);
@@ -1054,14 +1123,23 @@ export class WorldSim {
       attackerHpRatio: (player.maxHp || attackerStats.maxHp || 1) > 0 ? (player.hp || 0) / (player.maxHp || attackerStats.maxHp || 1) : 1,
       rng
     });
+    if (!isReflect && !isCombo && hit.dmg <= 0) {
+      return { ok: false, reason: 'non_damage_skill' };
+    }
     // Deduct server MP cost once per cast; a cast without enough MP is rejected
-    if (!isReflect && !isCombo && !sameCastExtraTarget && hit.skill?.mp > 0 && Number.isFinite(player.mp)) {
+    if (isCombo && !isReflect && !sameCastExtraTarget && comboCheck) {
+      this.consumeComboDetonation(player, msg.castSeq || 0, comboCheck.mpCost);
+    } else if (!isReflect && !isCombo && !sameCastExtraTarget && hit.skill?.mp > 0 && Number.isFinite(player.mp)) {
       const mpCost = hit.skill.mp * 0.5;
       if (player.mp < mpCost) {
         if (player.skillLastCast) delete player.skillLastCast[`s_${skillIdx}`];
         return { ok: false, reason: 'mp' };
       }
       player.mp = Math.max(0, player.mp - mpCost);
+    }
+    // Advance server-authoritative combo sequence on valid non-combo casts
+    if (!isReflect && !isCombo && !sameCastExtraTarget) {
+      this.recordComboSkillStep(player, skillIdx, now);
     }
 
     // Authentic MU S6 Crywolf Realm Benefit: -15% effective HP on open-world monsters (+18% damage vs open-world mobs)
@@ -1656,8 +1734,15 @@ export class WorldSim {
     }
     if (victim.factionId === attacker.factionId) return { ok: false, reason: 'ally' };
 
-    const skillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
+    const rawSkillIdx = Number.isInteger(msg.skillIdx) ? msg.skillIdx : 0;
+    const skillIdx = Math.max(0, Math.min(5, rawSkillIdx));
     const isCombo = !!msg.isCombo;
+    const cls = CLASS_DATA[attacker.classId] || CLASS_DATA.dk;
+    const sk = cls.skills[skillIdx];
+    if (!isCombo && (!sk || !(Number(sk.dmgMult) > 0))) {
+      this.cb.onAntiCheat?.(attacker, 'non_dmg_pvp', `skill=${rawSkillIdx}`);
+      return { ok: false, reason: 'non_damage_skill' };
+    }
     const atkAuraMods = getEntityAuraModifiers(attacker);
     if (atkAuraMods.stunned) {
       this.cb.sendToPlayer(attacker.id, {
@@ -1686,12 +1771,24 @@ export class WorldSim {
       this.cb.onAntiCheat?.(attacker, 'range_pvp', `dist=${dist.toFixed(1)}`);
       return { ok: false, reason: 'range' };
     }
+
+    const now = Date.now();
+    const sameCastExtraTarget = !!(msg.castSeq && attacker.skillLastCast?.[isCombo ? 'combo' : `s_${skillIdx}`]?.seq === msg.castSeq);
+    let comboCheck = null;
+    if (isCombo) {
+      comboCheck = this.validateComboDetonation(attacker, msg.castSeq || 0, sameCastExtraTarget, now);
+      if (!comboCheck.ok) {
+        if (comboCheck.reason === 'combo_unearned') {
+          this.cb.onAntiCheat?.(attacker, 'fake_combo_pvp', `skill=${skillIdx}`);
+        }
+        return { ok: false, reason: comboCheck.reason };
+      }
+    }
     if (!this.checkSkillCooldown(attacker, skillIdx, isCombo, false, msg.castSeq || 0, victim.id)) {
       this.cb.onAntiCheat?.(attacker, 'cd_pvp', `skill=${skillIdx}`);
       return { ok: false, reason: 'cooldown' };
     }
 
-    const now = Date.now();
     attacker.lastCombatAt = now;
     victim.lastCombatAt = now;
     const atkStats = this.getAttackerStats(attacker);
@@ -1703,6 +1800,20 @@ export class WorldSim {
       targetArmor: vicStats.armor,
       isPvp: true
     });
+    if (!isCombo && hit.dmg <= 0) return { ok: false, reason: 'non_damage_skill' };
+    if (isCombo && !sameCastExtraTarget && comboCheck) {
+      this.consumeComboDetonation(attacker, msg.castSeq || 0, comboCheck.mpCost);
+    } else if (!isCombo && !sameCastExtraTarget && hit.skill?.mp > 0 && Number.isFinite(attacker.mp)) {
+      const mpCost = hit.skill.mp * 0.5;
+      if (attacker.mp < mpCost) {
+        if (attacker.skillLastCast) delete attacker.skillLastCast[`s_${skillIdx}`];
+        return { ok: false, reason: 'mp' };
+      }
+      attacker.mp = Math.max(0, attacker.mp - mpCost);
+    }
+    if (!isCombo && !sameCastExtraTarget) {
+      this.recordComboSkillStep(attacker, skillIdx, now);
+    }
 
     // Authoritative SD + HP deduction on server!
     let dmgToHp = hit.dmg;
@@ -1785,6 +1896,7 @@ export class WorldSim {
       victim.x = sp.x;
       victim.z = sp.z;
       victim.allowTeleportUntil = now + 4500;
+      victim.serverTeleportTarget = { x: sp.x, z: sp.z, zoneId: 'loren_pvp' };
 
       this.hooks.emit('pvpKill', { attacker, victim });
       this.cb.sendToPlayer(attacker.id, { t: 'pvp_kill_credit', victimName: victim.name, honor: 120, character: updatedChar });

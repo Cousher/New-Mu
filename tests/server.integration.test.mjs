@@ -385,18 +385,30 @@ test('WebSocket E2E: Phase 3 LFG Party Finder (Set Party +10% XP), Devil Square,
     const lfgCleared = await wsDw.waitFor(m => m.t === 'lfg_sync' && m.listings.length === 0);
     assert.equal(lfgCleared.listings.length, 0);
 
-    // 2. Trigger Devil Square, Chaos Castle, Illusion Temple & Mythic +2 over WebSocket (dedicated maps)!
+    // 2. Trigger Devil Square, Chaos Castle, Illusion Temple & Mythic +2 over WebSocket (must be in the event zone!)
+    const dkSess = app.onlinePlayers.get(dkOk.id);
+    if (dkSess) {
+      dkSess.level = 35;
+      if (dkSess.authChar) dkSess.authChar.level = 35;
+    }
+
+    wsDk.sendJson({ t: 'zone_travel', zoneId: 'devilsquare' });
+    await wsDk.waitFor(m => m.t === 'zone_snap' && m.zoneId === 'devilsquare');
     wsDk.sendJson({ t: 'trigger_devilsquare' });
     const dsEv = await wsDk.waitFor(m => m.t === 'devilsquare_event' && m.active === true);
     assert.equal(dsEv.wave, 1);
     assert.equal(dsEv.zoneId, 'devilsquare');
 
+    wsDk.sendJson({ t: 'zone_travel', zoneId: 'chaoscastle' });
+    await wsDk.waitFor(m => m.t === 'zone_snap' && m.zoneId === 'chaoscastle');
     wsDk.sendJson({ t: 'trigger_chaoscastle' });
     const ccEv = await wsDk.waitFor(m => m.t === 'chaoscastle_event' && m.active === true);
     assert.equal(ccEv.phase, 1);
     assert.equal(ccEv.safeRadius, 28);
     assert.equal(ccEv.zoneId, 'chaoscastle');
 
+    wsDk.sendJson({ t: 'zone_travel', zoneId: 'illusiontemple' });
+    await wsDk.waitFor(m => m.t === 'zone_snap' && m.zoneId === 'illusiontemple');
     wsDk.sendJson({ t: 'trigger_illusiontemple' });
     const itEv = await wsDk.waitFor(m => m.t === 'illusiontemple_event' && m.active === true);
     assert.equal(itEv.phase, 1);

@@ -114,7 +114,7 @@ export function createLorenciaQuarter(heightAt = (x,z) => getMuTerrainHeight('lo
   }
   // Copper-edged lamp posts and pennants flank the old statue.
   const standards=[anchor(139.53,126.35),anchor(139.25,129.72)];
-  for (const [i,o] of standards.entries()) {
+  for (const [_i,o] of standards.entries()) {
     part('wood',o,0,3.28,0,.165,6.56,.165,wood);
     part('iron',o,0,6.12,0,.12,.105,2.0,gilt);
     for(const y of [2.4,5.95,6.45]) part('iron',o,0,y,0,.24,.17,.24,gilt);

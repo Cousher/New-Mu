@@ -1,3 +1,4 @@
+// @ts-check
 // Shared WebSocket Protocol Schema & Strict Validator (Client <-> Authoritative Server)
 // Single source of truth for all message types and field sanitization.
 
@@ -189,7 +190,7 @@ export function validateClientMessage(raw) {
         msg: {
           t,
           mobUid: MAX_STR(raw.mobUid, 32),
-          skillIdx: Math.max(-1, Math.min(5, Math.round(FINITE(raw.skillIdx, 0)))),
+          skillIdx: Math.max(0, Math.min(5, Math.round(FINITE(raw.skillIdx, 0)))),
           isCombo: !!raw.isCombo,
           isReflect: !!raw.isReflect,
           helperActive: !!raw.helperActive,
@@ -212,7 +213,7 @@ export function validateClientMessage(raw) {
         msg: {
           t,
           targetPlayerId: MAX_STR(raw.targetPlayerId, 32),
-          skillIdx: Math.max(-1, Math.min(5, Math.round(FINITE(raw.skillIdx, 0)))),
+          skillIdx: Math.max(0, Math.min(5, Math.round(FINITE(raw.skillIdx, 0)))),
           isCombo: !!raw.isCombo,
           castSeq: Math.max(0, Math.round(FINITE(raw.castSeq, 0))),
           skillName: MAX_STR(raw.skillName, 32) || 'Ataque PvP',

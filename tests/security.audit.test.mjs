@@ -125,12 +125,14 @@ test('HTTP real: los estáticos servidos llevan CSP + X-Frame-Options', async ()
   }
 });
 
-test('Teletransportes autoritativos: el cliente no puede auto-concederse un portal/zona', () => {
+test('Teletransportes autoritativos: el cliente no puede auto-concederse un portal/zona ni saltar lejos del destino fijado', () => {
   const a = { x: 0, z: 0 };
   const far = { x: 400, z: 400 };
   for (const reason of ['portal', 'zone', 'respawn']) {
     assert.equal(validateMoveStep(a, far, 0.1, { teleportReason: reason }).ok, false, `${reason} sin grant debe fallar`);
-    assert.equal(validateMoveStep(a, far, 0.1, { teleportReason: reason, serverTeleportGrant: true }).ok, true);
+    assert.equal(validateMoveStep(a, far, 0.1, { teleportReason: reason, serverTeleportGrant: true }).ok, false, `${reason} sin destino fijo del servidor debe fallar`);
+    assert.equal(validateMoveStep(a, { x: 405, z: 402 }, 0.1, { teleportReason: reason, serverTeleportGrant: true, serverTeleportTarget: far }).ok, true, `${reason} dentro de 10u del destino fijado debe pasar`);
+    assert.equal(validateMoveStep(a, { x: 150, z: 150 }, 0.1, { teleportReason: reason, serverTeleportGrant: true, serverTeleportTarget: far }).ok, false, `${reason} a 250u del destino fijado debe fallar`);
   }
   assert.equal(validateMoveStep(a, { x: 60, z: 0 }, 0.1, { teleportReason: 'blink' }).ok, false, 'Blink limitado a 20u');
   assert.equal(validateMoveStep(a, { x: 3, z: 0 }, 0.2).ok, true);

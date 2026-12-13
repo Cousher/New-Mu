@@ -1327,8 +1327,8 @@ const LOUIS_CLIENT_ITEMS = [
 
 const LOUIS_CLIENT_SKINS = [
   { id: 'skin_breeder', file: 'Breeder.bmd',       metallic: 0.34, roughness: 0.48 },
-  { id: 'skin_freddy',  file: 'FreddyKrueger.bmd', metallic: 0.32, roughness: 0.52 },
-  { id: 'skin_sasuke',  file: 'sasuke.bmd',        metallic: 0.26, roughness: 0.54 },
+  { id: 'skin_crimson_nightmare', file: 'FreddyKrueger.bmd', metallic: 0.32, roughness: 0.52 },
+  { id: 'skin_shadow_shinobi',    file: 'sasuke.bmd',        metallic: 0.26, roughness: 0.54 },
   { id: 'skin_bann',    file: 'bann.bmd',          metallic: 0.30, roughness: 0.50 }
 ];
 

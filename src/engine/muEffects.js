@@ -970,7 +970,7 @@ export class MuSkillVfxRenderer {
       }
       return {
         group: grp,
-        update(prog, alpha) {
+        update(prog, _alpha) {
           const dropT = Math.min(1, prog / 0.36);
           if (prog < 0.40) {
             // Blazing meteor descending at 20° angle (exact OpenMU meteorite/index.ts!)

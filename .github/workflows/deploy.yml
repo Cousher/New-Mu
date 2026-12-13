@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-new-mu-vps
   cancel-in-progress: false
@@ -14,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -27,9 +30,12 @@ jobs:
 
       - name: Syntax check all server, shared, and client modules
         run: |
-          for f in shared/*.js server/*.js src/*.js src/data/*.js src/engine/*.js src/game/*.js src/net/*.js src/ui/*.js sw.js; do
-            node --check "$f"
+          for f in shared/*.js server/*.js server/handlers/*.js server/economy/*.js src/*.js src/data/*.js src/engine/*.js src/game/*.js src/net/*.js src/ui/*.js src/ui/panels/*.js sw.js; do
+            [ -f "$f" ] && node --check "$f"
           done
+
+      - name: Run static lint check
+        run: npm run lint
 
       - name: Run automated unit and integration test suite
         run: npm test
@@ -58,15 +64,22 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           PORT="${VPS_PORT:-22}"
-          ssh-keyscan -p "$PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          if [ -n "$VPS_HOST_KEY" ]; then
+            printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+          else
+            echo "::warning::VPS_HOST_KEY secret no configurado; usando ssh-keyscan como respaldo."
+            ssh-keyscan -p "$PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+          chmod 644 ~/.ssh/known_hosts
 
-      - name: Pull latest main and restart PM2 on VPS
+      - name: Backup SQLite, pull latest main and restart PM2 on VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -77,6 +90,7 @@ jobs:
             set -euo pipefail
             export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             cd /var/www/New-Mu
+            npm run db:backup || echo "Warning: db:backup skipped (no existing DB yet)"
             git fetch origin main
             git reset --hard origin/main
             pm2 startOrRestart deploy/ecosystem.config.cjs --update-env

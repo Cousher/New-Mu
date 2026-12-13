@@ -1,3 +1,4 @@
+// @ts-check
 // Pure Skill VFX Tag Resolver (Zero DOM / Zero Three.js — Shared by muEffects.js & Automated Tests)
 // Resolves specific skillId first, then recognized vfxTag family, then kind fallback so
 // custom skillIds like 'runicsurge', 'vitality', or 'uppercut' never shadow their designed vfxTag!

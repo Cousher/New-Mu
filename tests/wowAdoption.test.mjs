@@ -276,7 +276,13 @@ test('Punto 1: All 14 Heroic Paths & 7 Apex Talents declare real mechanics and t
   mobZone.z = 50;
   mobZone.maxHp = 50000;
   mobZone.hp = 50000;
-  const comboRes = hZone.sim.handleMobDamage(pZone, { mobUid: mobZone.uid, skillIdx: 2, isCombo: true, castSeq: 20 }, () => 0.99);
+  const comboSeqSteps = CLASS_DATA[zoneSpec.classId]?.combo?.seq || [0, 1, 2];
+  for (let i = 0; i < comboSeqSteps.length; i++) {
+    pZone.lastGcdAt = 0;
+    const stepRes = hZone.sim.handleMobDamage(pZone, { mobUid: mobZone.uid, skillIdx: comboSeqSteps[i], isCombo: false, castSeq: 10 + i }, () => 0.99);
+    assert.equal(stepRes.ok, true);
+  }
+  const comboRes = hZone.sim.handleMobDamage(pZone, { mobUid: mobZone.uid, skillIdx: comboSeqSteps[comboSeqSteps.length - 1], isCombo: true, castSeq: 20 }, () => 0.99);
   assert.equal(comboRes.ok, true);
   assert.ok(hZone.sim.zones.lorencia.heroZones.length >= 1, 'Combo should spawn a ticking Heroic ground zone');
   const hpAfterCombo = mobZone.hp;
@@ -308,6 +314,10 @@ test('Punto 1: All 14 Heroic Paths & 7 Apex Talents declare real mechanics and t
   mobApex.z = 50;
   mobApex.maxHp = 50000;
   mobApex.hp = 50000;
+  for (let i = 0; i < 3; i++) {
+    pApex.lastGcdAt = 0;
+    assert.equal(hApex.sim.handleMobDamage(pApex, { mobUid: mobApex.uid, skillIdx: i, isCombo: false, castSeq: 25 + i }, () => 0.99).ok, true);
+  }
   const apexCombo = hApex.sim.handleMobDamage(pApex, { mobUid: mobApex.uid, skillIdx: 2, isCombo: true, castSeq: 30 }, () => 0.99);
   assert.equal(apexCombo.ok, true);
   assert.ok(pApex.sd > 0, `DK Apex R4 combo_burst_sd should restore SD on combo (got sd=${pApex.sd})`);
@@ -568,7 +578,17 @@ test('Punto 10 & E2E WebSocket: Alt Free Mode (Lv.60 Mentor auto-skips tutorial 
     assert.equal(exRes.ok, true);
     assert.equal(exRes.character.seals.dungeon, 1);
 
-    // 4. Live WebSocket E2E: Solo Abyss start, role switch, locked-tier rejection & leave
+    // 4. Live WebSocket E2E: Solo Abyss enforces Kalima minimum level, tier lock, role switch & leave
+    wsAlt.sendJson({ t: 'start_abyss', tier: 1, role: 'healer' });
+    const lowLvMsg = await wsAlt.waitFor(m => m.t === 'chat' && /Requiere al menos Nivel 30/i.test(m.text));
+    assert.ok(lowLvMsg, 'Lv.1 character must NOT bypass Kalima minimum level via start_abyss');
+
+    // Elevate alt to Lv.30 so it legitimately qualifies for Kalima Abyss Tier 1
+    const altAccAfter = app.db.getAccount('vetuser');
+    app.db.setCharacterTrusted('vetuser', { ...altAccAfter.character, level: 30 });
+    const altSess = [...app.onlinePlayers.values()].find(p => p.accountKey === 'vetuser');
+    if (altSess) { altSess.level = 30; altSess.authChar = app.db.getAccount('vetuser').character; }
+
     wsAlt.sendJson({ t: 'start_abyss', tier: 5, role: 'tank' });
     const lockedMsg = await wsAlt.waitFor(m => m.t === 'chat' && /Nivel 1 primero/i.test(m.text));
     assert.ok(lockedMsg, 'Must reject Abyss tiers above unlockedTier');

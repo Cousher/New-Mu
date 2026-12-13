@@ -5,50 +5,39 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { pathToFileURL } from 'node:url';
 import { attachWebSocketServer } from './ws.js';
-import { RealmDB, formatAuctionLabel } from './db.js';
+import { RealmDB } from './db.js';
 import { WorldSim } from './worldSim.js';
 import { TradeManager } from './trade.js';
-import { AuthRateLimiter, WsRateLimiter, SECURITY_HEADERS, resolveSafeStaticPath } from './security.js';
+import { AuthRateLimiter, WsRateLimiter, SECURITY_HEADERS, resolveSafeStaticPath, isReservedAccountName } from './security.js';
 import { validateClientMessage } from '../shared/protocol.js';
-import { evaluateChatSpam, cleanPlayerText } from '../shared/escape.js';
+import { cleanPlayerText } from '../shared/escape.js';
 import {
-  validateMoveStep,
-  createAuthoritativeStarterCharacter,
   MAX_ACCOUNT_SLOTS,
-  MAX_MYTHIC_LEVEL,
   MAX_MYTHIC_LOOT_LEVEL,
   SEAL_TIERS
 } from '../shared/rules.js';
 import {
   applyServerMobReward,
   applyServerPvpReward,
-  creditVaultProgress,
-  executeEconomyAction,
   grantEventReward,
   loadLiveChar,
-  onServerZoneVisited,
   prepareDailyOnEnter,
   onServerInterruptCredit,
-  persistChar,
   syncSessionFromChar,
-  grantAbyssClearReward,
-  setAbyssCompanionRole
+  grantAbyssClearReward
 } from './economy.js';
 import {
   ZONES,
-  MYTHIC_ZONES,
   getActiveSeasonalEvent,
-  LEGACY_RETURN_COSMETIC,
-  ABYSS_MAX_TIER,
-  ABYSS_TIERS,
-  COMPANION_ROLES
+  LEGACY_RETURN_COSMETIC
 } from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { createKundunBox, generateItem, getItemDisplayName, makeItemUid, SEED_SPHERE_KEYS } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
-import { terrainHeight } from '../src/engine/math.js';
+import { createAuthHandlers } from './handlers/auth.js';
+import { createWorldHandlers } from './handlers/world.js';
+import { createSocialHandlers } from './handlers/social.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
@@ -93,7 +82,8 @@ export function createGameServer({
   dataDir = path.resolve(import.meta.dirname, 'data'),
   dbFileName = 'realm.sqlite',
   allowSourceFallback = process.env.NODE_ENV !== 'production_strict',
-  adminAccounts = []
+  adminAccounts = [],
+  maxConnectionsPerIp = Number(process.env.MAX_CONNECTIONS_PER_IP) || 12
 } = {}) {
   loadAllMuTerrains();
 
@@ -101,7 +91,7 @@ export function createGameServer({
   const authLimiter = new AuthRateLimiter({ maxAttempts: 8, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 });
   // Successful sign-ups per IP (each one costs an scrypt hash): 5 per hour.
   const registerLimiter = new AuthRateLimiter({ maxAttempts: 5, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000 });
-  const MAX_CONNECTIONS_PER_IP = Math.max(1, Number(process.env.MAX_CONNECTIONS_PER_IP) || 12);
+  const MAX_CONNECTIONS_PER_IP = Math.max(1, Number(maxConnectionsPerIp) || 12);
   const connectionsByIp = new Map(); // ip -> open socket count
   const onlinePlayers = new Map(); // clientId -> session
   const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set, readyCheck?: object }
@@ -318,6 +308,10 @@ export function createGameServer({
 
   function makeUniqueGuestName(desired) {
     let base = String(desired || 'Héroe').trim().replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ _-]/g, '').slice(0, 14) || 'Héroe';
+    const compact = base.toLowerCase().replace(/[\s_-]+/g, '');
+    if (isReservedAccountName(base) || isReservedAccountName(compact)) {
+      base = 'Viajero';
+    }
     const isTaken = candidate => {
       const low = candidate.toLowerCase();
       if (db.isNameTakenByAccount(low)) return true;
@@ -716,6 +710,19 @@ export function createGameServer({
       const res = grantAbyssClearReward(player, tier, db);
       if (!res) return;
       sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      if (res.dailyLocked) {
+        sendToPlayer(player.id, {
+          t: 'banner',
+          title: `🌀 ¡ABISMO NIVEL ${res.tier} COMPLETADO!`,
+          sub: `Botín diario ya reclamado (reinicia 00:00 UTC) · Nivel ${res.unlockedNextTier} desbloqueado`,
+          color: '#94a3b8'
+        });
+        sendToPlayer(player.id, {
+          t: 'chat', channel: 'system',
+          text: `🌀 [Abismo Nivel ${res.tier}] Victoria completada. ${res.dailyReason === 'daily_cap' ? 'Ya alcanzaste el tope diario de recompensas de Abismos' : 'Ya reclamaste el botín diario de este Nivel'} (reinicio 00:00 UTC); tu desbloqueo de Nivel ${res.unlockedNextTier} sí fue registrado.`
+        });
+        return;
+      }
       sendToPlayer(player.id, {
         t: 'banner',
         title: `🌀 ¡ABISMO NIVEL ${res.tier} COMPLETADO!`,
@@ -892,7 +899,44 @@ export function createGameServer({
     });
   });
 
-  // ==================== WEBSOCKET GATEWAY ====================
+  // ==================== WEBSOCKET GATEWAY & MODULAR MESSAGE ROUTER ====================
+  const handlerCtx = {
+    db,
+    world,
+    trades,
+    onlinePlayers,
+    parties,
+    lfgListings,
+    guildInvites,
+    eventCooldowns,
+    authLimiter,
+    registerLimiter,
+    nextPartyId: () => 'party_' + (++partySeq),
+    nextLfgId: () => 'lfg_' + (++lfgSeq),
+    makeUniqueGuestName,
+    getPlayerById,
+    findOnlineByNameOrAccount,
+    getPlayersInZone,
+    sendToPlayer,
+    broadcastZone,
+    broadcastAll,
+    broadcastGuild,
+    broadcastRoster,
+    broadcastLfg,
+    buildLfgSnapshot,
+    removeLfgByLeader,
+    syncParty,
+    removeFromParty,
+    syncGuildForAllMembers,
+    recordAntiCheat,
+    buildAdminMetrics
+  };
+  const preAuthHandlers = createAuthHandlers(handlerCtx);
+  const authedHandlers = new Map([
+    ...createWorldHandlers(handlerCtx),
+    ...createSocialHandlers(handlerCtx)
+  ]);
+
   const wss = attachWebSocketServer(server, '/ws');
 
   wss.on('connection', (ws, req) => {
@@ -1085,1157 +1129,16 @@ export function createGameServer({
       }
       const msg = checked.msg;
 
-      // 1. ASYNC AUTHENTICATION WITH IP BRUTE-FORCE RATE LIMITING
-      if (msg.t === 'auth_register' || msg.t === 'auth_login' || msg.t === 'auth_token' || msg.t === 'auth_guest') {
-        if (msg.t !== 'auth_guest') {
-          const lim = authLimiter.check(session.ip);
-          if (!lim.allowed) {
-            ws.send({ t: 'auth_err', error: `Demasiados intentos fallidos. Espera ${lim.remainSec}s antes de reintentar.` });
-            return;
-          }
-        }
-
-        let character = null;
-        let sessionToken = null;
-        let account = null;
-        const resumeLive = !!msg.resumeLive;
-
-        const kickDuplicates = accountKey => {
-          for (const other of onlinePlayers.values()) {
-            if (other.id !== session.id && other.accountKey === accountKey) {
-              other.ws.send({ t: 'chat', channel: 'system', text: 'Se inició sesión con esta cuenta desde otro lugar.' });
-              other.ws.close();
-            }
-          }
-        };
-
-        if (msg.t === 'auth_register') {
-          const regLim = registerLimiter.check(session.ip);
-          if (!regLim.allowed) {
-            ws.send({ t: 'auth_err', error: `Demasiadas cuentas nuevas desde tu red. Espera ${regLim.remainSec}s.` });
-            return;
-          }
-          const res = await db.register(msg.username, msg.password, msg.character || null);
-          if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error }); return; }
-          authLimiter.clear(session.ip);
-          registerLimiter.recordFailure(session.ip);
-          account = res.account;
-          session.accountKey = account.username;
-          session.sessionToken = account.sessionToken;
-          session.isAdmin = !!account.isAdmin;
-          sessionToken = account.sessionToken;
-          character = account.character;
-        } else if (msg.t === 'auth_login') {
-          const res = await db.login(msg.username, msg.password);
-          if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error }); return; }
-          authLimiter.clear(session.ip);
-          account = res.account;
-          kickDuplicates(account.username);
-          session.accountKey = account.username;
-          session.sessionToken = account.sessionToken;
-          session.isAdmin = !!account.isAdmin;
-          sessionToken = account.sessionToken;
-          if (msg.chooseChar || !account.character) {
-            sendAccountRoster(account);
-            return;
-          }
-          if (msg.charId) {
-            const sel = db.selectCharacter(account.username, msg.charId);
-            if (sel.ok) account = sel.account;
-          }
-          character = account.character;
-        } else if (msg.t === 'auth_token') {
-          const res = db.loginWithToken(msg.token);
-          if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error, tokenInvalid: true }); return; }
-          authLimiter.clear(session.ip);
-          account = res.account;
-          kickDuplicates(account.username);
-          session.accountKey = account.username;
-          session.sessionToken = account.sessionToken;
-          session.isAdmin = !!account.isAdmin;
-          sessionToken = account.sessionToken;
-          if (msg.chooseChar && !resumeLive) {
-            sendAccountRoster(account);
-            return;
-          }
-          if (msg.charId && msg.charId !== account.activeCharId) {
-            const sel = db.selectCharacter(account.username, msg.charId);
-            if (sel.ok) account = sel.account;
-          }
-          if (!account.character) {
-            sendAccountRoster(account);
-            return;
-          }
-          if (resumeLive && msg.character) {
-            // Position comes from the last server-validated save, never from the reconnecting client.
-            const { px: _px, pz: _pz, pyaw: _pyaw, ...prefsOnly } = msg.character;
-            const saved = db.saveCharacter(account.username, prefsOnly);
-            character = saved.character || account.character;
-          } else {
-            character = account.character;
-          }
-        } else {
-          session.isGuest = true;
-          session.accountKey = null;
-          session.sessionToken = null;
-          // Fixed authoritative Lv.1 starter character for guests (client stats/level/items are NEVER accepted!)
-          const guestName = makeUniqueGuestName(msg.name || 'Viajero');
-          character = createAuthoritativeStarterCharacter({
-            playerName: guestName,
-            classId: msg.classId,
-            factionId: msg.factionId
-          });
-        }
-
-        finishEnterWorld({
-          account,
-          character,
-          sessionToken,
-          resumeLive,
-          fallbackName: msg.name,
-          fallbackClassId: msg.classId,
-          fallbackFactionId: msg.factionId
-        });
+      const connApi = { sendAccountRoster, finishEnterWorld };
+      const preHandler = preAuthHandlers.get(msg.t);
+      if (preHandler) {
+        await preHandler(session, msg, ws, connApi);
         return;
       }
-
-      // 1B. MULTI-CHARACTER LOBBY ACTIONS (Requires authenticated account in lobby)
-      if (msg.t === 'char_select' || msg.t === 'char_create' || msg.t === 'char_delete') {
-        if (!session.accountKey) {
-          ws.send({ t: 'auth_err', error: 'Debes iniciar sesión con tu cuenta primero.' });
-          return;
-        }
-        if (session.authenticated) {
-          ws.send({ t: 'auth_err', error: 'Sal al selector de personajes para administrar tus héroes.' });
-          return;
-        }
-        if (msg.t === 'char_select') {
-          const res = db.selectCharacter(session.accountKey, msg.charId);
-          if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
-          finishEnterWorld({
-            account: res.account,
-            character: res.character,
-            sessionToken: res.account.sessionToken,
-            resumeLive: false
-          });
-          return;
-        }
-        if (msg.t === 'char_create') {
-          const res = db.createAccountCharacter(session.accountKey, {
-            playerName: msg.name,
-            classId: msg.classId,
-            factionId: msg.factionId
-          });
-          if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
-          if (msg.enter) {
-            finishEnterWorld({
-              account: res.account,
-              character: res.character,
-              sessionToken: res.account.sessionToken,
-              resumeLive: false
-            });
-          } else {
-            sendAccountRoster(res.account);
-          }
-          return;
-        }
-        if (msg.t === 'char_delete') {
-          const res = db.deleteAccountCharacter(session.accountKey, msg.charId);
-          if (!res.ok) { ws.send({ t: 'auth_err', error: res.error }); return; }
-          sendAccountRoster(res.account);
-          return;
-        }
-      }
-
       if (!session.authenticated) return;
-
-      // 2. AUTHORITATIVE ZONE TRAVEL & MOVEMENT WITH SERVER-OWNED VITALS & TELEPORT GRANTS
-      const executeValidatedZoneTransition = (targetZoneId, via = 'portal') => {
-        const zDef = ZONES[targetZoneId];
-        if (!zDef) return false;
-        const nowMs = Date.now();
-        const curDef = ZONES[session.zoneId];
-        const nearPortal = (curDef?.portals || []).some(pt => pt.to === targetZoneId && Math.hypot(pt.x - session.x, pt.z - session.z) <= 18);
-        const minAllowedLv = Math.max(1, (zDef.reqLv ?? zDef.minLv ?? 1) - 5);
-
-        if (!session.isAdmin && targetZoneId !== 'lorencia') {
-          const altFreeBypass = !!(session.altFreeMode && zDef.type === 'open');
-          if ((session.level || 1) < minAllowedLv && !nearPortal && !altFreeBypass) {
-            recordAntiCheat(session, 'zone_minlv', `zone=${targetZoneId} lv=${session.level} req=${minAllowedLv}`);
-            ws.send({
-              t: 'chat',
-              channel: 'system',
-              text: `⛔ [${zDef.name}] Requiere al menos Nivel ${minAllowedLv} para viajar directamente.`
-            });
-            ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
-            return false;
-          }
-          // Direct move packet without zone_travel must be near an actual portal in current zone
-          if (via === 'move_raw' && !nearPortal && !(session.allowTeleportUntil && nowMs < session.allowTeleportUntil)) {
-            recordAntiCheat(session, 'unauth_zone_jump', `from=${session.zoneId} to=${targetZoneId}`);
-            ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
-            return false;
-          }
-        }
-
-        const oldZone = session.zoneId;
-        if (oldZone !== targetZoneId) {
-          trades.cancelTradeForPlayer(session.id, 'Intercambio cancelado al cambiar de zona.');
-        }
-        session.zoneId = targetZoneId;
-        session.x = zDef.spawn.x;
-        session.z = zDef.spawn.z;
-        session.y = terrainHeight(targetZoneId, zDef.spawn.x, zDef.spawn.z);
-        session.allowTeleportUntil = nowMs + 4500;
-        session.lastMoveAt = nowMs;
-        session._deltaCache = null;
-        const updatedChar = onServerZoneVisited(session, session.zoneId, db);
-        if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
-        ws.send(world.getZoneSnapshot(session.zoneId, session));
-        if (session.partyId) syncParty(session.partyId);
-        broadcastRoster();
-        return true;
-      };
-
-      if (msg.t === 'zone_travel') {
-        if (!ZONES[msg.zoneId]) return;
-        if (msg.zoneId === session.zoneId) return;
-        executeValidatedZoneTransition(msg.zoneId, msg.via || 'map');
-        return;
-      }
-
-      if (msg.t === 'move') {
-        const now = Date.now();
-        const dtSec = (now - session.lastMoveAt) / 1000;
-        session.lastMoveAt = now;
-
-        const changedZone = ZONES[msg.zoneId] && msg.zoneId !== session.zoneId;
-        if (changedZone) {
-          if (!executeValidatedZoneTransition(msg.zoneId, 'move_raw')) return;
-        } else {
-          // Server-issued teleport grant (or Lorencia Town Portal back to current zone's safe spawn)
-          let hasServerGrant = Boolean(session.allowTeleportUntil && now < session.allowTeleportUntil);
-          const curSpawn = ZONES[session.zoneId]?.spawn;
-          if (!hasServerGrant && msg.teleportReason === 'portal' && curSpawn && Math.hypot(msg.x - curSpawn.x, msg.z - curSpawn.z) <= 5.0) {
-            if (!session._lastTownSnapAt || (now - session._lastTownSnapAt) >= 12000) {
-              session._lastTownSnapAt = now;
-              hasServerGrant = true;
-            }
-          }
-          if (msg.teleportReason === 'blink') {
-            const blinkSkill = (CLASS_DATA[session.classId]?.skills || []).find(sk => sk.type === 'blink');
-            const blinkCdMs = blinkSkill ? Math.round((blinkSkill.cd || 9) * 1000 * 0.55) : Infinity;
-            if (!blinkSkill || (session._lastBlinkAt && now - session._lastBlinkAt < blinkCdMs)) {
-              recordAntiCheat(session, 'fake_blink', `class=${session.classId}`);
-              ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
-              return;
-            }
-          }
-          const spdCheck = validateMoveStep(
-            { x: session.x, z: session.z },
-            { x: msg.x, z: msg.z },
-            dtSec,
-            {
-              sprinting: msg.sprinting,
-              teleportReason: msg.teleportReason,
-              moveSpdMult: session.moveSpdMult || 1.0,
-              serverTeleportGrant: hasServerGrant
-            }
-          );
-          if (!spdCheck.ok) {
-            const alertKind = msg.teleportReason && msg.teleportReason !== 'blink' ? 'fake_teleport' : 'speed_hack';
-            recordAntiCheat(session, alertKind, `dist=${spdCheck.actualDist.toFixed(1)} > max=${spdCheck.maxDist.toFixed(1)} in ${dtSec.toFixed(2)}s`);
-            ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
-            return;
-          }
-          if (msg.teleportReason === 'blink') session._lastBlinkAt = now;
-          if (hasServerGrant && Math.hypot(msg.x - session.x, msg.z - session.z) > 35) {
-            session.allowTeleportUntil = 0;
-          }
-          session.x = msg.x;
-          session.y = msg.y;
-          session.z = msg.z;
-        }
-
-        session.yaw = msg.yaw;
-        session.isMoving = msg.isMoving;
-        session.sprinting = msg.sprinting;
-        session.attackAnim = msg.attackAnim;
-        if (msg.attackStyle) session.attackStyle = msg.attackStyle;
-        // SECURITY: Client-supplied msg.hp / msg.mp / msg.sd are NEVER trusted (100% owned by WorldSim & Economy!)
-        if (msg.vis) session.vis = msg.vis;
-        return;
-      }
-
-      // 3. GOLDEN INVASION & CRYWOLF DEFENSE TRIGGERS (ADMIN ONLY!)
-      if (msg.t === 'trigger_invasion') {
-        if (!session.isAdmin) {
-          ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden invocar una Invasión Dorada manualmente (ocurren automáticamente cada 4 minutos).' });
-          return;
-        }
-        const zId = ZONES[msg.zoneId] ? msg.zoneId : session.zoneId;
-        const res = world.triggerGoldenInvasion(zId, { x: session.x, z: session.z });
-        if (res.ok) {
-          db.logAdminAction(session.accountKey || session.name, 'trigger_invasion', zId, res.event.mobName);
-          for (const p of getPlayersInZone(res.event.zoneId)) {
-            p.ws.send(world.getZoneSnapshot(res.event.zoneId, p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `★ [INVASIÓN DORADA] Ya está activa: ${res.event.mobName} en ${res.event.label}.` });
-        }
-        return;
-      }
-
-      if (msg.t === 'trigger_crywolf') {
-        if (!session.isAdmin) {
-          ws.send({ t: 'chat', channel: 'system', text: '⛔ Solo los Administradores pueden iniciar Crywolf manualmente (ocurre automáticamente cada 8 minutos en Fortaleza de Crywolf).' });
-          return;
-        }
-        const res = world.triggerCrywolf();
-        if (res.ok) {
-          db.logAdminAction(session.accountKey || session.name, 'trigger_crywolf', 'crywolf', `scale=${res.state.scale}`);
-          for (const p of getPlayersInZone('crywolf')) {
-            p.ws.send(world.getZoneSnapshot('crywolf', p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `🐺 [CRYWOLF] Ya está en curso en Fortaleza de Crywolf (Oleada ${res.state.wave}/3, ${res.state.remain}s restantes).` });
-        }
-        return;
-      }
-
-      if (msg.t === 'trigger_devilsquare') {
-        const nowMs = Date.now();
-        if (!session.isAdmin && eventCooldowns.devilSquareAt && (nowMs - eventCooldowns.devilSquareAt) < 90000 && !world.getDevilSquareState()?.active) {
-          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.devilSquareAt)) / 1000);
-          ws.send({ t: 'chat', channel: 'system', text: `😈 [DEVIL SQUARE] Las puertas se recargarán en ${waitSec}s.` });
-          return;
-        }
-        const res = world.triggerDevilSquare();
-        if (res.ok) {
-          eventCooldowns.devilSquareAt = nowMs;
-          for (const p of getPlayersInZone('devilsquare')) {
-            p.ws.send(world.getZoneSnapshot('devilsquare', p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `😈 [DEVIL SQUARE] Ya está activo en Devil Square (Oleada ${res.state.wave}/4, ${res.state.remain}s rest.).` });
-        }
-        return;
-      }
-
-      if (msg.t === 'trigger_chaoscastle') {
-        const nowMs = Date.now();
-        if (!session.isAdmin && eventCooldowns.chaosCastleAt && (nowMs - eventCooldowns.chaosCastleAt) < 90000 && !world.getChaosCastleState()?.active) {
-          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.chaosCastleAt)) / 1000);
-          ws.send({ t: 'chat', channel: 'system', text: `🏰 [CHAOS CASTLE] La fortaleza abrirá nuevamente en ${waitSec}s.` });
-          return;
-        }
-        const res = world.triggerChaosCastle();
-        if (res.ok) {
-          eventCooldowns.chaosCastleAt = nowMs;
-          for (const p of getPlayersInZone('chaoscastle')) {
-            p.ws.send(world.getZoneSnapshot('chaoscastle', p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `🏰 [CHAOS CASTLE] Ya está activo en Chaos Castle (Fase ${res.state.phase}/3, radio seguro ${res.state.safeRadius}m).` });
-        }
-        return;
-      }
-
-      if (msg.t === 'trigger_illusiontemple') {
-        const nowMs = Date.now();
-        if (!session.isAdmin && eventCooldowns.illusionTempleAt && (nowMs - eventCooldowns.illusionTempleAt) < 90000 && !world.getIllusionTempleState()?.active) {
-          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.illusionTempleAt)) / 1000);
-          ws.send({ t: 'chat', channel: 'system', text: `🔮 [ILLUSION TEMPLE] El templo reabrirá en ${waitSec}s.` });
-          return;
-        }
-        const res = world.triggerIllusionTemple();
-        if (res.ok) {
-          eventCooldowns.illusionTempleAt = nowMs;
-          for (const p of getPlayersInZone('illusiontemple')) {
-            p.ws.send(world.getZoneSnapshot('illusiontemple', p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `🔮 [ILLUSION TEMPLE] Ya está activo en Illusion Temple (Fase ${res.state.phase}/3, ${res.state.remain}s rest.).` });
-        }
-        return;
-      }
-
-      if (msg.t === 'trigger_doppelganger') {
-        const nowMs = Date.now();
-        if (!session.isAdmin && eventCooldowns.doppelgangerAt && (nowMs - eventCooldowns.doppelgangerAt) < 90000 && !world.getDoppelgangerState()?.active) {
-          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.doppelgangerAt)) / 1000);
-          ws.send({ t: 'chat', channel: 'system', text: `🪞 [DOPPELGANGER] La brecha dimensional reabrirá en ${waitSec}s.` });
-          return;
-        }
-        const res = world.triggerDoppelganger();
-        if (res.ok) {
-          eventCooldowns.doppelgangerAt = nowMs;
-          for (const p of getPlayersInZone('doppelganger')) {
-            p.ws.send(world.getZoneSnapshot('doppelganger', p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `🪞 [DOPPELGANGER] Ya está activo en Doppelganger (Oleada ${res.state.wave}/3, ${res.state.remain}s rest.).` });
-        }
-        return;
-      }
-
-      if (msg.t === 'trigger_imperialguardian') {
-        const nowMs = Date.now();
-        if (!session.isAdmin && eventCooldowns.imperialGuardianAt && (nowMs - eventCooldowns.imperialGuardianAt) < 90000 && !world.getImperialGuardianState()?.active) {
-          const waitSec = Math.ceil((90000 - (nowMs - eventCooldowns.imperialGuardianAt)) / 1000);
-          ws.send({ t: 'chat', channel: 'system', text: `👑 [IMPERIAL GUARDIAN] La fortaleza reabrirá en ${waitSec}s.` });
-          return;
-        }
-        const res = world.triggerImperialGuardian();
-        if (res.ok) {
-          eventCooldowns.imperialGuardianAt = nowMs;
-          for (const p of getPlayersInZone('imperialguardian')) {
-            p.ws.send(world.getZoneSnapshot('imperialguardian', p));
-          }
-        } else if (res.active) {
-          ws.send({ t: 'chat', channel: 'world', text: `👑 [IMPERIAL GUARDIAN] Ya está activo en Fortaleza Imperial (Sector ${res.state.stage}/3, ${res.state.remain}s rest.).` });
-        }
-        return;
-      }
-
-      if (msg.t === 'start_mythic') {
-        const zId = MYTHIC_ZONES.has(msg.zoneId) ? msg.zoneId : session.zoneId;
-        if (!MYTHIC_ZONES.has(zId)) {
-          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Selecciona Blood Castle, Kalima, Kanturu, Raklion, Swamp o Land of Trials para activar una Piedra Angular.' });
-          return;
-        }
-        const activeRun = world.mythicRuns?.[zId];
-        if (!session.isAdmin && activeRun?.active && !activeRun.completed && !activeRun.participants?.has(session.id)) {
-          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Otro grupo ya tiene una Piedra Angular activa en esa mazmorra. Espera a que termine.' });
-          return;
-        }
-        const char = loadLiveChar(session, db);
-        const maxAllowed = session.isAdmin ? MAX_MYTHIC_LEVEL : Math.max(2, Math.min(MAX_MYTHIC_LEVEL, Number(char?.keystone?.level) || 2));
-        const reqLv = Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Number(msg.level) || 0));
-        if (!session.isAdmin && reqLv < 2) {
-          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] El nivel mínimo de Piedra Angular es +2.' });
-          return;
-        }
-        if (reqLv > maxAllowed) {
-          ws.send({ t: 'chat', channel: 'system', text: `🔑 [Mítica+] Tu Piedra Angular actual es +${maxAllowed}. Completa +${maxAllowed} en tiempo para desbloquear +${maxAllowed + 1}.` });
-          return;
-        }
-        const res = world.startMythicRun(zId, reqLv, session);
-        if (!res.ok) {
-          ws.send({ t: 'chat', channel: 'system', text: `🔑 [Mítica+] ${res.error || 'No se pudo iniciar.'}` });
-          return;
-        }
-        for (const p of getPlayersInZone(zId)) {
-          p.ws.send(world.getZoneSnapshot(zId, p));
-        }
-        return;
-      }
-
-      // 4. ADMIN COMMANDS (/kick, /ban, /unban, /announce, /metrics)
-      if (msg.t === 'admin_cmd') {
-        if (!session.isAdmin) {
-          ws.send({ t: 'chat', channel: 'system', text: '⛔ Comando restringido a Administradores del Reino.' });
-          return;
-        }
-        const actor = session.accountKey || session.name;
-        if (msg.cmd === 'announce') {
-          if (!msg.arg) return;
-          db.logAdminAction(actor, 'announce', 'all', msg.arg);
-          broadcastAll({ t: 'chat', channel: 'system', text: `📢 [ADMIN ${session.name}] ${msg.arg}` });
-          broadcastAll({ t: 'banner', title: 'ANUNCIO DEL REINO', sub: msg.arg, color: '#facc15' });
-        } else if (msg.cmd === 'kick') {
-          const target = findOnlineByNameOrAccount(msg.target);
-          if (!target) { ws.send({ t: 'chat', channel: 'system', text: `[Admin] Jugador "${msg.target}" no está en línea.` }); return; }
-          db.logAdminAction(actor, 'kick', target.accountKey || target.name, msg.arg || '');
-          target.ws.send({ t: 'chat', channel: 'system', text: `⛔ Fuiste expulsado por un Administrador. ${msg.arg || ''}` });
-          target.ws.close();
-          ws.send({ t: 'chat', channel: 'system', text: `[Admin] ${target.name} fue expulsado.` });
-        } else if (msg.cmd === 'ban') {
-          const res = db.banAccount(actor, msg.target, msg.arg || 'Suspendido por administrador');
-          if (!res.ok) { ws.send({ t: 'chat', channel: 'system', text: `[Admin] ${res.error}` }); return; }
-          const online = findOnlineByNameOrAccount(res.username);
-          if (online) {
-            online.ws.send({ t: 'chat', channel: 'system', text: `⛔ Tu cuenta fue suspendida: ${res.reason}` });
-            online.ws.close();
-          }
-          ws.send({ t: 'chat', channel: 'system', text: `[Admin] Cuenta @${res.username} baneada (${res.reason}).` });
-        } else if (msg.cmd === 'unban') {
-          const res = db.unbanAccount(actor, msg.target);
-          ws.send({ t: 'chat', channel: 'system', text: res.ok ? `[Admin] Cuenta @${res.username} desbaneada.` : `[Admin] ${res.error}` });
-        } else if (msg.cmd === 'metrics') {
-          const m = buildAdminMetrics();
-          ws.send({
-            t: 'chat',
-            channel: 'system',
-            text: `[Métricas] Online: ${m.online} | DB: ${m.db.engine} (${m.db.accounts} cuentas, ${m.db.guilds} gremios) | AntiCheat: ${m.security.antiCheatAlerts} alertas | RAM: ${m.memoryMB.rss}MB | Uptime: ${m.uptimeSec}s`
-          });
-        }
-        return;
-      }
-
-      // 5. PARTY SYSTEM + BUSCADOR DE PARTY (LFG)
-      if (msg.t === 'party_create') {
-        if (session.partyId && parties.has(session.partyId)) { syncParty(session.partyId); return; }
-        const pid = 'party_' + (++partySeq);
-        parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
-        session.partyId = pid;
-        ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Creaste un Grupo de Banda (+25% XP Co-op y +10% Set Party con 3+ clases distintas).' });
-        syncParty(pid);
-        broadcastRoster();
-        return;
-      }
-
-      if (msg.t === 'party_invite') {
-        let target = msg.targetId ? getPlayerById(msg.targetId) : findOnlineByNameOrAccount(msg.targetName);
-        if (!target || !target.authenticated || target.id === session.id) {
-          ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Jugador no encontrado en línea.' });
-          return;
-        }
-        if (!session.partyId || !parties.has(session.partyId)) {
-          const pid = 'party_' + (++partySeq);
-          parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
-          session.partyId = pid;
-          syncParty(pid);
-        }
-        const party = parties.get(session.partyId);
-        if (party.memberIds.size >= 5) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] El grupo está lleno (5/5).' }); return; }
-        if (party.memberIds.has(target.id)) { ws.send({ t: 'chat', channel: 'system', text: `[Grupo] ${target.name} ya está en tu grupo.` }); return; }
-        party.invites = party.invites || new Map();
-        party.invites.set(target.id, Date.now() + 120000);
-        sendToPlayer(target.id, { t: 'party_invite', partyId: party.id, fromId: session.id, fromName: session.name, fromClass: session.classId, fromLevel: session.level });
-        ws.send({ t: 'chat', channel: 'system', text: `[Grupo] Invitación enviada a ${target.name}.` });
-        return;
-      }
-
-      if (msg.t === 'party_accept') {
-        const party = parties.get(msg.partyId);
-        const inviteExp = party?.invites?.get(session.id) || 0;
-        if (!party || party.memberIds.size >= 5 || inviteExp < Date.now()) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] La invitación expiró o el grupo está lleno.' }); return; }
-        party.invites.delete(session.id);
-        if (session.partyId && session.partyId !== party.id) removeFromParty(session);
-        party.memberIds.add(session.id);
-        session.partyId = party.id;
-        for (const mid of party.memberIds) sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Grupo] ${session.name} se unió al grupo (+25% XP Co-op).` });
-        syncParty(party.id);
-        broadcastRoster();
-        broadcastLfg();
-        return;
-      }
-
-      if (msg.t === 'party_leave') { removeFromParty(session); broadcastRoster(); broadcastLfg(); return; }
-
-      if (msg.t === 'party_kick' && session.partyId) {
-        const party = parties.get(session.partyId);
-        if (!party || party.leaderId !== session.id) return;
-        const target = getPlayerById(msg.targetId);
-        if (target && target.id !== session.id && target.partyId === party.id) {
-          removeFromParty(target);
-          target.ws.send({ t: 'chat', channel: 'system', text: '[Grupo] Fuiste expulsado del grupo.' });
-          broadcastRoster();
-          broadcastLfg();
-        }
-        return;
-      }
-
-      if (msg.t === 'ping') {
-        ws.send({ t: 'pong', c: msg.c, s: Date.now() });
-        return;
-      }
-
-      if (msg.t === 'ready_check') {
-        const party = session.partyId ? parties.get(session.partyId) : null;
-        if (!party) {
-          ws.send({ t: 'chat', channel: 'system', text: '✓ [Listos] Forma un grupo primero para lanzar una comprobación.' });
-          return;
-        }
-        const nowMs = Date.now();
-        if (party.readyCheck && (nowMs - party.readyCheck.startedAt) < 10000 && !party.readyCheck.done) {
-          ws.send({ t: 'chat', channel: 'system', text: '✓ [Listos] Ya hay una comprobación en curso.' });
-          return;
-        }
-        const states = {};
-        for (const mid of party.memberIds) {
-          const mp = onlinePlayers.get(mid);
-          if (mp && mp.authenticated) {
-            states[mid] = { name: mp.name, status: mid === session.id ? 'ready' : 'pending' };
-          }
-        }
-        party.readyCheck = {
-          id: 'rc_' + nowMs,
-          initiatorId: session.id,
-          initiatorName: session.name,
-          label: msg.label || 'Encuentro de Grupo',
-          startedAt: nowMs,
-          expiresAt: nowMs + 15000,
-          states,
-          done: Object.values(states).every(x => x.status === 'ready')
-        };
-        for (const mid of Object.keys(states)) {
-          sendToPlayer(mid, { t: 'ready_check_state', rc: party.readyCheck });
-        }
-        if (party.readyCheck.done) {
-          for (const mid of Object.keys(states)) {
-            sendToPlayer(mid, {
-              t: 'banner',
-              title: '⚔ ¡GRUPO LISTO! (3… 2… 1…)',
-              sub: `${party.readyCheck.label} — ¡A la carga!`,
-              color: '#4ade80'
-            });
-          }
-        }
-        return;
-      }
-
-      if (msg.t === 'ready_reply' && session.partyId) {
-        const party = parties.get(session.partyId);
-        const rc = party?.readyCheck;
-        if (!rc || rc.done || Date.now() > rc.expiresAt || !rc.states[session.id]) return;
-        rc.states[session.id].status = msg.ready ? 'ready' : 'not_ready';
-        const vals = Object.values(rc.states);
-        const allAnswered = vals.every(x => x.status !== 'pending');
-        const allReady = vals.every(x => x.status === 'ready');
-        if (allAnswered) rc.done = true;
-        for (const mid of Object.keys(rc.states)) {
-          sendToPlayer(mid, { t: 'ready_check_state', rc });
-          if (allAnswered) {
-            sendToPlayer(mid, {
-              t: 'banner',
-              title: allReady ? '⚔ ¡TODOS LISTOS! (3… 2… 1…)' : '⚠ COMPROBACIÓN INCOMPLETA',
-              sub: allReady ? `${rc.label} — ¡Todos confirmaron!` : 'Un miembro del grupo aún no está listo.',
-              color: allReady ? '#4ade80' : '#f87171'
-            });
-          }
-        }
-        return;
-      }
-
-      if (msg.t === 'lfg_list') {
-        ws.send({ t: 'lfg_sync', listings: buildLfgSnapshot() });
-        return;
-      }
-
-      if (msg.t === 'lfg_post') {
-        if (!session.partyId || !parties.has(session.partyId)) {
-          const pid = 'party_' + (++partySeq);
-          parties.set(pid, { id: pid, leaderId: session.id, memberIds: new Set([session.id]) });
-          session.partyId = pid;
-          syncParty(pid);
-          broadcastRoster();
-        }
-        const party = parties.get(session.partyId);
-        if (party.leaderId !== session.id) {
-          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Solo el líder del grupo puede publicar un anuncio.' });
-          return;
-        }
-        for (const [id, entry] of [...lfgListings.entries()]) {
-          if (entry.leaderId === session.id) lfgListings.delete(id);
-        }
-        const lid = 'lfg_' + (++lfgSeq);
-        lfgListings.set(lid, {
-          id: lid,
-          leaderId: session.id,
-          partyId: party.id,
-          activity: msg.activity || 'bloodcastle',
-          note: msg.note || '',
-          minLv: msg.minLv || 1,
-          createdAt: Date.now()
-        });
-        ws.send({ t: 'chat', channel: 'system', text: `📣 [Buscador LFG] Publicaste tu grupo para ${msg.activity}.` });
-        broadcastLfg();
-        return;
-      }
-
-      if (msg.t === 'lfg_join') {
-        const entry = lfgListings.get(msg.listingId);
-        if (!entry) {
-          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Ese anuncio ya no está disponible.' });
-          ws.send({ t: 'lfg_sync', listings: buildLfgSnapshot() });
-          return;
-        }
-        const party = entry.partyId ? parties.get(entry.partyId) : null;
-        if (!party) {
-          lfgListings.delete(entry.id);
-          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] El grupo ya se disolvió.' });
-          broadcastLfg();
-          return;
-        }
-        if (party.memberIds.has(session.id)) {
-          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Ya formas parte de ese grupo.' });
-          return;
-        }
-        if (party.memberIds.size >= 5) {
-          ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Ese grupo ya está completo (5/5).' });
-          return;
-        }
-        if ((session.level || 1) < (entry.minLv || 1)) {
-          ws.send({ t: 'chat', channel: 'system', text: `[Buscador LFG] Requiere Nivel ${entry.minLv}+ para unirte.` });
-          return;
-        }
-        if (session.partyId && session.partyId !== party.id) removeFromParty(session);
-        party.memberIds.add(session.id);
-        session.partyId = party.id;
-        for (const mid of party.memberIds) {
-          sendToPlayer(mid, { t: 'chat', channel: 'system', text: `✦ [Buscador LFG] ${session.name} (${CLASS_DATA[session.classId]?.name || session.classId} Nv.${session.level}) se unió al grupo.` });
-        }
-        syncParty(party.id);
-        broadcastRoster();
-        broadcastLfg();
-        return;
-      }
-
-      if (msg.t === 'lfg_leave') {
-        removeLfgByLeader(session.id);
-        ws.send({ t: 'chat', channel: 'system', text: '[Buscador LFG] Retiraste tu anuncio del buscador.' });
-        return;
-      }
-
-      // 6. AUTHORITATIVE GUILD SYSTEM (SQLite Persisted: Create, Invite, Ranks, Chat, Shared Bank)
-      if (msg.t === 'guild_info') {
-        const snap = session.guildId ? db.getGuildSnapshot(session.guildId) : null;
-        ws.send({ t: 'guild_sync', guild: snap });
-        return;
-      }
-
-      if (msg.t === 'guild_create') {
-        if (!session.accountKey) { ws.send({ t: 'guild_err', error: 'Debes usar una cuenta registrada para fundar un Gremio.' }); return; }
-        const res = db.createGuild({ leaderAccount: session.accountKey, name: msg.name, tag: msg.tag });
-        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
-        session.guildId = res.guild.id;
-        session.guildTag = res.guild.tag;
-        session.guildRank = 'leader';
-        if (session.authChar) session.authChar.zen = res.newZen;
-        ws.send({ t: 'zen_sync', zen: res.newZen });
-        syncGuildForAllMembers(session.guildId);
-        broadcastAll({ t: 'chat', channel: 'system', text: `🏰 ¡Se ha fundado el Gremio [${res.guild.tag}] ${res.guild.name} liderado por ${session.name}!` });
-        broadcastRoster();
-        return;
-      }
-
-      if (msg.t === 'guild_invite') {
-        if (!session.guildId || (session.guildRank !== 'leader' && session.guildRank !== 'officer')) {
-          ws.send({ t: 'guild_err', error: 'Solo el Maestro u Oficiales pueden invitar al Gremio.' });
-          return;
-        }
-        const target = msg.targetId ? getPlayerById(msg.targetId) : findOnlineByNameOrAccount(msg.targetName);
-        if (!target || !target.authenticated || !target.accountKey || target.id === session.id) {
-          ws.send({ t: 'guild_err', error: 'Jugador no encontrado o jugando como invitado.' });
-          return;
-        }
-        if (target.guildId) { ws.send({ t: 'guild_err', error: `${target.name} ya pertenece a un Gremio.` }); return; }
-        const g = db.getGuildSnapshot(session.guildId);
-        if (!g) return;
-        guildInvites.set(`${g.id}:${target.id}`, { guildId: g.id, guildName: g.name, guildTag: g.tag, fromName: session.name, createdAt: Date.now() });
-        sendToPlayer(target.id, { t: 'guild_invite', guildId: g.id, guildName: g.name, guildTag: g.tag, fromName: session.name });
-        ws.send({ t: 'chat', channel: 'system', text: `🏰 [Gremio] Invitación enviada a ${target.name}.` });
-        return;
-      }
-
-      if (msg.t === 'guild_accept') {
-        if (!session.accountKey) return;
-        const key = `${msg.guildId}:${session.id}`;
-        const inv = guildInvites.get(key);
-        if (!inv) { ws.send({ t: 'guild_err', error: 'La invitación al gremio expiró.' }); return; }
-        guildInvites.delete(key);
-        const res = db.joinGuild(session.accountKey, inv.guildId);
-        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
-        session.guildId = res.guild.id;
-        session.guildTag = res.guild.tag;
-        session.guildRank = 'member';
-        syncGuildForAllMembers(session.guildId);
-        broadcastGuild(session.guildId, { t: 'chat', channel: 'world', text: `🏰 [Gremio] ¡${session.name} se ha unido a [${res.guild.tag}] ${res.guild.name}!` });
-        broadcastRoster();
-        return;
-      }
-
-      if (msg.t === 'guild_leave') {
-        if (!session.accountKey || !session.guildId) return;
-        const oldGuildId = session.guildId;
-        const res = db.leaveGuild(session.accountKey);
-        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
-        session.guildId = null;
-        session.guildTag = '';
-        session.guildRank = 'member';
-        ws.send({ t: 'guild_sync', guild: null });
-        ws.send({ t: 'chat', channel: 'system', text: '🏰 Abandonaste el Gremio.' });
-        if (!res.disbanded) {
-          broadcastGuild(oldGuildId, { t: 'chat', channel: 'world', text: `🏰 [Gremio] ${session.name} abandonó el gremio.` });
-          syncGuildForAllMembers(oldGuildId);
-        }
-        broadcastRoster();
-        return;
-      }
-
-      if (msg.t === 'guild_rank') {
-        if (!session.accountKey || !session.guildId) return;
-        const res = db.setGuildRank(session.accountKey, msg.targetAccount, msg.rank);
-        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
-        for (const p of onlinePlayers.values()) {
-          if (p.accountKey === db.cleanUsername(msg.targetAccount)) p.guildRank = msg.rank === 'officer' ? 'officer' : 'member';
-        }
-        syncGuildForAllMembers(session.guildId);
-        return;
-      }
-
-      if (msg.t === 'guild_kick') {
-        if (!session.accountKey || !session.guildId) return;
-        const res = db.kickGuildMember(session.accountKey, msg.targetAccount);
-        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
-        for (const p of onlinePlayers.values()) {
-          if (p.accountKey === db.cleanUsername(msg.targetAccount)) {
-            p.guildId = null; p.guildTag = ''; p.guildRank = 'member';
-            p.ws.send({ t: 'guild_sync', guild: null });
-            p.ws.send({ t: 'chat', channel: 'system', text: '🏰 Fuiste expulsado del Gremio.' });
-          }
-        }
-        syncGuildForAllMembers(res.guildId);
-        broadcastRoster();
-        return;
-      }
-
-      if (msg.t === 'guild_chat') {
-        if (!session.guildId || !msg.text) return;
-        session._chatSpam = session._chatSpam || {};
-        const spamRes = evaluateChatSpam(session._chatSpam, msg.text, Date.now());
-        if (!spamRes.ok) {
-          if (spamRes.msg) ws.send({ t: 'chat', channel: 'system', text: spamRes.msg });
-          return;
-        }
-        const rankTag = session.guildRank === 'leader' ? '★' : session.guildRank === 'officer' ? '◆' : '';
-        broadcastGuild(session.guildId, {
-          t: 'chat', channel: 'guild',
-          text: `[Gremio ${session.guildTag}] ${rankTag}${session.name}: ${spamRes.text}`
-        });
-        return;
-      }
-
-      if (msg.t === 'guild_bank_deposit' || msg.t === 'guild_bank_withdraw') {
-        if (!session.accountKey || !session.guildId) return;
-        const mode = msg.t === 'guild_bank_deposit' ? 'deposit' : 'withdraw';
-        const res = db.guildBankTransfer(session.accountKey, msg.amount, mode);
-        if (!res.ok) { ws.send({ t: 'guild_err', error: res.error }); return; }
-        if (session.authChar) session.authChar.zen = res.newZen;
-        if (mode === 'withdraw') session.authBudget.zenEarned += msg.amount;
-        ws.send({ t: 'zen_sync', zen: res.newZen });
-        syncGuildForAllMembers(session.guildId);
-        return;
-      }
-
-      // 7. AUTHORITATIVE DIRECT PLAYER TRADE (MU-Style Double Confirmation)
-      if (msg.t === 'trade_request') {
-        const target = msg.targetId ? getPlayerById(msg.targetId) : findOnlineByNameOrAccount(msg.targetName);
-        if (!target || !target.authenticated) {
-          ws.send({ t: 'chat', channel: 'system', text: '[Comercio] Jugador no encontrado en línea.' });
-          return;
-        }
-        trades.requestTrade(session, target);
-        return;
-      }
-      if (msg.t === 'trade_accept') { trades.acceptTrade(session, msg.tradeId); return; }
-      if (msg.t === 'trade_update') { trades.updateOffer(session, msg); return; }
-      if (msg.t === 'trade_lock') { trades.lockOffer(session); return; }
-      if (msg.t === 'trade_confirm') {
-        const res = trades.confirmTrade(session);
-        if (res.completed) {
-          // Refresh cached authoritative characters for both traders only
-          for (const pid of [res.aId, res.bId]) {
-            const p = pid ? onlinePlayers.get(pid) : null;
-            if (p?.accountKey) {
-              const acc = db.getAccount(p.accountKey);
-              if (acc?.character) p.authChar = acc.character;
-            }
-          }
-        }
-        return;
-      }
-      if (msg.t === 'trade_cancel') { trades.cancelTradeForPlayer(session.id, `${session.name} canceló el intercambio.`); return; }
-
-      // 8. SHARED VFX, AUTHORITATIVE COMBAT & ALLY SUPPORT
-      if (msg.t === 'cast_vfx') {
-        broadcastZone(session.zoneId, {
-          t: 'vfx', kind: msg.kind, x: msg.x, y: msg.y, z: msg.z,
-          color: msg.color, radius: msg.radius, scale: msg.scale, life: msg.life,
-          skillId: msg.skillId || '', vfxTag: msg.vfxTag || '', yaw: msg.yaw || 0
-        }, session.id);
-        return;
-      }
-
-      if (msg.t === 'mob_hit') { world.handleMobDamage(session, msg); return; }
-      if (msg.t === 'pvp_hit') { world.handlePvpHit(session, msg); return; }
-      if (msg.t === 'ally_support') { world.handleAllySupport(session, msg); return; }
-      if (msg.t === 'raid_utility') { world.handleRaidUtility(session, msg); return; }
-
-      if (msg.t === 'trigger_seasonal_boss') {
-        const res = world.spawnSeasonalBoss(session, { force: session.isAdmin });
-        if (res.ok && res.event) {
-          for (const p of getPlayersInZone(res.event.zoneId)) {
-            p.ws.send(world.getZoneSnapshot(res.event.zoneId, p));
-          }
-        } else if (res.cooldownSec) {
-          ws.send({ t: 'chat', channel: 'system', text: `⏳ El jefe estacional reaparecerá en ${res.cooldownSec}s.` });
-        } else if (res.active && res.event) {
-          ws.send({
-            t: 'chat',
-            channel: 'world',
-            text: `${res.event.icon} [${res.event.name}] ¡${res.mob.name} ya está activo en ${ZONES[res.event.zoneId]?.name || res.event.zoneId}!`
-          });
-        }
-        return;
-      }
-
-      if (msg.t === 'mythic_teleport') {
-        const zId = msg.zoneId;
-        if (!MYTHIC_ZONES.has(zId) || !ZONES[zId]) {
-          ws.send({ t: 'chat', channel: 'system', text: '⚡ [Portal Mítico] Destino de mazmorra inválido.' });
-          return;
-        }
-        const char = loadLiveChar(session, db);
-        if (!session.isAdmin && !char?.keystone?.portals?.[zId]) {
-          ws.send({ t: 'chat', channel: 'system', text: `⚡ [Portal Mítico] Completa ${ZONES[zId].name} Mítica +10 en tiempo para desbloquear su Portal instantáneo.` });
-          return;
-        }
-        const oldZone = session.zoneId;
-        const zDef = ZONES[zId];
-        session.zoneId = zId;
-        session.x = zDef.spawn.x;
-        session.z = zDef.spawn.z;
-        session.y = terrainHeight(zId, zDef.spawn.x, zDef.spawn.z);
-        session.allowTeleportUntil = Date.now() + 4500;
-        session.lastMoveAt = Date.now();
-        session._deltaCache = null;
-        const updatedChar = onServerZoneVisited(session, zId, db);
-        ws.send({ t: 'mythic_teleport_ok', zoneId: zId, x: session.x, z: session.z, character: updatedChar });
-        ws.send(world.getZoneSnapshot(zId, session));
-        if (oldZone !== zId) {
-          if (session.partyId) syncParty(session.partyId);
-          broadcastRoster();
-        }
-        return;
-      }
-
-      // Punto 11: Abismos de Kalima (Contenido Solo por Niveles 1..11 con Compañero IA)
-      if (msg.t === 'start_abyss') {
-        const char = loadLiveChar(session, db);
-        const maxUnlocked = session.isAdmin ? ABYSS_MAX_TIER : Math.max(1, Math.min(ABYSS_MAX_TIER, Number(char?.abyss?.unlockedTier) || 1));
-        const reqTier = Math.max(1, Math.min(ABYSS_MAX_TIER, Math.floor(Number(msg.tier) || 1)));
-        if (reqTier > maxUnlocked) {
-          ws.send({ t: 'chat', channel: 'system', text: `🌀 [Abismos] Completa el Nivel ${maxUnlocked} primero para desbloquear el Nivel ${reqTier}.` });
-          return;
-        }
-        const role = COMPANION_ROLES[msg.role] ? msg.role : (char?.abyss?.companionRole || 'healer');
-        const updatedRoleChar = setAbyssCompanionRole(session, role, db);
-        const targetZone = 'kalima';
-        const oldZone = session.zoneId;
-        if (oldZone !== targetZone && ZONES[targetZone]) {
-          const zDef = ZONES[targetZone];
-          session.zoneId = targetZone;
-          session.x = zDef.spawn.x;
-          session.z = zDef.spawn.z;
-          session.y = terrainHeight(targetZone, zDef.spawn.x, zDef.spawn.z);
-          session.allowTeleportUntil = Date.now() + 4500;
-          session.lastMoveAt = Date.now();
-          session._deltaCache = null;
-          const visitedChar = onServerZoneVisited(session, targetZone, db);
-          ws.send({ t: 'mythic_teleport_ok', reason: 'abyss', zoneId: targetZone, x: session.x, z: session.z, character: visitedChar || updatedRoleChar });
-          ws.send(world.getZoneSnapshot(targetZone, session));
-          if (session.partyId) syncParty(session.partyId);
-          broadcastRoster();
-        } else if (updatedRoleChar) {
-          ws.send({ t: 'char_sync', character: updatedRoleChar });
-        }
-        world.startAbyssRun(session, reqTier, role);
-        return;
-      }
-
-      if (msg.t === 'abyss_role') {
-        const role = COMPANION_ROLES[msg.role] ? msg.role : 'healer';
-        const updatedChar = setAbyssCompanionRole(session, role, db);
-        world.setAbyssRole(session.id, role);
-        if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
-        const rDef = COMPANION_ROLES[role];
-        ws.send({ t: 'chat', channel: 'system', text: `🌀 [Compañero IA] Rol cambiado a ${rDef.name} (${rDef.roleLabel}).` });
-        return;
-      }
-
-      if (msg.t === 'abyss_leave') {
-        world.leaveAbyssRun(session.id, false);
-        return;
-      }
-
-      // 9. WORLD CHAT (with NDui Anti-Spam Filter)
-      if (msg.t === 'chat') {
-        if (!msg.text) return;
-        session._chatSpam = session._chatSpam || {};
-        const spamCheck = evaluateChatSpam(session._chatSpam, msg.text);
-        if (!spamCheck.ok) {
-          if (spamCheck.msg) ws.send({ t: 'chat', channel: 'system', text: spamCheck.msg });
-          return;
-        }
-        const fac = FACTION_DATA[session.factionId]?.short || 'Reino';
-        const gTag = session.guildTag ? `[${session.guildTag}] ` : '';
-        const titleTag = session.heroTitle ? ` <${session.heroTitle}>` : '';
-        broadcastAll({
-          t: 'chat', channel: 'world',
-          text: `[${fac}] ${gTag}${session.name}${titleTag}: ${spamCheck.text}`
-        });
-        return;
-      }
-
-      // 10. NON-ECONOMIC PREFERENCES & POSITION SAVE (Economy/Inventory/XP/Stats are 100% Server-Owned!)
-      if (msg.t === 'save_char' && session.accountKey && msg.character) {
-        const safePatch = {
-          ...msg.character,
-          zoneId: session.zoneId,
-          px: session.x,
-          pz: session.z,
-          pyaw: session.yaw
-        };
-        const res = db.saveCharacter(session.accountKey, safePatch);
-        if (res.ok && res.character) {
-          syncSessionFromChar(session, res.character);
-          if (msg.force) ws.send({ t: 'save_ack', ts: Date.now() });
-        }
-        return;
-      }
-
-      // 10B. AUTHORITATIVE SERVER ECONOMY, INVENTORY, CHAOS MACHINE, QUESTS & PROGRESSION ACTIONS
-      if (msg.t === 'eco_action') {
-        const res = executeEconomyAction(session, msg, db, Math.random, {
-          crywolfBlessing: world.isCrywolfBlessingActive()
-        });
-        ws.send({ t: 'eco_res', ...res });
-        return;
-      }
-
-      // 10C. AUTHORITATIVE SHARED ACCOUNT STASH (WARBAND / BAÚL COMPARTIDO)
-      if (msg.t === 'stash_action') {
-        if (session.isGuest || !session.accountKey) {
-          ws.send({
-            t: 'stash_res',
-            ok: false,
-            action: msg.action,
-            error: 'Inicia sesión con una cuenta registrada para usar el Baúl Compartido entre tus 7 personajes.'
-          });
-          return;
-        }
-        const res = db.stashTransact(session.accountKey, msg);
-        if (res.ok && res.character) {
-          syncSessionFromChar(session, res.character);
-        }
-        ws.send({
-          t: 'stash_res',
-          ok: !!res.ok,
-          action: msg.action,
-          msg: res.msg || '',
-          error: res.error || '',
-          character: res.character || null,
-          stash: res.stash || null
-        });
-        return;
-      }
-
-      // 11. AUTHORITATIVE ATOMIC AUCTION HOUSE 2.0 (Items + Jewels + Cancel + Persistent History)
-      if (msg.t === 'ah_list' || msg.t === 'ah_history') {
-        ws.send({ t: 'ah_sync', auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
-        return;
-      }
-
-      if (msg.t === 'ah_post') {
-        const res = db.postAuctionAuthoritative({
-          accountKey: session.accountKey,
-          type: msg.type === 'jewel' ? 'jewel' : 'item',
-          itemUid: msg.itemUid,
-          jewelKey: msg.jewelKey,
-          qty: msg.qty,
-          sellerName: session.name,
-          buyout: msg.buyout
-        });
-        if (!res.ok) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
-          return;
-        }
-        const refreshed = db.getAccount(session.accountKey);
-        if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
-        ws.send({ t: 'char_sync', character: refreshed?.character || res.character });
-        ws.send({ t: 'inv_sync', inventory: res.updatedInventory });
-        const auctions = db.getAuctions();
-        const history = db.getAuctionHistory(30);
-        broadcastAll({ t: 'ah_sync', auctions, history });
-        broadcastAll({
-          t: 'chat', channel: 'loot',
-          text: `[Subasta] ${session.name} publicó [${formatAuctionLabel(res.listing)}] por ${res.listing.buyout.toLocaleString()} Zen.`
-        });
-        return;
-      }
-
-      if (msg.t === 'ah_cancel') {
-        const res = db.cancelAuctionAuthoritative({
-          listingId: msg.id,
-          accountKey: session.accountKey
-        });
-        if (!res.ok) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
-          return;
-        }
-        const refreshed = db.getAccount(session.accountKey);
-        if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
-        const auctions = db.getAuctions();
-        const history = db.getAuctionHistory(30);
-        ws.send({
-          t: 'ah_cancel_res',
-          ok: true,
-          listing: res.listing,
-          character: refreshed?.character || res.character,
-          auctions,
-          history
-        });
-        broadcastAll({ t: 'ah_sync', auctions, history }, session.id);
-        return;
-      }
-
-      if (msg.t === 'ah_buy') {
-        if (session.isGuest || !session.accountKey) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: 'Inicia sesión con una cuenta registrada para comprar en la Casa de Subastas.', auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
-          return;
-        }
-        const res = db.buyAuctionAuthoritative({
-          listingId: msg.id,
-          buyerAccountKey: session.accountKey,
-          buyerName: session.name
-        });
-        if (!res.ok) {
-          ws.send({ t: 'ah_buy_res', ok: false, error: res.error, auctions: db.getAuctions(), history: db.getAuctionHistory(30) });
-          return;
-        }
-        const l = res.listing;
-        const refreshed = db.getAccount(session.accountKey);
-        if (refreshed?.character) syncSessionFromChar(session, refreshed.character);
-        const auctions = db.getAuctions();
-        const history = db.getAuctionHistory(30);
-        ws.send({ t: 'ah_buy_res', ok: true, listing: l, buyerZen: res.buyerZen, character: refreshed?.character || null, auctions, history });
-        broadcastAll({ t: 'ah_sync', auctions, history }, session.id);
-
-        if (!l.isNpc) {
-          const itemLabel = formatAuctionLabel(l);
-          const msgTxt = `[Subasta] ¡${session.name} compró tu [${itemLabel}] por ${l.buyout.toLocaleString()} Zen!`;
-          const onlineSeller = [...onlinePlayers.values()].find(p =>
-            (l.sellerAccount && p.accountKey === l.sellerAccount) || (!l.sellerAccount && p.name === l.seller)
-          );
-          if (onlineSeller) {
-            onlineSeller.authBudget.zenEarned += l.buyout;
-            if (onlineSeller.accountKey) {
-              const sAcc = db.getAccount(onlineSeller.accountKey);
-              if (sAcc?.character) {
-                sAcc.character.zen = (sAcc.character.zen || 0) + l.buyout;
-                db.setCharacterTrusted(onlineSeller.accountKey, sAcc.character);
-                onlineSeller.authChar = sAcc.character;
-              }
-            }
-            onlineSeller.ws.send({ t: 'ah_sale_paid', zen: l.buyout, text: msgTxt });
-          } else if (l.sellerAccount) {
-            db.creditOfflineSale(l.sellerAccount, l.buyout, msgTxt);
-          }
-        }
-        return;
+      const handler = authedHandlers.get(msg.t);
+      if (handler) {
+        await handler(session, msg, ws, connApi);
       }
     };
 
@@ -2306,5 +1209,5 @@ export function createGameServer({
     await new Promise(resolve => server.close(() => resolve()));
   }
 
-  return { server, db, world, start, stop, buildAdminMetrics };
+  return { server, db, world, onlinePlayers, start, stop, buildAdminMetrics };
 }

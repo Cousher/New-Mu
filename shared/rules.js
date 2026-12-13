@@ -1,3 +1,4 @@
+// @ts-check
 // Pure Shared Game Rules Module (Zero DOM / Zero Three.js — Used by Authoritative Server, Client & Automated Tests)
 import { CLASS_DATA, FACTION_DATA, HEROIC_PATHS, APEX_TALENTS, MASTER_TREE } from '../src/data/classes.js';
 import {
@@ -10,7 +11,7 @@ import {
   getItemEffectiveStats,
   getArmorSetBonuses
 } from '../src/data/items.js';
-import { ZONES, REPUTATIONS, getLegacyReturnXpBonus, ABYSS_MAX_TIER, COMPANION_ROLES } from '../src/data/world.js';
+import { ZONES, REPUTATIONS, getLegacyReturnXpBonus } from '../src/data/world.js';
 import { LORE_ENTRIES } from '../src/data/lore.js';
 import { cleanPlayerText } from './escape.js';
 
@@ -144,6 +145,13 @@ export function createDefaultLegacyReturn(nowMs = Date.now()) {
     weeksCompleted: 0,
     cosmeticClaimed: false
   };
+}
+
+export const ABYSS_DAILY_REWARD_CAP = 3;
+export const ABYSS_START_COOLDOWN_MS = 15000;
+
+export function createDefaultAbyssDailyLocks(nowMs = Date.now()) {
+  return { dayKey: getDailyCycleKey(nowMs), claimedTiers: {}, totalClaims: 0 };
 }
 
 export function createDefaultAbyss() {
@@ -629,13 +637,23 @@ export function computeHeroStats(char) {
   const aEne = Math.max(0, Number(alloc.ene) || 0);
   const aCmd = classId === 'dl' ? Math.max(0, Number(alloc.cmd) || 0) : 0;
 
+  const totalMu = {
+    str: (cls.baseMuStats?.str || 0) + aStr,
+    agi: (cls.baseMuStats?.agi || 0) + aAgi,
+    vit: (cls.baseMuStats?.vit || 0) + aVit,
+    ene: (cls.baseMuStats?.ene || 0) + aEne,
+    cmd: (cls.baseMuStats?.cmd || 0) + aCmd
+  };
+
   let maxHp = cls.baseStats.hp + (lv - 1) * cls.perLevel.hp + aVit * 7.0;
   let maxMp = cls.baseStats.mp + (lv - 1) * cls.perLevel.mp + aEne * 5.0;
-  let maxSd = 115 + lv * 22 + ((cls.baseMuStats.vit || 0) + aVit) * 2.5 + ((cls.baseMuStats.agi || 0) + aAgi) * 1.2;
+  let maxSd = 115 + lv * 22 + totalMu.vit * 2.5 + totalMu.agi * 1.2;
   let ap = cls.baseStats.ap + (lv - 1) * cls.perLevel.ap + aStr * 1.15 + (classId === 'fe' ? aAgi * 0.95 : aAgi * 0.25);
   let sp = cls.baseStats.sp + (lv - 1) * cls.perLevel.sp + aEne * 1.25;
   let armor = cls.baseStats.armor + (lv - 1) * cls.perLevel.armor + aAgi * 1.05 + aVit * 0.35;
   let crit = cls.baseStats.crit + (lv - 1) * cls.perLevel.crit + aAgi * 0.14 + aCmd * 0.16;
+  let critDmg = 1.55 + aCmd * 0.004;
+  let dodge = 2 + aAgi * 0.14;
   let excRate = 6;
   let skillDmg = 1.0 + aEne * 0.004;
   let equipDmgBonus = 0;
@@ -644,6 +662,12 @@ export function computeHeroStats(char) {
   let moveSpd = 1.0;
   let xpBonus = 0;
   let zenBonus = 0;
+  let haste = (cls.baseStats.haste || 0) + aAgi * 0.18;
+  let leech = 0;
+  let sdRegen = 0;
+  let sdBypass = 0;
+  let iLvlSum = 0;
+  let eqCount = 0;
 
   if (classId === 'dl') {
     ap += aCmd * 0.85;
@@ -656,6 +680,8 @@ export function computeHeroStats(char) {
     if (!itm || typeof itm !== 'object') continue;
     if (!canClassEquipItem(itm, classId)) continue;
     validEq[slotKey] = itm;
+    eqCount++;
+    iLvlSum += itm.iLvl || 1;
     const es = getItemEffectiveStats(itm);
     ap += es.ap || 0;
     sp += es.sp || 0;
@@ -664,14 +690,20 @@ export function computeHeroStats(char) {
     maxMp += es.mp || 0;
     maxSd += es.sdMax || 0;
     crit += es.crit || 0;
+    haste += es.haste || 0;
     excRate += es.excRate || 0;
     skillDmg += es.skillDmg || 0;
     equipDmgBonus += es.dmgMult || 0;
     dmgRed += es.dmgRed || 0;
     hpPct += es.hpPct || 0;
+    leech += es.leech || 0;
     moveSpd += es.moveSpd || 0;
     xpBonus += es.xpBonus || 0;
     zenBonus += es.zenBonus || 0;
+    sdRegen += es.sdRegen || 0;
+    sdBypass += es.sdBypass || 0;
+    critDmg += es.critDmg || 0;
+    dodge += es.dodge || 0;
   }
 
   const muSet = getArmorSetBonuses(validEq);
@@ -682,8 +714,6 @@ export function computeHeroStats(char) {
   let armorPct = 0;
   let mpPct = 0;
   let sdPct = 0;
-  let haste = 0;
-  let leech = 0;
   let cdr = 0;
   let healBonus = 0;
   let executeBonus = 0;
@@ -692,6 +722,7 @@ export function computeHeroStats(char) {
   let lowHpDmg = 0;
   let doubleRate = 0;
   let apexDmgPct = 0;
+  let swellBonus = false;
 
   const applyTalStat = (stat, v, pts) => {
     switch (stat) {
@@ -713,7 +744,7 @@ export function computeHeroStats(char) {
       case 'ccBonus': ccBonus += v; break;
       case 'bossDmg': bossDmg += v; break;
       case 'lowHpDmg': lowHpDmg += v; break;
-      case 'capstone_tank': armorPct += 0.10; break;
+      case 'capstone_tank': swellBonus = true; armorPct += 0.10; break;
     }
   };
 
@@ -737,7 +768,7 @@ export function computeHeroStats(char) {
     else if (m.stat === 'masterDef') { armorPct += m.val * pts; hpPct += 0.04 * pts; sdPct += 0.05 * pts; }
     else if (m.stat === 'excRate') excRate += m.val * pts;
     else if (m.stat === 'doubleRate') doubleRate += m.val * pts;
-    else if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; }
+    else if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; sdRegen += 0.015 * pts; }
     else if (m.stat === 'masterLoot') { zenBonus += m.val * pts; }
   }
 
@@ -768,12 +799,14 @@ export function computeHeroStats(char) {
     crit += (pr.critFlat || 0) * apexRanks;
     excRate += (pr.excRate || 0) * apexRanks;
     skillDmg += (pr.skillDmg || 0) * apexRanks;
+    leech += (pr.leech || 0) * apexRanks;
     dmgRed += (pr.dmgRed || 0) * apexRanks;
     moveSpd += (pr.moveSpd || 0) * apexRanks;
   }
 
   const masterScale = 1 + mlv * 0.015;
-  const totalDmgScale = masterScale * (muSet.dmgMult || 1) * (1 + Math.min(0.45, equipDmgBonus)) * (1 + apexDmgPct);
+  const baseDmgMult = (muSet.dmgMult || 1) * (1 + Math.min(0.45, equipDmgBonus)) * (1 + apexDmgPct);
+  const totalDmgScale = masterScale * baseDmgMult;
   ap = Math.round(ap * (1 + apPct) * totalDmgScale);
   sp = Math.round(sp * (1 + spPct) * totalDmgScale);
   armor = Math.round(armor * (1 + armorPct + (muSet.armorPct || 0)));
@@ -787,7 +820,7 @@ export function computeHeroStats(char) {
   const effCrit = applyDiminishingReturns(crit, 45, 70, 85);
   const effExcRate = applyDiminishingReturns(excRate, 40, 65, 78);
   const effDmgRed = applyDiminishingReturns(dmgRed, 0.35, 0.55, 0.68);
-  const effHaste = applyDiminishingReturns(haste, 25, 45, 65);
+  const effHaste = applyDiminishingReturns(haste, 35, 55, 65);
   const effDouble = applyDiminishingReturns(doubleRate, 18, 30, 42);
   const mechanics = getActiveHeroMechanics(char);
   const curWeek = getWeeklyCycleKey();
@@ -807,21 +840,33 @@ export function computeHeroStats(char) {
     sp: Math.max(6, sp),
     armor: Math.max(10, armor),
     crit: Math.round(effCrit * 10) / 10,
+    critDmg: Math.min(2.4, Math.round(critDmg * 100) / 100),
+    dodge: Math.min(24, Math.round(dodge * 10) / 10),
     excRate: Math.round(effExcRate),
     doubleRate: Math.round(effDouble * 10) / 10,
     haste: Math.round(effHaste * 10) / 10,
-    leech: Math.min(0.25, Math.round(leech * 1000) / 1000),
-    cdr: Math.min(0.35, Math.round(cdr * 1000) / 1000),
+    rawCrit: crit,
+    rawHaste: haste,
+    leech: Math.min(0.35, Math.round(leech * 1000) / 1000),
+    cdr: Math.min(0.45, Math.round(cdr * 1000) / 1000),
     healBonus: Math.min(0.80, Math.round(healBonus * 100) / 100),
+    healMult: +(1 + aEne * 0.006 + Math.min(0.80, healBonus)).toFixed(3),
     executeBonus: Math.min(0.60, Math.round(executeBonus * 100) / 100),
     ccBonus: Math.min(0.50, Math.round(ccBonus * 100) / 100),
     bossDmg: Math.min(0.45, Math.round(bossDmg * 100) / 100),
     lowHpDmg: Math.min(0.50, Math.round(lowHpDmg * 100) / 100),
+    swellBonus,
+    sdRegen: Math.round(sdRegen * 1000) / 1000,
+    sdBypass: Math.min(0.50, Math.round(sdBypass * 1000) / 1000),
     skillDmg: Math.min(2.8, skillDmg),
+    baseDmgMult,
     dmgRed: Math.round(effDmgRed * 1000) / 1000,
     moveSpd: Math.min(1.9, Math.round(moveSpd * 100) / 100),
     xpBonus: Math.min(1.0, Math.round(xpBonus * 100) / 100),
     zenBonus: Math.min(1.0, Math.round(zenBonus * 100) / 100),
+    iLvl: eqCount ? Math.round(iLvlSum / Math.max(4, eqCount)) : 1,
+    activeSetBonus: [...(muSet.labels || [])],
+    totalMu,
     trinketProc,
     mechanics
   };
@@ -859,9 +904,10 @@ export function computeServerHit({
     return { dmg, tag: ' ¡COMBO!', big: true, color: '#38bdf8', skill: null };
   }
 
-  const skill = cls.skills[skillIdx] || cls.skills[0];
-  if (!skill || !skill.dmgMult) {
-    return { dmg: Math.max(8, Math.round(power * 0.85)), tag: '', big: false, color: '#f8fafc', skill: null };
+  const safeIdx = Number.isInteger(skillIdx) ? skillIdx : 0;
+  const skill = safeIdx >= 0 && safeIdx < cls.skills.length ? cls.skills[safeIdx] : null;
+  if (!skill || !(Number(skill.dmgMult) > 0)) {
+    return { dmg: 0, tag: '', big: false, color: '#f8fafc', skill: null };
   }
 
   let dmg = power * skill.dmgMult * attackerStats.skillDmg * (0.90 + rng() * 0.22);
@@ -917,18 +963,32 @@ export function getMaxSkillReach(classId, skillIdx, isCombo = false, isReflect =
   return base + 5.5; // +5.5u latency & hitbox radius grace
 }
 
+export const SERVER_TELEPORT_RADIUS = 10;
+
 /**
  * Validates movement step against physical max speed (returns { ok, maxDist, actualDist }).
- * Scales cleanly with Wings, Mounts (Uniria/Dinorant/Dark Horse/Fenrir), and speed buffs.
+ * Server teleport grants ONLY authorize positions within SERVER_TELEPORT_RADIUS (10u) of the server-chosen target point!
  */
-export function validateMoveStep(prevPos, nextPos, dtSec, { sprinting = false, teleportReason = '', moveSpdMult = 1.0, serverTeleportGrant = false } = {}) {
+export function validateMoveStep(prevPos, nextPos, dtSec, {
+  sprinting = false,
+  teleportReason = '',
+  moveSpdMult = 1.0,
+  serverTeleportGrant = false,
+  serverTeleportTarget = null
+} = {}) {
   if (!prevPos || !nextPos) return { ok: true, maxDist: 0, actualDist: 0 };
   if (teleportReason === 'blink') {
     const dist = Math.hypot(nextPos.x - prevPos.x, nextPos.z - prevPos.z);
     return { ok: dist <= 20, maxDist: 20, actualDist: dist };
   }
   if (serverTeleportGrant && (teleportReason === 'zone' || teleportReason === 'portal' || teleportReason === 'respawn' || !teleportReason)) {
-    return { ok: true, maxDist: Infinity, actualDist: 0 };
+    if (serverTeleportTarget && Number.isFinite(serverTeleportTarget.x) && Number.isFinite(serverTeleportTarget.z)) {
+      const targetDist = Math.hypot(nextPos.x - serverTeleportTarget.x, nextPos.z - serverTeleportTarget.z);
+      if (targetDist <= SERVER_TELEPORT_RADIUS) {
+        return { ok: true, maxDist: SERVER_TELEPORT_RADIUS, actualDist: targetDist, usedTeleportGrant: true };
+      }
+      // Outside the server-fixed destination radius: fall through to normal speed check (prevents free 250u jumps!)
+    }
   }
   const dt = Math.max(0.05, Math.min(2.5, dtSec));
   const spdScale = Math.max(1.0, Math.min(1.9, Number(moveSpdMult) || 1.0));

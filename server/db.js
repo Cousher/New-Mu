@@ -204,8 +204,34 @@ export class RealmDB {
     this.legacyJsonPath = path.join(this.dataDir, legacyJsonName);
     this.engine = SQLiteMod?.DatabaseSync ? 'sqlite' : 'json';
 
+    this._stmtCache = new Map();
+    this._accountCache = new Map();
+    this._accountCacheMax = 256;
+
     if (this.engine === 'sqlite') {
-      this.sql = new SQLiteMod.DatabaseSync(this.sqlitePath);
+      const rawSql = new SQLiteMod.DatabaseSync(this.sqlitePath);
+      const stmtCache = this._stmtCache;
+      const accountCache = this._accountCache;
+      const origPrepare = rawSql.prepare.bind(rawSql);
+      rawSql.prepare = sqlText => {
+        let st = stmtCache.get(sqlText);
+        if (!st) {
+          const compiled = origPrepare(sqlText);
+          if (/\b(UPDATE|INSERT|DELETE)\b[\s\S]*\baccounts\b/i.test(sqlText)) {
+            const origRun = compiled.run.bind(compiled);
+            compiled.run = (...args) => {
+              const res = origRun(...args);
+              // Clear affected account cache entries immediately after any SQLite accounts mutation
+              accountCache.clear();
+              return res;
+            };
+          }
+          st = compiled;
+          stmtCache.set(sqlText, st);
+        }
+        return st;
+      };
+      this.sql = rawSql;
       this.initSqliteSchema();
       this.migrateFromLegacyJson();
       this.migrateLegacySingleCharacters();
@@ -231,6 +257,7 @@ export class RealmDB {
         username TEXT PRIMARY KEY,
         pass_hash TEXT NOT NULL,
         session_token TEXT NOT NULL,
+        token_issued_at INTEGER NOT NULL DEFAULT 0,
         is_admin INTEGER NOT NULL DEFAULT 0,
         banned_reason TEXT,
         guild_id TEXT,
@@ -314,6 +341,9 @@ export class RealmDB {
     }
     if (!cols.has('stash_json')) {
       this.sql.exec("ALTER TABLE accounts ADD COLUMN stash_json TEXT NOT NULL DEFAULT '{}'");
+    }
+    if (!cols.has('token_issued_at')) {
+      this.sql.exec('ALTER TABLE accounts ADD COLUMN token_issued_at INTEGER NOT NULL DEFAULT 0');
     }
   }
 
@@ -435,9 +465,21 @@ export class RealmDB {
 
   close() {
     this.flush();
+    this._accountCache?.clear();
+    this._stmtCache?.clear();
     if (this.sql) {
       try { this.sql.close(); } catch {}
     }
+  }
+
+  _cacheSetAccount(key, acc) {
+    if (!key || !acc || !this._accountCache) return;
+    if (this._accountCache.has(key)) this._accountCache.delete(key);
+    else if (this._accountCache.size >= this._accountCacheMax) {
+      const oldest = this._accountCache.keys().next().value;
+      if (oldest !== undefined) this._accountCache.delete(oldest);
+    }
+    this._accountCache.set(key, structuredClone(acc));
   }
 
   cleanUsername(u) {
@@ -454,6 +496,7 @@ export class RealmDB {
       username: r.username,
       passHash: r.pass_hash,
       sessionToken: r.session_token,
+      tokenIssuedAt: Number(r.token_issued_at) || Number(r.updated_at) || Number(r.created_at) || 0,
       isAdmin: isEnvAdmin(r.username, this.adminSet),
       bannedReason: r.banned_reason || null,
       guildId: r.guild_id || null,
@@ -473,8 +516,16 @@ export class RealmDB {
     const key = this.cleanUsername(usernameKey);
     if (!key) return null;
     if (this.engine === 'sqlite') {
+      const cached = this._accountCache?.get(key);
+      if (cached) {
+        const clone = structuredClone(cached);
+        clone.isAdmin = isEnvAdmin(clone.username, this.adminSet);
+        return clone;
+      }
       const r = this.sql.prepare('SELECT * FROM accounts WHERE username = ?').get(key);
-      return this.rowToAccount(r);
+      const acc = this.rowToAccount(r);
+      if (acc) this._cacheSetAccount(key, acc);
+      return acc;
     }
     const a = this.mem.accounts[key];
     if (!a) return null;
@@ -604,12 +655,13 @@ export class RealmDB {
       try {
       this.sql.prepare(`
         INSERT INTO accounts
-        (username, pass_hash, session_token, is_admin, pending_zen, sales_log_json, character_json, characters_json, active_char_id, stash_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, '[]', ?, ?, ?, ?, ?, ?)
+        (username, pass_hash, session_token, token_issued_at, is_admin, pending_zen, sales_log_json, character_json, characters_json, active_char_id, stash_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 0, '[]', ?, ?, ?, ?, ?, ?)
       `).run(
         key,
         passHash,
         token,
+        now,
         isAdmin,
         safeChar ? JSON.stringify(safeChar) : null,
         JSON.stringify(chars),
@@ -626,7 +678,7 @@ export class RealmDB {
       }
     } else {
       this.mem.accounts[key] = {
-        username: key, passHash, sessionToken: token, isAdmin: !!isAdmin,
+        username: key, passHash, sessionToken: token, tokenIssuedAt: now, isAdmin: !!isAdmin,
         bannedReason: null, guildId: null, guildRank: 'member',
         pendingZen: 0, salesLog: [],
         character: safeChar,
@@ -648,18 +700,21 @@ export class RealmDB {
     if (acc.bannedReason) return { ok: false, error: `Cuenta suspendida: ${acc.bannedReason}` };
     const valid = await verifyPassword(password, acc.passHash);
     if (!valid) return { ok: false, error: 'Contraseña incorrecta.' };
-    // A password login issues a fresh session token, so an old or leaked token stops working.
+    // A password login issues a fresh session token with a 30-day TTL, so old or leaked tokens stop working.
     const token = generateToken();
+    const issuedAt = Date.now();
     if (this.engine === 'sqlite') {
-      this.sql.prepare('UPDATE accounts SET session_token = ? WHERE username = ?').run(token, acc.username);
+      this.sql.prepare('UPDATE accounts SET session_token = ?, token_issued_at = ? WHERE username = ?').run(token, issuedAt, acc.username);
     } else if (this.mem.accounts[acc.username]) {
       this.mem.accounts[acc.username].sessionToken = token;
+      this.mem.accounts[acc.username].tokenIssuedAt = issuedAt;
       this.dirty = true;
     }
-    return { ok: true, account: { ...acc, sessionToken: token } };
+    return { ok: true, account: { ...acc, sessionToken: token, tokenIssuedAt: issuedAt } };
   }
 
-  loginWithToken(token) {
+  loginWithToken(token, nowMs = Date.now()) {
+    const SESSION_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
     const t = String(token || '').trim();
     if (t.length < 16) return { ok: false, error: 'Sesión expirada. Inicia sesión nuevamente.' };
     if (this.engine === 'sqlite') {
@@ -668,12 +723,19 @@ export class RealmDB {
         return { ok: false, error: 'Sesión expirada. Inicia sesión nuevamente.' };
       }
       const acc = this.rowToAccount(r);
+      if (acc.tokenIssuedAt > 0 && (nowMs - acc.tokenIssuedAt) > SESSION_TOKEN_TTL_MS) {
+        return { ok: false, error: 'Tu sesión caducó tras 30 días de inactividad. Inicia sesión nuevamente.', tokenInvalid: true };
+      }
       if (acc.bannedReason) return { ok: false, error: `Cuenta suspendida: ${acc.bannedReason}`, tokenInvalid: true };
       return { ok: true, account: acc };
     }
     for (const rawAcc of Object.values(this.mem.accounts)) {
       if (rawAcc && rawAcc.sessionToken && timingSafeStrEqual(t, rawAcc.sessionToken)) {
         const acc = this.getAccount(rawAcc.username);
+        const issued = Number(rawAcc.tokenIssuedAt) || Number(rawAcc.updatedAt) || Number(rawAcc.createdAt) || 0;
+        if (issued > 0 && (nowMs - issued) > SESSION_TOKEN_TTL_MS) {
+          return { ok: false, error: 'Tu sesión caducó tras 30 días de inactividad. Inicia sesión nuevamente.', tokenInvalid: true };
+        }
         if (acc.bannedReason) return { ok: false, error: `Cuenta suspendida: ${acc.bannedReason}`, tokenInvalid: true };
         return { ok: true, account: acc };
       }
@@ -746,6 +808,10 @@ export class RealmDB {
     const cleanName = String(playerName || '').trim().replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ _-]/g, '').slice(0, 18);
     if (cleanName.length < 2) {
       return { ok: false, error: 'El nombre del héroe debe tener al menos 2 caracteres.' };
+    }
+    const normalizedStaffCheck = cleanName.toLowerCase().replace(/[\s_-]+/g, '');
+    if (!acc.isAdmin && (isReservedAccountName(cleanName, this.adminSet) || isReservedAccountName(normalizedStaffCheck, this.adminSet))) {
+      return { ok: false, error: 'Ese nombre de héroe está reservado por la administración del reino.' };
     }
     if (chars.some(c => String(c.playerName || '').trim().toLowerCase() === cleanName.toLowerCase())) {
       return { ok: false, error: `Ya tienes un personaje llamado "${cleanName}" en esta cuenta.` };
@@ -1282,7 +1348,7 @@ export class RealmDB {
   /**
    * Authoritative Atomic Auction Purchase: checks buyer Zen on server, deducts Zen, grants item/jewel, removes listing & logs history!
    */
-  buyAuctionAuthoritative({ listingId, buyerAccountKey, buyerName = '', guestZen = null }) {
+  buyAuctionAuthoritative({ listingId, buyerAccountKey, buyerName = '', guestZen: _guestZen = null }) {
     let listing = null;
     if (this.engine === 'sqlite') {
       const r = this.sql.prepare('SELECT * FROM auctions WHERE id = ?').get(listingId);

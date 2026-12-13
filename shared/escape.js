@@ -1,3 +1,4 @@
+// @ts-check
 // Isomorphic XSS Prevention & Chat Anti-Spam Utilities (Shared across Client UI & Authoritative Server)
 
 const HTML_ESCAPE_MAP = {
@@ -17,6 +18,37 @@ const HTML_ESCAPE_RE = /[&<>"'`]/g;
 export function escapeHtml(val) {
   if (val === null || val === undefined) return '';
   return String(val).replace(HTML_ESCAPE_RE, ch => HTML_ESCAPE_MAP[ch] || ch);
+}
+
+const RAW_HTML_SYM = Symbol('mu.rawHtml');
+
+/**
+ * Marks a trusted static HTML fragment so `html\`...\`` does not double-escape it.
+ */
+export function raw(val) {
+  return { [RAW_HTML_SYM]: true, value: val === null || val === undefined ? '' : String(val) };
+}
+
+/**
+ * Auto-escaping HTML tagged template literal: every interpolated value is escaped
+ * via escapeHtml() by default unless explicitly wrapped with raw(...).
+ */
+export function html(strings, ...values) {
+  let out = strings[0] || '';
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (Array.isArray(v)) {
+      for (const item of v) {
+        out += item && typeof item === 'object' && item[RAW_HTML_SYM] ? item.value : escapeHtml(item);
+      }
+    } else if (v && typeof v === 'object' && v[RAW_HTML_SYM]) {
+      out += v.value;
+    } else {
+      out += escapeHtml(v);
+    }
+    out += strings[i + 1] || '';
+  }
+  return out;
 }
 
 const LOOKALIKES = { '<': '‹', '>': '›', '"': '″', "'": '’', '`': 'ˋ' };

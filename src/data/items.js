@@ -784,9 +784,10 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
   // Transmog only applies to slots that actually have an item equipped (never renders ghost armor over empty slots!).
   // For pants: only inherit armorSet on true pre-Phase-1 legacy saves that lacked the `pants` property altogether.
   const hasPantsKey = Object.prototype.hasOwnProperty.call(eq, 'pants');
-  const isFullSkin = typeof tm.armor === 'string' && tm.armor.startsWith('skin_');
+  const normArmorTm = normalizeSkinId(tm.armor);
+  const isFullSkin = typeof normArmorTm === 'string' && normArmorTm.startsWith('skin_');
   const helmSet   = tm.hideHelm ? baseSet : (eq.helm ? (tm.helm || helmVis?.setId || baseSet) : baseSet);
-  const armorSet  = isFullSkin ? tm.armor : (eq.armor ? (tm.armor || armorVis?.setId || baseSet) : baseSet);
+  const armorSet  = isFullSkin ? normArmorTm : (eq.armor ? (normArmorTm || armorVis?.setId || baseSet) : baseSet);
   const pantsSet  = eq.pants
     ? (tm.pants || pantsVis?.setId || baseSet)
     : (!hasPantsKey && eq.armor ? armorSet : baseSet);
@@ -1251,17 +1252,27 @@ export const SET_LABELS = {
   set_demonic: 'Demonic', set_lilium: 'Lilium', set_storm_blitz: 'Storm Blitz', set_queen: 'Queen',
   set_sacred_fire: 'Sacred Fire', set_storm_hard: 'Storm Hard', set_piercing: 'Piercing',
   set_phoenix_soul: 'Phoenix Soul',
-  skin_sasuke: 'Skin Custom: Shinobi Oscuro',
-  skin_freddy: 'Skin Custom: Pesadilla Carmesí',
+  skin_shadow_shinobi: 'Skin Custom: Shinobi Sombrío',
+  skin_crimson_nightmare: 'Skin Custom: Pesadilla Carmesí',
   skin_bann: 'Skin Custom: Inmortal Escarlata',
   skin_breeder: 'Skin Custom: Cazador Épico'
 };
 
+export const LEGACY_SKIN_ALIASES = Object.freeze({
+  skin_sasuke: 'skin_shadow_shinobi',
+  skin_freddy: 'skin_crimson_nightmare'
+});
+
+export function normalizeSkinId(skinId) {
+  if (typeof skinId !== 'string') return skinId;
+  return LEGACY_SKIN_ALIASES[skinId] || skinId;
+}
+
 export const LOUIS_CUSTOM_SKINS = [
-  { id: 'skin_sasuke',  name: 'Shinobi Oscuro (Sasuke)',    color: '#818cf8' },
-  { id: 'skin_freddy',  name: 'Pesadilla Carmesí (Freddy)', color: '#ef4444' },
-  { id: 'skin_bann',    name: 'Inmortal Escarlata (Ban)',   color: '#f43f5e' },
-  { id: 'skin_breeder', name: 'Cazador Épico (Breeder)',    color: '#38bdf8' }
+  { id: 'skin_shadow_shinobi',    name: 'Shinobi Sombrío',   color: '#818cf8' },
+  { id: 'skin_crimson_nightmare', name: 'Pesadilla Carmesí', color: '#ef4444' },
+  { id: 'skin_bann',              name: 'Inmortal Escarlata', color: '#f43f5e' },
+  { id: 'skin_breeder',           name: 'Cazador Épico',     color: '#38bdf8' }
 ];
 
 export const LOUIS_CLIENT_WINGS = ['wing_rf_cape', 'wing_rf_master_cloak', 'wing_condor'];

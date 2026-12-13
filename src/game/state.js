@@ -2,21 +2,21 @@
 import { CLASS_DATA, FACTION_DATA, MASTER_TREE, HEROIC_PATHS, APEX_TALENTS } from '../data/classes.js';
 import {
   ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, RESOURCE_NODES, MOSS_CHESTS,
-  MYTHIC_ZONES, getActiveMythicAffixes, getMythicAffixesForLevel, MYTHIC_RATING_MILESTONES,
+  MYTHIC_ZONES, getActiveMythicAffixes,
   PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier,
-  getActiveLegacyReturnEvent, getLegacyReturnXpBonus, LEGACY_RETURN_COSMETIC,
-  ABYSS_MAX_TIER, ABYSS_LOOT_MAX_PLUS, ABYSS_TIERS, COMPANION_ROLES
+  getActiveLegacyReturnEvent,
+  ABYSS_MAX_TIER, ABYSS_TIERS, COMPANION_ROLES
 } from '../data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../data/lore.js';
 import {
   generateItem, createWingsItem, createPetItem, createKundunBox, rollKundunBoxReward,
   redeemSetTokenItem,
   canClassEquipItem, formatAllowedClasses, rollOpenWorldDropClass,
-  makeItemUid, getItemEffectiveStats, getArmorSetBonuses, rollHarmonyOption,
+  makeItemUid, rollHarmonyOption,
   rollPvp380Option, SEED_SPHERES, calcSocketBonus, MATERIALS_INFO, PROFESSION_RECIPES,
   createDefaultWardrobe, extractWardrobeFromItems, mergeWardrobe,
   canCatalyzeToAncient, catalyzeItemToAncient, TRADING_POST_CATALOG,
-  getItemDisplayName, getEquipmentVisuals, getEquipmentVisualSummary, RARITIES, SLOTS, JEWEL_INFO,
+  getItemDisplayName, getEquipmentVisualSummary, RARITIES, SLOTS, JEWEL_INFO,
   CHAOS_RECIPES, SHOP_CATALOG, HONOR_SHOP_CATALOG, REP_REWARDS, ACHIEVEMENTS, generateAuctionListings,
   LOUIS_CUSTOM_SKINS, LOUIS_CLIENT_WINGS
 } from '../data/items.js';
@@ -27,7 +27,6 @@ import { sound } from '../engine/audio.js';
 import {
   MAX_HERO_LEVEL,
   MAX_MYTHIC_LEVEL,
-  LEGACY_KILLS_PER_RUN,
   isTalentPointLevel,
   getActiveSeasonInfo,
   MAX_PRESTIGE_RESETS,
@@ -39,10 +38,10 @@ import {
   scaleMobCombatStats,
   xpForLevel,
   masterXpForLevel,
-  getWeeklyCycleKey,
   createDefaultLegacyReturn,
   createDefaultAbyss,
   applyDiminishingReturns,
+  computeHeroStats,
   calcUpgradeSuccessRate,
   calcChaosUpgradeCost,
   calcBoxFusionCost,
@@ -55,12 +54,10 @@ import {
   MAX_GREMORY_SLOTS,
   PARTY_SUPPORT_BY_CLASS,
   SEAL_TIERS,
-  SEAL_ORDER,
   SEAL_EXCHANGE_RATIO,
   createDefaultSeals,
   getSealUpgradeSpec,
-  refreshCatalystCharges,
-  calcMythicRunScore
+  refreshCatalystCharges
 } from '../../shared/rules.js';
 import {
   createDefaultDaily,
@@ -1022,207 +1019,88 @@ export class GameState {
   }
 
   recalcStats(refill = false) {
-    const cls = this.classData;
-    const lv = this.level;
-    const b = cls.baseStats, pl = cls.perLevel;
-    const alloc = this.muStats || { str: 0, agi: 0, vit: 0, ene: 0, cmd: 0 };
-    const totalMu = this.getTotalMuStats();
+    // Single Source of Truth: delegate base/gear/set/talent/master/heroic/apex stats to shared/rules.js!
+    const base = computeHeroStats({
+      classId: this.classId,
+      level: this.level,
+      masterLevel: this.masterLevel,
+      muStats: this.muStats,
+      equipment: this.equipment,
+      talents: this.talents,
+      masterTalents: this.masterTalents,
+      heroicPath: this.heroicPath,
+      apexPoints: this.apexPoints,
+      legacyReturn: this.legacyReturn
+    });
 
-    let maxHp = b.hp + (lv - 1) * pl.hp + alloc.vit * 7;
-    let maxMp = b.mp + (lv - 1) * pl.mp + alloc.ene * 5;
-    let maxSd = Math.round(115 + lv * 22 + totalMu.vit * 2.5 + totalMu.agi * 1.2);
-    let ap = b.ap + (lv - 1) * pl.ap + alloc.str * 1.15 + (this.classId === 'fe' ? alloc.agi * 0.95 : alloc.agi * 0.25);
-    let sp = b.sp + (lv - 1) * pl.sp + alloc.ene * 1.25;
-    let armor = b.armor + (lv - 1) * pl.armor + alloc.agi * 1.05 + alloc.vit * 0.35;
-    let crit = b.crit + (lv - 1) * pl.crit + alloc.agi * 0.14 + alloc.cmd * 0.16;
-    let critDmg = 1.55 + alloc.cmd * 0.004;
-    let haste = b.haste + alloc.agi * 0.18;
-    let dodge = 2 + alloc.agi * 0.14;
-    let excRate = 6;
-    let doubleRate = 0;
-    let dmgRed = 0;
-    let leech = 0;
-    let cdr = 0;
-    let moveSpd = 1.0;
-    let skillDmg = 1.0 + alloc.ene * 0.004;
-    let healBonus = 1.0 + alloc.ene * 0.006;
-    let executeBonus = 0;
-    let ccBonus = 0;
-    let bossDmg = 0;
-    let lowHpDmg = 0;
-    let swellBonus = false;
-    let sdRegen = 0;
-    let sdBypass = 0;
-    let hpPct = 0, mpPct = 0, sdPct = 0, apPct = 0, spPct = 0, armorPct = 0;
-    let equipDmgBonus = 0, xpBonus = 0, zenBonus = 0;
-    let iLvlSum = 0, eqCount = 0;
-    const validEq = {};
+    let maxHp = base.maxHp;
+    const maxMp = base.maxMp;
+    let armor = base.armor;
+    const ap = base.ap;
+    const sp = base.sp;
+    let rawCrit = base.rawCrit;
+    let rawHaste = base.rawHaste;
+    let moveSpd = base.moveSpd;
 
-    // Equipment + Harmony Yellow Options + Pets & Trinkets bonuses (strict allowedClasses check)
-    for (const slot of Object.keys(this.equipment)) {
-      const itm = this.equipment[slot];
-      if (!itm || !canClassEquipItem(itm, this.classId)) continue;
-      validEq[slot] = itm;
-      eqCount++;
-      iLvlSum += itm.iLvl || 1;
-      const es = getItemEffectiveStats(itm);
-      ap += es.ap; sp += es.sp; armor += es.armor; maxHp += es.hp;
-      crit += es.crit; haste += es.haste; excRate += es.excRate;
-      dmgRed += es.dmgRed; hpPct += es.hpPct; leech += es.leech;
-      moveSpd += es.moveSpd;
-      equipDmgBonus += es.dmgMult || 0;
-      xpBonus += es.xpBonus || 0;
-      zenBonus += es.zenBonus || 0;
-      maxSd += es.sdMax || 0;
-      sdRegen += es.sdRegen || 0;
-      sdBypass += es.sdBypass || 0;
-      critDmg += es.critDmg || 0;
-      skillDmg += es.skillDmg || 0;
-      dodge += es.dodge || 0;
-    }
-
-    // MU Online 5-Piece Armor Set + Ancient Set Bonuses (2/5, 4/5, 5/5 +9/+13 & Ancient 2p/4p)
-    const muSet = getArmorSetBonuses(validEq);
-    armorPct += muSet.armorPct;
-    hpPct += muSet.hpPct;
-    sdPct += muSet.sdPct;
-    crit += muSet.critFlat || 0;
-    excRate += muSet.excRate || 0;
-    const activeSetBonus = [...muSet.labels];
-
-    // Helper to apply any talent stat cleanly (fixes all multi-stat & conditional talents!)
-    const applyTalStat = (stat, v, pts) => {
-      switch (stat) {
-        case 'armorPct': armorPct += v; break;
-        case 'hpPct': hpPct += v; break;
-        case 'mpPct': mpPct += v; break;
-        case 'apPct': apPct += v; break;
-        case 'spPct': spPct += v; break;
-        case 'dmgRed': dmgRed += v; break;
-        case 'skillDmg': skillDmg += v; break;
-        case 'critFlat': crit += v; break;
-        case 'hasteFlat': haste += v; break;
-        case 'excRate': excRate += v; break;
-        case 'leech': leech += v; break;
-        case 'cdr': cdr += v; break;
-        case 'moveSpd': moveSpd += v; break;
-        case 'healPct': healBonus += v; spPct += pts * 0.08; break;
-        case 'execute': executeBonus += v; break;
-        case 'ccBonus': ccBonus += v; break;
-        case 'bossDmg': bossDmg += v; break;
-        case 'lowHpDmg': lowHpDmg += v; break;
-        case 'capstone_tank': swellBonus = true; armorPct += 0.10; break;
-      }
-    };
-
-    for (const tree of cls.trees) {
-      for (const node of tree.nodes) {
-        const pts = this.talents[node.id] || 0;
-        if (!pts) continue;
-        applyTalStat(node.stat, node.val * pts, pts);
-        if (node.stat2) applyTalStat(node.stat2, (node.val2 || 0) * pts, pts);
-      }
-    }
-
-    // Master Tree bonuses
-    for (const m of MASTER_TREE) {
-      const pts = this.masterTalents[m.id] || 0;
-      if (!pts) continue;
-      if (m.stat === 'masterDmg') { apPct += m.val * pts; spPct += m.val * pts; }
-      if (m.stat === 'masterDef') { armorPct += m.val * pts; hpPct += 0.04 * pts; sdPct += 0.05 * pts; }
-      if (m.stat === 'excRate') excRate += m.val * pts;
-      if (m.stat === 'doubleRate') doubleRate += m.val * pts;
-      if (m.stat === 'masterSustain') { leech += m.val * pts; haste += 3 * pts; sdRegen += 0.015 * pts; }
-    }
-
-    // Fase 4: Sendas Heroicas (Nv. 20+) y Talento Ápice 1+2+1 (0..4 rangos)
-    let apexDmgPct = 0;
-    if (lv >= 20 && this.heroicPath) {
-      const hPath = (HEROIC_PATHS[this.classId] || []).find(hp => hp.id === this.heroicPath);
-      if (hPath?.bonuses) {
-        const hb = hPath.bonuses;
-        apPct += hb.apPct || 0;
-        spPct += hb.spPct || 0;
-        armorPct += hb.armorPct || 0;
-        hpPct += hb.hpPct || 0;
-        crit += hb.critFlat || 0;
-        haste += hb.hasteFlat || 0;
-        excRate += hb.excRate || 0;
-        skillDmg += hb.skillDmg || 0;
-        healBonus += hb.healPct || 0;
-        leech += hb.leech || 0;
-        dmgRed += hb.dmgRed || 0;
-        moveSpd += hb.moveSpd || 0;
-      }
-    }
-    const apexRanks = Math.max(0, Math.min(4, Math.floor(Number(this.apexPoints) || 0)));
-    if (apexRanks > 0 && APEX_TALENTS[this.classId]?.perRank) {
-      const pr = APEX_TALENTS[this.classId].perRank;
-      apPct += (pr.apPct || 0) * apexRanks;
-      spPct += (pr.spPct || 0) * apexRanks;
-      apexDmgPct += (pr.dmgPct || 0) * apexRanks + (apexRanks === 4 ? 0.06 : 0);
-      hpPct += (pr.hpPct || 0) * apexRanks;
-      crit += (pr.critFlat || 0) * apexRanks;
-      excRate += (pr.excRate || 0) * apexRanks;
-      skillDmg += (pr.skillDmg || 0) * apexRanks;
-      leech += (pr.leech || 0) * apexRanks;
-      dmgRed += (pr.dmgRed || 0) * apexRanks;
-      moveSpd += (pr.moveSpd || 0) * apexRanks;
-    }
-
-    // Guía de Lindormi (+2..+3 Mítica+): +12% velocidad de movimiento dentro de la instancia
+    // Guía del Iniciado (+2..+3 Mítica+): +12% velocidad de movimiento dentro de la instancia
     const activeMRun = this.mythicState?.activeRuns?.[this.zoneId];
     if (activeMRun?.active && Array.isArray(activeMRun.affixes) && activeMRun.affixes.includes('lindormi')) {
       moveSpd += 0.12;
     }
 
-    // Active Buffs (including WoW Flasks, Shadow Phantom Blessing, Trinket Procs, Bloodlust & MU Auras)
-    let dmgMult = muSet.dmgMult * (1 + Math.min(0.45, equipDmgBonus)) * (1 + apexDmgPct), dmgTakenMult = 1.0, reflect = 0, ignoreDef = false;
+    // Layer ONLY transient local active buffs (Flasks, Shadow Phantom, Trinket Procs, Raid Utility & MU Auras)
+    let dmgMult = base.baseDmgMult || 1.0;
+    let dmgTakenMult = 1.0;
+    let reflect = 0;
+    let ignoreDef = false;
+    let armorBuffMult = 1.0;
     for (const bf of Object.values(this.player.buffs)) {
-      if (bf.hpMult) maxHp *= bf.hpMult;
-      if (bf.armorMult) armor *= bf.armorMult;
+      if (bf.hpMult) maxHp = Math.round(maxHp * bf.hpMult);
+      if (bf.armorMult) armorBuffMult *= bf.armorMult;
       if (bf.dmgMult) dmgMult *= bf.dmgMult;
       if (bf.dmgTakenMult) dmgTakenMult *= bf.dmgTakenMult;
-      if (bf.critFlat) crit += bf.critFlat;
-      if (bf.hasteFlat) haste += bf.hasteFlat;
+      if (bf.critFlat) rawCrit += bf.critFlat;
+      if (bf.hasteFlat) rawHaste += bf.hasteFlat;
       if (bf.spdMult) moveSpd *= bf.spdMult;
       if (bf.reflect) reflect = Math.max(reflect, bf.reflect);
       if (bf.ignoreDef) ignoreDef = true;
     }
+    if (armorBuffMult !== 1.0) armor = Math.round(armor * armorBuffMult);
+    const maxSd = armorBuffMult !== 1.0
+      ? Math.max(base.maxSd, Math.round(base.maxSd + (armor - base.armor) * 1.4))
+      : base.maxSd;
 
-    maxHp = Math.round(maxHp * (1 + hpPct));
-    maxMp = Math.round(maxMp * (1 + mpPct));
-    maxSd = Math.round((maxSd + armor * 1.4) * (1 + sdPct));
-    ap = Math.round(ap * (1 + apPct));
-    sp = Math.round(sp * (1 + spPct));
-    armor = Math.round(armor * (1 + armorPct));
-
-    const effCrit = applyDiminishingReturns(crit, 45, 70, 85);
-    const effHaste = applyDiminishingReturns(haste, 35, 55, 65);
-    const effExcRate = applyDiminishingReturns(excRate, 40, 65, 78);
-    const effDmgRed = applyDiminishingReturns(dmgRed, 0.35, 0.55, 0.68);
+    const effCrit = applyDiminishingReturns(rawCrit, 45, 70, 85);
+    const effHaste = applyDiminishingReturns(rawHaste, 35, 55, 65);
 
     this.computed = {
       maxHp, maxMp, maxSd, ap, sp, armor,
       crit: Math.round(effCrit * 10) / 10,
-      critDmg: Math.min(2.4, Math.round(critDmg * 100) / 100),
+      critDmg: base.critDmg,
       haste: Math.round(effHaste),
-      dodge: Math.min(24, Math.round(dodge * 10) / 10),
-      excRate: Math.round(effExcRate),
-      doubleRate: Math.min(48, Math.round(doubleRate)),
-      dmgRed: Math.round(effDmgRed * 1000) / 1000,
+      dodge: base.dodge,
+      excRate: base.excRate,
+      doubleRate: Math.round(base.doubleRate),
+      dmgRed: base.dmgRed,
       dmgTakenMult, dmgMult, reflect, ignoreDef,
-      sdRegen, sdBypass: Math.min(0.50, sdBypass),
-      leech: Math.min(0.35, leech),
-      cdr: Math.min(0.45, cdr),
-      moveSpd: Math.min(1.85, moveSpd),
-      xpBonus: Math.min(1.0, Math.round(xpBonus * 100) / 100),
-      zenBonus: Math.min(1.0, Math.round(zenBonus * 100) / 100),
-      trinketProc: validEq.trinket?.proc ? { ...validEq.trinket.proc } : null,
-      skillDmg, healBonus, executeBonus, ccBonus, bossDmg, lowHpDmg, swellBonus,
-      iLvl: eqCount ? Math.round(iLvlSum / Math.max(4, eqCount)) : 1,
-      activeSetBonus,
-      totalMu
+      sdRegen: base.sdRegen,
+      sdBypass: base.sdBypass,
+      leech: base.leech,
+      cdr: base.cdr,
+      moveSpd: Math.min(1.9, Math.round(moveSpd * 100) / 100),
+      xpBonus: base.xpBonus,
+      zenBonus: base.zenBonus,
+      trinketProc: base.trinketProc,
+      skillDmg: base.skillDmg,
+      healBonus: base.healMult,
+      executeBonus: base.executeBonus,
+      ccBonus: base.ccBonus,
+      bossDmg: base.bossDmg,
+      lowHpDmg: base.lowHpDmg,
+      swellBonus: base.swellBonus,
+      iLvl: base.iLvl,
+      activeSetBonus: base.activeSetBonus,
+      totalMu: base.totalMu
     };
 
     this.player.maxHp = maxHp;
@@ -2683,7 +2561,7 @@ export class GameState {
   getNpcMarker(npc) {
     for (const qId of (npc.quests || [])) if (this.isQuestReady(qId)) return '?';
     // Also show golden '?' if this NPC is the target of an active talk_npc quest!
-    for (const [qId, aq] of Object.entries(this.activeQuests)) {
+    for (const [qId, _aq] of Object.entries(this.activeQuests)) {
       const q = QUESTS[qId];
       if (q && q.objective.type === 'talk_npc' && q.objective.targetNpc === npc.id) return '?';
     }

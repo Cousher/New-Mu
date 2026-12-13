@@ -11,7 +11,7 @@ import { refineMuMesh } from './modelGeometry.js';
 import { applySurfaceFinish } from './surfaceFinish.js';
 import { applyHeroFace } from './heroFaces.js';
 import { isCustomBackpiece, createClassBackpiece } from './classBackpieces.js';
-import { getSharedGeos, makeWingPair, injectMuEnchantShader } from './characterRig.js';
+import { getSharedGeos, makeWingPair } from './characterRig.js';
 import {
   applyMuDetailToMaterial,
   createMuEnchantUniforms,
@@ -1258,7 +1258,7 @@ export class ModelLibrary {
         activeAttackAction = null;
         if (actions.die) switchAction(actions.die, 'Die', 1.0, 0.08, true);
       },
-      update(dt, walkPhase, swingAnim, hitFlash, timeSec = 0, attackStyle = 'slash', attackSeq = 0, dead = false) {
+      update(dt, walkPhase, swingAnim, hitFlash, timeSec = 0, _attackStyle = 'slash', _attackSeq = 0, dead = false) {
         if (mixer) {
           if (dead || isDeadPlayed) {
             if (!isDeadPlayed) {
