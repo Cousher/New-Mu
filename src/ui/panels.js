@@ -3,7 +3,9 @@ import { CLASS_DATA, FACTION_DATA, MASTER_TREE, HEROIC_PATHS, APEX_TALENTS } fro
 import {
   ZONES, QUESTS, REPUTATIONS, MOSS_CHESTS, MYTHIC_AFFIXES, MYTHIC_ZONES,
   getActiveMythicAffixes, getMythicAffixesForLevel, MYTHIC_RATING_MILESTONES,
-  PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier
+  PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier,
+  getActiveLegacyReturnEvent, getLegacyReturnXpBonus, LEGACY_RETURN_COSMETIC,
+  ABYSS_MAX_TIER, ABYSS_LOOT_MAX_PLUS, ABYSS_TIERS, COMPANION_ROLES
 } from '../data/world.js';
 import { LORE_CATEGORIES, LORE_ENTRIES, LORE_STONES, NPC_DIALOGUES } from '../data/lore.js';
 import {
@@ -23,6 +25,7 @@ import {
   VAULT_MAX_PLUS,
   MAX_MYTHIC_LEVEL,
   MAX_MYTHIC_LOOT_LEVEL,
+  LEGACY_KILLS_PER_RUN,
   SEAL_TIERS,
   SEAL_ORDER,
   SEAL_EXCHANGE_RATIO,
@@ -688,6 +691,31 @@ export class PanelManager {
     const ico = this.getItemIcon(item, item.slot);
     const isBox = !!(item.isBox || item.slot === 'box');
 
+    if (item.isSetToken) {
+      const canUseTok = canClassEquipItem(item, this.state.classId);
+      const slotName = SLOTS[item.tokenSlot]?.name || 'Armadura';
+      const origLbl = item.origin === 'raid' ? 'Banda / Jefe' : 'Mazmorra';
+      const plusRng = item.origin === 'raid' ? '+7 a +9' : '+6 a +8';
+      return `
+        <div class="wow-tip is-box-tip" style="border-color:${rar.color}">
+          <div class="tip-head">
+            <div class="tip-icon is-box" style="border-color:${rar.color}">${itemArt(ico, 42)}</div>
+            <div>
+              <div class="wt-name" style="color:${rar.color}">${escapeHtml(item.name)}</div>
+              <div class="wt-sub">${rar.name} • Ficha de Set (<b>${escapeHtml(item.tokenGroupName || 'Grupo')}</b>) • <b>${escapeHtml(item.bind || 'BoE')}</b></div>
+              <div class="wt-cls ${canUseTok ? 'ok' : 'blocked'}">${canUseTok ? '✓' : '⛔'} Grupo: ${formatAllowedClasses(item.allowedClasses)}</div>
+            </div>
+          </div>
+          <div class="box-preview-box">
+            <div class="bp-title">${svgIcon('sparkle', 14, '#facc15')} Canje de Set Garantizado</div>
+            <div class="bp-desc">Forja una pieza de <b>${escapeHtml(slotName)}</b> adaptada a tu clase actual (${plusRng}, origen ${origLbl}, ligada al personaje). Compartible en <b>Baúl Compartido</b> o <b>Subasta [H]</b> antes de canjear.</div>
+          </div>
+          ${item.desc ? `<div class="wt-flav">${escapeHtml(item.desc)}</div>` : ''}
+          <div class="wt-val">Valor de venta si no deseas canjearla: <b>${(item.value || 1800).toLocaleString()} Zen</b></div>
+        </div>
+      `;
+    }
+
     if (isBox) {
       const t = item.boxTier || 1;
       const tierInfo = [
@@ -1274,16 +1302,17 @@ export class PanelManager {
           <div class="mu-bag-grid">
             ${shownBag.map(itm => {
               const isBox = !!(itm.isBox || itm.slot === 'box');
+              const isToken = !!itm.isSetToken;
               const rar = RARITIES[itm.rarity] || RARITIES.common;
               const isSel = !isEquipped && sel?.uid === itm.uid;
-              const canUse = isBox || canClassEquipItem(itm, s.classId);
+              const canUse = isToken ? canClassEquipItem(itm, s.classId) : (isBox || canClassEquipItem(itm, s.classId));
               const eqMatch = !isBox && itm.slot ? s.equipment[itm.slot] : null;
               const isUpgrade = !isBox && canUse && (!eqMatch || (itm.iLvl || 0) > (eqMatch.iLvl || 0));
               const ico = this.getItemIcon(itm, itm.slot);
-              const plusTxt = isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
-              const shortLbl = isBox ? `Kundun +${itm.boxTier || 1}` : itm.name;
-              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${!canUse ? 'wrong-class' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${escapeHtml(itm.uid)}" style="border-color:${!canUse ? '#991b1b' : rar.color}" title="${escapeHtml(getItemDisplayName(itm))} (${isBox ? 'doble clic para abrir' : canUse ? 'doble clic para equipar' : `Requiere: ${formatAllowedClasses(itm.allowedClasses)}`})">
-                ${isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : !canUse ? `<span class="bc-lock" title="Otra clase (${formatAllowedClasses(itm.allowedClasses)})">✕</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
+              const plusTxt = isToken ? 'SET' : isBox ? `+${itm.boxTier || 1}` : (itm.plus > 0 ? `+${itm.plus}` : '');
+              const shortLbl = isToken ? (SLOTS[itm.tokenSlot]?.name || 'Ficha') : isBox ? `Kundun +${itm.boxTier || 1}` : itm.name;
+              return `<button class="bag-cell mu-slot ${isBox ? 'is-box' : ''} ${!canUse ? 'wrong-class' : ''} ${isSel ? 'selected' : ''}" data-loc="bag" data-uid="${escapeHtml(itm.uid)}" style="border-color:${!canUse ? '#991b1b' : rar.color}" title="${escapeHtml(getItemDisplayName(itm))} (${isToken ? (canUse ? 'doble clic para canjear por pieza de tu clase' : `Grupo: ${formatAllowedClasses(itm.allowedClasses)}`) : isBox ? 'doble clic para abrir' : canUse ? 'doble clic para equipar' : `Requiere: ${formatAllowedClasses(itm.allowedClasses)}`})">
+                ${isToken ? `<span class="bc-star" title="Ficha de Set compartida (${formatAllowedClasses(itm.allowedClasses)})">${canUse ? '🎖' : '✕'}</span>` : isBox ? `<span class="bc-star" title="Caja de Kundun abrible">✦</span>` : !canUse ? `<span class="bc-lock" title="Otra clase (${formatAllowedClasses(itm.allowedClasses)})">✕</span>` : (isUpgrade ? `<span class="bc-up" title="Mejora vs equipado">▲</span>` : '')}
                 ${plusTxt ? `<span class="bc-plus">${plusTxt}</span>` : ''}
                 ${itemArt(ico, 33)}
                 <span class="bc-lbl">${escapeHtml(shortLbl)}</span>
@@ -1301,10 +1330,15 @@ export class PanelManager {
           ${sel ? `
             <div class="inv-actions">
               ${selIsBox ? `
-                <button class="btn-gold btn-open-box" id="actOpenBox" ${this.openingBoxUid === sel.uid ? 'disabled' : ''}>${svgIcon('sparkle', 16, '#1c1104')} ${this.openingBoxUid === sel.uid ? 'ABRIENDO CAJA...' : `ABRIR ${escapeHtml((sel.name || 'CAJA').toUpperCase())}`}</button>
-                <button class="btn-sub" id="actGoFusion">Fusionar 3x Cajas en Chaos Machine [G]</button>
+                ${sel.isSetToken ? `
+                  <button class="btn-gold btn-open-box" id="actOpenBox" ${this.openingBoxUid === sel.uid || !canClassEquipItem(sel, s.classId) ? 'disabled' : ''}>${svgIcon('sparkle', 16, '#1c1104')} ${!canClassEquipItem(sel, s.classId) ? `⛔ GRUPO ${formatAllowedClasses(sel.allowedClasses)}` : this.openingBoxUid === sel.uid ? 'CANJEANDO FICHA...' : `CANJEAR POR ${escapeHtml((SLOTS[sel.tokenSlot]?.name || 'SET').toUpperCase())} DE TU CLASE`}</button>
+                  ${!canClassEquipItem(sel, s.classId) ? `<div class="class-lock-tip">Esta Ficha pertenece a ${formatAllowedClasses(sel.allowedClasses)}. Guárdala en el <b>Baúl Compartido</b> para un personaje secundario o véndela en la <b>Subasta [H]</b>.</div>` : ''}
+                ` : `
+                  <button class="btn-gold btn-open-box" id="actOpenBox" ${this.openingBoxUid === sel.uid ? 'disabled' : ''}>${svgIcon('sparkle', 16, '#1c1104')} ${this.openingBoxUid === sel.uid ? 'ABRIENDO CAJA...' : `ABRIR ${escapeHtml((sel.name || 'CAJA').toUpperCase())}`}</button>
+                  <button class="btn-sub" id="actGoFusion">Fusionar 3x Cajas en Chaos Machine [G]</button>
+                `}
                 ${canStashSelected ? `<button class="btn-sub btn-stash-quick" id="actStashDeposit">Guardar en Baúl Compartido</button>` : ''}
-                <button class="btn-danger" id="actSell">Vender Caja (${(sel.value || 350).toLocaleString()} Zen)</button>
+                <button class="btn-danger" id="actSell">Vender (${(sel.value || 350).toLocaleString()} Zen)</button>
               ` : `
                 ${!isEquipped
                   ? (selCanClass
@@ -2780,6 +2814,20 @@ export class PanelManager {
       }
     ];
 
+    const legacyEv = getActiveLegacyReturnEvent();
+    const lr = s.legacyReturn || {};
+    const lrRuns = lr.weekKey === legacyEv.weekKey ? Math.min(4, Number(lr.runs) || 0) : 0;
+    const lrKills = lr.weekKey === legacyEv.weekKey ? (Number(lr.kills) || 0) : 0;
+    const lrXpPct = Math.round(getLegacyReturnXpBonus(lrRuns) * 100);
+    const lrWeeks = Math.max(0, Number(lr.weeksCompleted) || 0);
+
+    const abProg = s.abyss || { unlockedTier: 1, bestTier: 0, clears: 0, companionRole: 'healer' };
+    const maxAbyssTier = s.isAdmin ? ABYSS_MAX_TIER : Math.max(1, Math.min(ABYSS_MAX_TIER, Number(abProg.unlockedTier) || 1));
+    if (!this.abyssTierSel || this.abyssTierSel > maxAbyssTier) this.abyssTierSel = maxAbyssTier;
+    const selAbyssDef = ABYSS_TIERS[this.abyssTierSel - 1] || ABYSS_TIERS[0];
+    const selCompRole = COMPANION_ROLES[abProg.companionRole] ? abProg.companionRole : 'healer';
+    const abActive = s.abyssRun?.active ? s.abyssRun : null;
+
     this.bodyEl.innerHTML = `
       ${seasonal ? `
         <div class="seasonal-banner-box" style="border-color:${seasonal.color}88">
@@ -2790,6 +2838,19 @@ export class PanelManager {
           <button class="btn-gold" id="btnSeasonalBoss">${seasonal.icon} Ir a ${ZONES[seasonal.zoneId]?.name || seasonal.zoneId} (${seasonal.bossName})</button>
         </div>
       ` : ''}
+
+      <div class="seasonal-banner-box" style="border-color:${legacyEv.color}88;margin-top:8px">
+        <div>
+          <b style="color:${legacyEv.color}">${legacyEv.icon} Semana de Regreso — ${legacyEv.name}</b>
+          <div class="muted">${legacyEv.desc} Cada ${LEGACY_KILLS_PER_RUN} enemigos (o 1 jefe) suma <b>+5% XP</b> (4/4 = <b style="color:#4ade80">+30% XP fijo semanal</b> + 25 Cupones).</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:5px">
+            <span class="cp-chip ${lrRuns >= 4 ? 'ok' : ''}">Progreso semanal: <b>${lrRuns}/4</b>${lrRuns < 4 ? ` (${lrKills}/${LEGACY_KILLS_PER_RUN})` : ' ✓'}</span>
+            <span class="cp-chip" style="color:#4ade80">Bono XP activo: <b>+${lrXpPct}%</b></span>
+            <span class="cp-chip ${lr.cosmeticClaimed ? 'ok' : ''}">Constancia cosmético: <b>${Math.min(LEGACY_RETURN_COSMETIC.weeksRequired, lrWeeks)}/${LEGACY_RETURN_COSMETIC.weeksRequired} semanas</b>${lr.cosmeticClaimed ? ' ✓ Desbloqueado' : ` (${LEGACY_RETURN_COSMETIC.title})`}</span>
+          </div>
+        </div>
+        <button class="btn-gold" id="btnLegacyReturnGo">${legacyEv.icon} Viajar a ${ZONES[legacyEv.zoneId]?.name || legacyEv.zoneId}</button>
+      </div>
 
       <div class="mythic-banner-box">
         <div class="mb-top">
@@ -2821,6 +2882,37 @@ export class PanelManager {
             const unl = !!(mMilestones[ms.id] || mRating >= ms.rating);
             return `<span class="mplus-milestone-chip ${unl ? 'unlocked' : ''}">${unl ? '✓' : '🔒'} <b>${ms.rating} pts:</b> ${ms.rewardLabel}</span>`;
           }).join('')}
+        </div>
+      </div>
+
+      <div class="mythic-banner-box" style="border-color:#38bdf866;margin-top:8px">
+        <div class="mb-top">
+          <div>
+            <b style="color:#38bdf8">🌀 Abismos de Kalima (Solo por Niveles 1 → ${ABYSS_MAX_TIER} con Compañero IA)</b>
+            <div class="muted">Instancia corta de 3 oleadas + Jefe diseñada para jugar solo junto a tu Guardián IA. <b>Techo de botín propio: +${ABYSS_LOOT_MAX_PLUS} (Sellos de Mazmorra)</b> — no compite con Mítica+ ni Bandas.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:5px">
+              <span class="cp-chip">Desbloqueado: <b>Nivel ${maxAbyssTier}/${ABYSS_MAX_TIER}</b></span>
+              <span class="cp-chip">Mejor: <b>Nv.${abProg.bestTier || 0}</b> · Completados: <b>${abProg.clears || 0}</b></span>
+              <span class="cp-chip" style="color:#fde047">Recompensa Nv.${selAbyssDef.tier}: <b>Equipo +${selAbyssDef.maxPlus} + ${selAbyssDef.dungeonSeals} Sello(s) + ${selAbyssDef.traderCoins} Cupones</b></span>
+              ${abActive ? `<span class="cp-chip ok">🔥 EN CURSO: Nv.${abActive.tier} · Oleada ${abActive.wave}/${abActive.maxWaves} (${abActive.remainingMobs || 0} enemigos)</span>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <select id="selAbyssTier" class="wow-input" style="min-width:155px">
+              ${ABYSS_TIERS.slice(0, maxAbyssTier).map(t => `<option value="${t.tier}" ${this.abyssTierSel === t.tier ? 'selected' : ''}>🌀 Nivel ${t.tier} (Botín +${t.maxPlus})</option>`).join('')}
+            </select>
+            ${abActive
+              ? `<button class="btn-danger" id="btnAbyssLeave">Abandonar Abismo</button>`
+              : `<button class="btn-gold" id="btnAbyssStart">🌀 Entrar Nivel ${this.abyssTierSel}</button>`}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
+          <span class="muted" style="font-size:11.5px">Rol del Compañero IA:</span>
+          ${Object.values(COMPANION_ROLES).map(r => `
+            <button class="mini-act-btn ${selCompRole === r.id ? 'active' : ''}" data-abyss-role="${r.id}" style="${selCompRole === r.id ? `border-color:${r.color};color:${r.color}` : ''}" title="${r.desc}">
+              ${selCompRole === r.id ? '✓ ' : ''}${r.roleLabel} — ${r.name}
+            </button>
+          `).join('')}
         </div>
       </div>
 
@@ -2915,6 +3007,30 @@ export class PanelManager {
     this.bodyEl.querySelector('#btnSeasonalBoss')?.addEventListener('click', () => {
       s.triggerSeasonalBoss();
       this.close();
+    });
+    this.bodyEl.querySelector('#btnLegacyReturnGo')?.addEventListener('click', () => {
+      s.travelLegacyReturnZone();
+      this.close();
+    });
+    this.bodyEl.querySelector('#selAbyssTier')?.addEventListener('change', e => {
+      this.abyssTierSel = Math.max(1, Math.min(ABYSS_MAX_TIER, Number(e.target.value) || 1));
+      this.render();
+    });
+    this.bodyEl.querySelector('#btnAbyssStart')?.addEventListener('click', () => {
+      const res = s.startAbyssRun(this.abyssTierSel, selCompRole);
+      this.feedbackMsg = res.msg;
+      if (res.ok) this.close();
+      else this.render();
+    });
+    this.bodyEl.querySelector('#btnAbyssLeave')?.addEventListener('click', () => {
+      this.feedbackMsg = s.leaveAbyssRun().msg;
+      this.render();
+    });
+    this.bodyEl.querySelectorAll('[data-abyss-role]').forEach(b => {
+      b.addEventListener('click', () => {
+        this.feedbackMsg = s.setAbyssCompanionRole(b.dataset.abyssRole).msg;
+        this.render();
+      });
     });
     this.bodyEl.querySelector('#selMythicLv')?.addEventListener('change', e => {
       this.mythicLevelSel = Math.max(0, Math.min(MAX_MYTHIC_LEVEL, Number(e.target.value) || 0));

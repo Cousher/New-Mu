@@ -3,11 +3,14 @@ import { CLASS_DATA, FACTION_DATA, MASTER_TREE, HEROIC_PATHS, APEX_TALENTS } fro
 import {
   ZONES, MOB_TEMPLATES, QUESTS, REPUTATIONS, GOLDEN_INVASION_SPOTS, RESOURCE_NODES, MOSS_CHESTS,
   MYTHIC_ZONES, getActiveMythicAffixes, getMythicAffixesForLevel, MYTHIC_RATING_MILESTONES,
-  PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier
+  PREY_CONTRACTS, getActiveSeasonalEvent, getRepTier,
+  getActiveLegacyReturnEvent, getLegacyReturnXpBonus, LEGACY_RETURN_COSMETIC,
+  ABYSS_MAX_TIER, ABYSS_LOOT_MAX_PLUS, ABYSS_TIERS, COMPANION_ROLES
 } from '../data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../data/lore.js';
 import {
   generateItem, createWingsItem, createPetItem, createKundunBox, rollKundunBoxReward,
+  redeemSetTokenItem,
   canClassEquipItem, formatAllowedClasses, rollOpenWorldDropClass,
   makeItemUid, getItemEffectiveStats, getArmorSetBonuses, rollHarmonyOption,
   rollPvp380Option, SEED_SPHERES, calcSocketBonus, MATERIALS_INFO, PROFESSION_RECIPES,
@@ -23,6 +26,10 @@ import { findNearestMuWalkable, isMuSafeZone, onMuTerrainReady } from '../engine
 import { sound } from '../engine/audio.js';
 import {
   MAX_MYTHIC_LEVEL,
+  LEGACY_KILLS_PER_RUN,
+  getWeeklyCycleKey,
+  createDefaultLegacyReturn,
+  createDefaultAbyss,
   applyDiminishingReturns,
   calcUpgradeSuccessRate,
   calcChaosUpgradeCost,
@@ -130,6 +137,10 @@ export class GameState {
     this.seals = defSeals.seals;
     this.sealCap = defSeals.sealCap;
     this.bossPity = {};
+    this.bossTokenPity = {};
+    this.legacyReturn = createDefaultLegacyReturn();
+    this.abyss = createDefaultAbyss();
+    this.abyssRun = null;
     this.interruptMissFlash = null;
     this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 };
     this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
@@ -307,6 +318,9 @@ export class GameState {
       seals: this.seals || createDefaultSeals().seals,
       sealCap: this.sealCap || createDefaultSeals().sealCap,
       bossPity: this.bossPity || {},
+      bossTokenPity: this.bossTokenPity || {},
+      legacyReturn: this.legacyReturn || createDefaultLegacyReturn(),
+      abyss: this.abyss || createDefaultAbyss(),
       seedSpheres: this.seedSpheres || { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 },
       materials: this.materials || { ore: 0, crystal: 0, herb: 0, essence: 0 },
       professions: this.professions || { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
@@ -480,6 +494,13 @@ export class GameState {
       };
     }
     if (d.bossPity && typeof d.bossPity === 'object') this.bossPity = { ...d.bossPity };
+    if (d.bossTokenPity && typeof d.bossTokenPity === 'object') this.bossTokenPity = { ...d.bossTokenPity };
+    if (d.legacyReturn && typeof d.legacyReturn === 'object') {
+      this.legacyReturn = { ...createDefaultLegacyReturn(), ...d.legacyReturn };
+    }
+    if (d.abyss && typeof d.abyss === 'object') {
+      this.abyss = { ...createDefaultAbyss(), ...d.abyss };
+    }
     if (d.seedSpheres && typeof d.seedSpheres === 'object') this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0, ...d.seedSpheres };
     if (d.materials && typeof d.materials === 'object') this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0, ...d.materials };
     if (d.professions && typeof d.professions === 'object') this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1, ...d.professions };
@@ -628,6 +649,17 @@ export class GameState {
       apexSpentTalent: Math.max(0, Number(d.apexSpentTalent) || 0),
       apexSpentMaster: Math.max(0, Number(d.apexSpentMaster) || 0),
       jewels: d.jewels || { bless: 2, soul: 1, chaos: 1, life: 1, harmony: 0 },
+      seals: { world: 0, dungeon: 0, mythic: 0, raid: 0, ...(d.seals && typeof d.seals === 'object' ? d.seals : {}) },
+      sealCap: d.sealCap && typeof d.sealCap === 'object'
+        ? {
+            startWeek: Number.isFinite(Number(d.sealCap.startWeek)) ? Math.floor(Number(d.sealCap.startWeek)) : createDefaultSeals().sealCap.startWeek,
+            earned: { world: 0, dungeon: 0, mythic: 0, raid: 0, ...(d.sealCap.earned || {}) }
+          }
+        : createDefaultSeals().sealCap,
+      bossPity: d.bossPity && typeof d.bossPity === 'object' ? { ...d.bossPity } : {},
+      bossTokenPity: d.bossTokenPity && typeof d.bossTokenPity === 'object' ? { ...d.bossTokenPity } : {},
+      legacyReturn: d.legacyReturn && typeof d.legacyReturn === 'object' ? { ...createDefaultLegacyReturn(), ...d.legacyReturn } : createDefaultLegacyReturn(),
+      abyss: d.abyss && typeof d.abyss === 'object' ? { ...createDefaultAbyss(), ...d.abyss } : createDefaultAbyss(),
       seedSpheres: { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0, ...(d.seedSpheres && typeof d.seedSpheres === 'object' ? d.seedSpheres : {}) },
       materials: { ore: 0, crystal: 0, herb: 0, essence: 0, ...(d.materials && typeof d.materials === 'object' ? d.materials : {}) },
       professions: { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1, ...(d.professions && typeof d.professions === 'object' ? d.professions : {}) },
@@ -755,6 +787,10 @@ export class GameState {
     this.seals = initSeals.seals;
     this.sealCap = initSeals.sealCap;
     this.bossPity = {};
+    this.bossTokenPity = {};
+    this.legacyReturn = createDefaultLegacyReturn();
+    this.abyss = createDefaultAbyss();
+    this.abyssRun = null;
     this.seedSpheres = { fire: 0, water: 0, ice: 0, wind: 0, lightning: 0, earth: 0 };
     this.materials = { ore: 0, crystal: 0, herb: 0, essence: 0 };
     this.professions = { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 };
@@ -2261,6 +2297,21 @@ export class GameState {
       return { ok: true, pending: true, box, msg: `Abriendo ${box.name} en el servidor...` };
     }
 
+    if (box.isSetToken) {
+      const res = redeemSetTokenItem(box, this.classId);
+      if (!res.ok) return { ok: false, msg: res.msg };
+      this.inventory.splice(idx, 1, res.item);
+      if ((res.item.plus || 0) > (this.records.maxPlus || 0)) this.records.maxPlus = res.item.plus;
+      this.localWardrobe = mergeWardrobe(this.localWardrobe || createDefaultWardrobe(), extractWardrobeFromItems([res.item], this.classId));
+      const itemName = getItemDisplayName(res.item);
+      sound.playLevelUp();
+      this.pushBanner('✦ ¡FICHA DE SET CANJEADA!', itemName, RARITIES[res.item.rarity]?.color || '#ff8c1a');
+      const summary = `¡Canjeaste ${box.name}: forjaste [${itemName}] para tu clase!`;
+      this.addChat('loot', `🎖 ${summary}`);
+      this.save(true);
+      return { ok: true, box, item: res.item, zen: 0, jewel: null, jewelQty: 0, msg: summary };
+    }
+
     const reward = rollKundunBoxReward(box, this.classId, this.level);
     this.inventory.splice(idx, 1, reward.item);
     this.zen += reward.zen;
@@ -3653,7 +3704,7 @@ export class GameState {
     return { ok: true, msg: `⚡ Portal Mítico activado hacia ${ZONES[zoneId].name}.` };
   }
 
-  onServerZoneTeleport(zoneId, x, z) {
+  onServerZoneTeleport(zoneId, x, z, reason = 'mythic') {
     const zDef = ZONES[zoneId];
     if (!zDef) return;
     this.zoneId = zoneId;
@@ -3670,10 +3721,14 @@ export class GameState {
     this.vfx = [];
     this.telegraphs = [];
     this.remotePlayers.clear();
-    this.net?.markTeleport('mythic_portal');
+    this.net?.markTeleport(reason === 'abyss' ? 'abyss_entry' : 'mythic_portal');
     sound.playSkill('blink');
-    this.pushBanner(`⚡ PORTAL MÍTICO: ${zDef.name.toUpperCase()}`, zDef.subtitle, '#c084fc');
-    this.addChat('system', `⚡ [Portal Mítico +10] Llegaste al instante a ${zDef.name}.`);
+    if (reason === 'abyss') {
+      this.addChat('system', `🌀 [Abismos de Kalima] Ingresaste a ${zDef.name} junto a tu Compañero IA.`);
+    } else {
+      this.pushBanner(`⚡ PORTAL MÍTICO: ${zDef.name.toUpperCase()}`, zDef.subtitle, '#c084fc');
+      this.addChat('system', `⚡ [Portal Mítico +10] Llegaste al instante a ${zDef.name}.`);
+    }
     if (this.onUiNotify) this.onUiNotify('');
   }
 
@@ -3697,6 +3752,73 @@ export class GameState {
       }
     }
     return { ok: true, msg: `${ev.icon} ¡${ev.bossName} acecha en ${ZONES[ev.zoneId]?.name || ev.zoneId}!` };
+  }
+
+  travelLegacyReturnZone() {
+    const ev = getActiveLegacyReturnEvent();
+    if (!ev?.zoneId || !ZONES[ev.zoneId]) return { ok: false, msg: 'No hay zona de Ecos activa.' };
+    this.enterZone(ev.zoneId);
+    this.addChat('system', `${ev.icon} [${ev.name}] Viajaste a ${ZONES[ev.zoneId].name} (escalada a tu nivel real).`);
+    return { ok: true, msg: `Viajaste a ${ZONES[ev.zoneId].name}.` };
+  }
+
+  setAbyssCompanionRole(role = 'healer') {
+    const safeRole = COMPANION_ROLES[role] ? role : 'healer';
+    this.abyss = { ...createDefaultAbyss(), ...(this.abyss || {}), companionRole: safeRole };
+    if (this.abyssRun?.active) {
+      const rDef = COMPANION_ROLES[safeRole];
+      this.abyssRun = { ...this.abyssRun, role: safeRole, companionName: rDef.name, companionRoleLabel: rDef.roleLabel, companionModelKey: rDef.modelKey, companionColor: rDef.color };
+    }
+    if (this.onlineMode && this.net?.connected) {
+      this.net.setAbyssRole(safeRole);
+      return { ok: true, msg: `Cambiando Compañero IA a ${COMPANION_ROLES[safeRole].roleLabel}...` };
+    }
+    this.save(true);
+    return { ok: true, msg: `Compañero IA configurado como ${COMPANION_ROLES[safeRole].name} (${COMPANION_ROLES[safeRole].roleLabel}).` };
+  }
+
+  startAbyssRun(tier = 1, role = null) {
+    const safeRole = COMPANION_ROLES[role] ? role : (this.abyss?.companionRole || 'healer');
+    const maxUnlocked = this.isAdmin ? ABYSS_MAX_TIER : Math.max(1, Math.min(ABYSS_MAX_TIER, Number(this.abyss?.unlockedTier) || 1));
+    const safeTier = Math.max(1, Math.min(ABYSS_MAX_TIER, Math.floor(Number(tier) || 1)));
+    if (safeTier > maxUnlocked) {
+      return { ok: false, msg: `Completa el Abismo Nivel ${maxUnlocked} primero para desbloquear el Nivel ${safeTier}.` };
+    }
+    if (this.onlineMode && this.net?.connected) {
+      this.net.startAbyss(safeTier, safeRole);
+      return { ok: true, msg: `🌀 Iniciando Abismo Nivel ${safeTier} junto a ${COMPANION_ROLES[safeRole].name}...` };
+    }
+    // Offline local Abyss solo run
+    if (this.zoneId !== 'kalima') this.enterZone('kalima');
+    const tDef = ABYSS_TIERS[safeTier - 1] || ABYSS_TIERS[0];
+    const rDef = COMPANION_ROLES[safeRole];
+    this.abyss = { ...createDefaultAbyss(), ...(this.abyss || {}), companionRole: safeRole };
+    this.abyssRun = {
+      active: true, tier: safeTier, role: safeRole,
+      companionName: rDef.name, companionRoleLabel: rDef.roleLabel,
+      companionModelKey: rDef.modelKey, companionColor: rDef.color,
+      zoneId: this.zoneId, wave: 1, maxWaves: 3, remainingMobs: 3
+    };
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2;
+      const m = this.spawnMob('death_centurion', this.player.x + Math.cos(ang) * 8, this.player.z + Math.sin(ang) * 8, 2, 0, 1);
+      if (m) {
+        m.name = `${m.name} [Abismo ${safeTier}]`;
+        m.noRespawn = true;
+        m.maxHp = Math.round(m.maxHp * tDef.hpMult);
+        m.hp = m.maxHp;
+      }
+    }
+    this.pushBanner(`🌀 ABISMO NIVEL ${safeTier} · OLEADA 1/3`, `Compañero IA: ${rDef.name} (${rDef.roleLabel})`, '#c084fc');
+    return { ok: true, msg: `🌀 Abismo Nivel ${safeTier} iniciado (Compañero: ${rDef.roleLabel}).` };
+  }
+
+  leaveAbyssRun() {
+    if (this.onlineMode && this.net?.connected) {
+      this.net.leaveAbyss();
+    }
+    this.abyssRun = null;
+    return { ok: true, msg: 'Saliste del Abismo actual.' };
   }
 
   toggleHelper(forceState = null) {

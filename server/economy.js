@@ -34,7 +34,12 @@ import {
   makeItemUid,
   rollHarmonyOption,
   rollPvp380Option,
-  rollKundunBoxReward
+  rollKundunBoxReward,
+  SET_TOKEN_GROUPS,
+  BOSS_TOKEN_SLOTS,
+  getTokenGroupForClass,
+  createSetTokenItem,
+  redeemSetTokenItem
 } from '../src/data/items.js';
 import {
   ZONES,
@@ -44,7 +49,14 @@ import {
   MOSS_CHESTS,
   MYTHIC_RATING_MILESTONES,
   PREY_CONTRACTS,
-  getActiveSeasonalEvent
+  getActiveSeasonalEvent,
+  getActiveLegacyReturnEvent,
+  getLegacyReturnXpBonus,
+  LEGACY_RETURN_COSMETIC,
+  ABYSS_MAX_TIER,
+  ABYSS_LOOT_MAX_PLUS,
+  ABYSS_TIERS,
+  COMPANION_ROLES
 } from '../src/data/world.js';
 import { LORE_ENTRIES, LORE_STONES } from '../src/data/lore.js';
 import {
@@ -54,8 +66,12 @@ import {
   MAX_MYTHIC_LEVEL,
   MAX_MYTHIC_LOOT_LEVEL,
   VAULT_MAX_PLUS,
+  LEGACY_KILLS_PER_RUN,
   MAX_INVENTORY_SLOTS,
   MAX_GREMORY_SLOTS,
+  getWeeklyCycleKey,
+  createDefaultLegacyReturn,
+  createDefaultAbyss,
   xpForLevel,
   masterXpForLevel,
   calcUpgradeSuccessRate,
@@ -311,6 +327,28 @@ function ensureCharContainers(char) {
     char.sealCap.earned[sk] = Math.max(0, Math.floor(Number(char.sealCap.earned[sk]) || 0));
   }
   if (!char.bossPity || typeof char.bossPity !== 'object') char.bossPity = {};
+  if (!char.bossTokenPity || typeof char.bossTokenPity !== 'object') char.bossTokenPity = {};
+  const curWk = getWeeklyCycleKey();
+  if (!char.legacyReturn || typeof char.legacyReturn !== 'object') {
+    char.legacyReturn = createDefaultLegacyReturn();
+  }
+  if (char.legacyReturn.weekKey !== curWk) {
+    char.legacyReturn = {
+      weekKey: curWk,
+      kills: 0,
+      runs: 0,
+      weekCompleted: false,
+      weeksCompleted: Math.max(0, Math.floor(Number(char.legacyReturn.weeksCompleted) || 0)),
+      cosmeticClaimed: !!char.legacyReturn.cosmeticClaimed
+    };
+  }
+  if (!char.abyss || typeof char.abyss !== 'object') {
+    char.abyss = createDefaultAbyss();
+  }
+  char.abyss.unlockedTier = Math.max(1, Math.min(ABYSS_MAX_TIER, Math.floor(Number(char.abyss.unlockedTier) || 1)));
+  char.abyss.bestTier = Math.max(0, Math.min(ABYSS_MAX_TIER, Math.floor(Number(char.abyss.bestTier) || 0)));
+  char.abyss.clears = Math.max(0, Math.floor(Number(char.abyss.clears) || 0));
+  if (!COMPANION_ROLES[char.abyss.companionRole]) char.abyss.companionRole = 'healer';
 
   if (!char.seedSpheres || typeof char.seedSpheres !== 'object') {
     char.seedSpheres = { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 };
@@ -647,17 +685,63 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
   const mentorInfo = session.accountKey && db ? db.getWarbandMentorInfo(session.accountKey) : { count: 0, xpBonus: 0 };
   const seasonal = getActiveSeasonalEvent();
   const seasonalXpBonus = opts.seasonalActive ? (seasonal?.xpBonus || 0) : 0;
+  const legacyEv = getActiveLegacyReturnEvent();
+  const isLegacyZone = !!(zoneDef?.id && zoneDef.id === legacyEv.zoneId);
+  const legacyScaledLv = isLegacyZone && char.level > (mob.level || 1) + 4 ? char.level : (mob.level || 1);
+  const effMobXp = legacyScaledLv > (mob.level || 1)
+    ? Math.max(mob.xp, Math.round((48 + legacyScaledLv * 19) * (mob.rank === 'boss' ? 8 : mob.rank === 'elite' ? 2.5 : 1)))
+    : mob.xp;
+  const effMobZen = legacyScaledLv > (mob.level || 1)
+    ? Math.max(mob.zen, Math.round((40 + legacyScaledLv * 14) * (mob.rank === 'boss' ? 6 : mob.rank === 'elite' ? 2.2 : 1)))
+    : mob.zen;
   const streakXpBonus = Math.max(0, Math.min(0.20, Number(opts.streakXpBonus) || 0));
   const streakZenBonus = Math.max(0, Math.min(0.25, Number(opts.streakZenBonus) || 0));
 
   const bonus = 1 + (partyBonus || 0) + (derived.xpBonus || 0) + (mentorInfo.xpBonus || 0) + seasonalXpBonus + streakXpBonus;
-  const baseXpGain = Math.max(1, Math.round(mob.xp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
+  const baseXpGain = Math.max(1, Math.round(effMobXp * bonus * (helperActive ? HELPER_RATES.xpMult : 1)));
   // Fase 6: XP Descansada doubles ACTIVE hunting XP until the pool is spent (never for MU Helper AFK)
   const restedBonus = mob.pvp ? 0 : consumeRestedXp(char.daily, baseXpGain, { helper: helperActive });
   const xpGain = baseXpGain + restedBonus;
-  const zenGain = Math.max(1, Math.round(mob.zen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0) + streakZenBonus) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
+  const zenGain = Math.max(1, Math.round(effMobZen * (1 + (char.masterTalents?.m_zen || 0) * 0.12 + (derived.zenBonus || 0) + streakZenBonus) * spot.zenMult * (helperActive ? HELPER_RATES.zenMult : 1)));
 
   const lvlInfo = applyXpToChar(char, xpGain);
+  // Punto 9: Semana de Regreso ("Ecos del Pasado") — cada completado +5% XP (1..3), 4to = +30% XP fijo + constancia 4 semanas = cosmético
+  let legacyUpdate = null;
+  if (isLegacyZone && !helperActive) {
+    const lr = char.legacyReturn;
+    const prevRuns = lr.runs || 0;
+    const credit = mob.rank === 'boss' ? LEGACY_KILLS_PER_RUN : 1;
+    lr.kills = (lr.kills || 0) + credit;
+    while (lr.kills >= LEGACY_KILLS_PER_RUN && lr.runs < 4) {
+      lr.kills -= LEGACY_KILLS_PER_RUN;
+      lr.runs += 1;
+    }
+    if (lr.runs > prevRuns) {
+      let cosmeticUnlocked = false;
+      if (lr.runs >= 4 && !lr.weekCompleted) {
+        lr.weekCompleted = true;
+        lr.weeksCompleted = (lr.weeksCompleted || 0) + 1;
+        char.traderCoins = (char.traderCoins || 0) + 25;
+        advanceVaultProgress(char, 'events', 1, Math.min(MAX_HERO_LEVEL, Math.max(15, char.level)));
+        if (lr.weeksCompleted >= LEGACY_RETURN_COSMETIC.weeksRequired && !lr.cosmeticClaimed) {
+          lr.cosmeticClaimed = true;
+          cosmeticUnlocked = true;
+          grantTitleToChar(char, LEGACY_RETURN_COSMETIC.title);
+          if (session.accountKey && db?.getAccountWardrobe && db?.saveAccountWardrobe) {
+            const prevW = db.getAccountWardrobe(session.accountKey);
+            db.saveAccountWardrobe(session.accountKey, mergeWardrobe(prevW, LEGACY_RETURN_COSMETIC.wardrobe));
+          }
+        }
+      }
+      legacyUpdate = {
+        eventName: legacyEv.name,
+        runs: lr.runs,
+        xpPct: Math.round(getLegacyReturnXpBonus(lr.runs) * 100),
+        weeksCompleted: lr.weeksCompleted || 0,
+        cosmeticUnlocked
+      };
+    }
+  }
   // Fase 6: Contratos Diarios del Reino (authoritative progress)
   const dailyCompleted = advanceDailyContracts(char.daily, {
     type: 'kill',
@@ -850,11 +934,46 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     }
   }
 
+  // Punto 5: Fichas de Set compartidas por Grupo de Clases (Vanguardia / Arcana / Pacto) + reparto de ranuras por jefe + BLP
+  const bossTokenSpec = mob.rank === 'boss' ? BOSS_TOKEN_SLOTS[mob.tplId] : null;
+  let tokenDropInfo = null;
+  if (bossTokenSpec) {
+    const prevTokMiss = Math.max(0, Math.floor(Number(char.bossTokenPity[mob.tplId]) || 0));
+    const tokChance = Math.min(1.0, 0.42 + prevTokMiss * 0.12);
+    if (rng() < tokChance) {
+      char.bossTokenPity[mob.tplId] = 0;
+      const ownGrp = getTokenGroupForClass(char.classId);
+      const allGrpKeys = Object.keys(SET_TOKEN_GROUPS);
+      const chosenGrp = rng() < 0.65 ? ownGrp.id : allGrpKeys[Math.floor(rng() * allGrpKeys.length)];
+      const token = createSetTokenItem({
+        groupId: chosenGrp,
+        slot: bossTokenSpec.slot,
+        level: Math.max(mob.level || 40, legacyScaledLv),
+        origin: dropOrigin === 'mythic' ? 'raid' : bossTokenSpec.origin,
+        bossName: mob.name
+      });
+      token.uid = 'srv_tok_' + makeItemUid();
+      const uid = makeDropUid();
+      const [dx, dz] = scatterPos();
+      const drop = {
+        uid, id: uid, kind: 'box', item: token,
+        label: token.name, color: SET_TOKEN_GROUPS[chosenGrp]?.color || '#facc15',
+        x: dx, z: dz, age: 0, life: 60
+      };
+      session.pendingDrops.set(uid, { ...drop, zoneId: zoneDef.id, createdAt: now });
+      drops.push(drop);
+      tokenDropInfo = { dropped: true, name: token.name, group: chosenGrp, slot: bossTokenSpec.slot, pityTriggered: prevTokMiss >= 2 };
+    } else {
+      char.bossTokenPity[mob.tplId] = prevTokMiss + 1;
+      tokenDropInfo = { dropped: false, misses: prevTokMiss + 1, nextChancePct: Math.min(100, Math.round((0.42 + (prevTokMiss + 1) * 0.12) * 100)) };
+    }
+  }
+
   const gearChance = Math.min(0.95, ((mob.rank === 'boss' || mob.golden) ? 0.90 : mob.rank === 'elite' ? 0.62 : 0.30) + spot.gearBonus);
   if (!bossTrinketRolled && rng() < gearChance) {
     let itm = null;
     if (isSmartLoot && rng() < 0.14) {
-      itm = generateItem({ level: mob.level, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', origin: dropOrigin, rng });
+      itm = generateItem({ level: legacyScaledLv, classId: char.classId, slot: rng() < 0.65 ? 'trinket' : 'pet', bind: 'BoE', origin: dropOrigin, rng });
     } else if (!isSmartLoot && rng() < 0.11) {
       const specialSlot = rng() < 0.62 ? 'trinket' : 'pet';
       if (specialSlot === 'pet') {
@@ -862,7 +981,7 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
         itm = createPetItem(starterPets[Math.floor(rng() * starterPets.length)], { bind: 'BoE' });
         itm.origin = dropOrigin;
       } else {
-        itm = generateItem({ level: mob.level, classId: char.classId, slot: 'trinket', bind: 'BoE', origin: dropOrigin, rng });
+        itm = generateItem({ level: legacyScaledLv, classId: char.classId, slot: 'trinket', bind: 'BoE', origin: dropOrigin, rng });
       }
     } else {
       const forcedRar = mob.rank === 'boss'
@@ -875,7 +994,7 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
       const dropClassId = isSmartLoot ? char.classId : rollOpenWorldDropClass(char.classId, rng);
       const dropBind = !isSmartLoot && dropClassId !== char.classId ? 'BoE' : null;
       itm = generateItem({
-        level: mob.level,
+        level: legacyScaledLv,
         classId: dropClassId,
         rarity: forcedRar,
         bind: dropBind,
@@ -938,10 +1057,80 @@ export function applyServerMobReward(session, mob, zoneDef, partyBonus, db, rng 
     vaultUnlocked,
     sealGrant,
     bossPityInfo,
+    tokenDropInfo,
+    legacyUpdate,
     restedBonus,
     dailyCompleted,
     lvlInfo,
     drops,
+    unlockedAch,
+    character: char
+  };
+}
+
+/**
+ * Updates the player's AI Companion role for Solo Abyss runs (Punto 11).
+ */
+export function setAbyssCompanionRole(session, role, db) {
+  const char = loadLiveChar(session, db);
+  if (!char) return null;
+  if (!COMPANION_ROLES[role]) return char;
+  char.abyss.companionRole = role;
+  persistChar(session, char, db);
+  return char;
+}
+
+/**
+ * Grants authoritative Solo Abyss Tier 1..11 completion rewards (strict cap <= +9, dungeon origin, below Mythic+/Raid!).
+ */
+export function grantAbyssClearReward(session, tier, db, rng = Math.random) {
+  const char = loadLiveChar(session, db);
+  if (!char) return null;
+  const safeTier = Math.max(1, Math.min(ABYSS_MAX_TIER, Math.floor(Number(tier) || 1)));
+  const tDef = ABYSS_TIERS[safeTier - 1] || ABYSS_TIERS[0];
+
+  char.abyss.clears = (char.abyss.clears || 0) + 1;
+  if (safeTier > (char.abyss.bestTier || 0)) char.abyss.bestTier = safeTier;
+  if (safeTier >= (char.abyss.unlockedTier || 1) && safeTier < ABYSS_MAX_TIER) {
+    char.abyss.unlockedTier = Math.min(ABYSS_MAX_TIER, safeTier + 1);
+  }
+
+  const gearSlots = ['weapon', 'offhand', 'helm', 'armor', 'pants', 'gloves', 'boots', 'ring'];
+  const pickedSlot = gearSlots[Math.floor(rng() * gearSlots.length)];
+  const cappedPlus = Math.min(ABYSS_LOOT_MAX_PLUS, tDef.maxPlus);
+  const rarity = safeTier >= 9 ? 'epic' : safeTier >= 4 ? (rng() < 0.55 ? 'epic' : 'rare') : 'rare';
+  const item = generateItem({
+    level: Math.min(MAX_HERO_LEVEL, Math.max(char.level, tDef.reqLv + 2)),
+    classId: char.classId,
+    slot: pickedSlot,
+    rarity,
+    plus: cappedPlus,
+    bind: 'BoP',
+    origin: 'dungeon',
+    rng
+  });
+  item.uid = 'srv_abyss_' + makeItemUid();
+  const dest = addItemToCharBag(char, item, tDef.name);
+
+  char.zen += tDef.zenReward;
+  char.traderCoins = (char.traderCoins || 0) + tDef.traderCoins;
+  const sealRes = grantSealWithCap(char, 'dungeon', tDef.dungeonSeals);
+  const vaultUnlocked = advanceVaultProgress(char, 'boss', 1, tDef.vaultDiffLv);
+  if (safeTier >= 11) grantTitleToChar(char, 'Conquistador del Abismo');
+  const unlockedAch = checkAchievementsServer(char);
+  persistChar(session, char, db);
+
+  return {
+    tier: safeTier,
+    tierName: tDef.name,
+    item,
+    itemName: getItemDisplayName(item),
+    dest,
+    zen: tDef.zenReward,
+    traderCoins: tDef.traderCoins,
+    sealsGranted: sealRes.granted,
+    unlockedNextTier: char.abyss.unlockedTier,
+    vaultUnlocked,
     unlockedAch,
     character: char
   };
@@ -1077,6 +1266,22 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
       if (idx < 0) return fail('Caja no encontrada en tu mochila.', 'inventory');
       const box = char.inventory[idx];
       if (!box.isBox && box.slot !== 'box') return fail('Este objeto no es una caja de botín.', 'inventory');
+
+      // Punto 5: Canje autoritativo de Ficha de Set compartida por grupo de clases
+      if (box.isSetToken) {
+        const res = redeemSetTokenItem(box, char.classId, rng);
+        if (!res.ok) return fail(res.msg, 'inventory');
+        res.item.uid = 'srv_set_' + makeItemUid();
+        char.inventory.splice(idx, 1, res.item);
+        if ((res.item.plus || 0) > (char.records.maxPlus || 0)) char.records.maxPlus = res.item.plus;
+        const itemName = getItemDisplayName(res.item);
+        return ok(`¡Canjeaste ${box.name}: forjaste [${itemName}] para tu clase!`, {
+          topic: 'inventory',
+          sound: 'levelup',
+          banner: { title: '✦ ¡FICHA DE SET CANJEADA!', sub: itemName, color: RARITIES[res.item.rarity]?.color || '#ff8c1a' },
+          boxReveal: { boxName: box.name, box: { name: box.name, boxTier: box.boxTier || 5, isSetToken: true }, item: res.item, zen: 0, jewel: null, jewelQty: 0 }
+        });
+      }
 
       const reward = rollKundunBoxReward(box, char.classId, char.level);
       reward.item.uid = 'srv_' + makeItemUid();

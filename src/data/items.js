@@ -1564,8 +1564,107 @@ export function rollKundunBoxReward(box, classId = 'dk', playerLevel = 1) {
   return { item, zen, jewel, jewelQty };
 }
 
+export const SET_TOKEN_GROUPS = {
+  vanguard: { id: 'vanguard', name: 'Ficha de Vanguardia', classes: ['dk', 'mg', 'rf'], color: '#f97316', label: 'Vanguardia (DK / MG / RF)' },
+  arcane:   { id: 'arcane',   name: 'Ficha Arcana',        classes: ['dw', 'sum'],       color: '#a855f7', label: 'Arcana (DW / SUM)' },
+  pact:     { id: 'pact',     name: 'Ficha del Pacto',     classes: ['fe', 'dl'],        color: '#38bdf8', label: 'Pacto (FE / DL)' }
+};
+
+// Fair slot distribution across MU bosses so no single boss monopolizes the best pieces
+export const BOSS_TOKEN_SLOTS = {
+  balrog_boss:     { slot: 'gloves', origin: 'dungeon' },
+  balgass_boss:    { slot: 'gloves', origin: 'raid' },
+  king_golem_boss: { slot: 'gloves', origin: 'raid' },
+  hydra_boss:      { slot: 'boots',  origin: 'dungeon' },
+  medusa_boss:     { slot: 'boots',  origin: 'raid' },
+  zaikan_boss:     { slot: 'helm',   origin: 'dungeon' },
+  phoenix_boss:    { slot: 'helm',   origin: 'raid' },
+  ig_gaion:        { slot: 'helm',   origin: 'raid' },
+  cursed_santa:    { slot: 'helm',   origin: 'dungeon' },
+  hell_maine_boss: { slot: 'pants',  origin: 'dungeon' },
+  maya_nightmare:  { slot: 'pants',  origin: 'raid' },
+  maya_hand_boss:  { slot: 'pants',  origin: 'raid' },
+  anubisath_boss:  { slot: 'pants',  origin: 'raid' },
+  kundun_boss:     { slot: 'armor',  origin: 'raid' },
+  selupan_boss:    { slot: 'armor',  origin: 'raid' },
+  erohim_boss:     { slot: 'armor',  origin: 'raid' }
+};
+
+export function getTokenGroupForClass(classId = 'dk') {
+  for (const grp of Object.values(SET_TOKEN_GROUPS)) {
+    if (grp.classes.includes(classId)) return grp;
+  }
+  return SET_TOKEN_GROUPS.vanguard;
+}
+
+export function createSetTokenItem({ groupId = 'vanguard', slot = 'armor', level = 50, origin = 'raid', bossName = '' } = {}) {
+  const grp = SET_TOKEN_GROUPS[groupId] || SET_TOKEN_GROUPS.vanguard;
+  const safeSlot = ['helm', 'armor', 'pants', 'gloves', 'boots'].includes(slot) ? slot : 'armor';
+  const slotName = SLOTS[safeSlot]?.name || safeSlot;
+  const lv = Math.max(10, Math.min(60, Math.round(Number(level) || 50)));
+  const safeOrigin = origin === 'dungeon' ? 'dungeon' : 'raid';
+  const rarity = safeOrigin === 'raid' && lv >= 46 ? 'legendary' : 'epic';
+  return {
+    uid: makeItemUid(),
+    name: `${grp.name} (${slotName})`,
+    slot: 'box',
+    isBox: true,
+    isSetToken: true,
+    tokenGroup: grp.id,
+    tokenSlot: safeSlot,
+    tokenOrigin: safeOrigin,
+    tokenLevel: lv,
+    boxTier: rarity === 'legendary' ? 5 : 4,
+    rarity,
+    reqLv: Math.max(1, lv - 6),
+    iLvl: Math.round(lv * 1.5 + (rarity === 'legendary' ? 14 : 8)),
+    plus: 0,
+    luck: false,
+    addOpt: 0,
+    bind: 'BoE',
+    allowedClasses: [...grp.classes],
+    stats: {},
+    excOptions: [],
+    origin: safeOrigin,
+    flavor: `Canjea esta Ficha en tu Mochila [B] para forjar ${slotName} de tu clase (${grp.label})${bossName ? ` · Botín de ${bossName}` : ''}. Compartible en Grupo o Baúl de Cuenta.`,
+    value: rarity === 'legendary' ? 6800 : 4200
+  };
+}
+
+export function redeemSetTokenItem(token, classId = 'dk', rng = Math.random) {
+  if (!token?.isSetToken) return { ok: false, msg: 'Este objeto no es una Ficha de Set.' };
+  const grp = SET_TOKEN_GROUPS[token.tokenGroup] || null;
+  const allowed = Array.isArray(token.allowedClasses) && token.allowedClasses.length
+    ? token.allowedClasses
+    : (grp?.classes || null);
+  if (allowed && !allowed.includes(classId)) {
+    return {
+      ok: false,
+      msg: `Esta Ficha pertenece a ${grp?.label || formatAllowedClasses(allowed)}. Guárdala en tu Baúl Compartido [B] para un personaje secundario o véndela en la Subasta [H].`
+    };
+  }
+  const slot = ['helm', 'armor', 'pants', 'gloves', 'boots'].includes(token.tokenSlot) ? token.tokenSlot : 'armor';
+  const lv = Math.max(10, Math.min(60, Math.round(Number(token.tokenLevel) || 50)));
+  const origin = token.tokenOrigin === 'dungeon' ? 'dungeon' : 'raid';
+  const rarity = token.rarity === 'legendary' || (origin === 'raid' && rng() < 0.45) ? 'legendary' : 'epic';
+  const plus = origin === 'raid' ? (7 + Math.floor(rng() * 3)) : (6 + Math.floor(rng() * 3)); // +7..+9 raid, +6..+8 dungeon
+  const item = generateItem({
+    level: lv,
+    classId,
+    slot,
+    rarity,
+    plus,
+    bind: 'BoP',
+    origin,
+    rng
+  });
+  item.luck = true;
+  return { ok: true, item, group: grp };
+}
+
 export function getSlotLabel(item) {
   if (!item) return 'Objeto';
+  if (item.isSetToken) return `Ficha (${SLOTS[item.tokenSlot]?.name || 'Set'})`;
   if (item.isBox || item.slot === 'box') return 'Caja de Botín';
   return SLOTS[item.slot]?.name || item.slot || 'Objeto';
 }

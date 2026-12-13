@@ -138,6 +138,11 @@ class SoundEngine {
     this.tone(1380, 0.18, 'triangle', 0.12, 1760, 0.07);
   }
 
+  playInterruptMiss() {
+    this.tone(310, 0.13, 'sawtooth', 0.12, 175);
+    this.tone(195, 0.24, 'square', 0.10, 110, 0.09);
+  }
+
   playForge(success) {
     this.noise(0.16, 0.14, 1500);
     this.tone(360, 0.12, 'square', 0.09, 520);

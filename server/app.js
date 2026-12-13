@@ -32,9 +32,19 @@ import {
   prepareDailyOnEnter,
   onServerInterruptCredit,
   persistChar,
-  syncSessionFromChar
+  syncSessionFromChar,
+  grantAbyssClearReward,
+  setAbyssCompanionRole
 } from './economy.js';
-import { ZONES, MYTHIC_ZONES, getActiveSeasonalEvent } from '../src/data/world.js';
+import {
+  ZONES,
+  MYTHIC_ZONES,
+  getActiveSeasonalEvent,
+  LEGACY_RETURN_COSMETIC,
+  ABYSS_MAX_TIER,
+  ABYSS_TIERS,
+  COMPANION_ROLES
+} from '../src/data/world.js';
 import { CLASS_DATA, FACTION_DATA } from '../src/data/classes.js';
 import { createKundunBox, generateItem, getItemDisplayName, makeItemUid, SEED_SPHERE_KEYS } from '../src/data/items.js';
 import { MU_MAP_ORIGINS, registerMuTerrainBuffer } from '../src/engine/muMapData.js';
@@ -403,6 +413,39 @@ export function createGameServer({
           });
         }
       }
+      if (res?.tokenDropInfo) {
+        if (res.tokenDropInfo.dropped) {
+          sendToPlayer(player.id, {
+            t: 'chat',
+            channel: 'loot',
+            text: `🎖 [Ficha de Set] ¡${mob.name} soltó [${res.tokenDropInfo.name}]! Recógela y canjéala en tu Mochila [B] (o compártela en Baúl/Grupo).`
+          });
+        } else if (res.tokenDropInfo.misses >= 1) {
+          sendToPlayer(player.id, {
+            t: 'chat',
+            channel: 'loot',
+            text: `🎖 [Protección de Ficha] +12% acumulativo para la Ficha de Set de ${mob.name} (próximo intento: ${res.tokenDropInfo.nextChancePct}%).`
+          });
+        }
+      }
+      if (res?.legacyUpdate) {
+        const lu = res.legacyUpdate;
+        sendToPlayer(player.id, {
+          t: 'chat',
+          channel: 'system',
+          text: `🕰 [${lu.eventName}] Completado ${lu.runs}/4 esta semana → ¡Bono activo +${lu.xpPct}% XP! (Constancia: ${lu.weeksCompleted}/${LEGACY_RETURN_COSMETIC.weeksRequired} semanas)`
+        });
+        if (lu.runs >= 4) {
+          sendToPlayer(player.id, {
+            t: 'banner',
+            title: lu.cosmeticUnlocked ? '🕰 ¡COSMÉTICO DE ECOS DESBLOQUEADO!' : '🕰 ¡ECOS DEL PASADO 4/4 (+30% XP)!',
+            sub: lu.cosmeticUnlocked
+              ? LEGACY_RETURN_COSMETIC.label
+              : `+30% XP fijo toda la semana + 25 Cupones · Constancia ${lu.weeksCompleted}/${LEGACY_RETURN_COSMETIC.weeksRequired} semanas`,
+            color: '#facc15'
+          });
+        }
+      }
       if (res?.triggerPreyAmbush) {
         world.spawnPreyAmbush(player, res.triggerPreyAmbush);
       }
@@ -660,6 +703,21 @@ export function createGameServer({
       sendToPlayer(player.id, {
         t: 'chat', channel: 'loot',
         text: `⚔ [Mérito de Rol Loren] ¡Desempeño destacado (${meritRow.score} pts)! +450 Zen, +110 Honor, +15 Cupones y progreso en la Bóveda del Reino.`
+      });
+    },
+    onAbyssComplete: (player, tier) => {
+      const res = grantAbyssClearReward(player, tier, db);
+      if (!res) return;
+      sendToPlayer(player.id, { t: 'char_sync', character: res.character });
+      sendToPlayer(player.id, {
+        t: 'banner',
+        title: `🌀 ¡ABISMO NIVEL ${res.tier} COMPLETADO!`,
+        sub: `[${res.itemName}] + ${res.sealsGranted} Sello(s) de Mazmorra + ${res.traderCoins} Cupones · Nivel ${res.unlockedNextTier} desbloqueado`,
+        color: '#c084fc'
+      });
+      sendToPlayer(player.id, {
+        t: 'chat', channel: 'loot',
+        text: `🌀 [Abismo Nivel ${res.tier}] ¡Victoria junto a tu Compañero IA! Recibiste [${res.itemName}] (tope +9, ${res.dest === 'gremory' ? 'Gremory Case' : 'Mochila'}), +${res.zen.toLocaleString()} Zen, +${res.traderCoins} Cupones y +${res.sealsGranted} Sello(s) de Mazmorra.`
       });
     }
   });
@@ -1947,6 +2005,55 @@ export function createGameServer({
         return;
       }
 
+      // Punto 11: Abismos de Kalima (Contenido Solo por Niveles 1..11 con Compañero IA)
+      if (msg.t === 'start_abyss') {
+        const char = loadLiveChar(session, db);
+        const maxUnlocked = session.isAdmin ? ABYSS_MAX_TIER : Math.max(1, Math.min(ABYSS_MAX_TIER, Number(char?.abyss?.unlockedTier) || 1));
+        const reqTier = Math.max(1, Math.min(ABYSS_MAX_TIER, Math.floor(Number(msg.tier) || 1)));
+        if (reqTier > maxUnlocked) {
+          ws.send({ t: 'chat', channel: 'system', text: `🌀 [Abismos] Completa el Nivel ${maxUnlocked} primero para desbloquear el Nivel ${reqTier}.` });
+          return;
+        }
+        const role = COMPANION_ROLES[msg.role] ? msg.role : (char?.abyss?.companionRole || 'healer');
+        const updatedRoleChar = setAbyssCompanionRole(session, role, db);
+        const targetZone = 'kalima';
+        const oldZone = session.zoneId;
+        if (oldZone !== targetZone && ZONES[targetZone]) {
+          const zDef = ZONES[targetZone];
+          session.zoneId = targetZone;
+          session.x = zDef.spawn.x;
+          session.z = zDef.spawn.z;
+          session.y = terrainHeight(targetZone, zDef.spawn.x, zDef.spawn.z);
+          session.allowTeleportUntil = Date.now() + 4500;
+          session.lastMoveAt = Date.now();
+          session._deltaCache = null;
+          const visitedChar = onServerZoneVisited(session, targetZone, db);
+          ws.send({ t: 'mythic_teleport_ok', reason: 'abyss', zoneId: targetZone, x: session.x, z: session.z, character: visitedChar || updatedRoleChar });
+          ws.send(world.getZoneSnapshot(targetZone, session));
+          if (session.partyId) syncParty(session.partyId);
+          broadcastRoster();
+        } else if (updatedRoleChar) {
+          ws.send({ t: 'char_sync', character: updatedRoleChar });
+        }
+        world.startAbyssRun(session, reqTier, role);
+        return;
+      }
+
+      if (msg.t === 'abyss_role') {
+        const role = COMPANION_ROLES[msg.role] ? msg.role : 'healer';
+        const updatedChar = setAbyssCompanionRole(session, role, db);
+        world.setAbyssRole(session.id, role);
+        if (updatedChar) ws.send({ t: 'char_sync', character: updatedChar });
+        const rDef = COMPANION_ROLES[role];
+        ws.send({ t: 'chat', channel: 'system', text: `🌀 [Compañero IA] Rol cambiado a ${rDef.name} (${rDef.roleLabel}).` });
+        return;
+      }
+
+      if (msg.t === 'abyss_leave') {
+        world.leaveAbyssRun(session.id, false);
+        return;
+      }
+
       // 9. WORLD CHAT (with NDui Anti-Spam Filter)
       if (msg.t === 'chat') {
         if (!msg.text) return;
@@ -2138,6 +2245,7 @@ export function createGameServer({
       else connectionsByIp.delete(clientIp);
       const wasAuth = session.authenticated;
       const oldGuild = session.guildId;
+      world.leaveAbyssRun(session.id, true);
       trades.cancelTradeForPlayer(session.id, `${session.name} se desconectó.`);
       removeLfgByLeader(session.id);
       removeFromParty(session);

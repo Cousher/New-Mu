@@ -3810,6 +3810,43 @@ export class GameRenderer {
       this.playerRig.group.visible = false;
     }
 
+    // 5b. Live 3D AI Companion during Solo Abyss 1..11 runs (Punto 11)
+    const abRun = state.started && state.abyssRun?.active ? state.abyssRun : null;
+    if (abRun) {
+      const compModelKey = abRun.companionModelKey || 'npc_elf';
+      const compSig = `${compModelKey}|${abRun.role || 'healer'}|${this.models.has(compModelKey) ? 1 : 0}`;
+      if (!this.models.has(compModelKey)) this.models.ensureModel(compModelKey);
+      if (!this.abyssCompanionRig || this.abyssCompanionKey !== compSig) {
+        if (this.abyssCompanionRig) {
+          disposeEntityRig(this.abyssCompanionRig);
+          this.entityGroup.remove(this.abyssCompanionRig.group);
+          this.abyssCompanionRig = null;
+        }
+        const cRig = this.models.has(compModelKey)
+          ? this.models.instantiate(compModelKey, 0.94, { isNpc: true })
+          : createCharacterRig({ scale: 0.94, bodyRgb: [0.2, 0.35, 0.5], accentRgb: hexToRgb(abRun.companionColor || '#4ade80') }, this.textures);
+        if (cRig) {
+          this.abyssCompanionRig = cRig;
+          this.abyssCompanionKey = compSig;
+          this.entityGroup.add(cRig.group);
+        }
+      }
+      if (this.abyssCompanionRig) {
+        const yaw = Number.isFinite(p.facingYaw) ? p.facingYaw : p.yaw;
+        const sideAng = yaw + Math.PI * 0.62;
+        const cx = p.x + Math.sin(sideAng) * 2.15;
+        const cz = p.z + Math.cos(sideAng) * 2.15;
+        const cy = terrainHeight(state.zoneId, cx, cz);
+        const grp = this.abyssCompanionRig.group;
+        grp.visible = true;
+        grp.position.set(cx, cy, cz);
+        grp.rotation.y = yaw;
+        this.abyssCompanionRig.update(dt, p.isMoving ? (p.walkPhase || 0) : 0, 0, 0, timeSec);
+      }
+    } else if (this.abyssCompanionRig) {
+      this.abyssCompanionRig.group.visible = false;
+    }
+
     const showFp = !p.thirdPerson && state.started;
     this.viewPass.enabled = showFp;
     if (showFp) this.updateViewmodel(state, timeSec, dt);

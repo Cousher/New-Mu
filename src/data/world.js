@@ -1875,6 +1875,99 @@ export function getActiveSeasonalEvent(nowMs = Date.now()) {
   return SEASONAL_EVENTS[4];
 }
 
+// =========================================================================
+// PUNTO 9: SEMANA DE REGRESO A ZONAS CLÁSICAS ("ECOS DEL PASADO" SEMANAL)
+// =========================================================================
+export const LEGACY_RETURN_ROTATION = [
+  { id: 'echo_lorencia',  zoneId: 'lorencia',  name: 'Ecos de las Catacumbas de Lorencia', icon: '🏰', color: '#f59e0b', desc: 'Revive la campiña clásica de Lorencia escalada a tu nivel real.' },
+  { id: 'echo_noria',     zoneId: 'noria',     name: 'Ecos del Bosque Ancestral de Noria', icon: '🌿', color: '#4ade80', desc: 'Los claros místicos de Noria despiertan con criaturas escaladas a tu nivel.' },
+  { id: 'echo_devias',    zoneId: 'devias',    name: 'Ecos de la Ciudadela Helada de Devias', icon: '❄️', color: '#38bdf8', desc: 'La tormenta glacial de Devias escala a tu nivel con botín renovado.' },
+  { id: 'echo_losttower', zoneId: 'losttower', name: 'Ecos de la Torre Perdida', icon: '🗼', color: '#c084fc', desc: 'Asciende la Torre Perdida con Balrog y sus legiones ajustados a tu poder.' },
+  { id: 'echo_atlans',    zoneId: 'atlans',    name: 'Ecos de las Profundidades de Atlans', icon: '🔱', color: '#22d3ee', desc: 'Sumerge tu arma en las aguas ancestrales de Atlans escaladas a tu nivel.' },
+  { id: 'echo_tarkan',    zoneId: 'tarkan',    name: 'Ecos de las Arenas Rojas de Tarkan', icon: '🔥', color: '#fb923c', desc: 'Enfrenta a Zaikan y los mutantes del desierto al nivel de tu héroe.' }
+];
+
+export const LEGACY_RETURN_COSMETIC = {
+  weeksRequired: 4,
+  title: 'Cronista del Pasado',
+  wardrobe: { wings: ['wing_eternal'], weapons: ['wpn_archangel_sword'] },
+  label: 'Título «Cronista del Pasado» + Wing of Eternal + Archangel Sword (Guardarropa)'
+};
+
+export function getActiveLegacyReturnEvent(nowMs = Date.now()) {
+  const weekNum = Math.floor((nowMs + 3 * 86400000) / 604800000);
+  const idx = ((weekNum % LEGACY_RETURN_ROTATION.length) + LEGACY_RETURN_ROTATION.length) % LEGACY_RETURN_ROTATION.length;
+  return { ...LEGACY_RETURN_ROTATION[idx], weekKey: 'W' + weekNum };
+}
+
+// +5% XP por cada completado (1..3); al llegar a 4 completados semanales salta a +30% XP fijo!
+export function getLegacyReturnXpBonus(runs = 0) {
+  const r = Math.max(0, Math.floor(Number(runs) || 0));
+  if (r >= 4) return 0.30;
+  return +(r * 0.05).toFixed(2);
+}
+
+// =========================================================================
+// PUNTO 11: ABISMOS DE KALIMA (CONTENIDO SOLO POR NIVELES 1..11 + COMPAÑERO IA)
+// =========================================================================
+export const ABYSS_MAX_TIER = 11;
+export const ABYSS_LOOT_MAX_PLUS = 9; // Techo estricto por debajo de Mítica+ (+11) y Bandas (+13)
+
+export const COMPANION_ROLES = {
+  tank: {
+    id: 'tank',
+    name: 'Guardián Vanguardia',
+    roleLabel: 'Tanque',
+    modelKey: 'npc_commander',
+    color: '#f59e0b',
+    dmgTakenMult: 0.65,
+    tickSec: 3.0,
+    desc: 'Reduce el daño que recibes un 35%, provoca a los enemigos del Abismo y aplica golpes de escudo.'
+  },
+  healer: {
+    id: 'healer',
+    name: 'Centinela de Noria',
+    roleLabel: 'Sanador',
+    modelKey: 'npc_elf',
+    color: '#4ade80',
+    healHpPct: 0.14,
+    healSdPct: 0.12,
+    tickSec: 3.4,
+    desc: 'Restaura 14% HP y 12% Escudo SD cada 3.4s y disipa aturdimientos o silencios.'
+  },
+  dps: {
+    id: 'dps',
+    name: 'Arcanista del Cónclave',
+    roleLabel: 'DPS',
+    modelKey: 'npc_wizard',
+    color: '#38bdf8',
+    dmgRatio: 0.85,
+    tickSec: 2.4,
+    desc: 'Lanza descargas arcanas cada 2.4s contra el enemigo más cercano del Abismo.'
+  }
+};
+
+export const ABYSS_TIERS = Array.from({ length: ABYSS_MAX_TIER }, (_, i) => {
+  const tier = i + 1;
+  const reqLv = Math.min(60, 8 + (tier - 1) * 5);
+  const maxPlus = Math.min(ABYSS_LOOT_MAX_PLUS, 3 + Math.floor((tier + 1) / 2));
+  const vaultDiffLv = Math.min(48, 12 + tier * 3); // Por debajo del techo de Mítica+/Bandas (Nv.60)
+  return {
+    tier,
+    name: `Abismo Nivel ${tier}`,
+    reqLv,
+    hpMult: +(0.85 + (tier - 1) * 0.24).toFixed(2),
+    dmgMult: +(0.80 + (tier - 1) * 0.16).toFixed(2),
+    waves: 3,
+    maxPlus,
+    dungeonSeals: tier >= 8 ? 2 : 1,
+    traderCoins: 8 + tier * 2,
+    zenReward: 1200 + tier * 650,
+    vaultDiffLv,
+    bossName: tier >= 9 ? 'Soberano Sombrío del Abismo' : tier >= 5 ? 'Centinela Abisal de Kalima' : 'Acechador de las Profundidades'
+  };
+});
+
 export const MOB_TEMPLATES = {
   // === LORENCIA ===
   spider:       { id: 'spider',       name: 'Araña de Lorencia', level: 2,  rank: 'normal', hp: 130,  dmg: 11, xp: 52,  zen: 44,  speed: 4.5, range: 3.2, scale: 0.85, bodyColor: '#5b3a29', accentColor: '#ef4444', shape: 'brute' },

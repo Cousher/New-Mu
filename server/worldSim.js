@@ -8,7 +8,11 @@ import {
   MYTHIC_AFFIXES,
   getActiveMythicAffixes,
   getMythicAffixesForLevel,
-  getActiveSeasonalEvent
+  getActiveSeasonalEvent,
+  getActiveLegacyReturnEvent,
+  ABYSS_MAX_TIER,
+  ABYSS_TIERS,
+  COMPANION_ROLES
 } from '../src/data/world.js';
 import { CLASS_DATA } from '../src/data/classes.js';
 import { terrainHeight } from '../src/engine/math.js';
@@ -39,6 +43,7 @@ import { WorldEventsManager } from './worldEvents.js';
 import { notifyDiscord } from './discord.js';
 
 const AOI_RADIUS = 168;
+export const MIN_SERVER_GCD_MS = 260;
 
 export class WorldSim {
   constructor(callbacks) {
@@ -49,6 +54,7 @@ export class WorldSim {
     this._playerRegenAccum = 0;
     this.goldenEvent = { active: false, zoneId: null, mobUid: null, mobName: '', label: '', remain: 0, nextIn: 210 };
     this.mythicRuns = {}; // zoneId -> { active, zoneId, level, affixes, remain, totalSec, volcanicCd, sanguinePools, participants, completed }
+    this.abyssRuns = new Map(); // playerId -> { active, tier, role, zoneId, wave, maxWaves, mobUids, companionCd, startedAt }
 
     for (const zId of Object.keys(ZONES)) {
       this.initZone(zId);
@@ -787,6 +793,10 @@ export class WorldSim {
     if (stats.mechanics?.apex?.kind === 'imperial_ward') {
       dmgMult *= (stats.mechanics.apex.dmgTakenMult || 0.92);
     }
+    const abyssRun = this.abyssRuns.get(target.id);
+    if (abyssRun?.active && abyssRun.role === 'tank') {
+      dmgMult *= (COMPANION_ROLES.tank.dmgTakenMult || 0.65);
+    }
     if (target.bannerMitUntil && now < target.bannerMitUntil) dmgMult *= 0.85;
     if (target.battleRezUntil && now < target.battleRezUntil) dmgMult *= 0.92;
     const finalDmg = Math.max(2, Math.round(rawDmg * dmgMult));
@@ -961,12 +971,20 @@ export class WorldSim {
       return true;
     }
 
+    // Authoritative Global Cooldown (GCD) across distinct active skills (exempts basic attack 0, combos, reflect & emergency interrupts)
+    if (!isCombo && skillIdx > 0 && !sk?.interrupt && player.lastGcdAt && (now - player.lastGcdAt) < MIN_SERVER_GCD_MS) {
+      return false;
+    }
+
     // Minimum legitimate cooldown accounting for max 45% CDR + proc + latency tolerance
     const minCdMs = isCombo ? 1400 : Math.max(380, Math.round((sk?.cd || 1.2) * 420));
     if (last && (now - last.at) < minCdMs) {
       return false;
     }
     player.skillLastCast[key] = { at: now, seq: castSeq || 0, targets: new Set(targetId ? [targetId] : []) };
+    if (!isCombo && skillIdx > 0 && !sk?.interrupt) {
+      player.lastGcdAt = now;
+    }
     return true;
   }
 
@@ -1041,6 +1059,12 @@ export class WorldSim {
     // Authentic MU S6 Crywolf Realm Benefit: -15% effective HP on open-world monsters (+18% damage vs open-world mobs)
     const crywolfOpenBonus = this.events.isCrywolfBlessingActive() && ZONES[player.zoneId]?.type === 'open';
     let raidMult = crywolfOpenBonus ? 1.18 : 1.0;
+    // Punto 9: Per-player Legacy Return level sync (veterans fighting in the weekly featured classic zone don't one-shot low-lv mobs)
+    const legacyEv = getActiveLegacyReturnEvent(now);
+    if (!mob.abyssOwnerId && legacyEv?.zoneId === player.zoneId && (attackerStats.level || 1) > (mob.level || 1) + 6) {
+      const lvGap = (attackerStats.level || 1) - (mob.level || 1);
+      raidMult *= Math.max(0.28, 1 / (1 + lvGap * 0.045));
+    }
     if (mob.physVulnTimer > 0 && attackerStats.ap >= attackerStats.sp) raidMult *= 1.08;
     if (mob.magicVulnTimer > 0 && attackerStats.sp >= attackerStats.ap) raidMult *= 1.08;
     if (player.bloodlustUntil && now < player.bloodlustUntil) raidMult *= 1.15;
@@ -1535,6 +1559,10 @@ export class WorldSim {
           });
         }
       }
+    }
+
+    if (mob.abyssOwnerId) {
+      this.onAbyssMobKilled(z, mob);
     }
 
     if (z.id === 'loren_pvp' && mob.pvp && killer) {
@@ -2391,7 +2419,216 @@ export class WorldSim {
     // Step Authoritative Player Vitals (Regen + HoTs)
     if (anyOnline) this.stepPlayersVitals(dt);
 
+    // Step Solo Abyss Runs & AI Companions (Punto 11)
+    if (this.abyssRuns.size > 0) this.stepAbyssRuns(dt);
+
     // Step Collective Events (Crywolf + Devil Square + Chaos Castle + Loren Siege)
     this.events.step(dt, anyOnline);
+  }
+
+  // =========================================================================
+  // PUNTO 11: ABISMOS DE KALIMA (CONTENIDO SOLO POR NIVELES 1..11 + COMPAÑERO IA)
+  // =========================================================================
+  getAbyssStateForPlayer(playerId) {
+    const run = this.abyssRuns.get(playerId);
+    if (!run || !run.active) return { active: false };
+    const roleDef = COMPANION_ROLES[run.role] || COMPANION_ROLES.healer;
+    return {
+      active: true,
+      tier: run.tier,
+      role: run.role,
+      companionName: roleDef.name,
+      companionRoleLabel: roleDef.roleLabel,
+      companionModelKey: roleDef.modelKey,
+      companionColor: roleDef.color,
+      zoneId: run.zoneId,
+      wave: run.wave,
+      maxWaves: run.maxWaves,
+      remainingMobs: run.mobUids.size
+    };
+  }
+
+  _spawnAbyssWave(player, run) {
+    const z = this.zones[run.zoneId];
+    if (!z || !player) return;
+    const tDef = ABYSS_TIERS[run.tier - 1] || ABYSS_TIERS[0];
+    run.mobUids.clear();
+
+    const waveTemplates = run.wave === 1
+      ? ['death_centurion', 'death_centurion', 'aegis']
+      : run.wave === 2
+        ? ['necromancer', 'schriker', 'death_angel']
+        : ['kundun_boss'];
+    const isBossWave = run.wave >= run.maxWaves;
+    const baseLv = Math.max(player.level || 10, tDef.reqLv);
+
+    waveTemplates.forEach((rawTpl, idx) => {
+      const tplId = MOB_TEMPLATES[rawTpl] ? rawTpl : (isBossWave ? 'balrog_boss' : 'skeleton_war');
+      const ang = (idx / Math.max(1, waveTemplates.length)) * Math.PI * 2 + 0.5;
+      const dist = isBossWave ? 8.5 : 7.5;
+      const mob = this.createMob(run.zoneId, tplId, player.x + Math.cos(ang) * dist, player.z + Math.sin(ang) * dist, 1.5, 0, 1);
+      mob.noRespawn = true;
+      mob.abyssOwnerId = player.id;
+      mob.abyssTier = run.tier;
+      mob.level = Math.min(60, baseLv + (isBossWave ? 2 : 0));
+      mob.rank = isBossWave ? 'boss' : (run.wave === 2 ? 'elite' : 'normal');
+      const baseHp = (isBossWave ? 2600 : 720) * (1 + (baseLv - 1) * 0.085);
+      mob.maxHp = Math.max(240, Math.round(baseHp * tDef.hpMult));
+      mob.hp = mob.maxHp;
+      mob.dmg = Math.max(14, Math.round((isBossWave ? 42 : 20) * (1 + (baseLv - 1) * 0.045) * tDef.dmgMult));
+      mob.name = isBossWave ? `${tDef.bossName} (Abismo Nv.${run.tier})` : `${mob.name} [Abismo ${run.tier}]`;
+      mob.aggroTarget = player.id;
+      mob.threatMap.set(player.id, 300);
+      z.mobs.push(mob);
+      run.mobUids.add(mob.uid);
+      this.cb.broadcastZone(run.zoneId, {
+        t: 'vfx', kind: 'pillar', x: mob.x, y: mob.y, z: mob.z,
+        color: isBossWave ? '#c084fc' : '#38bdf8', radius: isBossWave ? 3.8 : 2.4, life: 0.9
+      });
+    });
+
+    this.cb.sendToPlayer(player.id, { t: 'abyss_state', ...this.getAbyssStateForPlayer(player.id) });
+    this.cb.sendToPlayer(player.id, {
+      t: 'banner',
+      title: isBossWave ? `⚔ ¡JEFE DEL ABISMO NIVEL ${run.tier}!` : `🌀 ABISMO NIVEL ${run.tier} · OLEADA ${run.wave}/${run.maxWaves}`,
+      sub: isBossWave
+        ? `Derrota a ${tDef.bossName} junto a tu Compañero IA para reclamar el Cofre del Abismo (tope +${tDef.maxPlus}).`
+        : `Derrota a los guardianes de la oleada ${run.wave} junto a tu Compañero IA.`,
+      color: isBossWave ? '#c084fc' : '#38bdf8'
+    });
+  }
+
+  startAbyssRun(player, tier = 1, role = 'healer') {
+    if (!player) return { ok: false, msg: 'Jugador inválido.' };
+    const safeTier = Math.max(1, Math.min(ABYSS_MAX_TIER, Math.floor(Number(tier) || 1)));
+    const safeRole = COMPANION_ROLES[role] ? role : 'healer';
+    this.leaveAbyssRun(player.id, true);
+
+    const zId = ZONES[player.zoneId] ? player.zoneId : 'kalima';
+    const run = {
+      active: true,
+      tier: safeTier,
+      role: safeRole,
+      zoneId: zId,
+      wave: 1,
+      maxWaves: 3,
+      mobUids: new Set(),
+      companionCd: 1.4,
+      startedAt: Date.now()
+    };
+    this.abyssRuns.set(player.id, run);
+    this._spawnAbyssWave(player, run);
+    return { ok: true, state: this.getAbyssStateForPlayer(player.id) };
+  }
+
+  setAbyssRole(playerId, role) {
+    if (!COMPANION_ROLES[role]) return { ok: false };
+    const run = this.abyssRuns.get(playerId);
+    if (run && run.active) {
+      run.role = role;
+      this.cb.sendToPlayer(playerId, { t: 'abyss_state', ...this.getAbyssStateForPlayer(playerId) });
+    }
+    return { ok: true, role };
+  }
+
+  leaveAbyssRun(playerId, silent = false) {
+    const run = this.abyssRuns.get(playerId);
+    if (!run) return false;
+    const z = this.zones[run.zoneId];
+    if (z && Array.isArray(z.mobs)) {
+      z.mobs = z.mobs.filter(m => m.abyssOwnerId !== playerId);
+    }
+    this.abyssRuns.delete(playerId);
+    if (!silent) {
+      this.cb.sendToPlayer(playerId, { t: 'abyss_state', active: false });
+      this.cb.sendToPlayer(playerId, { t: 'chat', channel: 'system', text: '🌀 Saliste del Abismo actual.' });
+    }
+    return true;
+  }
+
+  onAbyssMobKilled(z, mob) {
+    if (!mob?.abyssOwnerId) return;
+    const run = this.abyssRuns.get(mob.abyssOwnerId);
+    if (!run || !run.active) return;
+    run.mobUids.delete(mob.uid);
+    const owner = this.cb.getPlayerById(mob.abyssOwnerId);
+    if (!owner) {
+      this.leaveAbyssRun(mob.abyssOwnerId, true);
+      return;
+    }
+    if (run.mobUids.size > 0) {
+      this.cb.sendToPlayer(owner.id, { t: 'abyss_state', ...this.getAbyssStateForPlayer(owner.id) });
+      return;
+    }
+    if (run.wave < run.maxWaves) {
+      run.wave += 1;
+      this._spawnAbyssWave(owner, run);
+      return;
+    }
+    // Final Wave Cleared -> Complete Abyss Run!
+    const clearedTier = run.tier;
+    run.active = false;
+    this.abyssRuns.delete(owner.id);
+    this.cb.sendToPlayer(owner.id, { t: 'abyss_state', active: false, lastClearedTier: clearedTier });
+    this.cb.onAbyssComplete?.(owner, clearedTier);
+  }
+
+  stepAbyssRuns(dt) {
+    for (const [playerId, run] of [...this.abyssRuns.entries()]) {
+      const player = this.cb.getPlayerById(playerId);
+      if (!player || player.zoneId !== run.zoneId) {
+        this.leaveAbyssRun(playerId, true);
+        continue;
+      }
+      const z = this.zones[run.zoneId];
+      if (!z) continue;
+      const roleDef = COMPANION_ROLES[run.role] || COMPANION_ROLES.healer;
+      run.companionCd -= dt;
+      if (run.companionCd > 0) continue;
+      run.companionCd = roleDef.tickSec || 3.0;
+
+      const livingMobs = z.mobs.filter(m => !m.dead && m.abyssOwnerId === playerId);
+      if (!livingMobs.length) continue;
+
+      if (run.role === 'healer') {
+        const stats = this.getAttackerStats(player);
+        const maxHp = Math.max(100, player.maxHp || stats.maxHp || 200);
+        const maxSd = Math.max(60, player.maxSd || stats.maxSd || 100);
+        const healHp = Math.round(maxHp * (roleDef.healHpPct || 0.14));
+        const healSd = Math.round(maxSd * (roleDef.healSdPct || 0.12));
+        player.hp = Math.min(maxHp, (player.hp || maxHp) + healHp);
+        player.sd = Math.min(maxSd, (player.sd || maxSd) + healSd);
+        this.cb.sendToPlayer(player.id, {
+          t: 'vitals_sync',
+          hp: Math.round(player.hp), maxHp: Math.round(maxHp),
+          mp: Math.round(player.mp ?? stats.maxMp ?? 100), maxMp: Math.round(player.maxMp || stats.maxMp || 100),
+          sd: Math.round(player.sd), maxSd: Math.round(maxSd)
+        });
+        this.cb.broadcastZone(run.zoneId, {
+          t: 'float_text', x: player.x, y: player.y + 1.6, z: player.z,
+          text: `✚ +${healHp} HP / +${healSd} SD (${roleDef.roleLabel})`, color: roleDef.color, big: false
+        });
+      } else {
+        // DPS or Tank Companion strikes nearest living Abyss mob
+        livingMobs.sort((a, b) => Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z));
+        const tgt = livingMobs[0];
+        const stats = this.getAttackerStats(player);
+        const power = Math.max(stats.ap, stats.sp);
+        const ratio = run.role === 'dps' ? (roleDef.dmgRatio || 0.85) : 0.45;
+        const dmg = Math.max(12, Math.round(power * ratio));
+        tgt.hp -= dmg;
+        tgt.contributors.set(player.id, (tgt.contributors.get(player.id) || 0) + dmg);
+        if (run.role === 'tank') {
+          tgt.slowTimer = Math.max(tgt.slowTimer || 0, 1.8);
+        }
+        this.cb.broadcastZone(run.zoneId, {
+          t: 'float_text', x: tgt.x, y: tgt.y + tgt.scale * 0.9, z: tgt.z,
+          text: `${run.role === 'tank' ? '🛡' : '⚡'} ${dmg} (${roleDef.roleLabel})`, color: roleDef.color, big: false
+        });
+        if (tgt.hp <= 0) {
+          this.killMob(z, tgt, player);
+        }
+      }
+    }
   }
 }

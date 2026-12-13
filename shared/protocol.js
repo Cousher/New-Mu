@@ -18,6 +18,7 @@ export const CLIENT_MSG_TYPES = new Set([
   'trigger_invasion', 'trigger_crywolf', 'trigger_devilsquare', 'trigger_chaoscastle', 'trigger_illusiontemple',
   'trigger_doppelganger', 'trigger_imperialguardian', 'start_mythic',
   'raid_utility', 'mythic_teleport', 'trigger_seasonal_boss',
+  'start_abyss', 'abyss_role', 'abyss_leave',
   'admin_cmd', 'ping'
 ]);
 
@@ -482,6 +483,28 @@ export function validateClientMessage(raw) {
           level: Math.max(0, Math.min(20, Math.round(FINITE(raw.level, 0))))
         }
       };
+
+    case 'start_abyss':
+      return {
+        ok: true,
+        msg: {
+          t,
+          tier: Math.max(1, Math.min(11, Math.round(FINITE(raw.tier, 1)))),
+          role: ['tank', 'healer', 'dps'].includes(raw.role) ? raw.role : 'healer'
+        }
+      };
+
+    case 'abyss_role':
+      return {
+        ok: true,
+        msg: {
+          t,
+          role: ['tank', 'healer', 'dps'].includes(raw.role) ? raw.role : 'healer'
+        }
+      };
+
+    case 'abyss_leave':
+      return { ok: true, msg: { t } };
 
     case 'admin_cmd':
       return {

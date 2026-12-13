@@ -10,7 +10,7 @@ import {
   getItemEffectiveStats,
   getArmorSetBonuses
 } from '../src/data/items.js';
-import { ZONES, REPUTATIONS } from '../src/data/world.js';
+import { ZONES, REPUTATIONS, getLegacyReturnXpBonus, ABYSS_MAX_TIER, COMPANION_ROLES } from '../src/data/world.js';
 import { LORE_ENTRIES } from '../src/data/lore.js';
 import { cleanPlayerText } from './escape.js';
 
@@ -20,6 +20,7 @@ export const MAX_PLUS_LEVEL = 15;
 export const MAX_MYTHIC_LEVEL = 20;
 export const MAX_MYTHIC_LOOT_LEVEL = 10;
 export const VAULT_MAX_PLUS = 11;
+export const LEGACY_KILLS_PER_RUN = 8;
 export const MAX_INVENTORY_SLOTS = 32;
 export const MAX_GREMORY_SLOTS = 24;
 export const MAX_ACCOUNT_SLOTS = 7;
@@ -32,6 +33,26 @@ export function getWeekNumber(nowMs = Date.now()) {
 
 export function getWeeklyCycleKey(nowMs = Date.now()) {
   return 'W' + getWeekNumber(nowMs); // Deterministic ISO Monday UTC weekly cycle
+}
+
+export function createDefaultLegacyReturn(nowMs = Date.now()) {
+  return {
+    weekKey: getWeeklyCycleKey(nowMs),
+    kills: 0,
+    runs: 0,
+    weekCompleted: false,
+    weeksCompleted: 0,
+    cosmeticClaimed: false
+  };
+}
+
+export function createDefaultAbyss() {
+  return {
+    unlockedTier: 1,
+    bestTier: 0,
+    clears: 0,
+    companionRole: 'healer'
+  };
 }
 
 /**
@@ -427,6 +448,9 @@ export function createAuthoritativeStarterCharacter({ playerName = 'Héroe', cla
     seals: defSeals.seals,
     sealCap: defSeals.sealCap,
     bossPity: {},
+    bossTokenPity: {},
+    legacyReturn: createDefaultLegacyReturn(),
+    abyss: createDefaultAbyss(),
     seedSpheres: { fire: 0, lightning: 0, ice: 0, water: 0, wind: 0, earth: 0 },
     materials: { ore: 0, crystal: 0, herb: 0, essence: 0 },
     professions: { mining: 1, herbalism: 1, alchemy: 1, jewelcraft: 1 },
@@ -590,6 +614,11 @@ export function computeHeroStats(char) {
   const effExcRate = applyDiminishingReturns(excRate, 40, 65, 78);
   const effDmgRed = applyDiminishingReturns(dmgRed, 0.35, 0.55, 0.68);
   const mechanics = getActiveHeroMechanics(char);
+  const curWeek = getWeeklyCycleKey();
+  const lr = char?.legacyReturn;
+  if (lr && lr.weekKey === curWeek && lr.runs > 0) {
+    xpBonus += getLegacyReturnXpBonus(lr.runs);
+  }
 
   return {
     classId,
@@ -720,6 +749,11 @@ export function sanitizeItem(itm) {
     ? itm.allowedClasses.filter(c => typeof c === 'string' && CLASS_DATA[c])
     : null;
   const origin = SEAL_TIERS[itm.origin] ? itm.origin : undefined;
+  const isSetToken = !!itm.isSetToken;
+  const tokenSlot = isSetToken && ['helm', 'armor', 'pants', 'gloves', 'boots'].includes(itm.tokenSlot) ? itm.tokenSlot : undefined;
+  const tokenGroup = isSetToken && ['vanguard', 'arcane', 'pact'].includes(itm.tokenGroup) ? itm.tokenGroup : undefined;
+  const tokenOrigin = isSetToken && (itm.tokenOrigin === 'dungeon' || itm.tokenOrigin === 'raid') ? itm.tokenOrigin : undefined;
+  const tokenLevel = isSetToken ? Math.max(10, Math.min(MAX_HERO_LEVEL, Math.round(Number(itm.tokenLevel) || 50))) : undefined;
   return {
     ...itm,
     uid: String(itm.uid || '').slice(0, 64),
@@ -727,6 +761,7 @@ export function sanitizeItem(itm) {
     slot: itm.isBox || itm.slot === 'box' ? 'box' : (SLOTS[itm.slot] ? itm.slot : 'ring'),
     allowedClasses: allowedClasses && allowedClasses.length ? allowedClasses : null,
     ...(origin ? { origin } : {}),
+    ...(isSetToken ? { isSetToken: true, isBox: true, tokenGroup: tokenGroup || 'vanguard', tokenSlot: tokenSlot || 'armor', tokenOrigin: tokenOrigin || 'raid', tokenLevel } : {}),
     plus,
     iLvl,
     value: Math.max(0, Math.min(500000, Math.round(Number(itm.value) || 0)))

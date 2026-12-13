@@ -14,18 +14,32 @@ import {
   SEASONAL_EVENTS,
   MOB_TEMPLATES,
   getActiveMythicAffixes,
-  getMythicAffixesForLevel
+  getMythicAffixesForLevel,
+  LEGACY_RETURN_ROTATION,
+  LEGACY_RETURN_COSMETIC,
+  getActiveLegacyReturnEvent,
+  getLegacyReturnXpBonus,
+  ABYSS_MAX_TIER,
+  ABYSS_LOOT_MAX_PLUS,
+  ABYSS_TIERS,
+  COMPANION_ROLES
 } from '../src/data/world.js';
 import {
   SHOP_CATALOG,
   TRADING_POST_CATALOG,
   PROFESSION_RECIPES,
+  SET_TOKEN_GROUPS,
+  BOSS_TOKEN_SLOTS,
+  getTokenGroupForClass,
+  createSetTokenItem,
+  redeemSetTokenItem,
   generateItem
 } from '../src/data/items.js';
 import {
   MAX_MYTHIC_LEVEL,
   MAX_MYTHIC_LOOT_LEVEL,
   VAULT_MAX_PLUS,
+  LEGACY_KILLS_PER_RUN,
   SEAL_ORDER,
   SEAL_TIERS,
   SEAL_WEEKLY_ALLOWANCE,
@@ -43,9 +57,10 @@ import {
   grantSealWithCap,
   advanceVaultProgress,
   executeEconomyAction,
-  applyServerMobReward
+  applyServerMobReward,
+  grantAbyssClearReward
 } from '../server/economy.js';
-import { WorldSim } from '../server/worldSim.js';
+import { WorldSim, MIN_SERVER_GCD_MS } from '../server/worldSim.js';
 import { createGameServer } from '../server/app.js';
 
 function makeSimHarness(initialPlayers = []) {
@@ -551,6 +566,25 @@ test('Punto 10 & E2E WebSocket: Alt Free Mode (Lv.60 Mentor auto-skips tutorial 
     const exRes = await wsAlt.waitFor(m => m.t === 'eco_res' && m.action === 'seal_exchange');
     assert.equal(exRes.ok, true);
     assert.equal(exRes.character.seals.dungeon, 1);
+
+    // 4. Live WebSocket E2E: Solo Abyss start, role switch, locked-tier rejection & leave
+    wsAlt.sendJson({ t: 'start_abyss', tier: 5, role: 'tank' });
+    const lockedMsg = await wsAlt.waitFor(m => m.t === 'chat' && /Nivel 1 primero/i.test(m.text));
+    assert.ok(lockedMsg, 'Must reject Abyss tiers above unlockedTier');
+
+    wsAlt.sendJson({ t: 'start_abyss', tier: 1, role: 'healer' });
+    const abStart = await wsAlt.waitFor(m => m.t === 'abyss_state' && m.active === true);
+    assert.equal(abStart.tier, 1);
+    assert.equal(abStart.role, 'healer');
+    assert.equal(abStart.wave, 1);
+
+    wsAlt.sendJson({ t: 'abyss_role', role: 'dps' });
+    const abRole = await wsAlt.waitFor(m => m.t === 'abyss_state' && m.role === 'dps');
+    assert.equal(abRole.role, 'dps');
+
+    wsAlt.sendJson({ t: 'abyss_leave' });
+    const abLeave = await wsAlt.waitFor(m => m.t === 'abyss_state' && m.active === false);
+    assert.equal(abLeave.active, false);
   } finally {
     wsNewbie?.close();
     wsVeteran?.close();
@@ -558,4 +592,190 @@ test('Punto 10 & E2E WebSocket: Alt Free Mode (Lv.60 Mentor auto-skips tutorial 
     await app.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Punto 5 (Completado): Class-Group Set Tokens cover all 7 classes, spread 5 slots across bosses, use BLP, and redeem authoritatively', () => {
+  // All 7 classes belong to exactly one of the 3 shared token groups
+  const seen = new Set();
+  for (const grp of Object.values(SET_TOKEN_GROUPS)) {
+    for (const c of grp.classes) {
+      assert.ok(!seen.has(c), `Duplicate class ${c} across token groups`);
+      seen.add(c);
+      assert.equal(getTokenGroupForClass(c).id, grp.id);
+    }
+  }
+  assert.equal(seen.size, 7);
+
+  // All 5 armor slots are spread across MU bosses
+  const slotsPresent = new Set(Object.values(BOSS_TOKEN_SLOTS).map(v => v.slot));
+  for (const sl of ['helm', 'armor', 'pants', 'gloves', 'boots']) {
+    assert.ok(slotsPresent.has(sl), `Missing boss token slot: ${sl}`);
+  }
+
+  // Redemption enforces class group and forges BoP class-matched armor
+  const arcaneArmorToken = createSetTokenItem({ groupId: 'arcane', slot: 'armor', level: 55, origin: 'raid', bossName: 'Lord of Kundun' });
+  assert.equal(arcaneArmorToken.isSetToken, true);
+  assert.equal(arcaneArmorToken.bind, 'BoE');
+  assert.equal(redeemSetTokenItem(arcaneArmorToken, 'dk').ok, false, 'DK cannot redeem Arcane token');
+
+  const okRedeem = redeemSetTokenItem(arcaneArmorToken, 'dw', () => 0.1);
+  assert.equal(okRedeem.ok, true);
+  assert.equal(okRedeem.item.slot, 'armor');
+  assert.equal(okRedeem.item.origin, 'raid');
+  assert.equal(okRedeem.item.bind, 'BoP');
+  assert.ok(okRedeem.item.plus >= 7 && okRedeem.item.plus <= 9);
+
+  // Authoritative server boss kill drops Set Token with BLP and open_box redeems it
+  const ch = createAuthoritativeStarterCharacter({ playerName: 'TokenHero', classId: 'dw' });
+  ch.level = 55;
+  const session = { id: 'p_tok', authChar: ch, accountKey: null, classId: 'dw', level: 55, zoneId: 'kalima', pendingDrops: new Map() };
+  const boss = { uid: 'm_k1', tplId: 'kundun_boss', name: 'Lord of Kundun', rank: 'boss', level: 56, xp: 3000, zen: 5000, x: 0, z: 0 };
+
+  // Miss roll increments bossTokenPity
+  const missRes = applyServerMobReward(session, boss, ZONES.kalima, 1.0, null, () => 0.99);
+  assert.equal(missRes.tokenDropInfo.dropped, false);
+  assert.equal(ch.bossTokenPity.kundun_boss, 1);
+
+  // Hit roll resets pity and spawns a Set Token drop
+  const hitRes = applyServerMobReward(session, boss, ZONES.kalima, 1.0, null, () => 0.05);
+  assert.equal(hitRes.tokenDropInfo.dropped, true);
+  assert.equal(ch.bossTokenPity.kundun_boss, 0);
+  const tokDrop = hitRes.drops.find(d => d.item?.isSetToken);
+  assert.ok(tokDrop, 'Boss must drop a Set Token on successful roll');
+
+  // Place arcane token in bag and redeem via server executeEconomyAction('open_box')
+  const bagTok = createSetTokenItem({ groupId: 'arcane', slot: 'armor', level: 56, origin: 'raid' });
+  bagTok.uid = 'srv_tok_test';
+  ch.inventory.push(bagTok);
+  const openRes = executeEconomyAction(session, { action: 'open_box', itemUid: 'srv_tok_test' }, null, () => 0.2);
+  assert.equal(openRes.ok, true);
+  assert.equal(openRes.boxReveal.item.slot, 'armor');
+  assert.ok(openRes.boxReveal.item.plus >= 7);
+});
+
+test('Punto 8 (Completado): Authoritative server GCD blocks simultaneous distinct active skills while exempting interrupts & basic attacks', () => {
+  const sim = new WorldSim({
+    broadcastZone() {}, broadcastAll() {}, sendToPlayer() {},
+    getPlayersInZone: () => [], getPlayerById: () => null, getPartyMemberIds: () => []
+  });
+  const player = { id: 'p_gcd', classId: 'dk', skillLastCast: {} };
+  const dkSkills = CLASS_DATA.dk.skills;
+  const nonIntA = dkSkills.findIndex((s, i) => i > 0 && !s.interrupt);
+  const nonIntB = dkSkills.findIndex((s, i) => i > 0 && i !== nonIntA && !s.interrupt);
+  const intIdx = dkSkills.findIndex(s => s.interrupt);
+
+  assert.ok(nonIntA > 0 && nonIntB > 0 && intIdx >= 0);
+  assert.equal(sim.checkSkillCooldown(player, nonIntA, false, false, 101, 'm1'), true, 'First active skill allowed');
+  assert.equal(sim.checkSkillCooldown(player, nonIntB, false, false, 102, 'm1'), false, 'Second distinct active skill inside GCD must be blocked');
+  assert.equal(sim.checkSkillCooldown(player, intIdx, false, false, 103, 'm1'), true, 'Emergency interrupt must bypass GCD');
+  assert.equal(sim.checkSkillCooldown(player, 0, false, false, 104, 'm1'), true, 'Basic attack (skill 0) must bypass GCD');
+
+  // After MIN_SERVER_GCD_MS elapses, second active skill is allowed
+  player.lastGcdAt = Date.now() - (MIN_SERVER_GCD_MS + 30);
+  assert.equal(sim.checkSkillCooldown(player, nonIntB, false, false, 105, 'm1'), true, 'Skill allowed once GCD elapses');
+});
+
+test('Punto 9: Weekly Legacy Return rotates classic zones, scales +5/+10/+15/+30% XP, and grants cosmetic after 4 weeks', () => {
+  assert.ok(LEGACY_RETURN_ROTATION.length >= 6);
+  const wk0 = getActiveLegacyReturnEvent(1760000000000);
+  const wk1 = getActiveLegacyReturnEvent(1760000000000 + 7 * 86400000);
+  assert.notEqual(wk0.zoneId, wk1.zoneId, 'Legacy Return zone must rotate weekly');
+  assert.equal(getLegacyReturnXpBonus(0), 0);
+  assert.equal(getLegacyReturnXpBonus(1), 0.05);
+  assert.equal(getLegacyReturnXpBonus(2), 0.10);
+  assert.equal(getLegacyReturnXpBonus(3), 0.15);
+  assert.equal(getLegacyReturnXpBonus(4), 0.30);
+
+  const activeEv = getActiveLegacyReturnEvent();
+  const ch = createAuthoritativeStarterCharacter({ playerName: 'RetroHero', classId: 'dk' });
+  ch.level = 55;
+  ch.legacyReturn.weeksCompleted = LEGACY_RETURN_COSMETIC.weeksRequired - 1; // 3 weeks already done -> 4th unlocks cosmetic!
+  let savedWardrobe = null;
+  const mockDb = {
+    getAccount: () => ({ username: 'retacc', character: ch }),
+    getWarbandMentorInfo: () => ({ count: 0, xpBonus: 0, freeMode: false }),
+    getAccountWardrobe: () => ({ wings: [], weapons: [] }),
+    saveAccountWardrobe: (_acc, w) => { savedWardrobe = w; },
+    setCharacterTrusted: () => {}
+  };
+  const session = { id: 'p_ret', authChar: ch, accountKey: 'retacc', classId: 'dk', level: 55, zoneId: activeEv.zoneId, pendingDrops: new Map() };
+  const boss = { uid: 'm_ret', tplId: 'lich_elite', name: 'Jefe Clásico', rank: 'boss', level: 10, xp: 200, zen: 100, x: 0, z: 0 };
+
+  // 4 boss kills = 4 runs -> +30% XP + 4th constancy week -> cosmetic unlocked!
+  let lastRes = null;
+  for (let i = 0; i < 4; i++) {
+    lastRes = applyServerMobReward(session, boss, ZONES[activeEv.zoneId], 1.0, mockDb, () => 0.5);
+  }
+  assert.equal(ch.legacyReturn.runs, 4);
+  assert.equal(ch.legacyReturn.weeksCompleted, LEGACY_RETURN_COSMETIC.weeksRequired);
+  assert.equal(ch.legacyReturn.cosmeticClaimed, true);
+  assert.ok(ch.unlockedTitles.includes(LEGACY_RETURN_COSMETIC.title));
+  assert.ok(savedWardrobe?.wings?.includes('wing_eternal'), 'Constancy reward must unlock wing_eternal in account wardrobe');
+  assert.ok(savedWardrobe?.weapons?.includes('wpn_archangel_sword'), 'Constancy reward must unlock wpn_archangel_sword in account wardrobe');
+  assert.ok(lastRes.xpGain > 400, 'Veteran fighting in Legacy Return zone receives level-scaled XP');
+
+  // computeHeroStats includes the active +30% weekly XP bonus
+  const stats = computeHeroStats(ch);
+  assert.ok(stats.xpBonus >= 0.30, `Expected >= 0.30 xpBonus, got ${stats.xpBonus}`);
+});
+
+test('Punto 11: Solo Abyss Tiers 1..11 cap loot strictly at +9, run 3 waves + AI Companion, and unlock next tier', () => {
+  assert.equal(ABYSS_TIERS.length, ABYSS_MAX_TIER);
+  assert.equal(ABYSS_MAX_TIER, 11);
+  assert.equal(ABYSS_LOOT_MAX_PLUS, 9);
+  for (const t of ABYSS_TIERS) {
+    assert.ok(t.maxPlus <= ABYSS_LOOT_MAX_PLUS, `Tier ${t.tier} maxPlus must stay <= +9`);
+    assert.ok(t.vaultDiffLv <= 48, `Tier ${t.tier} Vault difficulty must stay below Mythic+/Raid Nv.60`);
+  }
+
+  let completedTier = 0;
+  const players = new Map();
+  const sim = new WorldSim({
+    broadcastZone() {}, broadcastAll() {}, sendToPlayer() {},
+    getPlayersInZone: zId => [...players.values()].filter(p => p.zoneId === zId),
+    getPlayerById: id => players.get(id) || null,
+    getPartyMemberIds: () => [],
+    onAbyssComplete: (_p, tier) => { completedTier = tier; }
+  });
+  const ch = createAuthoritativeStarterCharacter({ playerName: 'SoloHero', classId: 'dk' });
+  ch.level = 50;
+  const p = { id: 'p_solo', name: 'SoloHero', classId: 'dk', level: 50, zoneId: 'kalima', x: 10, y: 0, z: 10, hp: 500, maxHp: 2000, sd: 100, maxSd: 1000, mp: 300, maxMp: 300, charSnapshot: ch };
+  players.set(p.id, p);
+
+  // Start Tier 1 with Healer companion -> verifies Wave 1 spawn + Healer tick restores HP/SD
+  const st = sim.startAbyssRun(p, 1, 'healer');
+  assert.equal(st.ok, true);
+  assert.equal(st.state.wave, 1);
+  assert.equal(st.state.remainingMobs, 3);
+  sim.stepAbyssRuns(2.0);
+  assert.ok(p.hp > 500 && p.sd > 100, 'Healer AI companion must restore HP and SD');
+
+  // Switch to Tank companion -> verifies 35% mitigation
+  sim.setAbyssRole(p.id, 'tank');
+  const hpBeforeTank = p.hp;
+  sim.applyMobDamageToPlayer(p, 200, 'Abyss Mob', { noDodge: true });
+  const dmgTank = hpBeforeTank - p.hp;
+  sim.setAbyssRole(p.id, 'dps');
+  p.hp = hpBeforeTank;
+  p.sd = 0;
+  sim.applyMobDamageToPlayer(p, 200, 'Abyss Mob', { noDodge: true });
+  const dmgDps = hpBeforeTank - p.hp;
+  assert.ok(dmgTank < dmgDps, `Tank companion must reduce incoming damage (${dmgTank} < ${dmgDps})`);
+
+  // Clear Waves 1, 2, 3 -> triggers onAbyssComplete(tier = 1)
+  const z = sim.zones.kalima;
+  for (let w = 1; w <= 3; w++) {
+    const waveMobs = z.mobs.filter(m => !m.dead && m.abyssOwnerId === p.id);
+    assert.ok(waveMobs.length >= 1, `Wave ${w} must have living Abyss mobs`);
+    for (const m of waveMobs) sim.killMob(z, m, p);
+  }
+  assert.equal(completedTier, 1, 'Clearing Wave 3 boss must complete the Abyss run');
+
+  // Verify authoritative reward strict +9 cap & next-tier unlock
+  const session = { id: 'p_solo', authChar: ch, accountKey: null, classId: 'dk', level: 50, zoneId: 'kalima', pendingDrops: new Map() };
+  const rw = grantAbyssClearReward(session, 11, null, () => 0.3);
+  assert.equal(rw.item.origin, 'dungeon');
+  assert.ok(rw.item.plus <= ABYSS_LOOT_MAX_PLUS, `Abyss Tier 11 loot must stay <= +9, got +${rw.item.plus}`);
+  assert.equal(ch.abyss.bestTier, 11);
+  assert.ok(ch.unlockedTitles.includes('Conquistador del Abismo'));
 });

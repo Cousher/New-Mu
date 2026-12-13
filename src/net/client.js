@@ -235,6 +235,18 @@ export class NetClient {
     return this.send({ t: 'trigger_seasonal_boss' });
   }
 
+  startAbyss(tier, role = 'healer') {
+    return this.send({ t: 'start_abyss', tier, role });
+  }
+
+  setAbyssRole(role = 'healer') {
+    return this.send({ t: 'abyss_role', role });
+  }
+
+  leaveAbyss() {
+    return this.send({ t: 'abyss_leave' });
+  }
+
   lfgList() {
     return this.send({ t: 'lfg_list' });
   }
@@ -701,7 +713,13 @@ export class NetClient {
         until: Date.now() + 2100
       };
       s.addChat('combat', `⚠ [${msg.mobName || 'Objetivo'}] no estaba lanzando ningún hechizo interrumpible.`);
-      sound.playForge(false);
+      sound.playInterruptMiss();
+      return;
+    }
+
+    if (msg.t === 'abyss_state') {
+      s.abyssRun = msg.active ? { ...msg } : null;
+      s.onUiNotify?.('events');
       return;
     }
 
@@ -755,7 +773,7 @@ export class NetClient {
         s.applyAuthoritativeSync(msg.character);
       }
       if (s.onServerZoneTeleport) {
-        s.onServerZoneTeleport(msg.zoneId, msg.x, msg.z);
+        s.onServerZoneTeleport(msg.zoneId, msg.x, msg.z, msg.reason || 'mythic');
       }
       return;
     }
