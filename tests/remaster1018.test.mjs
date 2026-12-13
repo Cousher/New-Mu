@@ -8,14 +8,14 @@ import { classifyMuSurface } from '../src/engine/muDetailMaps.js';
 import { refineMuMesh } from '../src/engine/modelGeometry.js';
 import { auditGlbCatalog } from '../scripts/audit-glb-catalog.mjs';
 
-test('Líneas II–V: auditoría completa de los 2.373 GLBs clásicos + 6 variantes _d sin materiales huérfanos', () => {
+test('Líneas II–V: auditoría completa de los 2.380 GLBs clásicos + 6 variantes _d sin materiales huérfanos', () => {
   const report = auditGlbCatalog();
   assert.equal(report.ok, true, `GLB catalog errors: ${report.errors.join('; ')}`);
-  assert.equal(report.classicGlbs, 2373, `Expected 2373 classic MU GLBs, got ${report.classicGlbs}`);
+  assert.equal(report.classicGlbs, 2380, `Expected 2380 classic MU GLBs, got ${report.classicGlbs}`);
   assert.equal(report.bespokeDGlbs, 6, `Expected 6 bespoke Option D drop GLBs, got ${report.bespokeDGlbs}`);
   assert.ok(report.lines.II_world >= 2015, 'Covers all 2,015+ world GLBs across 37 maps');
   assert.ok(report.lines.III_heroes_npcs >= 30, 'Covers skeleton + 7 hero bases + 22 NPCs');
-  assert.ok(report.lines.IV_equipment_drops >= 197, 'Covers all 69 armor sets/skins + weapons/shields/wings/pets/drops');
+  assert.ok(report.lines.IV_equipment_drops >= 204, 'Covers all 69 armor sets/skins + weapons/shields/wings/7 mounts/pets/drops');
   assert.ok(report.lines.V_mobs_bosses >= 131, 'Covers all 131 animated mobs & bosses');
 });
 

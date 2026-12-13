@@ -12,7 +12,7 @@ import {
 import { ZONES, RESOURCE_NODES } from '../data/world.js';
 import { LORE_STONES } from '../data/lore.js';
 import { CLASS_DATA } from '../data/classes.js';
-import { RARITIES, getEquipmentVisuals, WINGS_BY_CLASS_TIER } from '../data/items.js';
+import { RARITIES, getEquipmentVisuals, getMountVisualForPet, WINGS_BY_CLASS_TIER } from '../data/items.js';
 import { hexToRgb, terrainHeight, lerpAngle } from './math.js';
 import { buildPbrTextures } from './pbrTextures.js';
 import { createItemDisplay, itemDisplaySpec } from './itemDisplay.js';
@@ -1270,7 +1270,8 @@ export class GameRenderer {
       nextVis.helmRarity, nextVis.armorRarity, nextVis.pantsRarity, nextVis.glovesRarity, nextVis.bootsRarity,
       nextVis.weaponKey, nextVis.weaponKind, nextVis.weaponPlus, nextVis.weaponRarity,
       nextVis.offhandKey, nextVis.offhandPlus, nextVis.offhandRarity,
-      nextVis.wingKey, nextVis.wingPlus, nextVis.wingRarity, nextVis.wingColor
+      nextVis.wingKey, nextVis.wingPlus, nextVis.wingRarity, nextVis.wingColor,
+      nextVis.mountKey
     ]) : '';
     if (this.showcaseClassId !== cid || this.showcaseFactionId !== factionId || this.showcaseCustomVisKey !== nextVisKey) {
       this.showcaseClassId = cid;
@@ -1287,6 +1288,7 @@ export class GameRenderer {
       if (nextVis.weaponKey) this.models.ensureItem(nextVis.weaponKey);
       if (nextVis.offhandKey) this.models.ensureItem(nextVis.offhandKey);
       if (nextVis.wingKey) this.models.ensureItem(nextVis.wingKey);
+      if (nextVis.mountKey) this.models.ensureItem(nextVis.mountKey);
     } else if (preset) {
       this.models.ensureSet(preset.baseSet);
       this.models.ensureSet(preset.set);
@@ -3212,11 +3214,13 @@ export class GameRenderer {
 
     // 1. Update Camera (0 = 1st-Person, 1 = 3rd-Person, 2 = Clásica MU Online Isométrica!)
     const camMode = p.cameraMode ?? (p.thirdPerson ? 1 : 0);
-    const bob = p.isMoving && camMode === 0 ? Math.sin(timeSec * 8.5) * 0.075 : 0;
+    const localMountVis = state.started ? getMountVisualForPet(state.equipment?.pet) : null;
+    const mountCamLift = localMountVis?.mountKey ? (localMountVis.mountFamily === 'horse' ? 0.65 : 0.52) : 0;
+    const bob = p.isMoving && camMode === 0 ? Math.sin(timeSec * (mountCamLift > 0 ? 10.5 : 8.5)) * (mountCamLift > 0 ? 0.11 : 0.075) : 0;
     const shake = p.camShake || 0;
     const shakeYaw = shake > 0.01 ? Math.sin(timeSec * 52) * shake * 0.014 : 0;
     const shakePitch = shake > 0.01 ? Math.cos(timeSec * 44) * shake * 0.016 : 0;
-    const eyeH = 1.68 + bob;
+    const eyeH = 1.68 + mountCamLift + bob;
     const effYaw = p.yaw + shakeYaw;
     const effPitch = p.pitch + shakePitch;
     const lookX = Math.sin(effYaw) * Math.cos(effPitch);
@@ -3229,13 +3233,14 @@ export class GameRenderer {
       const sz = zone.spawn?.z ?? 4;
       const sy = terrainHeight(state.zoneId, sx, sz);
       const orbitA = Math.sin(timeSec * 0.24) * 0.42 + 0.18;
-      const camDist = 5.1;
+      const showMount = !!this.showcaseCustomVis?.mountKey;
+      const camDist = showMount ? 6.4 : 5.1;
       const cx = sx + Math.sin(orbitA) * camDist;
       const cz = sz + Math.cos(orbitA) * camDist;
-      const cy = sy + 1.95 + Math.sin(timeSec * 0.4) * 0.08;
+      const cy = sy + (showMount ? 2.35 : 1.95) + Math.sin(timeSec * 0.4) * 0.08;
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(sx, sy + 1.28, sz);
-      this._heroPosVec.set(sx, sy + 1.6, sz);
+      this.camera.lookAt(sx, sy + (showMount ? 1.55 : 1.28), sz);
+      this._heroPosVec.set(sx, sy + (showMount ? 1.85 : 1.6), sz);
       this.heroFillLight.position.set(sx + Math.sin(orbitA + 0.5) * 2.5, sy + 2.6, sz + Math.cos(orbitA + 0.5) * 2.5);
       this.heroFillLight.intensity = 2.6;
     } else if (camMode === 2) {
@@ -3246,25 +3251,25 @@ export class GameRenderer {
       const cz = p.z - Math.cos(isoYaw) * dist;
       const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 5.0, p.y + 17.8);
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(p.x, p.y + 1.15, p.z);
-      this._heroPosVec.set(p.x, p.y + 1.55, p.z);
-      this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
+      this.camera.lookAt(p.x, p.y + 1.15 + mountCamLift * 0.6, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.55 + mountCamLift * 0.6, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.4 + mountCamLift, p.z);
       this.heroFillLight.intensity = 3.2;
     } else if (camMode === 1) {
-      const dist = 8.8;
+      const dist = mountCamLift > 0 ? 9.6 : 8.8;
       const cx = p.x - lookX * dist;
       const cz = p.z - lookZ * dist;
-      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 1.2, p.y + 3.55 - lookY * 3.8);
+      const cy = Math.max(terrainHeight(state.zoneId, cx, cz) + 1.2, p.y + 3.55 + mountCamLift * 0.7 - lookY * 3.8);
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(p.x, p.y + 1.55, p.z);
-      this._heroPosVec.set(p.x, p.y + 1.55, p.z);
-      this.heroFillLight.position.set(p.x, p.y + 2.4, p.z);
+      this.camera.lookAt(p.x, p.y + 1.55 + mountCamLift * 0.7, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.55 + mountCamLift * 0.7, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.4 + mountCamLift, p.z);
       this.heroFillLight.intensity = 3.2;
     } else {
       this.camera.position.set(p.x, p.y + eyeH, p.z);
       this.camera.lookAt(p.x + lookX, p.y + eyeH + lookY, p.z + lookZ);
-      this._heroPosVec.set(p.x, p.y + 1.55, p.z);
-      this.heroFillLight.position.set(p.x, p.y + 2.2, p.z);
+      this._heroPosVec.set(p.x, p.y + 1.55 + mountCamLift * 0.6, p.z);
+      this.heroFillLight.position.set(p.x, p.y + 2.2 + mountCamLift, p.z);
       this.heroFillLight.intensity = 2.8;
     }
     this.camera.updateMatrixWorld();
@@ -3374,6 +3379,8 @@ export class GameRenderer {
         rig.curYaw = rig.restYaw;
       }
       const isTalking = state.started && state.talkingNpcId === npc.id;
+      if (isTalking && !rig.wasTalking) rig.triggerGreet?.();
+      rig.wasTalking = isTalking;
       const targetNpcYaw = isTalking ? Math.atan2(p.x - npc.x, p.z - npc.z) : rig.restYaw;
       rig.curYaw = lerpAngle(rig.curYaw, targetNpcYaw, Math.min(1, dt * 7.5));
       rig.group.visible = !!state.started;
@@ -3382,7 +3389,7 @@ export class GameRenderer {
       if (state.started) rig.update(dt, 0, 0, 0, timeSec);
     }
 
-    // 3. Sync Remote Multiplayer Players (Modular MU Season 6 Armor, Weapons, Wings/Capes & Flight!)
+    // 3. Sync Remote Multiplayer Players (Modular MU Season 6 Armor, Weapons, Wings/Capes, Mounts & Flight!)
     const activeRemotes = new Set();
     for (const rp of (state.remotePlayers?.values() || [])) {
       activeRemotes.add(rp.id);
@@ -3394,6 +3401,9 @@ export class GameRenderer {
       const rBase = `base_${rClsId}`;
       const rTier = Math.max(0, Math.min(3, Number(rv?.wt ?? rp.wingsTier) || 0));
       const fallbackWingKey = rTier > 0 ? (WINGS_BY_CLASS_TIER[rTier]?.[rClsId]?.wingKey || WINGS_BY_CLASS_TIER[rTier]?.def?.wingKey || null) : null;
+      const rMount = rv?.mt
+        ? { mountKey: rv.mt, mountFamily: rv.mt.startsWith('mount_fenrir_') ? 'fenrir' : rv.mt === 'mount_dark_horse' ? 'horse' : 'ride' }
+        : getMountVisualForPet(rv?.pt);
       const rVis = rv ? {
         classId: rClsId,
         baseSet: rBase,
@@ -3411,7 +3421,9 @@ export class GameRenderer {
         offhandKey: rv.o || null, offhandPlus: rv.op || 0,
         wingKey: rv.wg || fallbackWingKey,
         wingsTier: rTier,
-        wingColor: rv.wc || rp.wingColor || null
+        wingColor: rv.wc || rp.wingColor || null,
+        mountKey: rMount.mountKey || null,
+        mountFamily: rMount.mountFamily || null
       } : {
         classId: rClsId,
         baseSet: rBase,
@@ -3421,20 +3433,24 @@ export class GameRenderer {
         offhandKey: null, offhandPlus: 0,
         wingKey: fallbackWingKey,
         wingsTier: rTier,
-        wingColor: rp.wingColor || null
+        wingColor: rp.wingColor || null,
+        mountKey: null,
+        mountFamily: null
       };
       const rSets = [...new Set([rVis.baseSet, rVis.helmSet, rVis.armorSet, rVis.pantsSet, rVis.glovesSet, rVis.bootsSet].filter(Boolean))];
       for (const sId of rSets) this.models.ensureSet(sId);
       if (rVis.weaponKey) this.models.ensureItem(rVis.weaponKey);
       if (rVis.offhandKey) this.models.ensureItem(rVis.offhandKey);
       if (rVis.wingKey) this.models.ensureItem(rVis.wingKey);
+      if (rVis.mountKey) this.models.ensureItem(rVis.mountKey);
       const rReady = this.models.has('player_skeleton')
         && rSets.every(sId => this.models.isSetSettled(sId))
         && (!rVis.weaponKey || this.models.isItemSettled(rVis.weaponKey))
         && (!rVis.offhandKey || this.models.isItemSettled(rVis.offhandKey))
-        && (!rVis.wingKey || this.models.isItemSettled(rVis.wingKey));
+        && (!rVis.wingKey || this.models.isItemSettled(rVis.wingKey))
+        && (!rVis.mountKey || this.models.isItemSettled(rVis.mountKey));
       const hasWings = !!rVis.wingKey;
-      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}:${rVis.weaponPlus}|${rVis.offhandKey || ''}:${rVis.offhandPlus}|${rVis.wingKey || ''}:${rVis.wingsTier}:${rVis.wingColor || ''}|r${rReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+      const sig = `${rVis.classId}|${rVis.helmSet}:${rVis.helmPlus}|${rVis.armorSet}:${rVis.armorPlus}|${rVis.pantsSet}:${rVis.pantsPlus}|${rVis.glovesSet}:${rVis.glovesPlus}|${rVis.bootsSet}:${rVis.bootsPlus}|${rVis.weaponKey || ''}:${rVis.weaponPlus}|${rVis.offhandKey || ''}:${rVis.offhandPlus}|${rVis.wingKey || ''}:${rVis.wingsTier}:${rVis.wingColor || ''}|${rVis.mountKey || ''}|r${rReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       let rig = this.remoteRigs.get(rp.id);
       const canBuildRemote = !rig || !rig.isModularHero || rReady;
       if (canBuildRemote && (!rig || rig.sig !== sig)) {
@@ -3642,13 +3658,15 @@ export class GameRenderer {
       if (sVis.weaponKey) this.models.ensureItem(sVis.weaponKey);
       if (sVis.offhandKey) this.models.ensureItem(sVis.offhandKey);
       if (sVis.wingKey) this.models.ensureItem(sVis.wingKey);
+      if (sVis.mountKey) this.models.ensureItem(sVis.mountKey);
 
       const allReady = this.models.has('player_skeleton')
         && neededSets.every(sId => this.models.isSetSettled(sId))
         && (!sVis.weaponKey || this.models.isItemSettled(sVis.weaponKey))
         && (!sVis.offhandKey || this.models.isItemSettled(sVis.offhandKey))
-        && (!sVis.wingKey || this.models.isItemSettled(sVis.wingKey));
-      const sKey = `${cid}|${this.showcaseFactionId}|${this.showcaseCustomVisKey || 'preset'}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+        && (!sVis.wingKey || this.models.isItemSettled(sVis.wingKey))
+        && (!sVis.mountKey || this.models.isItemSettled(sVis.mountKey));
+      const sKey = `${cid}|${this.showcaseFactionId}|${this.showcaseCustomVisKey || 'preset'}|${sVis.mountKey || ''}|r${allReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canBuild = !this.showcaseRig || !this.showcaseRig.isModularHero || allReady;
       const showcaseHasFlyingWings = !!sVis.wingKey;
       if (canBuild && (!this.showcaseRig || this.showcaseRigKey !== sKey)) {
@@ -3703,16 +3721,16 @@ export class GameRenderer {
       this.showcaseGroup.visible = false;
     }
 
-    // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + Transmog + 44-Action State Machine!)
+    // 5. Local Player Hero (Live Modular 5-Slot MU Armor + Weapon + Shield + Animated Wings + Mounts + Transmog + 82-Action State Machine!)
     const localVis = state.started ? getEquipmentVisuals(state.equipment, state.classId, state.transmog) : null;
     const groundUni = this.muWorld?.activeTerrainUni;
     if (groundUni?.uContact) {
-      // Honor DL & RF cape flight (all wingKey items fly outside safe zone)
-      const flying = !!(localVis?.wingKey && !p.inSafeZone);
+      // Honor DL & RF cape flight (all wingKey items fly outside safe zone unless riding a ground mount!)
+      const flying = !!(localVis?.wingKey && !localVis?.mountKey && !p.inSafeZone);
       groundUni.uContact.value = localVis && camMode !== 0 && !flying ? 1 : 0;
     }
     if (localVis) {
-      // Pre-warm equipped modular set & weapon/wing GLBs even in 1st-person so [V] camera switch is instant!
+      // Pre-warm equipped modular set & weapon/wing/mount GLBs even in 1st-person so [V] camera switch is instant!
       this.models.ensureSet(localVis.baseSet);
       this.models.ensureSet(localVis.helmSet);
       this.models.ensureSet(localVis.armorSet);
@@ -3722,6 +3740,7 @@ export class GameRenderer {
       if (localVis.weaponKey) this.models.ensureItem(localVis.weaponKey);
       if (localVis.offhandKey) this.models.ensureItem(localVis.offhandKey);
       if (localVis.wingKey) this.models.ensureItem(localVis.wingKey);
+      if (localVis.mountKey) this.models.ensureItem(localVis.mountKey);
     }
 
     if (p.thirdPerson && state.started && localVis) {
@@ -3734,8 +3753,9 @@ export class GameRenderer {
         && this.models.isSetSettled(localVis.bootsSet)
         && (!localVis.weaponKey || this.models.isItemSettled(localVis.weaponKey))
         && (!localVis.offhandKey || this.models.isItemSettled(localVis.offhandKey))
-        && (!localVis.wingKey || this.models.isItemSettled(localVis.wingKey));
-      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}:${localVis.glovesRarity}|${localVis.bootsSet}:${localVis.bootsPlus}:${localVis.bootsRarity}|${localVis.weaponKey || ''}:${localVis.weaponKind}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}:${localVis.offhandRarity}|${localVis.wingKey || ''}:${localVis.wingPlus}:${localVis.wingRarity}:${localVis.wingColor || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
+        && (!localVis.wingKey || this.models.isItemSettled(localVis.wingKey))
+        && (!localVis.mountKey || this.models.isItemSettled(localVis.mountKey));
+      const pKey = `${localVis.classId}|${localVis.helmSet}:${localVis.helmPlus}:${localVis.helmRarity}|${localVis.armorSet}:${localVis.armorPlus}:${localVis.armorRarity}|${localVis.pantsSet}:${localVis.pantsPlus}:${localVis.pantsRarity}|${localVis.glovesSet}:${localVis.glovesPlus}:${localVis.glovesRarity}|${localVis.bootsSet}:${localVis.bootsPlus}:${localVis.bootsRarity}|${localVis.weaponKey || ''}:${localVis.weaponKind}:${localVis.weaponPlus}:${localVis.weaponRarity}|${localVis.offhandKey || ''}:${localVis.offhandPlus}:${localVis.offhandRarity}|${localVis.wingKey || ''}:${localVis.wingPlus}:${localVis.wingRarity}:${localVis.wingColor || ''}|${localVis.mountKey || ''}|r${allPiecesReady ? 1 : 0}|e${this._visualAssetEpoch}`;
       const canRebuild = !this.playerRig || !this.playerRig.isModularHero || allPiecesReady;
       if (canRebuild && (!this.playerRig || this.playerRigKey !== pKey)) {
         const pOpts = {

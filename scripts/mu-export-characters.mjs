@@ -360,6 +360,8 @@ async function resolveTexture(folder, texNameRaw, maxDim = 256) {
   }
   if (!out && folder === 'Monster') {
     out = await resolveTexture('NPC', texNameRaw, maxDim);
+  } else if (!out && folder === 'Skill') {
+    out = await resolveTexture('Item', texNameRaw, maxDim);
   }
   resolvedTexCache.set(key, out);
   return out;
@@ -619,7 +621,51 @@ const PLAYER_CLIP_SPECS = [
   { name: 'SkillRfKick',   idx: 252, fps: 14.0, loop: false }, // RF Dragon Kick
   { name: 'Defense',       idx: 186, fps: 12.0, loop: false }, // Shield Block
   { name: 'Hit',           idx: 230, fps: 13.0, loop: false }, // PLAYER_SHOCK
-  { name: 'Die',           idx: 231, fps: 12.0, loop: false }  // PLAYER_DIE1
+  { name: 'Die',           idx: 231, fps: 12.0, loop: false }, // PLAYER_DIE1
+
+  // Authentic MU Season 6 Fenrir Riding Animations (Player.bmd 90..129, exact MuMain PlaySpeed * 25 FPS!)
+  { name: 'FenrirStand',      idx: 122, fps: 10.0,  loop: true,  lockXY: false }, // PLAYER_FENRIR_STAND (11k)
+  { name: 'FenrirStand2H',    idx: 123, fps: 10.0,  loop: true,  lockXY: false }, // PLAYER_FENRIR_STAND_TWO_SWORD
+  { name: 'FenrirStandRight', idx: 124, fps: 10.0,  loop: true,  lockXY: false }, // PLAYER_FENRIR_STAND_ONE_RIGHT
+  { name: 'FenrirStandLeft',  idx: 125, fps: 10.0,  loop: true,  lockXY: false }, // PLAYER_FENRIR_STAND_ONE_LEFT (Bow)
+  { name: 'FenrirWalk',       idx: 126, fps: 11.25, loop: true,  lockXY: false }, // PLAYER_FENRIR_WALK (20k)
+  { name: 'FenrirWalk2H',     idx: 127, fps: 11.25, loop: true,  lockXY: false }, // PLAYER_FENRIR_WALK_TWO_SWORD
+  { name: 'FenrirWalkRight',  idx: 128, fps: 11.25, loop: true,  lockXY: false }, // PLAYER_FENRIR_WALK_ONE_RIGHT
+  { name: 'FenrirWalkLeft',   idx: 129, fps: 11.25, loop: true,  lockXY: false }, // PLAYER_FENRIR_WALK_ONE_LEFT
+  { name: 'FenrirRun',        idx: 110, fps: 17.75, loop: true,  lockXY: false }, // PLAYER_FENRIR_RUN (13k, 0.71*25)
+  { name: 'FenrirRun2H',      idx: 111, fps: 17.75, loop: true,  lockXY: false }, // PLAYER_FENRIR_RUN_TWO_SWORD
+  { name: 'FenrirRunRight',   idx: 112, fps: 17.75, loop: true,  lockXY: false }, // PLAYER_FENRIR_RUN_ONE_RIGHT
+  { name: 'FenrirRunLeft',    idx: 113, fps: 17.75, loop: true,  lockXY: false }, // PLAYER_FENRIR_RUN_ONE_LEFT
+  { name: 'FenrirRunElf',     idx: 118, fps: 17.75, loop: true,  lockXY: false }, // PLAYER_FENRIR_RUN_ELF
+  { name: 'FenrirRunElfLeft', idx: 121, fps: 17.75, loop: true,  lockXY: false }, // PLAYER_FENRIR_RUN_ONE_LEFT_ELF
+  { name: 'FenrirAttack',     idx: 90,  fps: 11.25, loop: false, lockXY: false }, // PLAYER_FENRIR_ATTACK (7k)
+  { name: 'FenrirAttackDl',   idx: 93,  fps: 9.0,   loop: false, lockXY: false }, // PLAYER_FENRIR_ATTACK_DARKLORD_SWORD
+  { name: 'FenrirAttack2H',   idx: 96,  fps: 11.25, loop: false, lockXY: false }, // PLAYER_FENRIR_ATTACK_TWO_SWORD
+  { name: 'FenrirAttackMagic',idx: 97,  fps: 9.0,   loop: false, lockXY: false }, // PLAYER_FENRIR_ATTACK_MAGIC
+  { name: 'FenrirAttackSword',idx: 100, fps: 11.25, loop: false, lockXY: false }, // PLAYER_FENRIR_ATTACK_ONE_SWORD
+  { name: 'FenrirAttackBow',  idx: 101, fps: 11.25, loop: false, lockXY: false }, // PLAYER_FENRIR_ATTACK_BOW
+  { name: 'FenrirSkill',      idx: 102, fps: 11.25, loop: false, lockXY: false }, // PLAYER_FENRIR_SKILL (13k)
+  { name: 'FenrirHit',        idx: 106, fps: 11.25, loop: false, lockXY: false }, // PLAYER_FENRIR_DAMAGE (6k)
+
+  // Authentic Rage Fighter Fenrir Riding Animations (Player.bmd 262..282)
+  { name: 'RageFenrirStand',  idx: 274, fps: 5.5,   loop: true,  lockXY: false }, // PLAYER_RAGE_FENRIR_STAND (5k)
+  { name: 'RageFenrirWalk',   idx: 266, fps: 11.25, loop: true,  lockXY: false }, // PLAYER_RAGE_FENRIR_WALK (10k)
+  { name: 'RageFenrirRun',    idx: 270, fps: 8.9,   loop: true,  lockXY: false }, // PLAYER_RAGE_FENRIR_RUN (6k)
+  { name: 'RageFenrirAttack', idx: 282, fps: 11.25, loop: false, lockXY: false }, // PLAYER_RAGE_FENRIR_ATTACK_RIGHT (4k)
+  { name: 'RageFenrirSkill',  idx: 262, fps: 11.25, loop: false, lockXY: false }, // PLAYER_RAGE_FENRIR (7k)
+  { name: 'RageFenrirHit',    idx: 278, fps: 11.25, loop: false, lockXY: false }, // PLAYER_RAGE_FENRIR_DAMAGE (3k)
+
+  // Authentic Uniria / Dinorant & Dark Horse Riding Animations (Player.bmd 13..14, 36..37, 54..58, 78..87)
+  { name: 'RideStand',        idx: 13,  fps: 7.0,   loop: true,  lockXY: false }, // PLAYER_STOP_RIDE
+  { name: 'RideStandWeapon',  idx: 14,  fps: 7.0,   loop: true,  lockXY: false }, // PLAYER_STOP_RIDE_WEAPON
+  { name: 'RideRun',          idx: 36,  fps: 10.5,  loop: true,  lockXY: true  }, // PLAYER_RUN_RIDE
+  { name: 'RideRunWeapon',    idx: 37,  fps: 10.5,  loop: true,  lockXY: true  }, // PLAYER_RUN_RIDE_WEAPON
+  { name: 'RideAttackSword',  idx: 54,  fps: 11.5,  loop: false, lockXY: false }, // PLAYER_ATTACK_RIDE_SWORD
+  { name: 'RideAttackBow',    idx: 58,  fps: 11.5,  loop: false, lockXY: false }, // PLAYER_ATTACK_RIDE_BOW
+  { name: 'HorseStand',       idx: 78,  fps: 7.5,   loop: true,  lockXY: false }, // PLAYER_STOP_RIDE_HORSE
+  { name: 'HorseRun',         idx: 79,  fps: 8.5,   loop: true,  lockXY: false }, // PLAYER_RUN_RIDE_HORSE
+  { name: 'HorseAttack',      idx: 84,  fps: 10.5,  loop: false, lockXY: false }, // PLAYER_ATTACK_RIDE_HORSE_SWORD
+  { name: 'HorseSkill',       idx: 87,  fps: 11.0,  loop: false, lockXY: false }  // PLAYER_ATTACK_DARKHORSE
 ];
 
 async function exportPlayerMasterSkeleton(playerBmd) {
@@ -907,11 +953,104 @@ const EXPANSION_NPCS = [
   { outName: 'npc_charon',       file: 'DevilNpc01.bmd' },
   { outName: 'npc_lugard',       file: 'Lugard.bmd' },
   { outName: 'npc_elpis',        file: 'Elpis.bmd' },
-  { outName: 'npc_marlon',       file: 'Master01.bmd' },
-  { outName: 'npc_julia',        file: 'UnitedMarkedPlace_julia.bmd' },
-  { outName: 'npc_raul',         file: 'UnitedMarkedPlace_raul.bmd' },
-  { outName: 'npc_christine',    file: 'UnitedMarketPlace_christine.bmd' }
+  { outName: 'npc_marlon',       file: 'Master01.bmd', lockXY: true },
+  { outName: 'npc_julia',        file: 'UnitedMarkedPlace_julia.bmd',     idleFps: 12.5, idle2Fps: 12.5 },
+  { outName: 'npc_raul',         file: 'UnitedMarkedPlace_raul.bmd',      idleFps: 12.5, idle2Fps: 12.5 },
+  { outName: 'npc_christine',    file: 'UnitedMarketPlace_christine.bmd', idleFps: 12.5, idle2Fps: 13.75 }
 ];
+
+// All 22 active game NPCs (including the 7 classic NPCs previously exported with old mu-bmd-to-glb.mjs!)
+const ALL_NPCS = [
+  { outName: 'npc_chaos_goblin',  folder: 'NPC', file: 'MixNpc01.bmd',     idleFps: 6.25, idle2Fps: 6.25, lockXY: true },
+  { outName: 'npc_archangel',     folder: 'NPC', file: 'BloodCastle02.bmd',idleFps: 6.25, metallic: 0.35, roughness: 0.45 },
+  { outName: 'npc_commander',     folder: 'NPC', file: 'allied.bmd',       idleFps: 6.25, metallic: 0.35, roughness: 0.52 },
+  { outName: 'npc_battlemaster',  folder: 'NPC', file: 'duprian.bmd',      idleFps: 13.5, idle2Fps: 13.5, lockXY: true, metallic: 0.35, roughness: 0.52 },
+  { outName: 'npc_smith',         folder: 'NPC', file: 'Smith01.bmd',      idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_elf',           folder: 'NPC', file: 'ElfWizard01.bmd',  idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_zienna',        folder: 'NPC', file: 'SnowSmith01.bmd',  idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_wizard',        folder: 'NPC', file: 'Wizard01.bmd',     idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_vault',         folder: 'NPC', file: 'Storage01.bmd',    idleFps: 5.0,  idle2Fps: 6.0 },
+  { outName: 'npc_sevina',        folder: 'NPC', file: 'Sevina01.bmd',     idleFps: 6.25 },
+  { outName: 'npc_snow_wizard',   folder: 'NPC', file: 'SnowWizard01.bmd', idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_snow_merchant', folder: 'NPC', file: 'SnowMerchant01.bmd', idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_elf_merchant',  folder: 'NPC', file: 'ElfMerchant01.bmd',idleFps: 6.25, idle2Fps: 6.25 },
+  { outName: 'npc_charon',        folder: 'NPC', file: 'DevilNpc01.bmd',   idleFps: 6.25 },
+  { outName: 'npc_lugard',        folder: 'NPC', file: 'Lugard.bmd',       idleFps: 6.25 },
+  { outName: 'npc_elpis',         folder: 'NPC', file: 'Elpis.bmd',        idleFps: 6.25 },
+  { outName: 'npc_marlon',        folder: 'NPC', file: 'Master01.bmd',     idleFps: 6.25, idle2Fps: 6.25, lockXY: true },
+  { outName: 'npc_julia',         folder: 'NPC', file: 'UnitedMarkedPlace_julia.bmd',     idleFps: 12.5, idle2Fps: 12.5 },
+  { outName: 'npc_raul',          folder: 'NPC', file: 'UnitedMarkedPlace_raul.bmd',      idleFps: 12.5, idle2Fps: 12.5 },
+  { outName: 'npc_christine',     folder: 'NPC', file: 'UnitedMarketPlace_christine.bmd', idleFps: 12.5, idle2Fps: 13.75 },
+  { outName: 'npc_zanclair',      folder: 'Custom/Monster', file: 'CustomNpc01.bmd',      idleFps: 6.25, idle2Fps: 6.25, metallic: 0.36, roughness: 0.44 },
+  { outName: 'npc_healer_custom', folder: 'Custom/Monster', file: 'CustomNpc02.bmd',      idleFps: 6.25, idle2Fps: 6.25, lockXY: true, metallic: 0.30, roughness: 0.48 }
+];
+
+// Official MU Online Season 6 Ridden Mounts (Data/Skill/*.bmd) with synchronized Player.bmd clips!
+const FENRIR_CLIPS = [
+  { name: 'Stand',  idx: 0, fps: 10.0,  loop: true,  lockXY: false }, // 11k <-> FenrirStand 11k @ 10.0fps
+  { name: 'Walk',   idx: 1, fps: 11.25, loop: true,  lockXY: false }, // 20k <-> FenrirWalk 20k @ 11.25fps
+  { name: 'Run',    idx: 2, fps: 16.4,  loop: true,  lockXY: true  }, // 12k <-> FenrirRun 13k @ 17.75fps (same 0.73s cycle!)
+  { name: 'Attack', idx: 3, fps: 11.25, loop: false, lockXY: false }, // 7k
+  { name: 'Skill',  idx: 4, fps: 11.25, loop: false, lockXY: false }, // 13k
+  { name: 'Hit',    idx: 5, fps: 11.25, loop: false, lockXY: false }  // 6k
+];
+
+const MOUNT_MODELS = [
+  { id: 'mount_fenrir_red',   folder: 'Skill', file: 'fenril_red.bmd',   clips: FENRIR_CLIPS, metallic: 0.34, roughness: 0.44 },
+  { id: 'mount_fenrir_black', folder: 'Skill', file: 'fenril_black.bmd', clips: FENRIR_CLIPS, metallic: 0.38, roughness: 0.40 },
+  { id: 'mount_fenrir_blue',  folder: 'Skill', file: 'fenril_blue.bmd',  clips: FENRIR_CLIPS, metallic: 0.36, roughness: 0.42 },
+  { id: 'mount_fenrir_gold',  folder: 'Skill', file: 'fenril_gold.bmd',  clips: FENRIR_CLIPS, metallic: 0.52, roughness: 0.34 },
+  {
+    id: 'mount_dark_horse', folder: 'Skill', file: 'DarkHorse.bmd', metallic: 0.40, roughness: 0.42,
+    clips: [
+      { name: 'Stand',  idx: 0, fps: 7.5,  loop: true,  lockXY: false },
+      { name: 'Run',    idx: 1, fps: 8.5,  loop: true,  lockXY: true  },
+      { name: 'Attack', idx: 2, fps: 10.5, loop: false, lockXY: false },
+      { name: 'Skill',  idx: 3, fps: 11.0, loop: false, lockXY: false }
+    ]
+  },
+  {
+    id: 'mount_uniria', folder: 'Skill', file: 'Rider01.bmd', metallic: 0.24, roughness: 0.50,
+    clips: [
+      { name: 'Stand',  idx: 0, fps: 7.0,  loop: true,  lockXY: false },
+      { name: 'Run',    idx: 2, fps: 10.5, loop: true,  lockXY: true  },
+      { name: 'Attack', idx: 3, fps: 11.5, loop: false, lockXY: false }
+    ]
+  },
+  {
+    id: 'mount_dinorant', folder: 'Skill', file: 'Rider02.bmd', metallic: 0.32, roughness: 0.44,
+    clips: [
+      { name: 'Stand',  idx: 0, fps: 7.0,  loop: true,  lockXY: false },
+      { name: 'Run',    idx: 2, fps: 10.5, loop: true,  lockXY: true  },
+      { name: 'Attack', idx: 3, fps: 11.5, loop: false, lockXY: false }
+    ]
+  }
+];
+
+async function exportMountModel(mount) {
+  const folder = mount.folder || 'Skill';
+  const raw = await fetchDataFile(folder, mount.file);
+  if (!raw) { console.log(`SKIP missing ${folder}/${mount.file}`); return 0; }
+  const bmd = parseBmd(raw);
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const { rootNode, boneNodes, worldBindMats, skin } = buildSkeletonInDoc(doc, buffer, bmd, 0);
+  const texCache = new Map();
+  const node = await addBmdMeshesToNode(doc, buffer, folder, bmd, worldBindMats, skin, mount.id, texCache, {
+    metallic: mount.metallic ?? 0.34,
+    roughness: mount.roughness ?? 0.44,
+    maxTex: 256
+  });
+  if (!node) return 0;
+  rootNode.addChild(node);
+  exportAnimations(doc, buffer, bmd, boneNodes, mount.clips);
+  await doc.transform(dedup(), prune());
+  const outPath = path.join(OUT_ITEMS, `${mount.id}.glb`);
+  await nodeIO.write(outPath, doc);
+  const sz = fs.statSync(outPath).size;
+  console.log(`OK items/${mount.id}.glb (${(sz / 1024).toFixed(1)} KB, ${mount.clips.length} clips)`);
+  return sz;
+}
 
 async function exportMonster(mDef, folder = 'Monster') {
   const raw = await fetchDataFile(folder, mDef.file);
@@ -930,10 +1069,14 @@ async function exportMonster(mDef, folder = 'Monster') {
   rootNode.addChild(node);
 
   // Authentic MU MonsterActionType clips (0=Stop1, 1=Stop2, 2=Walk[L], 3=Attack1, 4=Attack2, 5=Shock, 6=Die, 7=Appear, 8=Attack3)
+  const isNpc = folder === 'NPC' || String(mDef.outName || '').startsWith('npc_');
+  const idleFps  = mDef.idleFps  ?? (isNpc ? 6.25 : 7.5);
+  const idle2Fps = mDef.idle2Fps ?? (isNpc ? 5.8  : 7.5);
+  const npcLock  = mDef.lockXY ? true : null;
   const specs = [];
-  if (bmd.actions[0]?.numKeys > 0) specs.push({ name: 'Idle',    idx: 0, fps: 7.5,  loop: true });
-  if (bmd.actions[1]?.numKeys > 0) specs.push({ name: 'Idle2',   idx: 1, fps: 7.5,  loop: true });
-  if (folder === 'Monster') {
+  if (bmd.actions[0]?.numKeys > 0) specs.push({ name: 'Idle',    idx: 0, fps: idleFps,  loop: true, lockXY: npcLock });
+  if (bmd.actions[1]?.numKeys > 0) specs.push({ name: 'Idle2',   idx: 1, fps: idle2Fps, loop: true, lockXY: npcLock });
+  if (!isNpc && folder === 'Monster') {
     if (bmd.actions[2]?.numKeys > 0) specs.push({ name: 'Walk',    idx: 2, fps: 11.5, loop: true, lockXY: true });
     if (bmd.actions[3]?.numKeys > 0) specs.push({ name: 'Attack',  idx: 3, fps: 12.5, loop: false });
     if (bmd.actions[4]?.numKeys > 0) specs.push({ name: 'Attack2', idx: 4, fps: 12.5, loop: false });
@@ -1213,6 +1356,29 @@ async function exportCustomSkinSet(playerBmd, skinDef) {
 }
 
 async function main() {
+  if (process.argv.includes('--mounts-npcs')) {
+    const playerRaw = await fetchDataFile('Player', 'player.bmd');
+    if (!playerRaw) throw new Error('Missing Player/player.bmd');
+    const playerBmd = parseBmd(playerRaw);
+
+    console.log(`=== 1. Re-exporting Master Player.bmd Skeleton (${PLAYER_CLIP_SPECS.length} clips incl. Fenrir, DarkHorse & Ride!) ===`);
+    await exportPlayerMasterSkeleton(playerBmd);
+
+    console.log('\n=== 2. Exporting 7 Official MU Mounts (4x Fenrir, Dark Horse, Uniria, Dinorant) ===');
+    let mountBytes = 0;
+    for (const mt of MOUNT_MODELS) {
+      try { mountBytes += await exportMountModel(mt); } catch (e) { console.error(`FAIL mount ${mt.id}:`, e.message); }
+    }
+
+    console.log('\n=== 3. Re-exporting ALL 22 MU NPCs (Zero Quat Flips + Seamless Loops + MuMain Speeds) ===');
+    let npcBytes = 0;
+    for (const n of ALL_NPCS) {
+      try { npcBytes += await exportMonster(n, n.folder || 'NPC'); } catch (e) { console.error(`FAIL npc ${n.outName}:`, e.message); }
+    }
+    console.log(`\nMOUNTS+NPCS DONE! Mounts=${(mountBytes/1024/1024).toFixed(2)}MB, NPCs=${(npcBytes/1024/1024).toFixed(2)}MB`);
+    return;
+  }
+
   if (process.argv.includes('--louis-client')) {
     const playerRaw = await fetchDataFile('Player', 'player.bmd');
     if (!playerRaw) throw new Error('Missing Player/player.bmd');

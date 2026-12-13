@@ -60,7 +60,14 @@ const LOOPING_PLAYER_CLIPS = new Set([
   'IdleFly', 'IdleFlyBow',
   'WalkMale', 'WalkFemale', 'WalkSword', 'Walk2H', 'WalkBow',
   'Run', 'RunSword', 'Run2H', 'RunBow', 'RunWand',
-  'Fly', 'FlyBow'
+  'Fly', 'FlyBow',
+  'FenrirStand', 'FenrirStand2H', 'FenrirStandRight', 'FenrirStandLeft',
+  'FenrirWalk', 'FenrirWalk2H', 'FenrirWalkRight', 'FenrirWalkLeft',
+  'FenrirRun', 'FenrirRun2H', 'FenrirRunRight', 'FenrirRunLeft',
+  'FenrirRunElf', 'FenrirRunElfLeft',
+  'RageFenrirStand', 'RageFenrirWalk', 'RageFenrirRun',
+  'RideStand', 'RideStandWeapon', 'RideRun', 'RideRunWeapon',
+  'HorseStand', 'HorseRun'
 ]);
 
 export class ModelLibrary {
@@ -447,6 +454,12 @@ export class ModelLibrary {
     const weaponAsset = visuals.weaponKey ? this.ensureItem(visuals.weaponKey) : null;
     const offAsset    = visuals.offhandKey ? this.ensureItem(visuals.offhandKey) : null;
     const wingAsset   = visuals.wingKey ? this.ensureItem(visuals.wingKey) : null;
+    const mountAsset  = visuals.mountKey ? this.ensureItem(visuals.mountKey) : null;
+    const mountFamily = visuals.mountFamily || (!visuals.mountKey ? null
+      : visuals.mountKey.startsWith('mount_fenrir_') ? 'fenrir'
+      : visuals.mountKey === 'mount_dark_horse' ? 'horse'
+      : 'ride');
+    const hasMount = !!(mountAsset && mountFamily);
 
     // Wait for base body asset first so unequipped slots never fall back to another armor set!
     if (!baseAsset && !this.isSetSettled(baseSetId)) return null;
@@ -468,14 +481,18 @@ export class ModelLibrary {
 
     const desiredH = (CLASS_HEIGHTS[classId] || 2.16) * targetScale;
     const s = desiredH / 1.92;
+    const riderYOffset = !hasMount ? 0.006 * s
+      : visuals.mountKey === 'mount_dinorant' ? 0.44 * s
+      : visuals.mountKey === 'mount_uniria' ? 0.24 * s
+      : 0.006 * s;
     skelClone.scale.setScalar(s);
-    skelClone.position.set(0, 0.006 * s, 0);
+    skelClone.position.set(0, riderYOffset, 0);
     wrapper.add(skelClone);
 
-    // Grounded soft Ambient Occlusion contact shadow (dynamically shrinks when hovering/flying with Wings!)
+    // Grounded soft Ambient Occlusion contact shadow (shrinks while flying, expands under mounts!)
     const aoShadow = getContactShadow();
     const aoBaseR = Math.max(0.80, desiredH * 0.42);
-    aoShadow.scale.setScalar(aoBaseR);
+    aoShadow.scale.setScalar(hasMount ? aoBaseR * 1.48 : aoBaseR);
     aoShadow.position.y = 0.03;
     wrapper.add(aoShadow);
 
@@ -485,6 +502,53 @@ export class ModelLibrary {
     const subMixers = [];
     const weaponFxList = [];
     let wingFx = null;
+
+    // Instantiate Official MU Ridden Mount (Fenrir Red/Black/Blue/Gold, Dark Horse, Uniria, Dinorant)
+    // Shares exact origin & facing with Player.bmd so rider's saddle animations stay 1:1 synchronized!
+    let mountClone = null;
+    let mountMixer = null;
+    const mountActions = {};
+    if (hasMount) {
+      mountClone = SkeletonUtils.clone(mountAsset.scene);
+      const mountScale = (mountFamily === 'horse' || visuals.mountKey === 'mount_uniria'
+        ? 1.0
+        : visuals.mountKey === 'mount_dinorant' ? 0.92 : 0.90) * s;
+      const mountYOffset = visuals.mountKey === 'mount_dinorant' ? 0.32 * s : 0.006 * s;
+      mountClone.scale.setScalar(mountScale);
+      mountClone.position.set(0, mountYOffset, 0);
+      mountClone.traverse(obj => {
+        if (obj.isMesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          obj.frustumCulled = false;
+          shadowMeshes.push(obj);
+          if (obj.material) {
+            const cloneOne = m => {
+              const c = m.clone();
+              c.userData = { ...(c.userData || {}), rigOwnedMat: true };
+              applySurfaceFinish(c);
+              clonedMats.push(c);
+              return c;
+            };
+            obj.material = Array.isArray(obj.material) ? obj.material.map(cloneOne) : cloneOne(obj.material);
+          }
+        }
+      });
+      wrapper.add(mountClone);
+      if (mountAsset.animations && mountAsset.animations.length > 0) {
+        mountMixer = new THREE.AnimationMixer(mountClone);
+        for (const clip of mountAsset.animations) {
+          const act = mountMixer.clipAction(clip);
+          if (clip.name === 'Stand' || clip.name === 'Walk' || clip.name === 'Run') {
+            act.setLoop(THREE.LoopRepeat, Infinity);
+          } else {
+            act.setLoop(THREE.LoopOnce, 1);
+            act.clampWhenFinished = false;
+          }
+          mountActions[clip.name] = act;
+        }
+      }
+    }
 
     const makeSlotShader = (itemKey, setId, plus, rarity = 'common') => {
       const prof = resolveMuChromeProfile(itemKey, setId, plus, rarity);
@@ -691,8 +755,11 @@ export class ModelLibrary {
     }
 
     const isFemale = classId === 'fe' || classId === 'sum';
+    const isRf = classId === 'rf';
     let currentAction = null;
     let currentClipName = '';
+    let currentMountAction = null;
+    let currentMountClipName = '';
     let activeAttackAction = null;
     let lastWalkPhase = 0;
     let moveCooldown = 0;
@@ -700,75 +767,156 @@ export class ModelLibrary {
     let lastSwingAnim = 0;
     let isDeadState = false;
 
-    const switchAction = (clipName, speed = 1.0, fade = 0.12, forceRestart = false) => {
+    const switchMountAction = (mClipName, speed = 1.0, fade = 0.12, forceRestart = false) => {
+      if (!mountMixer) return;
+      const next = mountActions[mClipName] || mountActions.Stand;
+      if (!next) return;
+      next.timeScale = speed;
+      if (next === currentMountAction && !forceRestart) return;
+      if (currentMountAction && currentMountAction !== next) currentMountAction.fadeOut(fade);
+      next.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(fade).play();
+      currentMountAction = next;
+      currentMountClipName = next.getClip()?.name || mClipName;
+    };
+
+    const switchAction = (clipName, speed = 1.0, fade = 0.12, forceRestart = false, mountClipName = null) => {
       const next = actions[clipName] || actions.IdleMale;
       if (!next) return;
       next.timeScale = speed;
-      if (next === currentAction && !forceRestart) return;
-      if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
-      next.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(fade).play();
-      currentAction = next;
-      currentClipName = clipName;
+      const changed = next !== currentAction || forceRestart;
+      if (changed) {
+        if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
+        next.reset().setEffectiveTimeScale(speed).setEffectiveWeight(1).fadeIn(fade).play();
+        currentAction = next;
+        currentClipName = next.getClip()?.name || clipName;
+      }
+      if (hasMount && mountClipName) {
+        switchMountAction(mountClipName, speed, fade, forceRestart);
+      }
     };
 
     const pickIdleClip = (hasWings, wk) => {
-      if (hasWings) return wk === 'bow' ? 'IdleFlyBow' : 'IdleFly';
-      if (wk === 'bow') return 'IdleBow';
-      if (wk === 'twohand') return 'Idle2H';
-      if (wk === 'wand') return 'IdleWand';
-      if (wk === 'sword') return 'IdleSword';
-      if (classId === 'sum') return 'IdleSum';
-      if (classId === 'fe') return 'IdleFemale';
-      return 'IdleMale';
+      if (hasMount) {
+        if (mountFamily === 'fenrir') {
+          if (isRf && actions.RageFenrirStand) return { clip: 'RageFenrirStand', mount: 'Stand' };
+          if (wk === 'bow' && actions.FenrirStandLeft) return { clip: 'FenrirStandLeft', mount: 'Stand' };
+          if (wk === 'twohand' && actions.FenrirStand2H) return { clip: 'FenrirStand2H', mount: 'Stand' };
+          if ((wk === 'sword' || wk === 'wand') && actions.FenrirStandRight) return { clip: 'FenrirStandRight', mount: 'Stand' };
+          return { clip: actions.FenrirStand ? 'FenrirStand' : 'IdleMale', mount: 'Stand' };
+        }
+        if (mountFamily === 'horse') {
+          return { clip: actions.HorseStand ? 'HorseStand' : 'IdleMale', mount: 'Stand' };
+        }
+        const rStand = wk !== 'unarmed' && actions.RideStandWeapon ? 'RideStandWeapon' : 'RideStand';
+        return { clip: actions[rStand] ? rStand : 'IdleMale', mount: 'Stand' };
+      }
+      if (hasWings) return { clip: wk === 'bow' ? 'IdleFlyBow' : 'IdleFly', mount: null };
+      if (wk === 'bow') return { clip: 'IdleBow', mount: null };
+      if (wk === 'twohand') return { clip: 'Idle2H', mount: null };
+      if (wk === 'wand') return { clip: 'IdleWand', mount: null };
+      if (wk === 'sword') return { clip: 'IdleSword', mount: null };
+      if (classId === 'sum') return { clip: 'IdleSum', mount: null };
+      if (classId === 'fe') return { clip: 'IdleFemale', mount: null };
+      return { clip: 'IdleMale', mount: null };
     };
 
     const pickMoveClip = (hasWings, wk, inSafeZone, sprinting) => {
-      // Wearing Wings or Class Cape -> SOAR / FLY (authentic MU Online flight!)
-      if (hasWings) return wk === 'bow' ? 'FlyBow' : 'Fly';
-      if (inSafeZone && !sprinting) {
-        if (wk === 'bow') return 'WalkBow';
-        if (wk === 'twohand') return 'Walk2H';
-        if (wk === 'sword') return 'WalkSword';
-        return isFemale ? 'WalkFemale' : 'WalkMale';
+      if (hasMount) {
+        if (mountFamily === 'fenrir') {
+          if (inSafeZone && !sprinting) {
+            if (isRf && actions.RageFenrirWalk) return { clip: 'RageFenrirWalk', mount: 'Walk' };
+            if (wk === 'bow' && actions.FenrirWalkLeft) return { clip: 'FenrirWalkLeft', mount: 'Walk' };
+            if (wk === 'twohand' && actions.FenrirWalk2H) return { clip: 'FenrirWalk2H', mount: 'Walk' };
+            if ((wk === 'sword' || wk === 'wand') && actions.FenrirWalkRight) return { clip: 'FenrirWalkRight', mount: 'Walk' };
+            return { clip: actions.FenrirWalk ? 'FenrirWalk' : 'FenrirRun', mount: 'Walk' };
+          }
+          if (isRf && actions.RageFenrirRun) return { clip: 'RageFenrirRun', mount: 'Run' };
+          if (isFemale) {
+            if (wk === 'bow' && actions.FenrirRunElfLeft) return { clip: 'FenrirRunElfLeft', mount: 'Run' };
+            if (actions.FenrirRunElf) return { clip: 'FenrirRunElf', mount: 'Run' };
+          }
+          if (wk === 'bow' && actions.FenrirRunLeft) return { clip: 'FenrirRunLeft', mount: 'Run' };
+          if (wk === 'twohand' && actions.FenrirRun2H) return { clip: 'FenrirRun2H', mount: 'Run' };
+          if ((wk === 'sword' || wk === 'wand') && actions.FenrirRunRight) return { clip: 'FenrirRunRight', mount: 'Run' };
+          return { clip: actions.FenrirRun ? 'FenrirRun' : 'Run', mount: 'Run' };
+        }
+        if (mountFamily === 'horse') {
+          return { clip: actions.HorseRun ? 'HorseRun' : 'Run', mount: 'Run' };
+        }
+        const rRun = wk !== 'unarmed' && actions.RideRunWeapon ? 'RideRunWeapon' : 'RideRun';
+        return { clip: actions[rRun] ? rRun : 'Run', mount: 'Run' };
       }
-      if (wk === 'bow') return 'RunBow';
-      if (wk === 'twohand') return 'Run2H';
-      if (wk === 'wand') return 'RunWand';
-      if (wk === 'sword') return 'RunSword';
-      return 'Run';
+      // Wearing Wings or Class Cape -> SOAR / FLY (authentic MU Online flight!)
+      if (hasWings) return { clip: wk === 'bow' ? 'FlyBow' : 'Fly', mount: null };
+      if (inSafeZone && !sprinting) {
+        if (wk === 'bow') return { clip: 'WalkBow', mount: null };
+        if (wk === 'twohand') return { clip: 'Walk2H', mount: null };
+        if (wk === 'sword') return { clip: 'WalkSword', mount: null };
+        return { clip: isFemale ? 'WalkFemale' : 'WalkMale', mount: null };
+      }
+      if (wk === 'bow') return { clip: 'RunBow', mount: null };
+      if (wk === 'twohand') return { clip: 'Run2H', mount: null };
+      if (wk === 'wand') return { clip: 'RunWand', mount: null };
+      if (wk === 'sword') return { clip: 'RunSword', mount: null };
+      return { clip: 'Run', mount: null };
     };
 
     const pickAttackClip = (style, seq, hasWings, wk) => {
-      if (style === 'spin') return 'SkillWheel';
-      if (style === 'slam') return classId === 'rf' ? 'SkillRfKick' : 'SkillFury';
-      if (style === 'stab') return 'SkillSpear';
-      if (style === 'shield') return 'Defense';
-      if (style === 'buff') {
-        if (classId === 'fe') return 'SkillElfBuff';
-        if (classId === 'dk' || classId === 'rf') return 'SkillVitality';
-        return 'SkillHand';
+      if (hasMount) {
+        const isMajorSkill = ['spin', 'slam', 'stab', 'flash', 'inferno', 'multishot', 'buff'].includes(style);
+        if (mountFamily === 'fenrir') {
+          if (isRf) {
+            const rfClip = isMajorSkill && actions.RageFenrirSkill ? 'RageFenrirSkill' : (actions.RageFenrirAttack ? 'RageFenrirAttack' : 'FenrirAttack');
+            return { clip: rfClip, mount: isMajorSkill ? 'Skill' : 'Attack' };
+          }
+          if (isMajorSkill && actions.FenrirSkill) return { clip: 'FenrirSkill', mount: 'Skill' };
+          if ((style === 'bow' || wk === 'bow') && actions.FenrirAttackBow) return { clip: 'FenrirAttackBow', mount: 'Attack' };
+          if ((style === 'spell' || wk === 'wand') && actions.FenrirAttackMagic) return { clip: 'FenrirAttackMagic', mount: 'Attack' };
+          if (classId === 'dl' && actions.FenrirAttackDl) return { clip: 'FenrirAttackDl', mount: 'Attack' };
+          if (wk === 'twohand' && actions.FenrirAttack2H) return { clip: 'FenrirAttack2H', mount: 'Attack' };
+          if (wk === 'sword' && actions.FenrirAttackSword) return { clip: 'FenrirAttackSword', mount: 'Attack' };
+          return { clip: actions.FenrirAttack ? 'FenrirAttack' : 'AttackSword1', mount: 'Attack' };
+        }
+        if (mountFamily === 'horse') {
+          const hClip = isMajorSkill && actions.HorseSkill ? 'HorseSkill' : (actions.HorseAttack ? 'HorseAttack' : 'AttackSword1');
+          return { clip: hClip, mount: isMajorSkill ? 'Skill' : 'Attack' };
+        }
+        const rAtk = (style === 'bow' || wk === 'bow') && actions.RideAttackBow ? 'RideAttackBow' : (actions.RideAttackSword ? 'RideAttackSword' : 'AttackSword1');
+        return { clip: rAtk, mount: 'Attack' };
       }
-      if (style === 'multishot') return 'SkillMultiShot';
-      if (style === 'flash') return 'SkillFlash';
-      if (style === 'inferno') return 'SkillInferno';
-      if (style === 'bow' || wk === 'bow') return hasWings ? 'AttackFlyBow' : 'AttackBow';
-      if (style === 'spell' || wk === 'wand') return (seq % 2 === 1) ? 'SkillHand' : 'SkillWeapon';
-      if (style === 'punch' || wk === 'fist') return (seq % 3 === 2) ? 'SkillRfThrust' : 'AttackFist';
-      if (wk === 'unarmed') return 'AttackFist';
-      if (wk === 'twohand') return (seq % 2 === 1) ? 'Attack2H2' : 'Attack2H1';
-      return (seq % 2 === 1) ? 'AttackSword2' : 'AttackSword1';
+      if (style === 'spin') return { clip: 'SkillWheel', mount: null };
+      if (style === 'slam') return { clip: classId === 'rf' ? 'SkillRfKick' : 'SkillFury', mount: null };
+      if (style === 'stab') return { clip: 'SkillSpear', mount: null };
+      if (style === 'shield') return { clip: 'Defense', mount: null };
+      if (style === 'buff') {
+        if (classId === 'fe') return { clip: 'SkillElfBuff', mount: null };
+        if (classId === 'dk' || classId === 'rf') return { clip: 'SkillVitality', mount: null };
+        return { clip: 'SkillHand', mount: null };
+      }
+      if (style === 'multishot') return { clip: 'SkillMultiShot', mount: null };
+      if (style === 'flash') return { clip: 'SkillFlash', mount: null };
+      if (style === 'inferno') return { clip: 'SkillInferno', mount: null };
+      if (style === 'bow' || wk === 'bow') return { clip: hasWings ? 'AttackFlyBow' : 'AttackBow', mount: null };
+      if (style === 'spell' || wk === 'wand') return { clip: (seq % 2 === 1) ? 'SkillHand' : 'SkillWeapon', mount: null };
+      if (style === 'punch' || wk === 'fist') return { clip: (seq % 3 === 2) ? 'SkillRfThrust' : 'AttackFist', mount: null };
+      if (wk === 'unarmed') return { clip: 'AttackFist', mount: null };
+      if (wk === 'twohand') return { clip: (seq % 2 === 1) ? 'Attack2H2' : 'Attack2H1', mount: null };
+      return { clip: (seq % 2 === 1) ? 'AttackSword2' : 'AttackSword1', mount: null };
     };
 
-    // Start immediately in the exact authentic stance (IdleFly for both Wings and DL/RF Capes!)
-    const startClip = pickIdleClip(hasFlyingBackpiece, visuals.weaponKind || 'unarmed');
-    switchAction(startClip, 1.0, 0.01, true);
+    // Start immediately in the exact authentic stance (Mount > Wings/Cape > Foot)
+    const startStance = pickIdleClip(hasFlyingBackpiece, visuals.weaponKind || 'unarmed');
+    switchAction(startStance.clip, 1.0, 0.01, true, startStance.mount);
 
     return {
       group: wrapper,
       isGlb: true,
       isModularHero: true,
       isMu: true,
+      isMounted: hasMount,
+      mountFamily: hasMount ? mountFamily : null,
       getActiveClipName() { return currentClipName; },
+      getMountClipName() { return currentMountClipName; },
       setCastShadow(enabled) {
         for (const m of shadowMeshes) m.castShadow = enabled;
       },
@@ -812,7 +960,7 @@ export class ModelLibrary {
           if (!isDeadState) {
             isDeadState = true;
             activeAttackAction = null;
-            switchAction('Die', 1.0, 0.08, true);
+            switchAction('Die', 1.0, 0.08, true, hasMount ? 'Stand' : null);
           }
         } else {
           isDeadState = false;
@@ -822,37 +970,43 @@ export class ModelLibrary {
 
           if ((seqTriggered || swingRose) && swingAnim > 0.05) {
             lastAttackSeq = attackSeq;
-            const atkClip = pickAttackClip(attackStyle, attackSeq, hasWings, wk);
-            activeAttackAction = actions[atkClip] || actions.AttackSword1;
+            const atkPick = pickAttackClip(attackStyle, attackSeq, hasWings, wk);
+            activeAttackAction = actions[atkPick.clip] || actions.AttackSword1;
             const spd = attackStyle === 'spin' ? 1.15 : attackStyle === 'slam' ? 1.05 : 1.12;
-            switchAction(atkClip, spd, 0.06, true);
+            switchAction(atkPick.clip, spd, 0.06, true, atkPick.mount);
           } else if (swingAnim > 0.05 && activeAttackAction) {
             // Let active skill/attack clip play through cleanly!
           } else {
             activeAttackAction = null;
-            if (hitFlash > 0.65 && !movingNow && actions.Hit) {
-              switchAction('Hit', 1.15, 0.06);
+            const hitClipName = hasMount && mountFamily === 'fenrir'
+              ? (isRf && actions.RageFenrirHit ? 'RageFenrirHit' : (actions.FenrirHit ? 'FenrirHit' : 'Hit'))
+              : 'Hit';
+            if (hitFlash > 0.65 && !movingNow && actions[hitClipName]) {
+              switchAction(hitClipName, 1.15, 0.06, false, hasMount ? (mountActions.Hit ? 'Hit' : 'Stand') : null);
             } else if (movingNow) {
-              const mClip = pickMoveClip(hasWings, wk, inSafeZone, sprinting);
-              const mSpd = hasWings ? (sprinting ? 1.25 : 1.02) : (sprinting ? 1.28 : inSafeZone ? 1.0 : 1.10);
-              switchAction(mClip, mSpd, 0.11);
+              const mPick = pickMoveClip(hasWings, wk, inSafeZone, sprinting);
+              const mSpd = hasMount
+                ? (sprinting ? 1.15 : 1.0)
+                : hasWings ? (sprinting ? 1.25 : 1.02) : (sprinting ? 1.28 : inSafeZone ? 1.0 : 1.10);
+              switchAction(mPick.clip, mSpd, 0.11, false, mPick.mount);
             } else {
-              const iClip = pickIdleClip(hasWings, wk);
-              switchAction(iClip, 1.0, 0.15);
+              const iPick = pickIdleClip(hasWings, wk);
+              switchAction(iPick.clip, 1.0, 0.15, false, iPick.mount);
             }
           }
         }
 
         mixer.update(dt);
+        if (mountMixer) mountMixer.update(dt);
         for (const smx of subMixers) smx.update(dt);
-        if (customBackpiece) customBackpiece.update(timeSec, movingNow, hasWings);
+        if (customBackpiece) customBackpiece.update(timeSec, movingNow, hasWings && !hasMount);
         if (proceduralWingSides) {
           const flap = Math.sin(timeSec * 4.6 + walkPhase * 0.5) * 0.24;
           for (const w of proceduralWingSides) w.pivot.rotation.y = -w.dir * (0.28 + flap);
         }
 
-        // Dynamic AO contact shadow shrinks subtly while hovering/flying above ground with Wings or Cape!
-        const targetShadowR = hasWings ? aoBaseR * 0.72 : aoBaseR;
+        // Dynamic AO contact shadow expands under mounts and shrinks subtly while hovering with Wings/Cape!
+        const targetShadowR = hasMount ? aoBaseR * 1.48 : (hasWings ? aoBaseR * 0.72 : aoBaseR);
         aoShadow.scale.setScalar(targetShadowR);
 
         for (const u of enchantUniforms) u.uMuTime.value = timeSec;
@@ -1017,8 +1171,9 @@ export class ModelLibrary {
         return a;
       };
 
+      const isNpcRig = !!opts.isNpc;
       if (idleClip)  actions.idle  = mixer.clipAction(idleClip);
-      if (idle2Clip) actions.idle2 = bindOneShot(idle2Clip, false);
+      if (idle2Clip) actions.idle2 = bindOneShot(idle2Clip, true);
       if (walkClip)  actions.walk  = mixer.clipAction(walkClip);
       actions.attack  = bindOneShot(atkClip, false);
       actions.attack2 = bindOneShot(atk2Clip, false);
@@ -1030,9 +1185,18 @@ export class ModelLibrary {
       if (actions.attack2) attackPool.push({ name: 'Attack2', act: actions.attack2 });
       if (actions.attack3) attackPool.push({ name: 'Attack3', act: actions.attack3 });
 
-      actions.idle?.play();
+      if (actions.idle) {
+        actions.idle.play();
+        if (isNpcRig) {
+          const idleDur = actions.idle.getClip()?.duration || 1.5;
+          if (idleDur > 0.1) mixer.setTime(Math.random() * idleDur);
+        }
+      }
     }
 
+    const isNpcRig = !!opts.isNpc;
+    const npcIdleSpeed = isNpcRig ? 1.0 : 0.90;
+    const npcIdle2Speed = isNpcRig ? 1.0 : 0.95;
     let currentAction = actions.idle || null;
     let currentClipName = actions.idle ? 'Idle' : '';
     let activeAttackAction = null;
@@ -1040,7 +1204,7 @@ export class ModelLibrary {
     let moveCooldown = 0;
     let lastSwingAnim = 0;
     let atkToggle = 0;
-    let idle2Timer = 5.0 + Math.random() * 6.0;
+    let idle2Timer = 4.0 + Math.random() * 5.5;
     let playingIdle2 = 0;
     let isDeadPlayed = false;
 
@@ -1054,12 +1218,25 @@ export class ModelLibrary {
       currentClipName = clipName;
     };
 
+    const startIdle2Gesture = () => {
+      if (!actions.idle2) return false;
+      const dur = actions.idle2.getClip()?.duration || 1.4;
+      playingIdle2 = Math.max(0.25, (dur / npcIdle2Speed) - 0.18);
+      idle2Timer = 6.5 + Math.random() * 6.0;
+      switchAction(actions.idle2, 'Idle2', npcIdle2Speed, 0.18, true);
+      return true;
+    };
+
     return {
       group: wrapper,
       isGlb: true,
       isMu,
       isFlying: isFlyingMob,
       getActiveClipName() { return currentClipName; },
+      triggerGreet() {
+        if (isDeadPlayed || playingIdle2 > 0) return false;
+        return startIdle2Gesture();
+      },
       setCastShadow(enabled) {
         for (const m of shadowMeshes) m.castShadow = enabled;
       },
@@ -1106,11 +1283,9 @@ export class ModelLibrary {
               } else {
                 idle2Timer -= dt;
                 if (idle2Timer <= 0 && actions.idle2) {
-                  idle2Timer = 6.5 + Math.random() * 6.0;
-                  playingIdle2 = (actions.idle2.getClip()?.duration || 1.4);
-                  switchAction(actions.idle2, 'Idle2', 0.95, 0.16, true);
+                  startIdle2Gesture();
                 } else if (actions.idle) {
-                  switchAction(actions.idle, 'Idle', 0.90, 0.16);
+                  switchAction(actions.idle, 'Idle', npcIdleSpeed, 0.20);
                 }
               }
             }

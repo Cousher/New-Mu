@@ -226,6 +226,15 @@ export function classifyMuSurface(matName = '', assetUrl = '') {
     return 'chitin';
   }
 
+  // Official MU Ridden Mounts (Fenrir, Dark Horse, Uniria, Dinorant — organic fur/scales/armored hide!)
+  if (/\/items\/mount_/.test(u)) {
+    if (/wing/.test(n)) return 'wing';
+    if (/saddle|frontshd/.test(n)) return 'armor';
+    if (/dinorant/.test(u) || /^rdgon/.test(n)) return 'scales';
+    if (/fenrir/.test(u) || /fenril|panril/.test(n)) return 'chitin';
+    return 'fur';
+  }
+
   // Hero Armor Sets & Weapons (Línea IV)
   if (/\/set_(pad|silk|vine|wind|sphinx)\./.test(u)) return 'cloth';
   if (u.includes('/shd_sahamutt_book') || u.includes('/set_leather.')) return 'leather';

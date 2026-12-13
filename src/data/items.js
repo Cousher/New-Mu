@@ -729,6 +729,44 @@ export function getActiveTransmogList(transmog = null) {
   return list;
 }
 
+export const MOUNT_KEY_BY_PET_ID = {
+  fenrir_red:   'mount_fenrir_red',
+  fenrir_black: 'mount_fenrir_black',
+  fenrir_blue:  'mount_fenrir_blue',
+  fenrir_gold:  'mount_fenrir_gold',
+  dark_horse:   'mount_dark_horse',
+  uniria:       'mount_uniria',
+  dinorant:     'mount_dinorant'
+};
+
+export function getMountVisualForPet(petOrId) {
+  const rawId = typeof petOrId === 'string'
+    ? petOrId
+    : (petOrId?.petId || petOrId?.id || '');
+  let petId = String(rawId || '').trim().toLowerCase();
+  if (!petId && petOrId && typeof petOrId === 'object' && petOrId.name) {
+    const nm = String(petOrId.name).toLowerCase();
+    if (nm.includes('fenrir')) {
+      petId = nm.includes('dorado') || nm.includes('gold') ? 'fenrir_gold'
+        : nm.includes('negro') || nm.includes('black') ? 'fenrir_black'
+        : nm.includes('azul') || nm.includes('blue') ? 'fenrir_blue'
+        : 'fenrir_red';
+    } else if (nm.includes('dark horse') || nm.includes('corcel')) {
+      petId = 'dark_horse';
+    } else if (nm.includes('dinorant')) {
+      petId = 'dinorant';
+    } else if (nm.includes('uniria')) {
+      petId = 'uniria';
+    }
+  }
+  const mountKey = MOUNT_KEY_BY_PET_ID[petId] || null;
+  const mountFamily = !mountKey ? null
+    : petId.startsWith('fenrir_') ? 'fenrir'
+    : petId === 'dark_horse' ? 'horse'
+    : 'ride';
+  return { petId: petId || null, mountKey, mountFamily };
+}
+
 export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) {
   const eq = equipment || {};
   const tm = transmog && typeof transmog === 'object' ? transmog : {};
@@ -741,6 +779,7 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
   const wpnVis    = resolveItemVisual(eq.weapon, classId);
   const offVis    = resolveItemVisual(eq.offhand, classId);
   const wingVis   = resolveItemVisual(eq.wings, classId);
+  const mountVis  = getMountVisualForPet(eq.pet);
 
   // Transmog only applies to slots that actually have an item equipped (never renders ghost armor over empty slots!).
   // For pants: only inherit armorSet on true pre-Phase-1 legacy saves that lacked the `pants` property altogether.
@@ -787,7 +826,10 @@ export function getEquipmentVisuals(equipment, classId = 'dk', transmog = null) 
     wingsTier:   eq.wings ? (wingVis?.wingsTier || 0) : 0,
     wingPlus:    eq.wings?.plus || 0,
     wingRarity:  eq.wings?.rarity || 'common',
-    wingColor:   eq.wings?.wingColor || null
+    wingColor:   eq.wings?.wingColor || null,
+    petId:       mountVis.petId,
+    mountKey:    mountVis.mountKey,
+    mountFamily: mountVis.mountFamily
   };
 }
 
@@ -798,7 +840,8 @@ export function getEquipmentVisualSummary(equipment, classId = 'dk', transmog = 
     hp: v.helmPlus, ap: v.armorPlus, pp: v.pantsPlus, gp: v.glovesPlus, bp: v.bootsPlus,
     w: v.weaponKey, wk: v.weaponKind, wp: v.weaponPlus,
     o: v.offhandKey, op: v.offhandPlus,
-    wg: v.wingKey, wt: v.wingsTier, wc: v.wingColor
+    wg: v.wingKey, wt: v.wingsTier, wc: v.wingColor,
+    pt: v.petId || null, mt: v.mountKey || null
   };
 }
 

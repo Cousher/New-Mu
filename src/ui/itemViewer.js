@@ -10,12 +10,12 @@ function heroPreview(models, state, portrait) {
     // Head and shoulders only. No changes to the equipped items or wardrobe.
     vis.helmSet = vis.baseSet;
     vis.helmPlus = 0;
-    vis.weaponKey = vis.offhandKey = vis.wingKey = null;
+    vis.weaponKey = vis.offhandKey = vis.wingKey = vis.mountKey = vis.mountFamily = null;
     vis.weaponKind = 'unarmed';
   }
   if (!models.has('player_skeleton')) return null;
   const sets = [...new Set([vis.baseSet, vis.helmSet, vis.armorSet, vis.pantsSet, vis.bootsSet, vis.glovesSet].filter(Boolean))];
-  const items = [vis.weaponKey, vis.offhandKey, vis.wingKey].filter(Boolean);
+  const items = [vis.weaponKey, vis.offhandKey, vis.wingKey, vis.mountKey].filter(Boolean);
   for (const k of sets) models.ensureSet(k);
   for (const k of items) models.ensureItem(k);
   if (sets.some(k => !models.isSetSettled(k)) || items.some(k => !models.isItemSettled(k))) return null;
@@ -23,7 +23,7 @@ function heroPreview(models, state, portrait) {
   if (!rig) return null;
   rig.update(0.02, { timeSec: 0 });
   rig.group.updateMatrixWorld(true);
-  const center = new THREE.Vector3(0, vis.wingKey ? 1.35 : 1.0, 0);
+  const center = new THREE.Vector3(0, vis.mountKey ? 1.55 : vis.wingKey ? 1.35 : 1.0, 0);
   if (portrait) {
     const head = new THREE.Box3();
     rig.group.traverse(o => {
@@ -36,7 +36,7 @@ function heroPreview(models, state, portrait) {
   }
   return {
     group: rig.group, center,
-    distance: portrait ? 1.52 : vis.wingKey ? 9.1 : 6.1,
+    distance: portrait ? 1.52 : vis.mountKey ? 10.6 : vis.wingKey ? 9.1 : 6.1,
     update(time, dt) { rig.update(dt, { timeSec: time }); },
     dispose() { rig.dispose(); }
   };
@@ -48,7 +48,8 @@ function getHeroVisSig(state) {
     v.classId, v.helmSet, v.armorSet, v.pantsSet, v.glovesSet, v.bootsSet,
     v.helmPlus, v.armorPlus, v.pantsPlus, v.glovesPlus, v.bootsPlus,
     v.helmRarity, v.armorRarity, v.pantsRarity, v.glovesRarity, v.bootsRarity,
-    v.weaponKey, v.weaponPlus, v.offhandKey, v.offhandPlus, v.wingKey, v.wingPlus, v.wingColor
+    v.weaponKey, v.weaponPlus, v.offhandKey, v.offhandPlus, v.wingKey, v.wingPlus, v.wingColor,
+    v.mountKey
   ]);
 }
 
