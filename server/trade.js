@@ -138,7 +138,7 @@ export class TradeManager {
       }
       this.sendToPlayer(trade.a.id, { t: 'trade_complete', partner: trade.b.name, zen: res.charA.zen, inventory: res.charA.inventory, summary: res.summaryA });
       this.sendToPlayer(trade.b.id, { t: 'trade_complete', partner: trade.a.name, zen: res.charB.zen, inventory: res.charB.inventory, summary: res.summaryB });
-      return { ok: true, completed: true };
+      return { ok: true, completed: true, aId: trade.a.id, bId: trade.b.id };
     }
 
     this.broadcastTradeState(trade);

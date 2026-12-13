@@ -212,6 +212,7 @@ export function validateClientMessage(raw) {
           targetPlayerId: MAX_STR(raw.targetPlayerId, 32),
           skillIdx: Math.max(-1, Math.min(5, Math.round(FINITE(raw.skillIdx, 0)))),
           isCombo: !!raw.isCombo,
+          castSeq: Math.max(0, Math.round(FINITE(raw.castSeq, 0))),
           skillName: MAX_STR(raw.skillName, 32) || 'Ataque PvP',
           tag: MAX_STR(raw.tag, 20),
           big: !!raw.big,

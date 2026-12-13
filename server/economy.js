@@ -870,6 +870,8 @@ export function applyServerPvpReward(session, kind, db) {
  * Executes a single authoritative client economy/progression action on the server.
  * Every mutation validates ownership, balances, caps, and prerequisites against server state.
  */
+const POTION_COOLDOWN_MS = 1500;
+
 export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = {}) {
   const char = loadLiveChar(session, db);
   if (!char) return { ok: false, action: msg.action, msg: 'Personaje no inicializado.' };
@@ -1571,7 +1573,12 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
     }
 
     case 'use_potion': {
-      const kind = msg.kind;
+      const kind = msg.kind === 'hp' || msg.kind === 'sd' ? msg.kind : 'mp';
+      const potNow = Date.now();
+      session.potionCdAt = session.potionCdAt || {};
+      if (session.potionCdAt[kind] && potNow - session.potionCdAt[kind] < POTION_COOLDOWN_MS) {
+        return { ...fail(''), silent: true, reason: 'potion_cooldown' };
+      }
       if (kind === 'hp') {
         if (char.hpPots <= 0) return fail('No tienes pociones de HP.');
         char.hpPots--;
@@ -1585,6 +1592,7 @@ export function executeEconomyAction(session, msg, db, rng = Math.random, ctx = 
         char.mpPots--;
         session.mp = Math.min(session.maxMp, (session.mp || 0) + Math.round(session.maxMp * 0.55));
       }
+      session.potionCdAt[kind] = potNow;
       return ok('', {
         silent: true,
         potionKind: kind,

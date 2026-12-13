@@ -569,13 +569,25 @@ export class RealmDB {
   async register(usernameRaw, password, characterInit) {
     const key = this.cleanUsername(usernameRaw);
     if (key.length < 3) return { ok: false, error: 'El usuario debe tener al menos 3 caracteres (letras/números).' };
-    if (String(password || '').length < 4) return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres.' };
+    if (String(password || '').length < 6) return { ok: false, error: 'La contraseña debe tener al menos 6 caracteres.' };
     if (isReservedAccountName(key, this.adminSet)) {
       return { ok: false, error: 'Ese nombre de cuenta está reservado por la administración del reino.' };
     }
     if (this.getAccount(key)) return { ok: false, error: 'Ese nombre de cuenta ya existe. Usa Iniciar Sesión.' };
+    // Two sign-ups for the same name can overlap while scrypt runs: reserve the name first.
+    this.pendingRegistrations = this.pendingRegistrations || new Set();
+    if (this.pendingRegistrations.has(key)) return { ok: false, error: 'Ese nombre de cuenta ya existe. Usa Iniciar Sesión.' };
+    this.pendingRegistrations.add(key);
+    try {
+      return await this.registerReserved(key, password, characterInit);
+    } finally {
+      this.pendingRegistrations.delete(key);
+    }
+  }
 
+  async registerReserved(key, password, characterInit) {
     const passHash = await hashPassword(password);
+    if (this.getAccount(key)) return { ok: false, error: 'Ese nombre de cuenta ya existe. Usa Iniciar Sesión.' };
     const token = generateToken();
     const now = Date.now();
     const rawSafe = characterInit ? sanitizeCharacterSave(null, characterInit) : null;
@@ -588,6 +600,7 @@ export class RealmDB {
     const isAdmin = 0;
 
     if (this.engine === 'sqlite') {
+      try {
       this.sql.prepare(`
         INSERT INTO accounts
         (username, pass_hash, session_token, is_admin, pending_zen, sales_log_json, character_json, characters_json, active_char_id, stash_json, created_at, updated_at)
@@ -604,6 +617,12 @@ export class RealmDB {
         now,
         now
       );
+      } catch (err) {
+        if (String(err?.message || '').includes('UNIQUE')) {
+          return { ok: false, error: 'Ese nombre de cuenta ya existe. Usa Iniciar Sesión.' };
+        }
+        throw err;
+      }
     } else {
       this.mem.accounts[key] = {
         username: key, passHash, sessionToken: token, isAdmin: !!isAdmin,
@@ -628,7 +647,15 @@ export class RealmDB {
     if (acc.bannedReason) return { ok: false, error: `Cuenta suspendida: ${acc.bannedReason}` };
     const valid = await verifyPassword(password, acc.passHash);
     if (!valid) return { ok: false, error: 'Contraseña incorrecta.' };
-    return { ok: true, account: acc };
+    // A password login issues a fresh session token, so an old or leaked token stops working.
+    const token = generateToken();
+    if (this.engine === 'sqlite') {
+      this.sql.prepare('UPDATE accounts SET session_token = ? WHERE username = ?').run(token, acc.username);
+    } else if (this.mem.accounts[acc.username]) {
+      this.mem.accounts[acc.username].sessionToken = token;
+      this.dirty = true;
+    }
+    return { ok: true, account: { ...acc, sessionToken: token } };
   }
 
   loginWithToken(token) {

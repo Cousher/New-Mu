@@ -315,7 +315,12 @@ test('WebSocket E2E: 7-slot account_roster, char_create, char_select, Shared Acc
     // 6. Reconnect with auth_token + chooseChar -> delete SylvaElf, select KnightPrime!
     ws3 = await connectWs(wsUrl);
     await ws3.waitFor(m => m.t === 'hello');
+    // A password login rotates the session token: the one issued at sign-up no longer works.
+    assert.notEqual(roster1.sessionToken, regOk.sessionToken);
     ws3.sendJson({ t: 'auth_token', token: regOk.sessionToken, chooseChar: true });
+    const staleTok = await ws3.waitFor(m => m.t === 'auth_err');
+    assert.equal(staleTok.tokenInvalid, true);
+    ws3.sendJson({ t: 'auth_token', token: roster1.sessionToken, chooseChar: true });
     const roster2 = await ws3.waitFor(m => m.t === 'account_roster');
     assert.equal(roster2.characters.length, 2);
 

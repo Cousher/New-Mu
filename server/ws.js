@@ -25,6 +25,10 @@ function encodeFrame(opcode, payloadBuf) {
   return Buffer.concat([header, payloadBuf]);
 }
 
+const MAX_MESSAGE_BYTES = 262144;      // same 256 KB ceiling as a single frame
+const MAX_FRAGMENTS = 64;
+const MAX_PENDING_WRITE_BYTES = 4 * 1024 * 1024;
+
 export class WSClient extends EventEmitter {
   constructor(socket, req) {
     super();
@@ -36,6 +40,7 @@ export class WSClient extends EventEmitter {
     this.buffer = Buffer.alloc(0);
     this.fragOpcode = 0;
     this.fragChunks = [];
+    this.fragBytes = 0;
 
     socket.setNoDelay(true);
     socket.on('data', chunk => this.onData(chunk));
@@ -45,6 +50,12 @@ export class WSClient extends EventEmitter {
 
   send(obj) {
     if (this.closed || this.socket.destroyed) return;
+    // Backpressure: a client that stops reading must not pile up 10 Hz snapshots in server memory.
+    if (this.socket.writableLength > MAX_PENDING_WRITE_BYTES) {
+      this.socket.destroy();
+      this.handleClose();
+      return;
+    }
     try {
       const str = typeof obj === 'string' ? obj : JSON.stringify(obj);
       this.socket.write(encodeFrame(0x1, Buffer.from(str, 'utf8')));
@@ -66,6 +77,9 @@ export class WSClient extends EventEmitter {
     if (this.closed) return;
     try { this.socket.write(encodeFrame(0x8, Buffer.alloc(0))); } catch {}
     try { this.socket.end(); } catch {}
+    // Don't let a peer that never answers the close keep the socket half-open forever.
+    const sock = this.socket;
+    setTimeout(() => { try { sock.destroy(); } catch {} }, 2000).unref?.();
     this.handleClose();
   }
 
@@ -76,6 +90,7 @@ export class WSClient extends EventEmitter {
   }
 
   onData(chunk) {
+    if (this.closed) return; // ignore anything a closed client keeps sending
     this.buffer = Buffer.concat([this.buffer, chunk]);
     // Protect against oversized malformed payloads (max 256 KB buffer)
     if (this.buffer.length > 262144) { this.close(); return; }
@@ -130,12 +145,20 @@ export class WSClient extends EventEmitter {
         if (opcode !== 0x0) {
           this.fragOpcode = opcode;
           this.fragChunks = [payload];
+          this.fragBytes = payload.length;
         } else {
           this.fragChunks.push(payload);
+          this.fragBytes += payload.length;
+        }
+        // A fragmented message may not grow past the single-frame limit (it used to be unbounded).
+        if (this.fragBytes > MAX_MESSAGE_BYTES || this.fragChunks.length > MAX_FRAGMENTS) {
+          this.close();
+          return;
         }
         if (fin) {
           const full = Buffer.concat(this.fragChunks);
           this.fragChunks = [];
+          this.fragBytes = 0;
           if (this.fragOpcode === 0x1) {
             this.alive = true;
             this.emit('message', full.toString('utf8'));

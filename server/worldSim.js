@@ -113,7 +113,7 @@ export class WorldSim {
     return { ok: true, mob };
   }
 
-  spawnSeasonalBoss(player = null) {
+  spawnSeasonalBoss(player = null, { force = false } = {}) {
     const ev = getActiveSeasonalEvent();
     const zId = ev?.zoneId || 'devias';
     const z = this.zones[zId];
@@ -122,9 +122,16 @@ export class WorldSim {
     if (existing) {
       return { ok: false, active: true, mob: existing, event: ev };
     }
+    const now = Date.now();
+    const SEASONAL_BOSS_COOLDOWN_MS = 10 * 60 * 1000;
+    if (!force && this._seasonalBossSpawnedAt && now - this._seasonalBossSpawnedAt < SEASONAL_BOSS_COOLDOWN_MS) {
+      return { ok: false, cooldownSec: Math.ceil((SEASONAL_BOSS_COOLDOWN_MS - (now - this._seasonalBossSpawnedAt)) / 1000), event: ev };
+    }
+    this._seasonalBossSpawnedAt = now;
     const zDef = ZONES[zId];
-    const anchorX = (player && player.zoneId === zId) ? player.x + 8 : zDef.spawn.x + 18;
-    const anchorZ = (player && player.zoneId === zId) ? player.z + 8 : zDef.spawn.z + 18;
+    // Fixed anchor near the zone spawn (it used to appear next to whoever summoned it).
+    const anchorX = zDef.spawn.x + 18;
+    const anchorZ = zDef.spawn.z + 18;
     const tplId = MOB_TEMPLATES[ev.bossTpl] ? ev.bossTpl : 'winter_grinch';
     const mob = this.createMob(zId, tplId, anchorX, anchorZ, 5, 0, 1);
     mob.name = ev.bossName || mob.name;
@@ -753,6 +760,13 @@ export class WorldSim {
     target.lastCombatAt = now;
     this.maybeTriggerDefensiveTrinket(target);
 
+    // Damage Reflection is resolved here, on the server (clients can no longer send reflect hits).
+    if (extra.mobUid && target.reflectUntil && now < target.reflectUntil && target.hp > 0
+        && (!target._lastReflectAt || now - target._lastReflectAt >= 400)) {
+      target._lastReflectAt = now;
+      this.handleMobDamage(target, { mobUid: extra.mobUid, skillIdx: 0, isReflect: true }, Math.random, { serverReflect: true });
+    }
+
     let died = false;
     let battleRezTriggered = false;
     let respawnPos = null;
@@ -864,31 +878,39 @@ export class WorldSim {
     }
   }
 
-  checkSkillCooldown(player, skillIdx, isCombo, isReflect, castSeq) {
+  checkSkillCooldown(player, skillIdx, isCombo, isReflect, castSeq, targetId = null) {
+    // isReflect only reaches here from the server-side reflect path (client reflect hits are dropped earlier).
     if (isReflect) return true;
     const now = Date.now();
     player.skillLastCast = player.skillLastCast || {};
     const key = isCombo ? 'combo' : `s_${skillIdx}`;
     const last = player.skillLastCast[key];
 
-    // Allow AoE multi-target ticks belonging to the same cast window (within 320ms or same castSeq)
-    if (last && ((castSeq && last.seq === castSeq) || (now - last.at < 320))) {
+    const cls = CLASS_DATA[player.classId] || CLASS_DATA.dk;
+    const sk = cls.skills[skillIdx] || cls.skills[0];
+
+    // Extra targets of the SAME cast (AoE / combo): same castSeq, within 1.5s, each target once,
+    // and never more targets than the skill can legitimately hit.
+    if (last && castSeq && last.seq === castSeq && (now - last.at) < 1500) {
+      const maxTargets = isCombo ? 6 : (sk?.aoe ? 10 : 1);
+      last.targets = last.targets || new Set();
+      if (!targetId || last.targets.has(targetId) || last.targets.size >= maxTargets) return false;
+      last.targets.add(targetId);
       return true;
     }
 
-    const cls = CLASS_DATA[player.classId] || CLASS_DATA.dk;
-    const sk = cls.skills[skillIdx] || cls.skills[0];
     // Minimum legitimate cooldown accounting for max 45% CDR + proc + latency tolerance
     const minCdMs = isCombo ? 1400 : Math.max(380, Math.round((sk?.cd || 1.2) * 420));
     if (last && (now - last.at) < minCdMs) {
       return false;
     }
-    player.skillLastCast[key] = { at: now, seq: castSeq || 0 };
+    player.skillLastCast[key] = { at: now, seq: castSeq || 0, targets: new Set(targetId ? [targetId] : []) };
     return true;
   }
 
   // Authoritative Server-Calculated Damage against Shared World Mob or Raid Boss!
-  handleMobDamage(player, msg, rng = Math.random) {
+  handleMobDamage(player, msg, rng = Math.random, { serverReflect = false } = {}) {
+    if (msg.isReflect && !serverReflect) return { ok: false, reason: 'client_reflect' };
     const z = this.zones[player.zoneId];
     if (!z) return { ok: false, reason: 'zone' };
     const mob = z.mobs.find(m => m.uid === msg.mobUid);
@@ -908,6 +930,13 @@ export class WorldSim {
     const isCombo = !!msg.isCombo;
     const isReflect = !!msg.isReflect;
 
+    // 0. Crowd control applies in PvE too (it was only enforced in PvP)
+    if (!isReflect) {
+      const ccMods = getEntityAuraModifiers(player);
+      if (ccMods.stunned) return { ok: false, reason: 'stunned' };
+      if (ccMods.silenced && skillIdx > 0) return { ok: false, reason: 'silenced' };
+    }
+
     // 1. Authoritative Range Check
     const maxReach = getMaxSkillReach(player.classId, skillIdx, isCombo, isReflect) + (mob.scale || 1) * 1.4;
     const dist = Math.hypot(mob.x - player.x, mob.z - player.z);
@@ -917,7 +946,8 @@ export class WorldSim {
     }
 
     // 2. Authoritative Cooldown Check
-    if (!this.checkSkillCooldown(player, skillIdx, isCombo, isReflect, msg.castSeq)) {
+    const sameCastExtraTarget = !!(msg.castSeq && player.skillLastCast?.[isCombo ? 'combo' : `s_${skillIdx}`]?.seq === msg.castSeq);
+    if (!this.checkSkillCooldown(player, skillIdx, isCombo, isReflect, msg.castSeq, mob.uid)) {
       this.cb.onAntiCheat?.(player, 'cd_mob', `skill=${skillIdx}`);
       return { ok: false, reason: 'cooldown' };
     }
@@ -936,9 +966,14 @@ export class WorldSim {
       isPvp: false,
       rng
     });
-    // Deduct server MP cost when casting active skills
-    if (!isReflect && !isCombo && hit.skill?.mp > 0 && Number.isFinite(player.mp)) {
-      player.mp = Math.max(0, player.mp - hit.skill.mp * 0.5);
+    // Deduct server MP cost once per cast; a cast without enough MP is rejected
+    if (!isReflect && !isCombo && !sameCastExtraTarget && hit.skill?.mp > 0 && Number.isFinite(player.mp)) {
+      const mpCost = hit.skill.mp * 0.5;
+      if (player.mp < mpCost) {
+        if (player.skillLastCast) delete player.skillLastCast[`s_${skillIdx}`];
+        return { ok: false, reason: 'mp' };
+      }
+      player.mp = Math.max(0, player.mp - mpCost);
     }
 
     // Authentic MU S6 Crywolf Realm Benefit: -15% effective HP on open-world monsters (+18% damage vs open-world mobs)
@@ -981,7 +1016,7 @@ export class WorldSim {
     // WoW Real Threat Table & Tank Taunt (only if skill actually has taunt!)
     const skillDef = hit.skill;
     const allowTaunt = !!(skillDef?.taunt && msg.taunt);
-    const threatMult = Math.max(0.25, Math.min(3.5, Number(skillDef?.threatMult || msg.threatMult) || 1.0));
+    const threatMult = Math.max(0.25, Math.min(3.5, Number(skillDef?.threatMult) || (isReflect ? 0.7 : 1.0)));
     if (allowTaunt) {
       let maxThreat = 0;
       for (const tv of mob.threatMap.values()) if (tv > maxThreat) maxThreat = tv;
@@ -1398,7 +1433,7 @@ export class WorldSim {
       this.cb.onAntiCheat?.(attacker, 'range_pvp', `dist=${dist.toFixed(1)}`);
       return { ok: false, reason: 'range' };
     }
-    if (!this.checkSkillCooldown(attacker, skillIdx, isCombo, false, 0)) {
+    if (!this.checkSkillCooldown(attacker, skillIdx, isCombo, false, msg.castSeq || 0, victim.id)) {
       this.cb.onAntiCheat?.(attacker, 'cd_pvp', `skill=${skillIdx}`);
       return { ok: false, reason: 'cooldown' };
     }
@@ -1536,6 +1571,11 @@ export class WorldSim {
     }
 
     caster._lastSupportAt = now;
+    if (validatedBuff?.reflect > 0) {
+      const ownSkill = (CLASS_DATA[caster.classId]?.skills || []).find(sk => sk.buff?.id === reqBuffId);
+      const selfDur = ownSkill?.buff?.dur || validatedBuff.dur || 14;
+      caster.reflectUntil = now + selfDur * 1000;
+    }
     if (healPct > 0) {
       caster.hp = Math.min(caster.maxHp || 200, (caster.hp || 100) + Math.round((caster.maxHp || 200) * healPct));
       if (caster.classId === 'fe') applyAuraToEntity(caster, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });
@@ -1545,6 +1585,7 @@ export class WorldSim {
       .filter(p => p.id !== caster.id && (partySet.has(p.id) || p.factionId === caster.factionId) && Math.hypot(p.x - caster.x, p.z - caster.z) <= 26);
 
     for (const ally of allies) {
+      if (validatedBuff?.reflect > 0) ally.reflectUntil = now + (validatedBuff.dur || 14) * 1000;
       if (healPct > 0) {
         ally.hp = Math.min(ally.maxHp || 200, (ally.hp || 100) + Math.round((ally.maxHp || 200) * healPct));
         if (caster.classId === 'fe') applyAuraToEntity(ally, 'fe_rejuv', { casterId: caster.id, casterName: caster.name });

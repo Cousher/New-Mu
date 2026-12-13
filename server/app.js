@@ -82,6 +82,10 @@ export function createGameServer({
 
   const db = new RealmDB({ dataDir, dbFileName, adminAccounts });
   const authLimiter = new AuthRateLimiter({ maxAttempts: 8, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 });
+  // Successful sign-ups per IP (each one costs an scrypt hash): 5 per hour.
+  const registerLimiter = new AuthRateLimiter({ maxAttempts: 5, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000 });
+  const MAX_CONNECTIONS_PER_IP = Math.max(1, Number(process.env.MAX_CONNECTIONS_PER_IP) || 12);
+  const connectionsByIp = new Map(); // ip -> open socket count
   const onlinePlayers = new Map(); // clientId -> session
   const parties = new Map();       // partyId -> { id, leaderId, memberIds: Set, readyCheck?: object }
   const lfgListings = new Map();   // listingId -> { id, leaderId, partyId, activity, note, minLv, createdAt }
@@ -705,6 +709,10 @@ export function createGameServer({
           }
           // Strictly non-economic preferences/position save; if live online, lock coordinates to server-validated position!
           const safePatch = { ...body.character };
+          // Offline beacons keep the last server-validated position (no teleporting by editing the payload).
+          delete safePatch.px;
+          delete safePatch.pz;
+          delete safePatch.pyaw;
           for (const p of onlinePlayers.values()) {
             if (p.authenticated && p.accountKey === auth.account.username) {
               safePatch.zoneId = p.zoneId;
@@ -787,6 +795,13 @@ export function createGameServer({
   wss.on('connection', (ws, req) => {
     metrics.totalConnections++;
     const clientIp = authLimiter.getClientIp(req);
+    const openFromIp = connectionsByIp.get(clientIp) || 0;
+    if (openFromIp >= MAX_CONNECTIONS_PER_IP) {
+      ws.send({ t: 'auth_err', error: 'Demasiadas conexiones abiertas desde tu red.' });
+      ws.close();
+      return;
+    }
+    connectionsByIp.set(clientIp, openFromIp + 1);
     const wsLimiter = new WsRateLimiter({ maxPerSecond: 60, burst: 95 });
 
     const session = {
@@ -945,7 +960,7 @@ export function createGameServer({
 
     ws.send({ t: 'hello', id: ws.id, online: [...onlinePlayers.values()].filter(p => p.authenticated).length });
 
-    ws.on('message', async raw => {
+    const handleMessage = async raw => {
       if (!wsLimiter.consume()) {
         metrics.rateLimitedMsgs++;
         if (wsLimiter.violations > 25) {
@@ -989,9 +1004,15 @@ export function createGameServer({
         };
 
         if (msg.t === 'auth_register') {
+          const regLim = registerLimiter.check(session.ip);
+          if (!regLim.allowed) {
+            ws.send({ t: 'auth_err', error: `Demasiadas cuentas nuevas desde tu red. Espera ${regLim.remainSec}s.` });
+            return;
+          }
           const res = await db.register(msg.username, msg.password, msg.character || null);
           if (!res.ok) { authLimiter.recordFailure(session.ip); ws.send({ t: 'auth_err', error: res.error }); return; }
           authLimiter.clear(session.ip);
+          registerLimiter.recordFailure(session.ip);
           account = res.account;
           session.accountKey = account.username;
           session.sessionToken = account.sessionToken;
@@ -1040,7 +1061,9 @@ export function createGameServer({
             return;
           }
           if (resumeLive && msg.character) {
-            const saved = db.saveCharacter(account.username, msg.character);
+            // Position comes from the last server-validated save, never from the reconnecting client.
+            const { px: _px, pz: _pz, pyaw: _pyaw, ...prefsOnly } = msg.character;
+            const saved = db.saveCharacter(account.username, prefsOnly);
             character = saved.character || account.character;
           } else {
             character = account.character;
@@ -1169,6 +1192,7 @@ export function createGameServer({
 
       if (msg.t === 'zone_travel') {
         if (!ZONES[msg.zoneId]) return;
+        if (msg.zoneId === session.zoneId) return;
         executeValidatedZoneTransition(msg.zoneId, msg.via || 'map');
         return;
       }
@@ -1191,6 +1215,15 @@ export function createGameServer({
               hasServerGrant = true;
             }
           }
+          if (msg.teleportReason === 'blink') {
+            const blinkSkill = (CLASS_DATA[session.classId]?.skills || []).find(sk => sk.type === 'blink');
+            const blinkCdMs = blinkSkill ? Math.round((blinkSkill.cd || 9) * 1000 * 0.55) : Infinity;
+            if (!blinkSkill || (session._lastBlinkAt && now - session._lastBlinkAt < blinkCdMs)) {
+              recordAntiCheat(session, 'fake_blink', `class=${session.classId}`);
+              ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
+              return;
+            }
+          }
           const spdCheck = validateMoveStep(
             { x: session.x, z: session.z },
             { x: msg.x, z: msg.z },
@@ -1208,6 +1241,7 @@ export function createGameServer({
             ws.send({ t: 'pos_correct', zoneId: session.zoneId, x: session.x, y: session.y, z: session.z });
             return;
           }
+          if (msg.teleportReason === 'blink') session._lastBlinkAt = now;
           if (hasServerGrant && Math.hypot(msg.x - session.x, msg.z - session.z) > 35) {
             session.allowTeleportUntil = 0;
           }
@@ -1363,9 +1397,18 @@ export function createGameServer({
           ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Selecciona Blood Castle, Kalima, Kanturu, Raklion, Swamp o Land of Trials para activar una Piedra Angular.' });
           return;
         }
+        const activeRun = world.mythicRuns?.[zId];
+        if (!session.isAdmin && activeRun?.active && !activeRun.completed && !activeRun.participants?.has(session.id)) {
+          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] Otro grupo ya tiene una Piedra Angular activa en esa mazmorra. Espera a que termine.' });
+          return;
+        }
         const char = loadLiveChar(session, db);
         const maxAllowed = session.isAdmin ? 10 : Math.max(2, Math.min(10, Number(char?.keystone?.level) || 2));
         const reqLv = Math.max(0, Math.min(10, Number(msg.level) || 0));
+        if (!session.isAdmin && reqLv < 2) {
+          ws.send({ t: 'chat', channel: 'system', text: '🔑 [Mítica+] El nivel mínimo de Piedra Angular es +2.' });
+          return;
+        }
         if (reqLv > maxAllowed) {
           ws.send({ t: 'chat', channel: 'system', text: `🔑 [Mítica+] Tu Piedra Angular actual es +${maxAllowed}. Completa +${maxAllowed} en tiempo para desbloquear +${maxAllowed + 1}.` });
           return;
@@ -1450,6 +1493,8 @@ export function createGameServer({
         const party = parties.get(session.partyId);
         if (party.memberIds.size >= 5) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] El grupo está lleno (5/5).' }); return; }
         if (party.memberIds.has(target.id)) { ws.send({ t: 'chat', channel: 'system', text: `[Grupo] ${target.name} ya está en tu grupo.` }); return; }
+        party.invites = party.invites || new Map();
+        party.invites.set(target.id, Date.now() + 120000);
         sendToPlayer(target.id, { t: 'party_invite', partyId: party.id, fromId: session.id, fromName: session.name, fromClass: session.classId, fromLevel: session.level });
         ws.send({ t: 'chat', channel: 'system', text: `[Grupo] Invitación enviada a ${target.name}.` });
         return;
@@ -1457,7 +1502,9 @@ export function createGameServer({
 
       if (msg.t === 'party_accept') {
         const party = parties.get(msg.partyId);
-        if (!party || party.memberIds.size >= 5) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] La invitación expiró o el grupo está lleno.' }); return; }
+        const inviteExp = party?.invites?.get(session.id) || 0;
+        if (!party || party.memberIds.size >= 5 || inviteExp < Date.now()) { ws.send({ t: 'chat', channel: 'system', text: '[Grupo] La invitación expiró o el grupo está lleno.' }); return; }
+        party.invites.delete(session.id);
         if (session.partyId && session.partyId !== party.id) removeFromParty(session);
         party.memberIds.add(session.id);
         session.partyId = party.id;
@@ -1782,9 +1829,10 @@ export function createGameServer({
       if (msg.t === 'trade_confirm') {
         const res = trades.confirmTrade(session);
         if (res.completed) {
-          // Refresh cached authoritative characters for both traders
-          for (const p of onlinePlayers.values()) {
-            if (p.accountKey) {
+          // Refresh cached authoritative characters for both traders only
+          for (const pid of [res.aId, res.bId]) {
+            const p = pid ? onlinePlayers.get(pid) : null;
+            if (p?.accountKey) {
               const acc = db.getAccount(p.accountKey);
               if (acc?.character) p.authChar = acc.character;
             }
@@ -1810,11 +1858,13 @@ export function createGameServer({
       if (msg.t === 'raid_utility') { world.handleRaidUtility(session, msg); return; }
 
       if (msg.t === 'trigger_seasonal_boss') {
-        const res = world.spawnSeasonalBoss(session);
+        const res = world.spawnSeasonalBoss(session, { force: session.isAdmin });
         if (res.ok && res.event) {
           for (const p of getPlayersInZone(res.event.zoneId)) {
             p.ws.send(world.getZoneSnapshot(res.event.zoneId, p));
           }
+        } else if (res.cooldownSec) {
+          ws.send({ t: 'chat', channel: 'system', text: `⏳ El jefe estacional reaparecerá en ${res.cooldownSec}s.` });
         } else if (res.active && res.event) {
           ws.send({
             t: 'chat',
@@ -2031,9 +2081,19 @@ export function createGameServer({
         }
         return;
       }
+    };
+
+    ws.on('message', raw => {
+      handleMessage(raw).catch(err => {
+        metrics.handlerErrors = (metrics.handlerErrors || 0) + 1;
+        console.error(`[MU-S6-WoW] Error procesando mensaje de ${session.accountKey || session.name}:`, err?.stack || err);
+      });
     });
 
     ws.on('close', () => {
+      const left = (connectionsByIp.get(clientIp) || 1) - 1;
+      if (left > 0) connectionsByIp.set(clientIp, left);
+      else connectionsByIp.delete(clientIp);
       const wasAuth = session.authenticated;
       const oldGuild = session.guildId;
       trades.cancelTradeForPlayer(session.id, `${session.name} se desconectó.`);

@@ -1673,6 +1673,7 @@ export class GameState {
           targetPlayerId: mob.playerId,
           skillIdx: idx,
           isCombo: false,
+          castSeq: p.attackSeq || 0,
           skillName: skill.name,
           stun: skill.stun || 0,
           bypassSd: !!(c.ignoreDef || Math.random() < (c.sdBypass || 0))
@@ -1779,7 +1780,7 @@ export class GameState {
             if (Math.hypot(cm.x - anchor.x, cm.z - anchor.z) > 8.2 + (cm.scale || 1)) continue;
             this.recordDamage(comboDmg);
             if (cm.isRemotePlayer && this.onlineMode && this.net) {
-              this.net.send({ t: 'pvp_hit', targetPlayerId: cm.playerId, skillIdx: idx, isCombo: true, skillName: comboDef.name, bypassSd: true });
+              this.net.send({ t: 'pvp_hit', targetPlayerId: cm.playerId, skillIdx: idx, isCombo: true, castSeq: comboSeq, skillName: comboDef.name, bypassSd: true });
             } else if (this.onlineMode && this.net) {
               this.net.send({ t: 'mob_hit', mobUid: cm.uid, skillIdx: idx, castSeq: comboSeq, isCombo: true, helperActive: !!this.helper.enabled, threatMult: threatMult * 1.4 });
             } else if (!cm.dead) {
@@ -1806,6 +1807,10 @@ export class GameState {
   }
 
   usePotion(kind) {
+    // Same 1.5s per-type cooldown the server enforces
+    const potNow = performance.now();
+    this.potionCdAt = this.potionCdAt || {};
+    if (this.potionCdAt[kind] && potNow - this.potionCdAt[kind] < 1500) return false;
     if (kind === 'hp') {
       if (this.hpPots <= 0 || this.player.hp >= this.player.maxHp) return false;
       this.hpPots--;
@@ -1829,6 +1834,7 @@ export class GameState {
       this.spawnFloatingText(this.player.x, this.player.y, this.player.z, `+${amt} MP`, '#60a5fa');
       sound.playSkill('aura_blue');
     }
+    this.potionCdAt[kind] = potNow;
     if (this.onlineMode && this.net) this.net.sendEcoAction('use_potion', { kind });
     else this.save(false);
     return true;

@@ -1,3 +1,4 @@
+import { createLorenciaQuarter, plazaSurface, registerTavernBatch } from './lorenciaQuarter.js';
 import { terrainOcclusion, useFarMesh, shadowWindow } from './regionLighting.js';
 // Authentic 1:1 MU Online Season 6 WebGL2 World Renderer
 // - 1-draw-call WebGL2 sampler2DArray splatmap terrain (EncTerrain*.map + TerrainHeight.OZB + TerrainLight.jpg)
@@ -192,6 +193,7 @@ void main() {
     }
   }
 
+  ${plazaSurface}
   #ifdef TARKAN_SAND
     // Static world-space ripples across tile boundaries. Filter out subpixel
     // ridges in steep views and leave the roads, rubble and rock untouched.
@@ -363,6 +365,7 @@ export class MuWorldRenderer {
 
   setVisualStyle(style, quality = 'ultra') {
     this.detailQuality = quality;
+    for (const apply of this.tavernBatches || []) apply(style === 'd');
     this.visualStyle = style === 'd' ? 'd' : 'classic';
     const isD = this.visualStyle === 'd';
     if (this.activeTerrainUni) {
@@ -795,7 +798,7 @@ export class MuWorldRenderer {
 
     const mat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
-      defines: zone.id === 'tarkan' ? { TARKAN_SAND: 1 } : {},
+      defines: zone.id === 'tarkan' ? { TARKAN_SAND: 1 } : zone.id === 'lorencia' ? { LORENCIA_QUARTER: 1 } : {},
       vertexShader: TERRAIN_VS,
       fragmentShader: TERRAIN_FS,
       uniforms
@@ -1151,6 +1154,9 @@ export class MuWorldRenderer {
   async mountZone(zone, targetGroup, { fogColor, fogDensity, quality = 'medium', deferObjects = false, onReady } = {}) {
     const serial = ++this.activeSerial;
     this.activeZoneId = zone.id;
+    this.tavernBatches = [];
+    this.quarter = null;
+    this.quarterHost = null;
     this.lodCells = [];
     this.farCount = 0;
     this.activeTerrainUni = null;
@@ -1186,6 +1192,7 @@ export class MuWorldRenderer {
         targetGroup.add(skyBridge);
       }
     }
+    if (zone.id === 'lorencia') this.quarterHost = targetGroup;
     onReady?.('terrain', bundle);
 
     // 2. Add authentic OpenMU flickering Torchfire/Flame01 sprites + Flare corona halos + dynamic PointLights
@@ -1543,6 +1550,13 @@ export class MuWorldRenderer {
             } else {
               im.frustumCulled = false;
             }
+            if (zone.id === 'lorencia') {
+              const apply = registerTavernBatch(im,typeNum);
+              if (apply) {
+                this.tavernBatches.push(apply);
+                apply(this.visualStyle === 'd');
+              }
+            }
             if (prim.far && im.boundingSphere) this.lodCells.push({im, prim});
             targetGroup.add(im);
           }
@@ -1561,6 +1575,11 @@ export class MuWorldRenderer {
 
   update(timeSec, heroPos = null, spellPos = null, spellCol = null, camera = null, quality = 'medium', dt = 0.016, camMode = 0) {
     this.windUniforms.uWindTime.value = timeSec;
+    if (this.quarterHost && !this.quarter && this.visualStyle === 'd') {
+      this.quarter = createLorenciaQuarter();
+      this.quarterHost.add(this.quarter.group);
+    }
+    this.quarter?.update(timeSec, this.visualStyle === 'd', quality, camera);
     if (camera && (timeSec >= (this._nextLod ?? 0) || this._lodMode !== this.visualStyle ||
         this._lodQuality !== quality || this._lodSize !== this.lodCells.length)) {
       this._nextLod = timeSec + .15;

@@ -12,5 +12,13 @@ function shutdown(sig) {
   setTimeout(() => process.exit(0), 1500).unref?.();
 }
 
+// Last line of defence: log unexpected errors instead of letting one bad message take the realm down.
+process.on('unhandledRejection', err => {
+  console.error('[MU-S6-WoW] Unhandled rejection:', err?.stack || err);
+});
+process.on('uncaughtException', err => {
+  console.error('[MU-S6-WoW] Uncaught exception:', err?.stack || err);
+});
+
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));

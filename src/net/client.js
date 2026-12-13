@@ -798,9 +798,7 @@ export class NetClient {
         s.damagePlayer(msg.dmg, msg.source || 'Monstruo', { pvp: false });
       }
       if (msg.shake) s.player.camShake = Math.max(s.player.camShake, msg.shake);
-      if (s.computed.reflect > 0 && msg.mobUid) {
-        this.send({ t: 'mob_hit', mobUid: msg.mobUid, skillIdx: 0, isReflect: true, threatMult: 0.7 });
-      }
+      // Damage Reflection is now resolved by the server when the mob hits you.
       return;
     }
 
