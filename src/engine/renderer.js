@@ -2851,7 +2851,7 @@ export class GameRenderer {
 
     if (hasWpn) {
       if (isBow) {
-        const bow = this.models.instantiateItemProp(wpnKey, 0.86, propOpts);
+        const bow = this.models.instantiateItemProp(wpnKey, 0.86, { ...propOpts, animate: false });
         if (bow) {
           bow.group.rotation.order = 'YXZ';
           bow.group.rotation.set(-Math.PI / 2, -Math.PI * 0.86, 0.04);
