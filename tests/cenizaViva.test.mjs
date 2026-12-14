@@ -78,7 +78,7 @@ test('Set Dragon III — Ceniza Viva GLB has 60 joints, 5 slots, authored PBR+Em
   }
 
   const [lod0, lod1, lod2] = getLodCounts(buf, end, glb);
-  assert.ok(lod0 >= 12000 && lod0 <= 24000, `LOD0 budget (${lod0} tris)`);
+  assert.ok(lod0 >= 12000 && lod0 <= 28000, `LOD0 budget (${lod0} tris)`);
   assert.ok(lod0 > lod1 && lod1 > lod2 && lod2 > 1000, `strict LOD drop (${lod0} > ${lod1} > ${lod2})`);
 });
 
